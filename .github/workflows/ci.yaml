@@ -397,6 +397,15 @@ jobs:
       - name: Wait for integration test images
         run: scripts/ci/pull-test-images.sh wait
 
+      # The ubuntu-26.04 image does not apply the inotify limits it writes
+      # to /etc/sysctl.conf, so the kernel default of 128 instances per user
+      # stays: https://github.com/actions/runner-images/issues/15108. Every
+      # test binary on the runner shares that budget, and each server a test
+      # starts takes several instances; past it, watchers fall back to slow
+      # polling and tests that wait for a file event fail.
+      - name: Restore the image's inotify limits
+        run: sudo sysctl -w fs.inotify.max_user_instances=1280 fs.inotify.max_user_watches=655360
+
       # A race-built program sleeps a second as it exits, so that other
       # goroutines can report a race; each test binary and each helper
       # process the tests start would pay it.
