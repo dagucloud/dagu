@@ -102,6 +102,9 @@ func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRep
 	if err != nil {
 		return nil // Invalid items are discarded, never admitted by recovery.
 	}
+	if retryAdmissionAcknowledged(ctx, repository, *ref, identity.Root, item) {
+		return nil
+	}
 	_, _, err = repository.CompareAndSwapLatestAttemptStatus(
 		ctx, *ref, identity.AttemptID, ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
@@ -120,6 +123,26 @@ func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRep
 		return fmt.Errorf("acknowledge resume admission: %w", err)
 	}
 	return nil
+}
+
+// retryAdmissionAcknowledged reads the item's run without the dag-run lock.
+// Only a newer attempt or generation replaces an acknowledged admission, so
+// a match here means the locked write would change nothing.
+func retryAdmissionAcknowledged(ctx context.Context, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, item QueuedItemData) bool {
+	var (
+		attempt dagrun.Attempt
+		err     error
+	)
+	if root.Zero() || root == ref {
+		attempt, err = repository.FindAttempt(ctx, ref)
+	} else {
+		attempt, err = repository.FindSubAttempt(ctx, root, ref.ID)
+	}
+	if err != nil {
+		return false
+	}
+	status, err := attempt.ReadStatus(ctx)
+	return err == nil && MatchesRetryAdmission(item, status) && status.ResumeAdmission.Admitted
 }
 
 func itemRetryAdmission(item QueuedItemData) *RetryAdmissionIdentity {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -119,6 +120,10 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 }
 
 type failedAdmissionAck struct{ testutil.DAGRunStoreStub }
+
+func (*failedAdmissionAck) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
+	return nil, errors.New("status unavailable")
+}
 
 func (*failedAdmissionAck) CompareAndSwapLatestAttemptStatus(context.Context, persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
 	return nil, false, errors.New("acknowledgement unavailable")
