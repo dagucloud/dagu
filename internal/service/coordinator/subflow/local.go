@@ -727,6 +727,11 @@ func loadInProcessDAG(
 		err = errMissingDAGPath
 	}
 	if err == nil && req.NodeStep != "" {
+		// The step may be a handler of the base config, which the load above
+		// skips, so the child takes the handlers its parent runs.
+		if req.ParentDAG != nil {
+			dag.HandlerOn = req.ParentDAG.HandlerOn
+		}
 		dag, err = dag.NodeStepChild(req.NodeStep)
 	}
 	if err != nil {

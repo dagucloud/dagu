@@ -30,6 +30,8 @@ func TestNodeTargetingValidation(t *testing.T) {
 		{"node_required_nodes_step.yaml", "a node: required DAG runs on one node and cannot target more nodes"},
 		{"node_value.yaml", `must be "required"`},
 		{"workspace_nodes.yaml", "a DAG in a workspace cannot target nodes"},
+		{"foreach_command.yaml", "a command step in foreach.steps cannot target nodes"},
+		{"handler_named_as_step.yaml", `step "onSuccess" also runs on nodes`},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

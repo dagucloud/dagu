@@ -88,7 +88,8 @@ Each enabled node gets its own child run, bound to that node:
 - On a `dag.run` step, the child runs the named DAG, which must declare
   `node: required`. The step fails before any child starts when it does not.
 - On a command step, the child runs that step alone, in a `node: required`
-  DAG with the parent DAG's settings. The step reads what it would read
+  DAG with the parent DAG's settings. The step may be a handler, from the
+  DAG or from the base config. The step reads what it would read
   without `nodes`: the parent run's params, its env, and the outputs of
   earlier steps.
   `timeout_sec` and `retry_policy` apply
@@ -417,6 +418,11 @@ this version has no rows and no counts.
 - a DAG with a `workspace` label sets `node: required` or has a step with
   `nodes`, since inventories belong to the installation's one project until
   workspaces become projects.
+- a command step in a `foreach` body sets `nodes`, since each node's child
+  run finds its step by name among the DAG's steps and handlers; a `dag.run`
+  step there may set `nodes`;
+- a handler with `nodes` has the name of a step with `nodes`, such as a step
+  named `onSuccess` beside a `success` handler.
 
 `dagu start`, `dagu enqueue`, and the start and enqueue requests fail
 before any run exists when a node list names a name that is not a node of

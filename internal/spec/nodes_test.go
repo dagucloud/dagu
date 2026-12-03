@@ -204,3 +204,33 @@ func TestNodesInWorkspace(t *testing.T) {
 	_, err := spec.LoadYAML(context.Background(), []byte("labels: [team=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n"))
 	require.NoError(t, err)
 }
+
+// Each node's child run of a command step finds the step by name among the
+// DAG's steps and handlers, so such a step is one of them, by a name no other
+// such step has.
+func TestNodesCommandStepPlace(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{"Handler", "handler_on:\n  success:\n    run: \"true\"\n    nodes: web\nsteps:\n  - id: onSuccess\n    run: \"true\"\n", ""},
+		{"DagRunInForeach", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          action: dag.run\n          with: {dag: child}\n          nodes: web\n---\nname: child\nnode: required\nsteps:\n  - run: \"true\"\n", ""},
+		{"CommandInForeach", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          run: \"true\"\n          nodes: web\n", "steps.each.foreach.steps.deploy.nodes': a command step in foreach.steps cannot target nodes"},
+		{"CommandInHandlerForeach", "handler_on:\n  exit:\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          run: \"true\"\n          nodes: web\nsteps:\n  - run: \"true\"\n", "handler_on.exit.foreach.steps.deploy.nodes': a command step in foreach.steps cannot target nodes"},
+		{"HandlerNamedAsStep", "handler_on:\n  success:\n    run: \"true\"\n    nodes: web\nsteps:\n  - name: onSuccess\n    run: \"true\"\n    nodes: db\n", `handler_on.success.nodes': step "onSuccess" also runs on nodes`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
