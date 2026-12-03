@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -245,17 +246,38 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if err := fileutil.RemoveAll(dir); err != nil {
 		return fmt.Errorf("clear %s: %w", dir, err)
 	}
-	historyDir := filepath.Join(dir, "history")
-	store, err := filewiki.New(filepath.Join(dir, "pages"),
-		filewiki.WithDataDir(historyDir), filewiki.WithMetadataDir(historyDir))
-	if err != nil {
-		return fmt.Errorf("wiki store in %s: %w", dir, err)
-	}
-	inRoot, err := w.revealedDirs(ctx, p)
+	revealed, err := w.revealedDirs(ctx, p)
 	if err != nil {
 		return err
 	}
-	return shared.MoveHistory(ctx, inRoot, store)
+	// A move drops the folder from each page ID, so folders that differ
+	// only in case, as ops/ and OPS/ on a file system that tells them
+	// apart, each move to a store of their own, or their pages' history
+	// would meet.
+	moved := make(map[string]bool)
+	for pass := 0; ; pass++ {
+		var folder string
+		inRoot := func(dir string) bool {
+			if folder == "" && revealed(dir) && !moved[dir] {
+				folder = dir
+			}
+			return dir == folder
+		}
+		storeDir := filepath.Join(dir, strconv.Itoa(pass))
+		historyDir := filepath.Join(storeDir, "history")
+		store, err := filewiki.New(filepath.Join(storeDir, "pages"),
+			filewiki.WithDataDir(historyDir), filewiki.WithMetadataDir(historyDir))
+		if err != nil {
+			return fmt.Errorf("wiki store in %s: %w", storeDir, err)
+		}
+		if err := shared.MoveHistory(ctx, inRoot, store); err != nil {
+			return err
+		}
+		if folder == "" {
+			return nil
+		}
+		moved[folder] = true
+	}
 }
 
 // revealedDirs returns whether a folder of the default wiki directory is

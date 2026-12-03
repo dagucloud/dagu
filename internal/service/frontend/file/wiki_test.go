@@ -645,3 +645,32 @@ func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
 	_, err = lifecycle.Delete(ctx, "ops", nil)
 	require.ErrorIs(t, err, project.ErrDeleteRefused)
 }
+
+// TestSettleHistoryKeepsCaseFoldersApart: where the file system tells case
+// apart, ops/ and OPS/ can hold an attachment of the same name for the
+// same page. The delete of ops moves both, and leaves neither for a page
+// later made at either path.
+func TestSettleHistoryKeepsCaseFoldersApart(t *testing.T) {
+	f := newWikiFixture(t)
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell ops from OPS")
+	}
+	ctx := t.Context()
+	other := &wikiView{store: f.wikis.shared, root: "OPS"}
+	require.NoError(t, other.Create(ctx, "runbook", "other"))
+	for root, content := range map[string]string{"ops": "own", "OPS": "other"} {
+		view := &wikiView{store: f.wikis.shared, root: root}
+		_, err := view.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader(content))
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, root, "runbook.md")))
+	}
+
+	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
+	fresh, err := newWikiStore(f.cfg)
+	require.NoError(t, err)
+	for _, id := range []string{"ops/runbook", "OPS/runbook"} {
+		require.NoError(t, fresh.Create(ctx, id, "new"))
+		_, _, err = fresh.OpenAttachment(ctx, id, "diagram.png")
+		require.ErrorIs(t, err, wiki.ErrPageAttachmentNotFound, id)
+	}
+}
