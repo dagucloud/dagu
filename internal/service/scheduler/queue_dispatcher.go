@@ -1684,9 +1684,6 @@ func isNoAvailableWorker(err error) bool {
 // isDispatchAdmissionLost reports a handoff the coordinator refused because
 // its queue admission had expired or been released before it was bound.
 func isDispatchAdmissionLost(err error) bool {
-	if errors.Is(err, dispatch.ErrDispatchAdmissionNotFound) {
-		return true
-	}
 	st, ok := status.FromError(err)
 	return ok && st.Code() == codes.FailedPrecondition &&
 		strings.Contains(st.Message(), dispatch.ErrDispatchAdmissionNotFound.Error())
