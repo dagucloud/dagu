@@ -70,8 +70,8 @@ func (e *tokenPrinter) Run(context.Context) error {
 }
 
 // connectionNode returns a node whose step uses connection work and runs
-// exec, in a run whose connections are conns.
-func connectionNode(t *testing.T, conns runtime.Connections, exec runtimeexec.Executor) (context.Context, *runtime.Node) {
+// exec, in a run whose connections are conns. Each of opts changes the step.
+func connectionNode(t *testing.T, conns runtime.Connections, exec runtimeexec.Executor, opts ...func(*ir.Step)) (context.Context, *runtime.Node) {
 	t.Helper()
 	executorType := "test-connection-token-printer-" + t.Name()
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
@@ -85,11 +85,14 @@ func connectionNode(t *testing.T, conns runtime.Connections, exec runtimeexec.Ex
 	})
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "connection-dag"}, "run-1", "dag.log",
 		runtime.WithConnections(conns))
-	node := runtime.NewNode(ir.Step{
+	step := ir.Step{
 		Name:           "print",
 		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
-	}, runtime.NodeState{})
-	return ctx, node
+	}
+	for _, opt := range opts {
+		opt(&step)
+	}
+	return ctx, runtime.NewNode(step, runtime.NodeState{})
 }
 
 // The token of a step's connection, taken before the step's output is set
@@ -106,6 +109,24 @@ func TestConnectionTokensMaskedInStepLog(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(log), "issued-token")
 	require.NotContains(t, string(log), "refreshed-token")
+}
+
+// The tokens a step uses are masked in the output it captures too, which
+// becomes its output variable and the run status (Spec 107 §Masking).
+func TestConnectionTokensMaskedInOutput(t *testing.T) {
+	t.Parallel()
+
+	ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{},
+		func(step *ir.Step) { step.Output = "TOKENS" })
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NoError(t, node.Teardown())
+
+	value, ok := node.NodeData().State.OutputVariables.Load("TOKENS")
+	require.True(t, ok)
+	require.Contains(t, value, "TOKENS=")
+	require.NotContains(t, value, "issued-token")
+	require.NotContains(t, value, "refreshed-token")
 }
 
 // A stop of a step that waits for its connection's token, which can take a
