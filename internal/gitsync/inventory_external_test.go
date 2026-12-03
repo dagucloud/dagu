@@ -94,12 +94,45 @@ func TestPullFailsWithoutInventoryFile(t *testing.T) {
 	assert.Contains(t, *status.LastError, "inventories/staging.json")
 }
 
+// A file synced before inventory_path named it stops being a sync item.
+// Publishing its local copy cannot overwrite the file, and the next pull
+// forgets the item and keeps the local copy.
+func TestPullStopsTrackingInventoryFile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	f := newInventorySyncTest(t, "")
+	_, err := f.svc.Pull(ctx)
+	require.NoError(t, err)
+	localCopy := filepath.Join(f.dagsDir, filepath.FromSlash(inventoryTestFile))
+	require.NoError(t, os.WriteFile(localCopy, []byte("[]"), 0o600))
+
+	before, err := f.svc.GetStatus(ctx)
+	require.NoError(t, err)
+	require.Contains(t, before.Items, inventoryTestFile)
+	require.Equal(t, gitsync.StatusModified, before.Items[inventoryTestFile].Status)
+
+	svc := f.service(inventoryTestFile)
+	_, err = svc.Publish(ctx, inventoryTestFile, "overwrite", true)
+	require.ErrorContains(t, err, "is the git sync inventory file")
+
+	_, err = svc.Pull(ctx)
+	require.NoError(t, err)
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, inventoryTestFile)
+	content, err := os.ReadFile(localCopy)
+	require.NoError(t, err)
+	assert.Equal(t, "[]", string(content))
+}
+
 type inventorySyncTest struct {
 	svc         gitsync.Service
 	inventories *store.InventoryStore
 	remote      *git.Repository
 	remotePath  string
 	dagsDir     string
+	dataDir     string
 }
 
 // newInventorySyncTest syncs the whole of a repository that holds a DAG and
@@ -127,13 +160,20 @@ func newInventorySyncTest(t *testing.T, inventoryPath string) *inventorySyncTest
 
 	dagsDir := filepath.Join(root, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
-	svc := gitsync.NewService(&gitsync.Config{
+	f := &inventorySyncTest{inventories: inventories, remote: remote, remotePath: remotePath, dagsDir: dagsDir, dataDir: dataDir}
+	f.svc = f.service(inventoryPath)
+	return f
+}
+
+// service returns a service on the test's clone and state, with pushes on.
+func (f *inventorySyncTest) service(inventoryPath string) gitsync.Service {
+	return gitsync.NewService(&gitsync.Config{
 		Enabled:       true,
-		Repository:    remotePath,
+		Repository:    f.remotePath,
 		Branch:        "main",
+		PushEnabled:   true,
 		InventoryPath: inventoryPath,
-	}, dagsDir, "", "", dataDir, gitsync.WithInventories(inventories))
-	return &inventorySyncTest{svc: svc, inventories: inventories, remote: remote, remotePath: remotePath, dagsDir: dagsDir}
+	}, f.dagsDir, "", "", f.dataDir, gitsync.WithInventories(f.inventories))
 }
 
 func (f *inventorySyncTest) assertInventories(t *testing.T, names ...string) {

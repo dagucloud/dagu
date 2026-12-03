@@ -640,6 +640,12 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 		if _, exists := repoFileSet[itemID]; exists {
 			continue
 		}
+		if s.isInventoryItem(itemID, itemState) {
+			// The file stopped being a sync item when inventory_path named
+			// it. Its local copy is left as it is.
+			delete(state.Items, itemID)
+			continue
+		}
 		if itemState.Status == StatusMissing {
 			delete(state.Items, itemID)
 			continue
@@ -3137,7 +3143,20 @@ func (s *serviceImpl) safeItemFilePath(itemID string, kind SyncItemKind, extensi
 	return safeJoinWithinBase(baseDir, filepath.FromSlash(localID+normalizeItemExtension(kind, extension)))
 }
 
+// safeItemRepoPath returns the repository path of a sync item. It refuses
+// the inventory file, which Dagu never writes.
 func (s *serviceImpl) safeItemRepoPath(itemID string, kind SyncItemKind, extension string) (string, error) {
+	repoPath, err := s.itemRepoPath(itemID, kind, extension)
+	if err != nil {
+		return "", err
+	}
+	if s.isInventoryFile(repoPath) {
+		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "is the git sync inventory file, which Dagu never writes"}
+	}
+	return repoPath, nil
+}
+
+func (s *serviceImpl) itemRepoPath(itemID string, kind SyncItemKind, extension string) (string, error) {
 	normalized, err := normalizeItemID(itemID, kind)
 	if err != nil {
 		return "", err

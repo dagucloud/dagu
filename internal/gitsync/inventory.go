@@ -91,6 +91,16 @@ func (s *serviceImpl) isInventoryFile(repoPath string) bool {
 	return s.cfg.InventoryPath != "" && path.Clean(filepath.ToSlash(s.cfg.InventoryPath)) == repoPath
 }
 
+// isInventoryItem reports whether a tracked sync item is the inventory file,
+// as it is when the file was synced before inventory_path named it.
+func (s *serviceImpl) isInventoryItem(itemID string, itemState *SyncItemState) bool {
+	if s.cfg.InventoryPath == "" {
+		return false
+	}
+	repoPath, err := s.itemRepoPath(itemID, itemState.Kind, itemState.FileExtension)
+	return err == nil && s.isInventoryFile(repoPath)
+}
+
 // sameInventories reports whether stored holds exactly the inventories of
 // want, matched by name without case. Stored IDs are ignored, so a file that
 // sets an ID differs and its import reports it.
