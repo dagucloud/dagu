@@ -553,12 +553,23 @@ jobs:
           fi
           scripts/ci/go-test-suite.sh go 1 1 "${packages[@]}" > "${RUNNER_TEMP}/go-test-plan.tsv"
           scripts/ci/go-test-suite.sh conformance 1 1 "${packages[@]}" > "${RUNNER_TEMP}/conformance-plan.tsv"
+          printf '%s\n' "${packages[@]}" > "${RUNNER_TEMP}/test-packages.txt"
 
       - name: Build (Windows)
         shell: bash
         run: |
           mkdir -p ./.local/bin
           go build -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
+
+      # The tests close browsers and other processes on deadlines, which they
+      # miss while the compiler holds every CPU, so the packages compile,
+      # without linking, before any test runs. On main this also fills the
+      # cache that the job saves.
+      - name: Compile the test packages
+        shell: bash
+        run: |
+          mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
+          go list -export -test "${packages[@]}" > /dev/null
 
       - name: Test (Windows)
         shell: bash
@@ -606,12 +617,6 @@ jobs:
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -p=2 -parallel=4 -ldflags=-w
-
-      # As on Linux, the job compiles every test package for the saved cache.
-      - name: Compile every test package
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: go list -export -test ./... > /dev/null
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' }}
