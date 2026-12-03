@@ -1248,7 +1248,6 @@ func toSkillDefinitions(defs []ir.SkillDefinition) *[]api.SkillDefinition {
 			Name:        def.Name,
 			Description: ptrOf(def.Description),
 			Hash:        ptrIfNotEmpty(def.Hash),
-			Omitted:     ptrOf(def.Omitted),
 		}
 	}
 

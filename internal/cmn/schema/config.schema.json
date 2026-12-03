@@ -1899,6 +1899,10 @@
           "type": "string",
           "description": "Subdirectory within the repository. Empty for root."
         },
+        "inventory_path": {
+          "type": "string",
+          "description": "Path, from the repository root, of a JSON file of node inventories in the format of 'dagu nodes export'. Each pull makes the node inventories match it. Empty leaves the inventories alone."
+        },
         "auth": {
           "$ref": "#/definitions/GitSyncAuthDef"
         },

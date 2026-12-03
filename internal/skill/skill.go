@@ -61,6 +61,9 @@ const (
 	// MaxSkillsPerStep and CatalogTokenBudget limit the skills of one step.
 	MaxSkillsPerStep   = 20
 	CatalogTokenBudget = 2000
+	// MaxStepTextBytes limits the text that a run keeps of the skills of one
+	// step: the bodies and the files that read_skill_file returns.
+	MaxStepTextBytes = 4 << 20
 )
 
 // Severity of an issue.
@@ -292,5 +295,7 @@ func IsTextPath(rel string) bool {
 }
 
 // IsReadable reports whether read_skill_file serves the path: a file of
-// references/ or scripts/.
-func IsReadable(rel string) bool { return rel != FileName && IsTextPath(rel) }
+// references/ or scripts/ other than .gitkeep.
+func IsReadable(rel string) bool {
+	return rel != FileName && IsTextPath(rel) && !strings.HasSuffix(rel, "/"+KeepFileName)
+}

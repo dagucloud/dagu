@@ -145,15 +145,6 @@ func (r *ToolRegistry) ToolDefinitions() []ir.ToolDefinition {
 	return definitions
 }
 
-// SkillSet returns the effective skills of the step. It is nil when the step
-// has none.
-func (r *ToolRegistry) SkillSet() *SkillSet {
-	if r == nil {
-		return nil
-	}
-	return r.skills
-}
-
 // GetDAGByToolName returns the DAG for a given tool name.
 func (r *ToolRegistry) GetDAGByToolName(toolName string) (*ir.DAG, bool) {
 	if r == nil {
@@ -173,6 +164,15 @@ func (r *ToolRegistry) GetDAGName(toolName string) (string, bool) {
 	}
 	name, ok := r.dagNames[toolName]
 	return name, ok
+}
+
+// SkillSet returns the effective skills of the step. It is nil when the step
+// has none.
+func (r *ToolRegistry) SkillSet() *SkillSet {
+	if r == nil {
+		return nil
+	}
+	return r.skills
 }
 
 // HasTool reports whether the catalog has a tool of this name.

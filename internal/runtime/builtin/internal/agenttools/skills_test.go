@@ -54,30 +54,6 @@ func TestBuildToolRegistrySkillsAddLoadSkill(t *testing.T) {
 	assert.NotContains(t, text, "Refund in 30 days.", "the section lists the skills and holds no body")
 }
 
-// The catalog record names the source of load_skill, and the skill record of
-// the run lists each skill that the step offered.
-func TestBuildToolRegistrySkillsRecord(t *testing.T) {
-	t.Parallel()
-
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{
-		skillEntry("refund", "Refund in 30 days."), skillEntry("tone", "Be kind."),
-	}})
-	require.NoError(t, err)
-	definitions := registry.ToolDefinitions()
-	require.Len(t, definitions, 1)
-	assert.Equal(t, "skills", definitions[0].Source)
-	assert.Equal(t, []ir.SkillDefinition{
-		{Name: "refund", Description: "About refund"},
-		{Name: "tone", Description: "About tone"},
-	}, registry.SkillSet().Definitions())
-
-	none, err := BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"a": toolDAG("a", "A")}),
-		&ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("a")}})
-	require.NoError(t, err)
-	assert.Nil(t, none.SkillSet().Definitions())
-	assert.False(t, none.HasTool("load_skill"))
-}
-
 func TestBuildToolRegistryNoSkillGivesNoSection(t *testing.T) {
 	t.Parallel()
 

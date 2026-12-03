@@ -974,9 +974,12 @@ type Task struct {
 	ConnectionConsumers []string `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"`
 	// Project whose run this is. Unset for the default project's own DAGs.
 	Project *ProjectScope `protobuf:"bytes,52,opt,name=project,proto3" json:"project,omitempty"`
+	// Skills that the steps of the definition list, as JSON: the snapshot the
+	// run received when it was admitted. Empty when no step lists a skill.
+	SkillsJson string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
 	// Capabilities that the worker must announce, such as "ai_relay.v1" (Spec 094).
 	// A worker before this field ignores it.
-	RequiredCapabilities []string `protobuf:"bytes,53,rep,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
+	RequiredCapabilities []string `protobuf:"bytes,54,rep,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1363,6 +1366,13 @@ func (x *Task) GetProject() *ProjectScope {
 	return nil
 }
 
+func (x *Task) GetSkillsJson() string {
+	if x != nil {
+		return x.SkillsJson
+	}
+	return ""
+}
+
 func (x *Task) GetRequiredCapabilities() []string {
 	if x != nil {
 		return x.RequiredCapabilities
@@ -1574,6 +1584,10 @@ func (x *Task) SetProject(v *ProjectScope) {
 	x.Project = v
 }
 
+func (x *Task) SetSkillsJson(v string) {
+	x.SkillsJson = v
+}
+
 func (x *Task) SetRequiredCapabilities(v []string) {
 	x.RequiredCapabilities = v
 }
@@ -1704,6 +1718,9 @@ type Task_builder struct {
 	ConnectionConsumers []string
 	// Project whose run this is. Unset for the default project's own DAGs.
 	Project *ProjectScope
+	// Skills that the steps of the definition list, as JSON: the snapshot the
+	// run received when it was admitted. Empty when no step lists a skill.
+	SkillsJson string
 	// Capabilities that the worker must announce, such as "ai_relay.v1" (Spec 094).
 	// A worker before this field ignores it.
 	RequiredCapabilities []string
@@ -1764,6 +1781,7 @@ func (b0 Task_builder) Build() *Task {
 	x.NeedsConnectionTokens = b.NeedsConnectionTokens
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Project = b.Project
+	x.SkillsJson = b.SkillsJson
 	x.RequiredCapabilities = b.RequiredCapabilities
 	return m0
 }
@@ -12283,7 +12301,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\x90\x12\n" +
+	"\x10DispatchResponse\"\xb1\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12349,8 +12367,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tnode_step\x181 \x01(\tR\bnodeStep\x126\n" +
 	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x121\n" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
-	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x123\n" +
-	"\x15required_capabilities\x185 \x03(\tR\x14requiredCapabilities\x1aA\n" +
+	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
+	"\vskills_json\x185 \x01(\tR\n" +
+	"skillsJson\x123\n" +
+	"\x15required_capabilities\x186 \x03(\tR\x14requiredCapabilities\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

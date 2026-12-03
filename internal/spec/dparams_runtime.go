@@ -26,7 +26,11 @@ type ResolveRuntimeParamsOptions struct {
 	BaseConfig             string
 	WorkspaceBaseConfigDir string
 	// DAGsDir is the DAGs directory whose skills directory the steps read.
+	// Without it the steps take their skills from Skills.
 	DAGsDir string
+	// Skills are the skills that a load without DAGsDir takes. Nil means
+	// the skills that the DAG holds.
+	Skills []ir.SkillEntry
 	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
 	DeferEvals bool
 }
@@ -155,6 +159,12 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	}
 	if opts.DAGsDir != "" {
 		loadOpts = append(loadOpts, WithDAGsDir(opts.DAGsDir))
+	} else {
+		skills := opts.Skills
+		if skills == nil {
+			skills = ir.SkillEntries(dag)
+		}
+		loadOpts = append(loadOpts, WithSkills(skills))
 	}
 	if opts.DeferEvals {
 		loadOpts = append(loadOpts, DeferParamEvals())

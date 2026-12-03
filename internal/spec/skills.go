@@ -99,18 +99,29 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 		}
 		return entries, nil
 	}
+	if ctx.opts.Has(buildFlagGivenSkills) {
+		return givenSkills(ctx, names, paths)
+	}
 	if ctx.opts.DAGsDir == "" {
 		return nil, ir.NewValidationError(path, nil,
 			errors.New("this load of the DAG has no DAGs directory, so Dagu cannot read the skills directory"))
 	}
 	store := skill.NewStore(filepath.Join(ctx.opts.DAGsDir, SkillsDirName))
 	entries := make([]ir.SkillEntry, 0, len(names))
+	textBytes := 0
 	for i, name := range names {
 		entry, err := loadSkill(ctx, store, name)
 		if err != nil {
 			return nil, ir.NewValidationError(paths[i], nil, err)
 		}
 		entries = append(entries, entry)
+		// The check stops the load at the skill that passes the limit, so the
+		// load holds little more than the limit in memory.
+		if textBytes += skillTextBytes(entry); textBytes > skill.MaxStepTextBytes {
+			return nil, ir.NewValidationError(path, nil,
+				fmt.Errorf("the skills of the step up to %q hold %d bytes of text, above the limit of %d bytes",
+					name, textBytes, skill.MaxStepTextBytes))
+		}
 	}
 	if tokens := catalogTokens(entries); tokens > skill.CatalogTokenBudget {
 		return nil, ir.NewValidationError(path, nil,
@@ -118,6 +129,41 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 				tokens, skill.CatalogTokenBudget))
 	}
 	return entries, nil
+}
+
+// givenSkills takes each named skill from the skills that the run received.
+// A DAG can replace the skills of its base config, so the build of a base
+// config keeps the name of a skill that the run did not receive, and
+// checkGivenSkills refuses the DAG if the skill remains in it.
+func givenSkills(ctx buildContext, names, paths []string) ([]ir.SkillEntry, error) {
+	entries := make([]ir.SkillEntry, 0, len(names))
+	for i, name := range names {
+		at := slices.IndexFunc(ctx.opts.Skills, func(e ir.SkillEntry) bool { return e.Name == name })
+		switch {
+		case at >= 0:
+			entries = append(entries, ctx.opts.Skills[at])
+		case ctx.opts.Has(buildFlagBaseDefinition):
+			entries = append(entries, ir.SkillEntry{Name: name})
+		default:
+			return nil, ir.NewValidationError(paths[i], nil, notReceivedError(name))
+		}
+	}
+	return entries, nil
+}
+
+// checkGivenSkills refuses a DAG whose steps kept a skill of the base config
+// that the run did not receive.
+func checkGivenSkills(dag *ir.DAG, given []ir.SkillEntry) error {
+	for _, entry := range ir.SkillEntries(dag) {
+		if !slices.ContainsFunc(given, func(e ir.SkillEntry) bool { return e.Name == entry.Name }) {
+			return notReceivedError(entry.Name)
+		}
+	}
+	return nil
+}
+
+func notReceivedError(name string) error {
+	return fmt.Errorf("skill %q is not among the skills that the run received", name)
 }
 
 // loadSkill reads the folder skills/<name> of the store and returns the entry
@@ -138,45 +184,65 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 	if err := sk.Err(); err != nil {
 		return ir.SkillEntry{}, err
 	}
-	entry, err := newSkillEntry(sk)
+	data, err := sk.Text(skill.FileName)
 	if err != nil {
 		return ir.SkillEntry{}, skillReadError(name, err)
 	}
-	ctx.skillLoads.add(entry, sk.Warnings())
-	for _, f := range sk.Files {
-		ctx.sideFiles.add(filepath.Join(sk.Dir, filepath.FromSlash(f.Path)))
-	}
-	ctx.sideFiles.addSkill(ir.SkillRef{Name: sk.Name, Dir: sk.Dir, Hash: sk.Hash})
-	return entry, nil
-}
-
-// newSkillEntry makes the entry of a checked skill: the snapshot that a run
-// keeps. The text files hold their content. It fails when a text file changed
-// after the read of the skill.
-func newSkillEntry(sk *skill.Skill) (ir.SkillEntry, error) {
+	_, body, _ := skill.CheckSkillFile(sk.Name, data)
 	entry := ir.SkillEntry{
 		Name:        sk.Name,
 		Description: sk.Meta.Description,
+		Body:        body,
 		Hash:        sk.Hash,
-		Dir:         sk.Dir,
-		Files:       make([]ir.SkillFile, 0, len(sk.Files)),
 	}
+	// A skill above the limit of a step is refused before its files are read.
+	if size := len(body) + readableBytes(sk); size > skill.MaxStepTextBytes {
+		return ir.SkillEntry{}, fmt.Errorf("skill %q holds %d bytes of text, above the limit of %d bytes for the skills of a step",
+			name, size, skill.MaxStepTextBytes)
+	}
+	// The run keeps the files that read_skill_file serves. The tool refuses a
+	// file above its limit, so such a file keeps no text.
 	for _, f := range sk.Files {
+		if !skill.IsReadable(f.Path) {
+			continue
+		}
 		file := ir.SkillFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
-		if f.Text {
+		if f.Size <= skill.MaxReadFileBytes {
 			data, err := sk.Text(f.Path)
 			if err != nil {
-				return ir.SkillEntry{}, err
+				return ir.SkillEntry{}, skillReadError(name, err)
 			}
 			text := string(data)
 			file.Text = &text
-			if f.Path == skill.FileName {
-				_, entry.Body, _ = skill.CheckSkillFile(sk.Name, data)
-			}
 		}
 		entry.Files = append(entry.Files, file)
 	}
+	ctx.skillLoads.add(entry, sk.Warnings())
 	return entry, nil
+}
+
+// readableBytes returns the size of the files of a skill whose text the run
+// keeps.
+func readableBytes(sk *skill.Skill) int {
+	n := 0
+	for _, f := range sk.Files {
+		if skill.IsReadable(f.Path) && f.Size <= skill.MaxReadFileBytes {
+			n += int(f.Size)
+		}
+	}
+	return n
+}
+
+// skillTextBytes returns the size of the text that the run keeps of a skill:
+// the body and the text of its files.
+func skillTextBytes(entry ir.SkillEntry) int {
+	n := len(entry.Body)
+	for _, f := range entry.Files {
+		if f.Text != nil {
+			n += len(*f.Text)
+		}
+	}
+	return n
 }
 
 // skillsListError is the error of a value of the key skills that is not a list.

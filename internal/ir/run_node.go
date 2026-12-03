@@ -167,7 +167,7 @@ type Node struct {
 	// This enables debugging visibility into what tools and schemas were sent.
 	ToolDefinitions []ToolDefinition `json:"toolDefinitions,omitempty"`
 	// SkillDefinitions stores the skills that the effective catalog offered to
-	// the LLM or left out.
+	// the LLM.
 	SkillDefinitions []SkillDefinition `json:"skillDefinitions,omitempty"`
 	// AgentSession stores managed coding-agent state for display and durable resume.
 	AgentSession *AgentSession `json:"agentSession,omitempty"`

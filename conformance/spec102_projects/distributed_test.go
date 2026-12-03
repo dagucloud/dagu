@@ -107,6 +107,40 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 	})
 }
 
+// TestProjectStepOnWorkerNode proves Spec 089 "Running a step on its
+// nodes" in a project other than the default one: the API lists the worker
+// node among the project's nodes, and a step of the project's DAG whose
+// selector matches it runs on that worker.
+func TestProjectStepOnWorkerNode(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	marker := filepath.Join(t.TempDir(), "weather")
+	in.write(t, "projects/weather/fanout.yaml", fmt.Sprintf(
+		"steps:\n  - id: mark\n    nodes: gpu=true\n    run: echo \"$DAG_RUN_LOG_FILE\" > %q\n", marker))
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.serve(t, true, nil, func(base string) {
+		require.Eventually(t, func() bool {
+			code, body := get(t, base+"/nodes?project=weather")
+			return code == http.StatusOK && strings.Contains(body, `"name":"gpu-1"`) && strings.Contains(body, `"online":true`)
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+
+		code, body := post(t, base+"/dags/fanout/start?project=weather", "", "{}")
+		require.Equal(t, http.StatusOK, code, body)
+		var started struct {
+			DagRunID string `json:"dagRunId"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &started))
+		require.Eventually(t, func() bool {
+			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?project=weather")
+			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		ranOn(t, marker, "@project-"+weatherID)
+	})
+}
+
 // ranOn reads the log path a step wrote to marker, requires that the step
 // ran on worker gpu-1 in the directory named dir, and returns the path.
 func ranOn(t *testing.T, marker, dir string) string {

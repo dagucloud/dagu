@@ -896,8 +896,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 // labels. When the definition does not load, the task keeps no such label; the
 // creation of the attempt then fails, and no agent worker takes the task.
 func (h *Handler) routeDispatchTask(ctx context.Context, task *coordinatorv1.Task) {
-	loadOpts := taskDefinitionLoadOptions(task, h.stores(ctx).DAGRepository.DAGsDir())
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
 	if err != nil {
 		logger.Warn(ctx, "Failed to load the DAG of a dispatched task for routing",
 			tag.RunID(task.DagRunId), tag.Target(task.Target), tag.Error(err))
@@ -951,11 +950,11 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return nil
 	}
 
-	candidate, err := loadDispatchWorkspaceDAG(ctx, task, []byte(task.Definition), "", h.stores(ctx).DAGRepository.DAGsDir())
+	candidate, err := loadDispatchWorkspaceDAG(ctx, task, []byte(task.Definition), "")
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "invalid dispatch DAG definition for workspace preparation: "+err.Error())
 	}
-	if !runtimeexec.HasDispatchFiles(candidate) {
+	if !runtimeexec.HasDAGFileDependencies(candidate) {
 		return nil
 	}
 	if h.stores(ctx).DAGRepository == nil {
@@ -981,7 +980,7 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return status.Errorf(codes.FailedPrecondition, "authoritative DAG %q does not have a source file for dependency resolution", task.Target)
 	}
 
-	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource, h.stores(ctx).DAGRepository.DAGsDir())
+	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "failed to rebuild authoritative DAG for workspace preparation: "+err.Error())
 	}
@@ -1015,8 +1014,8 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 	return nil
 }
 
-func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile, dagsDir string) (*ir.DAG, error) {
-	loadOpts := taskDefinitionLoadOptions(task, dagsDir)
+func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {
+	loadOpts := taskDefinitionLoadOptions(task)
 	if task.Params != "" {
 		loadOpts = append(loadOpts, spec.WithParams(task.Params))
 	} else if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
@@ -1035,15 +1034,15 @@ func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, def
 }
 
 // taskDefinitionLoadOptions returns the options to parse the definition of a
-// task. The DAGs directory lets the parse find the skills of a definition that
-// has no file.
-func taskDefinitionLoadOptions(task *coordinatorv1.Task, dagsDir string) []spec.LoadOption {
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target)}
+// task. The steps take the skills that the task carries, so the coordinator
+// reads no skills directory and records the skills the run received.
+func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
+	loadOpts := []spec.LoadOption{
+		spec.WithName(task.Target),
+		spec.WithSkills(convert.SkillsFromTask(task)),
+	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	}
-	if dagsDir != "" {
-		loadOpts = append(loadOpts, spec.WithDAGsDir(dagsDir))
 	}
 	return loadOpts
 }
@@ -1139,8 +1138,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, nil
 	}
 
-	loadOpts := taskDefinitionLoadOptions(task, h.stores(ctx).DAGRepository.DAGsDir())
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -1357,8 +1355,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 
-	loadOpts := taskDefinitionLoadOptions(task, h.stores(ctx).DAGRepository.DAGsDir())
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
 	// The child of a command step with nodes runs that step alone.
 	if err == nil && task.NodeStep != "" {
 		dag, err = dag.NodeStepChild(task.NodeStep)
@@ -1623,11 +1620,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target)}
-	if task.BaseConfig != "" {
-		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	}
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}

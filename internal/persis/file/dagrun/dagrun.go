@@ -268,6 +268,31 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 	return nil, dagrun.ErrNoStatusData
 }
 
+// listAttempts returns the run's visible attempts, newest first, including
+// attempts that hold no status yet.
+func (dr DAGRun) listAttempts(ctx context.Context, cache *fileutil.Cache[*ir.DAGRunStatus]) ([]dagrun.Attempt, error) {
+	attDirs, err := dr.listAttemptDirs()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list run directories: %w", err)
+	}
+	attempts := make([]dagrun.Attempt, 0, len(attDirs))
+	for _, attDir := range attDirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		att, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), cache, dr.attemptOptions()...)
+		if err != nil {
+			logger.Error(ctx, "Failed to read a run data", tag.Error(err))
+			continue
+		}
+		if att.Hidden() {
+			continue
+		}
+		attempts = append(attempts, att)
+	}
+	return attempts, nil
+}
+
 // ensureAttemptIDFree refuses the request's attempt ID when it asks for a
 // unique one and an attempt of the run, hidden or not, already holds it. An
 // attempt whose status was never written does not hold its ID, so a retry

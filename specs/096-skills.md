@@ -13,8 +13,8 @@ write and delete one file, under the preconditions of
 [Preconditions and conflicts](#preconditions-and-conflicts). Unit tests cover them, and a
 conformance test covers discovery. `GET /skills/{name}/download` and `POST /skills-download`
 stream ZIP files. A `chat.completion` step uses skills as
-[Spec 090](090-agent-tools.md#skills) states, and `dagu validate` refuses a skill with an error. The
-transfer of a skill to a worker and the UI come later.
+[Spec 090](090-agent-tools.md#skills) states, also on a worker, and `dagu validate` refuses a skill
+with an error. The UI comes later.
 
 ## Scope
 
@@ -318,17 +318,6 @@ folder, and the server logs it. The next delete of a skill tries such folders ag
 file that a reader holds open blocks the delete for a few seconds at most; a delete that it still
 blocks then gives 500.
 
-### The bundle
-
-The coordinator can dispatch a DAG that uses skills. Then it puts every file of each skill in the
-workspace bundle of the run, at the same path under `skills/`. The coordinator then reads each skill
-again. When the hash differs from the hash that the loader read, the dispatch fails and the error
-names the skill. The client retries. The worker never gets a mix of two versions.
-
-The worker reads the skills from the bundle. It never reads the skills directory of the
-coordinator. The worker computes the same hash as the coordinator, because the hash depends on the
-content only.
-
 ### The record of a run
 
 The loader keeps a snapshot of each skill in the DAG that Dagu saves for the run. The snapshot has
@@ -581,7 +570,6 @@ A skill holds no secret. See [Secrets](#secrets).
 | The skill breaks a rule | Validation error and start error: the name, each file, each rule. |
 | The step names more than 20 skills | Validation error. |
 | The catalog is above 2000 tokens | Validation error. |
-| A skill changes during a dispatch | The dispatch fails: the skill changed, retry. |
 | A binary file of a skill changed after a run got its version | The step fails with the reason `skills_mount`. |
 | A write or a delete has no precondition | 428. |
 | A write or a delete has a stale hash | 409 with the current hash. |
@@ -663,8 +651,6 @@ unit tests are in `internal/skill/`, `internal/persis/file/dag/`, `internal/spec
 | `TestAgentRunMountsTheFolderVerbatim` | The mount holds every file with the original bytes and the mode 0400. The record has the hash. |
 | `TestTwoServersOnOneDirectoryRaceTwoWrites` | Two `dagu server` processes on one directory: one write wins, the other gets 409 with the current hash. |
 | `TestServerFilesAndZip` | The file routes, the hash chain, the list with an invalid skill, the ZIP of one and of several skills, the unknown name and the delete. |
-| `TestDispatchBundleCarriesTheSkillVersion` (unit) | The bundle of a dispatch holds the folder and the version. An edit after the dispatch does not reach the worker. |
-| `TestPrepareDAGWorkspaceFileRefusesASkillThatChanged` (unit) | A skill that changes between the load and the bundle stops the dispatch. |
 | `TestFormatRules` (unit) | Each rule of the format gives its issue with the file and the severity, and the error of a refused skill names each broken rule. |
 | `TestFolderRules` (unit) | Each folder rule other than `total-too-large`, `changing` and `unreadable` gives its issue, and a link is never read. The case of `special-file` runs on Unix only. |
 | `TestReadNeverFollowsASwappedLink` (unit) | A file that becomes a link while Dagu reads the folder is never read through the link. |

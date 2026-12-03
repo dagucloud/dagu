@@ -142,6 +142,7 @@ func (a *API) dispatchSeededRun(ctx context.Context, dag *ir.DAG, status *ir.DAG
 		executor.WithWorkerSelector(dag.DispatchWorkerSelector()),
 		executor.WithPreviousStatus(status),
 		executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		executor.WithSkills(ir.SkillEntries(dag)),
 	}
 	if dag.SourceFile != "" {
 		opts = append(opts, executor.WithSourceFile(dag.SourceFile))

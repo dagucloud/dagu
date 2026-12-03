@@ -14450,13 +14450,14 @@ paths:
   /nodes:
     get:
       summary: "List inventory nodes"
-      description: "Lists the nodes in name order, one page at a time: the nodes of the inventories, with their inventory's defaults applied, and the workers that set `worker.id`. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values."
+      description: "Lists the nodes of the project in name order, one page at a time: the nodes of its inventories, with their inventory's defaults applied, and the workers that set `worker.id`, which every project shares. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values."
       operationId: "listInventoryNodes"
       tags:
         - "nodes"
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "labels"
           in: "query"
           required: false
@@ -14509,6 +14510,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: nodeName
           in: path
           required: true
@@ -14542,11 +14544,12 @@ paths:
                 $ref: "#/components/schemas/Error"
     delete:
       summary: "Forget an offline worker node"
-      description: "Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by the whole server, so this requires the admin role, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403."
+      description: "Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by every project, so this requires the server-wide admin role, whatever project the request names, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403."
       operationId: "forgetWorkerNode"
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: nodeName
           in: path
           required: true
@@ -14600,6 +14603,8 @@ paths:
       operationId: "listInventoryNodeLabels"
       tags:
         - "nodes"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "The labels, sorted"
@@ -14627,6 +14632,8 @@ paths:
       operationId: "listInventories"
       tags:
         - "nodes"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "The inventories"
@@ -14652,6 +14659,8 @@ paths:
       operationId: "createInventory"
       tags:
         - "nodes"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -14706,6 +14715,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -14743,6 +14753,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -14813,6 +14824,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -14861,6 +14873,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -14925,6 +14938,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -14982,6 +14996,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -15064,6 +15079,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: inventoryId
           in: path
           required: true
@@ -15128,6 +15144,7 @@ paths:
       tags:
         - "nodes"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "replace"
           in: "query"
           required: false
@@ -15203,6 +15220,8 @@ paths:
       operationId: "testInventoryNodeConnections"
       tags:
         - "nodes"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15248,6 +15267,8 @@ paths:
       operationId: "trustInventoryNodeHostKeys"
       tags:
         - "nodes"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -17629,7 +17650,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SkillDefinition"
-          description: "Skills that the effective catalog offered to the LLM or left out"
+          description: "Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill."
         stepStatus:
           $ref: "#/components/schemas/NodeStatus"
         stepStatusLabel:
@@ -17846,9 +17867,6 @@ components:
         hash:
           type: string
           description: "Hash of the version of the skill that the step received"
-        omitted:
-          type: string
-          description: "Set only in the record of an older run, where a condition left the skill out. The effective catalog no longer leaves a skill out."
       required:
         - name
 
@@ -17868,7 +17886,7 @@ components:
           description: "JSON Schema describing the tool's parameters"
         source:
           type: string
-          description: "Where the tool comes from: dag:<name>, mcp:<name> (the label of the server) or skills (the tool load_skill)"
+          description: "Where a tool of the catalog of a chat step comes from: dag:<name> for a DAG tool, mcp:<name> for a tool of an MCP server (the label of the server), or skills for load_skill. Absent for a tool outside that catalog, such as respond, and for an older run."
       required:
         - name
 

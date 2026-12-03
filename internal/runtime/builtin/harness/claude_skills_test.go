@@ -37,7 +37,7 @@ func TestMaterializeSkillsMountsTheFolderVerbatim(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(assetDir, "assets", "logo.bin"), asset, 0o644))
 
 	entry := ir.SkillEntry{
-		Name: "guide", Description: "Read the guide. Use when asked.", Body: "# Guide\n", Hash: "h", Dir: assetDir,
+		Name: "guide", Description: "Read the guide. Use when asked.", Body: "# Guide\n", Hash: "h",
 		Files: []ir.SkillFile{
 			textFile("SKILL.md", original),
 			{Path: "assets/logo.bin", Size: 4, SHA256: sum(string(asset))},
@@ -82,7 +82,7 @@ func TestMaterializeSkillsRefusesAChangedAsset(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(assetDir, "assets"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(assetDir, "assets", "logo.bin"), []byte("new"), 0o644))
 	entry := ir.SkillEntry{
-		Name: "guide", Hash: "h1", Dir: assetDir,
+		Name: "guide", Hash: "h1",
 		Files: []ir.SkillFile{
 			textFile("SKILL.md", "---\nname: guide\ndescription: d\n---\nb\n"),
 			{Path: "assets/logo.bin", Size: 3, SHA256: sum("old")},
@@ -114,7 +114,7 @@ func TestMaterializeSkillsRefusesALinkedAsset(t *testing.T) {
 			t.Skipf("symbolic links are not available: %v", err)
 		}
 		entry := ir.SkillEntry{
-			Name: "guide", Hash: "h1", Dir: assetDir,
+			Name: "guide", Hash: "h1",
 			Files: []ir.SkillFile{
 				textFile("SKILL.md", "---\nname: guide\ndescription: d\n---\nb\n"),
 				{Path: "assets/logo.bin", Size: 3, SHA256: sum("old")},

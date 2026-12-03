@@ -5196,7 +5196,7 @@ export interface paths {
         };
         /**
          * List inventory nodes
-         * @description Lists the nodes in name order, one page at a time: the nodes of the inventories, with their inventory's defaults applied, and the workers that set `worker.id`. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values.
+         * @description Lists the nodes of the project in name order, one page at a time: the nodes of its inventories, with their inventory's defaults applied, and the workers that set `worker.id`, which every project shares. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values.
          */
         get: operations["listInventoryNodes"];
         put?: never;
@@ -5223,7 +5223,7 @@ export interface paths {
         post?: never;
         /**
          * Forget an offline worker node
-         * @description Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by the whole server, so this requires the admin role, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403.
+         * @description Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by every project, so this requires the server-wide admin role, whatever project the request names, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403.
          */
         delete: operations["forgetWorkerNode"];
         options?: never;
@@ -6422,7 +6422,7 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** @description Tool definitions that were available to the LLM */
             toolDefinitions?: components["schemas"]["ToolDefinition"][];
-            /** @description Skills that the effective catalog offered to the LLM or left out */
+            /** @description Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill. */
             skillDefinitions?: components["schemas"]["SkillDefinition"][];
             stepStatus: components["schemas"]["NodeStatus"];
             stepStatusLabel: components["schemas"]["NodeStatusLabel"];
@@ -6528,8 +6528,6 @@ export interface components {
             description?: string;
             /** @description Hash of the version of the skill that the step received */
             hash?: string;
-            /** @description Set only in the record of an older run, where a condition left the skill out. The effective catalog no longer leaves a skill out. */
-            omitted?: string;
         };
         /** @description A tool definition that was available to the LLM */
         ToolDefinition: {
@@ -6541,7 +6539,7 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
-            /** @description Where the tool comes from: dag:<name>, mcp:<name> (the label of the server) or skills (the tool load_skill) */
+            /** @description Where a tool of the catalog of a chat step comes from: dag:<name> for a DAG tool, mcp:<name> for a tool of an MCP server (the label of the server), or skills for load_skill. Absent for a tool outside that catalog, such as respond, and for an older run. */
             source?: string;
         };
         /** @description Request body for rejecting a waiting step */
@@ -30233,6 +30231,8 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description number of items per page (default is 30, max is 100) */
                 perPage?: components["parameters"]["PerPage"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Node selector: label filter terms separated by commas, as a step's `nodes` field takes them. A node is listed when it matches every term. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400 naming the term. */
                 labels?: string;
                 /** @description Lists only the nodes of one inventory, given by its ID or by its name compared without case, so no worker node. An inventory that does not exist returns HTTP 400. */
@@ -30286,7 +30286,10 @@ export interface operations {
     };
     getInventoryNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 /** @description Node name, compared without case */
@@ -30336,7 +30339,10 @@ export interface operations {
     };
     forgetWorkerNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 /** @description Node name, compared without case */
@@ -30411,7 +30417,10 @@ export interface operations {
     };
     listInventoryNodeLabels: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -30449,7 +30458,10 @@ export interface operations {
     };
     listInventories: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -30487,7 +30499,10 @@ export interface operations {
     };
     createInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -30558,7 +30573,10 @@ export interface operations {
     };
     getInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 inventoryId: string;
@@ -30608,6 +30626,8 @@ export interface operations {
     replaceInventory: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -30702,6 +30722,8 @@ export interface operations {
     deleteInventory: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -30770,6 +30792,8 @@ export interface operations {
     addInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -30852,7 +30876,10 @@ export interface operations {
     };
     testNewInventoryNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 inventoryId: string;
@@ -30924,6 +30951,8 @@ export interface operations {
     putInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -31029,6 +31058,8 @@ export interface operations {
     deleteInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -31110,6 +31141,8 @@ export interface operations {
     importInventories: {
         parameters: {
             query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Replace an inventory whose name is taken, keeping its ID. */
                 replace?: boolean;
                 /** @description Check the import and store nothing. */
@@ -31194,7 +31227,10 @@ export interface operations {
     };
     testInventoryNodeConnections: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31254,7 +31290,10 @@ export interface operations {
     };
     trustInventoryNodeHostKeys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;

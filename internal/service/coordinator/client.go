@@ -412,9 +412,7 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
-		// The client has no DAGs directory. The coordinator reads the skills
-		// and puts them in the bundle.
-		spec.SkipSkillRead(),
+		spec.WithSkills(task.Skills),
 	}
 	if task.SourceWorkDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(task.SourceWorkDir))
@@ -441,7 +439,7 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 		return fmt.Errorf("load DAG for file dependency snapshot: %w", err)
 	}
 	// A configured working_dir does not establish that this host owns the DAG source.
-	if task.SourceFile == "" && task.SourceWorkDir == "" && runtimeexec.HasDispatchFiles(dag) {
+	if task.SourceFile == "" && task.SourceWorkDir == "" && runtimeexec.HasDAGFileDependencies(dag) {
 		return runtimeexec.ErrDAGWorkspaceSourceUnavailable
 	}
 	desc, archivePath, err := runtimeexec.PrepareDAGWorkspaceFile(ctx, dag, cli.config.WorkspaceBundleDir)

@@ -5,6 +5,7 @@ package coordinator_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -579,6 +581,66 @@ func TestClientDispatchRejectsFileDependenciesWithoutWorkspaceBundleDir(t *testi
 	}})
 	require.ErrorContains(t, err, "workspace bundle directory is not configured")
 	assert.NoDirExists(t, filepath.Join(root, "staging"))
+}
+
+// Each dispatch of a DAG whose steps use skills carries them. The client
+// refuses a task that lists a skill it does not carry before any coordinator
+// sees it: a start, a retry, and a DAG of the file that another one calls.
+func TestClientDispatchChecksTheSkillsOfTheTask(t *testing.T) {
+	t.Parallel()
+
+	errNoCoordinator := errors.New("no coordinator")
+
+	const chatStep = `steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	tests := []struct {
+		name string
+		task dispatch.DispatchTask
+	}{
+		{name: "Start", task: dispatch.DispatchTask{Operation: dispatch.DispatchOperationStart, Definition: chatStep}},
+		{name: "Retry", task: dispatch.DispatchTask{
+			Operation:      dispatch.DispatchOperationRetry,
+			Definition:     chatStep,
+			PreviousStatus: &ir.DAGRunStatus{Name: "flow"},
+		}},
+		{name: "LocalDAG", task: dispatch.DispatchTask{
+			Operation:  dispatch.DispatchOperationStart,
+			Definition: "steps:\n  - call: helper\n---\nname: helper\n" + chatStep,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatchTask := func(skills []ir.SkillEntry) error {
+				task := tt.task
+				task.DAGRunID = "run-1"
+				task.Target = "flow"
+				task.Skills = skills
+				config := coordinator.DefaultConfig()
+				config.MaxRetries = 1
+				config.RetryInterval = time.Millisecond
+				client := coordinator.New(&mockServiceMonitor{err: errNoCoordinator}, config)
+				return client.Dispatch(context.Background(), dispatch.DispatchRequest{Task: &task})
+			}
+
+			var defErr *dispatch.DefinitionError
+			err := dispatchTask(nil)
+			require.ErrorAs(t, err, &defErr)
+			assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+
+			// With its skills the task passes the check and looks for a
+			// coordinator, which the test has none of.
+			assert.ErrorIs(t, dispatchTask(skills), errNoCoordinator)
+		})
+	}
 }
 
 func TestClientPoll(t *testing.T) {

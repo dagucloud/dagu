@@ -3413,6 +3413,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			executor.WithWorkerSelector(dag.DispatchWorkerSelector()),
 			executor.WithPreviousStatus(prevStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		// A retry that resumes agent sessions goes to the worker that holds them.
 		owner := ir.RetryAgentOwnerWorkerID(prevStatus, stepName, includeDownstream)
@@ -4689,6 +4690,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			executor.WithWorkerSelector(dag.DispatchWorkerSelector()),
 			executor.WithPreviousStatus(status),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if worker != "" {
 			options = append(options, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))

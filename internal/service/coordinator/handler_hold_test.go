@@ -547,6 +547,18 @@ func TestTaskConnectionConsumersRunsNoEval(t *testing.T) {
 	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
 }
 
+// The declaration load reads no skill, so a DAG whose steps use skills still
+// declares its connections.
+func TestTaskConnectionConsumersReadsNoSkill(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{
+		Target:     "mail",
+		Definition: "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n  - name: ask\n    action: chat.completion\n    with: {provider: local, model: m, prompt: hi, skills: [tone]}\n",
+	}
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
+}
+
 // A held run whose wait passes says that the matching workers must support
 // the DAG's connections.
 func TestHeldDispatchFailureNamesConnections(t *testing.T) {

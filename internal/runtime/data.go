@@ -122,7 +122,7 @@ type NodeState struct {
 	// This provides visibility into what tools/functions the LLM could call.
 	ToolDefinitions []ir.ToolDefinition
 	// SkillDefinitions stores the skills that the effective catalog offered to
-	// the LLM or left out.
+	// the LLM.
 	SkillDefinitions []ir.SkillDefinition
 	// AgentSession stores managed coding-agent state across suspended attempts.
 	AgentSession *ir.AgentSession
@@ -952,14 +952,14 @@ func (d *Data) GetToolDefinitions() []ir.ToolDefinition {
 	return d.inner.State.ToolDefinitions
 }
 
-// SetSkillDefinitions sets the skills that the effective catalog offered or left out.
+// SetSkillDefinitions sets the skills that the effective catalog offered.
 func (d *Data) SetSkillDefinitions(skills []ir.SkillDefinition) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.SkillDefinitions = skills
 }
 
-// GetSkillDefinitions returns the skills that the effective catalog offered or left out.
+// GetSkillDefinitions returns the skills that the effective catalog offered.
 func (d *Data) GetSkillDefinitions() []ir.SkillDefinition {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

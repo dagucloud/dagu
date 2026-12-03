@@ -173,6 +173,14 @@ func WithDates(dates []ir.DateValue) TaskOption {
 	}
 }
 
+// WithSkills sets the skills of the run, as the DAG that the run received
+// holds them, so the worker runs each step with those skills.
+func WithSkills(skills []ir.SkillEntry) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.Skills = skills
+	}
+}
+
 // WithProfileName sets the runtime profile name for a dispatched task.
 func WithProfileName(profileName string) TaskOption {
 	return func(task *dispatch.DispatchTask) {

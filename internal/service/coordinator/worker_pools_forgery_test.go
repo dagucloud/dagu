@@ -46,19 +46,9 @@ type reviewServer struct {
 	ca     *mtls.Authority
 	runs   *persis.DAGRunRepository
 	leases *store.DAGRunLeaseStore
-	// bundleDir is the folder of the workspace bundles. It is empty when the
-	// server has no DAG repository.
-	bundleDir string
 }
 
 func startReviewServer(t *testing.T) *reviewServer {
-	t.Helper()
-	return startReviewServerWithDAGs(t, nil)
-}
-
-// startReviewServerWithDAGs starts the server with a DAG repository, whose
-// DAGs directory serves the skills of a definition.
-func startReviewServerWithDAGs(t *testing.T, dags *persis.DAGRepository) *reviewServer {
 	t.Helper()
 	dir := t.TempDir()
 	ca := mtls.NewAuthority(t, dir, "dagu-ca")
@@ -93,19 +83,12 @@ func startReviewServerWithDAGs(t *testing.T, dags *persis.DAGRepository) *review
 		runs:   testutil.NewFileDAGRunRepository(filepath.Join(dir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true}),
 		leases: store.NewDAGRunLeaseStore(file.NewCollection(filepath.Join(base, "leases"))),
 	}
-	bundleDir := ""
-	if dags != nil {
-		bundleDir = filepath.Join(dir, "bundles")
-	}
-	s.bundleDir = bundleDir
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          s.runs,
-		WorkspaceBundleDir:        bundleDir,
 		DispatchTaskStore:         store.NewDispatchTaskStore(file.NewCollection(base)),
 		DAGRunLeaseStore:          s.leases,
 		WorkerHeartbeatStore:      store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(base, "workers"))),
 		ActiveDistributedRunStore: store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(base, "active-runs"))),
-		DAGRepository:             dags,
 		WorkerPools:               pools,
 		WorkerWaitTimeout:         time.Minute,
 		Owner:                     dispatch.CoordinatorEndpoint{ID: "coord", Host: "127.0.0.1", Port: port},

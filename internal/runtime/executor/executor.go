@@ -235,7 +235,7 @@ type ToolDefinitionProvider interface {
 }
 
 // SkillDefinitionProvider is implemented by executors that report the skills
-// that the effective catalog offered to the LLM or left out.
+// that the effective catalog offered to the LLM.
 type SkillDefinitionProvider interface {
 	GetSkillDefinitions() []ir.SkillDefinition
 }

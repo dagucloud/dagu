@@ -95,27 +95,52 @@ func TestSkillsComeFromTheDAGsDirectory(t *testing.T) {
 	assert.Equal(t, "Voice of the project", cfg.Skills[0].Description)
 }
 
+// writeSkillFiles writes files into the folder of a skill, by path.
+func writeSkillFiles(t *testing.T, dir, name string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		file := filepath.Join(dir, spec.SkillsDirName, name, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+	}
+}
+
 // The run keeps the name, the description, the hash and the body of a skill,
-// and no other file of its folder.
-func TestSkillSnapshotHoldsTheBodyOnly(t *testing.T) {
+// and the files that read_skill_file serves: the text of references/ and
+// scripts/, and only the size of a file above the limit of the tool.
+func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
-	refs := filepath.Join(dir, spec.SkillsDirName, "tone", "references")
-	require.NoError(t, os.MkdirAll(refs, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(refs, "words.md"), []byte("Use the word thanks.\n"), 0o600))
+	writeSkillFiles(t, dir, "tone", map[string]string{
+		"references/words.md":  "Use the word thanks.\n",
+		"references/big.md":    strings.Repeat("x", skill.MaxReadFileBytes+1),
+		"references/.gitkeep":  "",
+		"scripts/check.sh":     "echo ok\n",
+		"assets/template.docx": "binary bytes",
+	})
 
 	dag, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	entry := dag.Steps[0].LLM.Skills[0]
 	assert.Len(t, entry.Hash, 64)
 	assert.Equal(t, "Be kind.\n", entry.Body)
+	require.Len(t, entry.Files, 3)
+	assert.Equal(t, "references/big.md", entry.Files[0].Path)
+	assert.Equal(t, int64(skill.MaxReadFileBytes+1), entry.Files[0].Size)
+	assert.Nil(t, entry.Files[0].Text)
+	assert.Equal(t, "references/words.md", entry.Files[1].Path)
+	require.NotNil(t, entry.Files[1].Text)
+	assert.Equal(t, "Use the word thanks.\n", *entry.Files[1].Text)
+	assert.Len(t, entry.Files[1].SHA256, 64)
+	assert.Equal(t, "scripts/check.sh", entry.Files[2].Path)
 
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "words.md")
-	assert.NotContains(t, string(data), "Use the word thanks.")
+	assert.NotContains(t, string(data), "template.docx")
+	assert.NotContains(t, string(data), `"path":"SKILL.md"`)
+	assert.NotContains(t, string(data), strings.Repeat("x", 100))
 }
 
 // A skill folder that is a link is refused, so a skill never reads a folder
@@ -249,6 +274,45 @@ func TestSkillCapsOfAStep(t *testing.T) {
 	assert.Contains(t, err.Error(), "budget of 2000 tokens")
 }
 
+// The run keeps the text of the skills of a step: the bodies and the files
+// that read_skill_file returns. Above 4 MiB, the step is refused with the
+// number and the limit. A file above the limit of the tool does not count.
+func TestSkillTextLimitOfAStep(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	quarter := strings.Repeat("x", skill.MaxReadFileBytes)
+	// files returns n files of 256 KiB, the largest that the tool returns.
+	files := func(n int) map[string]string {
+		out := make(map[string]string, n)
+		for i := range n {
+			out[fmt.Sprintf("references/part-%02d.md", i)] = quarter
+		}
+		return out
+	}
+	for _, name := range []string{"left", "right"} {
+		writeSkill(t, dir, name, skillFile(name, "Rules for the topic "+name, "Body.\n"))
+		writeSkillFiles(t, dir, name, files(9))
+	}
+	writeSkill(t, dir, "huge", skillFile("huge", "Rules for the huge topic", "Body.\n"))
+	writeSkillFiles(t, dir, "huge", files(17))
+	writeSkill(t, dir, "uncounted", skillFile("uncounted", "Rules for a large file", "Body.\n"))
+	writeSkillFiles(t, dir, "uncounted", map[string]string{"references/big.md": strings.Repeat("y", 4<<20-1)})
+
+	_, err := loadSkillDAG(t, "      skills: [left, uncounted]\n", spec.WithDAGsDir(dir))
+	require.NoError(t, err, "9 files of 256 KiB fit, and a file above the limit of the tool keeps no text")
+
+	_, err = loadSkillDAG(t, "      skills: [left, right]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf(`field 'llm.skills': the skills of the step up to "right" hold %d bytes of text, above the limit of 4194304 bytes`,
+		2*(len("Body.\n")+9*skill.MaxReadFileBytes)))
+
+	_, err = loadSkillDAG(t, "      skills: [huge]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf(`field 'llm.skills[0]': skill "huge" holds %d bytes of text, above the limit of 4194304 bytes for the skills of a step`,
+		len("Body.\n")+17*skill.MaxReadFileBytes))
+}
+
 // A retry rebuilds the DAG of the run from its YAML. The steps keep the skills
 // that the run received, also when the folder changed or is gone.
 func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
@@ -256,6 +320,7 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
+	writeSkillFiles(t, dir, "tone", map[string]string{"references/words.md": "Use the word thanks.\n"})
 	loaded, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	data, err := json.Marshal(loaded)
@@ -267,7 +332,11 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 	rebuilt, err := spec.RebuildFromYAML(t.Context(), &stored)
 	require.NoError(t, err)
 	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
-	assert.Equal(t, "Be kind.\n", rebuilt.Steps[0].LLM.Skills[0].Body)
+	kept := rebuilt.Steps[0].LLM.Skills[0]
+	assert.Equal(t, "Be kind.\n", kept.Body)
+	require.Len(t, kept.Files, 1)
+	require.NotNil(t, kept.Files[0].Text)
+	assert.Equal(t, "Use the word thanks.\n", *kept.Files[0].Text)
 }
 
 // Only chat.completion offers skills to its model. Another action that takes
@@ -344,42 +413,70 @@ func TestSkillsListOnBothActions(t *testing.T) {
 	}
 }
 
-func TestSkillEntryCarriesTheVersionAndTheFiles(t *testing.T) {
+// A dispatched run and an in-process child load their definition with the
+// skills the run received. The load reads no skills directory, and a skill
+// that the run did not receive is an error.
+func TestLoadTakesTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(received))
+	require.NoError(t, err)
+	assert.Equal(t, received, cfg.Skills)
+
+	_, err = loadSkillDAG(t, "      skills: [tone, refund]\n", spec.WithSkills(received))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'llm.skills[1]': skill "refund" is not among the skills that the run received`)
+}
+
+// A reload with params and no DAGs directory, such as that of a child DAG
+// with a worker selector, keeps the skills that the DAG holds.
+func TestResolveRuntimeParamsKeepsTheSkillsOfTheDAG(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice of the agent", "Be kind.\n"))
-	folder := filepath.Join(dir, spec.SkillsDirName, "tone")
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "references"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(folder, "assets"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "references", "words.md"), []byte("# Words\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "assets", "logo.bin"), []byte{0, 1, 2}, 0o600))
-
-	file := filepath.Join(dir, "flow.yaml")
-	dag, err := spec.LoadYAMLAt(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), file, spec.WithDAGsDir(dir))
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	loaded, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
-	entry := dag.Steps[0].LLM.Skills[0]
-	assert.Len(t, entry.Hash, 64)
-	assert.Equal(t, folder, entry.Dir)
-	require.Len(t, entry.Files, 3)
-	assert.Equal(t, "SKILL.md", entry.Files[0].Path)
-	var paths []string
-	for _, f := range entry.Files {
-		paths = append(paths, f.Path)
-		if f.Path == "assets/logo.bin" {
-			assert.Nil(t, f.Text, "a binary file has no inline content")
-		} else {
-			require.NotNil(t, f.Text, f.Path)
-		}
-	}
-	assert.Equal(t, []string{"SKILL.md", "assets/logo.bin", "references/words.md"}, paths)
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, spec.SkillsDirName)))
 
-	// The loader records every file for the bundle and the version for the check.
-	assert.Equal(t, []string{
-		filepath.Join(folder, "SKILL.md"),
-		filepath.Join(folder, "assets", "logo.bin"),
-		filepath.Join(folder, "references", "words.md"),
-	}, dag.SideFiles)
-	require.Len(t, dag.SkillRefs, 1)
-	assert.Equal(t, entry.Hash, dag.SkillRefs[0].Hash)
+	resolved, err := spec.ResolveRuntimeParams(t.Context(), loaded, nil, spec.ResolveRuntimeParamsOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, loaded.Steps[0].LLM.Skills, resolved.Steps[0].LLM.Skills)
+}
+
+// A DAG can replace the skills of the llm block of its base config. The run
+// then holds only the skills of the DAG, and a load with them still works. A
+// skill of the base config that a step keeps must be among them.
+func TestLoadTakesTheSkillsOfTheRunWithABaseConfig(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	writeSkill(t, dir, "refund", skillFile("refund", "Refund rules", "Refund in 30 days.\n"))
+	base := spec.WithBaseConfigContent([]byte("llm:\n  provider: local\n  model: m\n  skills: [tone]\n"))
+	const chat = "steps:\n  - action: chat.completion\n    with:\n      prompt: hi\n"
+	replaced := []byte("llm:\n  provider: local\n  model: m\n  skills: [refund]\n" + chat)
+
+	loaded, err := spec.LoadYAML(t.Context(), replaced, spec.WithDAGsDir(dir), base)
+	require.NoError(t, err)
+	received := ir.SkillEntries(loaded)
+	require.Len(t, received, 1)
+	reloaded, err := spec.LoadYAML(t.Context(), replaced, spec.WithSkills(received), base)
+	require.NoError(t, err)
+	assert.Equal(t, received, reloaded.Steps[0].LLM.Skills)
+
+	_, err = spec.LoadYAML(t.Context(), []byte(chat), spec.WithSkills(received), base)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+}
+
+// A load that keeps the names only, such as the reload of the env of a run,
+// accepts any skill, also with skills given that do not hold it.
+func TestSkipSkillReadWinsOverTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(nil), spec.SkipSkillRead())
+	require.NoError(t, err)
+	assert.Equal(t, []ir.SkillEntry{{Name: "tone"}}, cfg.Skills)
 }

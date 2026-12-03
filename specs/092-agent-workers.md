@@ -316,12 +316,8 @@ and `dagu restart` place a run as the API and the scheduler do, so they send suc
 coordinator too. A start or retry that a Dagu process launches on its host for a run it placed there
 runs there and is not placed again.
 
-The dispatch of a DAG that uses skills carries them. The coordinator adds every file of each skill
-of the DAG to the workspace bundle of the run, and the agent worker reads the skills from the
-bundle, not from the skills directory of the coordinator. The coordinator checks the hash of each
-skill after it builds the bundle. A skill that changed in that time fails the dispatch, and the
-error names the skill ([Spec 096](096-skills.md), "The bundle"). A skill outside the working
-directory of the DAG fails the dispatch, and the error names the file.
+The dispatch of a DAG that uses skills carries the skills that the run received, as
+[Spec 090](090-agent-tools.md#skill-list) states. The agent worker never reads a skills directory.
 
 A process with `coordinator.enabled: false` runs the DAG itself. The CLI agent then runs on the
 host, as a process of the host user. This is the mode for development. It needs

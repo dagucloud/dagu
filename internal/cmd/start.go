@@ -943,7 +943,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 			executor.WithBoundNode(opts.boundWorker, ""),
 		)
 	}
-	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType))
+	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType), executor.WithSkills(ir.SkillEntries(d)))
 
 	operation := dispatch.DispatchOperationStart
 	switch {

@@ -244,14 +244,6 @@ type DAG struct {
 	BuildErrors []error `json:"-"`
 	// BuildWarnings contains non-fatal warnings detected while building the DAG.
 	BuildWarnings []string `json:"-"`
-	// SideFiles holds the absolute paths of the files of the skills that the
-	// loader read for this file. A dispatch sends them to the worker with the
-	// definition.
-	SideFiles []string `json:"-"`
-	// SkillRefs lists the version of each skill that the loader read for this
-	// file. A dispatch checks that the folders did not change before it sends
-	// the bundle.
-	SkillRefs []SkillRef `json:"-"`
 	// LocalDAGs contains DAGs defined in the same file, keyed by DAG name
 	LocalDAGs map[string]*DAG `json:"localDAGs,omitempty"`
 	// YamlData contains the raw YAML data of the DAG.

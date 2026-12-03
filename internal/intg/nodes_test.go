@@ -20,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -339,6 +340,41 @@ steps:
 	require.Equal(t, map[string]string{"web01": "failed", "web02": "failed"}, nodeStatuses(aggregate))
 	require.Len(t, server01.Commands(), 3, "web01 runs the command and both retries")
 	require.Len(t, server02.Commands(), 3, "web02 runs the command and both retries")
+}
+
+// A command handler with nodes runs on each node, as a command step does,
+// whether the DAG or the base config defines it.
+func TestNodeSteps_CommandHandlerRunsOnEachNode(t *testing.T) {
+	t.Parallel()
+
+	const handler = "handler_on:\n  success:\n    run: echo handled\n    nodes: web\n"
+	const steps = "steps:\n  - action: noop\n"
+	for _, tc := range []struct {
+		name       string
+		dag        string
+		baseConfig string
+	}{
+		{name: "dag", dag: handler + steps},
+		{name: "base config", dag: steps, baseConfig: handler},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			basePath := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(basePath, []byte(tc.baseConfig), 0o600))
+			web01, server01 := sshNode(t, "web01")
+			web02, server02 := sshNode(t, "web02")
+			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.Paths.BaseConfig = basePath }))
+			dag := th.DAG(t, tc.dag)
+			dag.Agent(test.WithAgentOptions(agent.Options{NodeSelector: resolved(t, web01, web02)})).RunSuccess(t)
+
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.Equal(t, ir.NodeSucceeded, status.OnSuccess.Status)
+			require.Len(t, server01.Commands(), 1, "web01 runs the handler")
+			require.Len(t, server02.Commands(), 1, "web02 runs the handler")
+		})
+	}
 }
 
 // A command step's child reads what the step would read without nodes: the

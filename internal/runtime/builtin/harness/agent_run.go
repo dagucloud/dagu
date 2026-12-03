@@ -263,7 +263,9 @@ func (a *agentHarness) resolveInput(ctx context.Context) (*agentInput, error) {
 	}
 	a.toolDefs = input.registry.ToolDefinitions()
 	input.skillSet = agenttools.NewSkillSet(run.CLI.Skills)
-	a.skillDefs = input.skillSet.Definitions()
+	a.skillDefs = input.skillSet.Definitions(func(text string) string {
+		return runtime.MaskSecretsForProvider(ctx, []ir.LLMMessage{{Content: text}})[0].Content
+	})
 	return input, nil
 }
 

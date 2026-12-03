@@ -211,6 +211,23 @@ func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 	assert.Equal(t, []string{"web01", "web03"}, got.TargetNodes)
 }
 
+// The skills of a dispatched run cross the wire whole, so the worker runs the
+// steps with the bodies that the run received.
+func TestDispatchTaskSkillsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	protoTask, err := convert.DispatchTaskToProto(&dispatch.DispatchTask{Skills: skills})
+	require.NoError(t, err)
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, skills, got.Skills)
+
+	protoTask, err = convert.DispatchTaskToProto(&dispatch.DispatchTask{})
+	require.NoError(t, err)
+	assert.Empty(t, protoTask.SkillsJson)
+}
+
 func TestDispatchTaskScheduleWindowRoundTrips(t *testing.T) {
 	t.Parallel()
 

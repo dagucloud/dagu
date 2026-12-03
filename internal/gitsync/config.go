@@ -32,6 +32,11 @@ type Config struct {
 
 	// Commit contains commit configuration.
 	Commit CommitConfig
+
+	// InventoryPath is the path, from the repository root, of a JSON file
+	// that holds the node inventories. Empty means a pull leaves the
+	// inventories alone.
+	InventoryPath string
 }
 
 // AuthConfig holds authentication configuration for Git operations.
@@ -123,5 +128,6 @@ func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 			AuthorName:  cfg.Commit.AuthorName,
 			AuthorEmail: cfg.Commit.AuthorEmail,
 		},
+		InventoryPath: cfg.InventoryPath,
 	}
 }

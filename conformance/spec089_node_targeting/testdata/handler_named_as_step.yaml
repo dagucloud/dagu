@@ -1,0 +1,8 @@
+handler_on:
+  success:
+    run: "true"
+    nodes: web
+steps:
+  - name: onSuccess
+    run: "true"
+    nodes: web

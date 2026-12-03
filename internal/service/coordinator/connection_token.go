@@ -249,7 +249,8 @@ func taskConnectionConsumers(ctx context.Context, task *coordinatorv1.Task) []st
 	if !mayDeclareConnections(task.Definition) && !mayDeclareConnections(task.BaseConfig) {
 		return nil
 	}
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval()}
+	// Only the connections are read, so the load reads no skill.
+	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead()}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}

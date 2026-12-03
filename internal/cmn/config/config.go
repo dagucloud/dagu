@@ -194,6 +194,10 @@ type GitSyncConfig struct {
 	AutoSync    GitSyncAutoSyncConfig
 	PushEnabled bool
 	Commit      GitSyncCommitConfig
+
+	// InventoryPath is the node inventory file, from the repository root
+	// (empty = none).
+	InventoryPath string
 }
 
 // GitSyncAuthConfig holds authentication configuration for Git operations.

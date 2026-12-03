@@ -198,7 +198,7 @@ func (a *API) ImportInventories(ctx context.Context, request api.ImportInventori
 	if a.inventoryStore == nil {
 		return nil, inventoryStoreUnavailable()
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
