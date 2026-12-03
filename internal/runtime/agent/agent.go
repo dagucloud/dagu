@@ -2347,11 +2347,12 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 }
 
-// stepsContext returns the context the steps run on. Cancelling ctx, or
-// its deadline passing, stops the run, as a worker does: the steps see the
-// cancellation or the deadline only after the runner records a forced stop,
-// so a step that returns as soon as its context ends is aborted, not
-// failed. The steps' context reports the deadline of ctx. The returned func
+// stepsContext returns the context the steps run on. Cancelling ctx stops
+// the run, as a worker does, and the deadline of ctx passing cancels it:
+// the steps see the cancellation or the deadline only after the runner
+// records it, so a step that returns as soon as its context ends is
+// aborted, not failed. The steps' context reports the deadline of ctx and
+// ends with context.DeadlineExceeded when it passes. The returned func
 // releases the context.
 func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 	parent := context.Context(context.WithoutCancel(ctx))
@@ -2363,11 +2364,12 @@ func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 	stepsCtx, cancel := context.WithCancel(parent)
 	runner, plan := a.runner, a.plan
 	stop := context.AfterFunc(ctx, func() {
-		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
 		if deadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			runner.Cancel(plan)
 			deadline.expire()
 			return
 		}
+		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
 		cancel()
 	})
 	return stepsCtx, func() {
@@ -2378,7 +2380,7 @@ func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 
 // stopFirstDeadline reports a deadline but ends with
 // context.DeadlineExceeded only when expire is called, so the runner can
-// record the stop before the steps see the deadline.
+// record the cancellation before the steps see the deadline.
 type stopFirstDeadline struct {
 	context.Context
 	deadline time.Time

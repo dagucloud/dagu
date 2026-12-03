@@ -1571,6 +1571,7 @@ handler_on:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
+		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 		require.Equal(t, ir.NodeNotStarted, status.OnFailure.Status)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
