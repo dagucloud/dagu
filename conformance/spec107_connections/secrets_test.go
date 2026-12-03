@@ -5,11 +5,13 @@ package spec107_connections_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/test/mailtest"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -39,16 +42,20 @@ const (
 )
 
 // No refresh token, access token, or client secret reaches an API
-// response, CLI output, MCP result, run status, step log, audit entry, or
-// the server's log (Spec 107 §REST API, §Audit; RFC 025 criterion 31).
-// The sweep connects, connects with a device code, imports, and connects
-// the notification connection; runs token export, smtp, and a mail account
-// through a connection, refreshing its token; fails a refresh against a
-// server that quotes the client secret it got; and removes a connection.
-// On Linux, where dagu can trust a test certificate, it also runs
-// http.request and mcp.call against servers that echo the token, connects
-// an mcp connection, and tries its tool. It then searches every response,
-// output, and file of the server's home and the project for the markers.
+// response, CLI output, MCP result, run status, step output, step log,
+// audit entry, temporary file, or the server's debug log, as written or
+// base64-encoded (Spec 107 §REST API, §Masking, §Audit; RFC 025 criterion
+// 31). The sweep connects, connects with a device code, imports, adds a
+// client_credentials connection from the CLI, and connects the notification
+// connection; runs token export, refreshing its token; fails a refresh and
+// a token fetch against a server that quotes the client secret it got; and
+// removes connections. On Linux, where dagu can trust a test certificate,
+// it also runs http.request, mcp.call, and mail.send against servers that
+// echo or take the token, connects an mcp connection with a registered
+// client that has a secret, tries its tool, and sends a notification test
+// email through the notification connection, which fails while the
+// connection needs a reconnect. It then searches every response, output,
+// and file of the server's home, the project, and the temporary directory.
 func TestSecretSweep(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -59,20 +66,27 @@ func TestSecretSweep(t *testing.T) {
 		ClientID: oauth2ClientID, ClientSecret: sweepClientSecret, ExpiresIn: 3600, TokenPrefix: sweepTokenPrefix,
 		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
 	})
+	tmp := t.TempDir()
 	boundHosts := []string{"127.0.0.1"}
-	var extra []string
+	notificationHosts := []string{"smtp.example.com"}
+	extra := []string{"TMPDIR=" + tmp, "DAGU_DEBUG=true"}
 	var mcpAS *oauth2test.Server
 	var echo *httptest.Server
+	var smtp *mailtest.SMTP
 	if withTLS {
 		mcpAS = oauth2test.New(t, oauth2test.Options{
-			ClientID: "dagu-mcp", TLS: true, Registration: true,
+			ClientID: "dagu-mcp", ClientSecret: sweepClientSecret, TLS: true, Registration: true,
 			ExpiresIn: 3600, TokenPrefix: sweepTokenPrefix,
 		})
 		echo = newEchoServer(t, mcpAS.URL)
+		smtp = mailtest.StartSMTP(t, mailtest.WithSMTPSTARTTLS(), mailtest.WithXOAUTH2(sweepTokenPrefix))
 		u, err := url.Parse(echo.URL)
 		require.NoError(t, err)
-		boundHosts = append(boundHosts, u.Host)
-		extra = []string{"ECHO_URL=" + echo.URL, "SSL_CERT_FILE=" + trustFile(t, mcpAS.Certificate().Raw, echo.Certificate().Raw)}
+		smtpHost := net.JoinHostPort(smtp.Host, smtp.Port)
+		boundHosts = append(boundHosts, u.Host, smtpHost)
+		notificationHosts = append(notificationHosts, smtpHost)
+		extra = append(extra, "ECHO_URL="+echo.URL, "SMTP_HOST="+smtp.Host, "SMTP_PORT="+smtp.Port,
+			"SSL_CERT_FILE="+trustFile(t, mcpAS.Certificate().Raw, echo.Certificate().Raw, smtp.Certificate()))
 	}
 	s := startServer(t, extra...)
 	sw := &sweep{api: s.api}
@@ -110,15 +124,26 @@ func TestSecretSweep(t *testing.T) {
 	sw.deviceConnect(t, devices, "/connections/device")
 
 	sw.call(t, http.MethodPost, "/notification-settings/connection", map[string]any{
-		"app": app.ID, "scopes": []string{"openid", "mail"}, "boundHosts": []string{"smtp.example.com"},
+		"app": app.ID, "scopes": []string{"openid", "mail"}, "boundHosts": notificationHosts,
 	}, nil)
 	sw.pasteConnect(t, provider, "/notification-settings/connection")
 
 	sw.run(s.dagu.RunWithStdin(s.env, strings.NewReader(provider.Grant()+"\n"), "connection", "import", "imported",
 		"--app", "sweep", "--scopes", "openid,read", "--bound-host", "api.example.com", "--refresh-token-stdin"), 0)
 
-	// The token export refreshes the expired token, and the mail steps
-	// then sign in with the new one, at servers that do not answer.
+	// The CLI takes the client's secret on stdin. A fetch with a rotated
+	// secret fails, and the server quotes the secret back.
+	sw.run(s.dagu.RunWithStdin(s.env, strings.NewReader(sweepClientSecret+"\n"), "connection", "add", "oauth2", "robot",
+		"--grant", "client_credentials", "--token-url", provider.TokenURL(), "--client-id", oauth2ClientID,
+		"--client-secret-stdin", "--scopes", "read", "--bound-host", "api.example.com"), 0)
+	sw.call(t, http.MethodPost, "/connections/robot/token", nil, nil)
+	var robot struct{ App string }
+	sw.call(t, http.MethodGet, "/connections/robot", nil, &robot)
+	sw.call(t, http.MethodPatch, "/oauth-apps/"+robot.App, map[string]any{"clientSecret": sweepClientSecret + "-rotated"}, nil)
+	require.Equal(t, http.StatusBadGateway, sw.send(t, http.MethodPost, "/connections/robot/token", nil))
+
+	// The token export refreshes the expired token. The mail steps fail at
+	// servers that do not answer, before they sign in.
 	requests := len(provider.Requests())
 	expireToken(t, s.store, "sweep")
 	sw.run(s.dagu.RunWithEnv(s.env, "start", "secret_sweep.yaml"), -1)
@@ -129,26 +154,27 @@ func TestSecretSweep(t *testing.T) {
 		sw.callbackConnect(t, mcpAS, "/connections/tracker")
 		sw.run(s.dagu.RunWithEnv(s.env, "start", "secret_sweep_tls.yaml"), 0)
 		s.dagu.ExpectFileContains("items.out", "token *")
+		require.Len(t, smtp.Deliveries(), 1, "the run sent mail through the connection")
 		sw.call(t, http.MethodGet, "/connections/tracker/tools", nil, nil)
 		var tried struct{ Output json.RawMessage }
 		sw.call(t, http.MethodPost, "/connections/tracker/tools/whoami/call", map[string]any{}, &tried)
 		require.Contains(t, string(tried.Output), "token *")
 		sw.run(s.dagu.RunWithEnv(s.env, "connection", "call", "tracker", "--tool", "whoami", "--yes"), 0)
+		sw.notifyThroughConnection(t, s, smtp)
 	}
 
 	// The provider refuses the rotated secret and quotes it back. The app
 	// becomes invalid, and a later run fails without calling the provider
 	// until the app is updated.
-	rotated := sweepClientSecret + "-rotated"
-	sw.call(t, http.MethodPatch, "/oauth-apps/"+app.ID, map[string]any{"clientSecret": rotated}, nil)
+	sw.call(t, http.MethodPatch, "/oauth-apps/"+app.ID, map[string]any{"clientSecret": sweepClientSecret + "-rotated"}, nil)
 	expireToken(t, s.store, "sweep")
 	sw.run(s.dagu.RunWithEnv(s.env, "start", "secret_sweep.yaml"), -1)
 	var invalid struct{ Status, StatusReason string }
 	sw.call(t, http.MethodGet, "/oauth-apps/"+app.ID, nil, &invalid)
 	require.Equal(t, "invalid", invalid.Status)
-	requests = len(provider.Requests())
+	calls := provider.TokenCalls()
 	sw.run(s.dagu.RunWithEnv(s.env, "start", "secret_sweep.yaml"), -1)
-	require.Len(t, provider.Requests(), requests, "an invalid app calls no provider")
+	require.Equal(t, calls, provider.TokenCalls(), "an invalid app calls no provider")
 	sw.call(t, http.MethodPatch, "/oauth-apps/"+app.ID, map[string]any{"clientSecret": sweepClientSecret}, &invalid)
 	require.Equal(t, "ok", invalid.Status)
 
@@ -161,13 +187,13 @@ func TestSecretSweep(t *testing.T) {
 	require.NotEmpty(t, devices.Revoked(), "the removal revoked the device connection's token")
 
 	for _, path := range []string{
-		"/connections", "/connections/sweep", "/oauth-apps", "/connection-attention",
+		"/connections", "/connections/sweep", "/connections/robot", "/oauth-apps", "/connection-attention",
 		"/connection-providers", "/notification-settings/connection", "/notification-settings", "/dag-runs",
 	} {
 		sw.call(t, http.MethodGet, path, nil, nil)
 	}
 	for _, args := range [][]string{
-		{"connection", "list"}, {"connection", "show", "sweep"}, {"connection", "apps", "list"},
+		{"connection", "list"}, {"connection", "show", "sweep"}, {"connection", "show", "robot"}, {"connection", "apps", "list"},
 		{"status", "secret_sweep.yaml"},
 	} {
 		sw.run(s.dagu.RunWithEnv(s.env, args...), 0)
@@ -177,12 +203,55 @@ func TestSecretSweep(t *testing.T) {
 	sw.add("server log", s.server.Output())
 	sw.addFiles(t, homeOf(s.env))
 	sw.addFiles(t, s.dagu.ProjectPath("."))
-	sw.expectNone(t, sweepClientSecret, sweepTokenPrefix)
+	sw.addFiles(t, tmp)
+	sw.expectNone(t, slices.Concat(encodedForms(sweepClientSecret), encodedForms(sweepTokenPrefix))...)
 	// The searched surfaces include the audit entry of the app's status
-	// change, the run's masked log, and the provider's refusal with the
-	// secret it quoted redacted. API audit entries need a license; the
-	// API's tests search them.
-	sw.expectSome(t, `"oauth_app_status_change"`, "token=*", "[redacted]")
+	// change, the run's masked log, the export step's output, and the
+	// provider's refusal with the secret it quoted redacted. API audit
+	// entries need a license; the API's tests search them.
+	sw.expectSome(t, `"oauth_app_status_change"`, "token=*", "EXPORTED=token=*", "[redacted]")
+}
+
+// notifyThroughConnection sends a notification test email through the
+// notification connection to smtp: while the connection needs a reconnect,
+// the send fails, naming it, and once it is connected, the mail goes out.
+func (s *sweep) notifyThroughConnection(t *testing.T, home serverHome, smtp *mailtest.SMTP) {
+	t.Helper()
+	s.call(t, http.MethodPut, "/notification-settings", map[string]any{"smtp": map[string]any{
+		"host": smtp.Host, "port": smtp.Port, "username": smtp.Username, "from": smtp.Username, "connection": true,
+	}}, nil)
+	var channel struct{ ID string }
+	s.call(t, http.MethodPost, "/notification-channels", map[string]any{
+		"name": "ops-mail", "type": "email", "enabled": true, "email": map[string]any{"to": []string{"team@example.com"}},
+	}, &channel)
+	setStatus := func(status connection.TokenStatus) {
+		ctx := context.Background()
+		conn, err := home.store.Get(ctx, connection.NotificationKey())
+		require.NoError(t, err)
+		_, err = home.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+			st.Status = status
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	var tested struct {
+		Results []struct {
+			Delivered bool
+			Error     string
+		}
+	}
+	sent := len(smtp.Deliveries())
+	setStatus(connection.TokenStatusNeedsReconnect)
+	s.call(t, http.MethodPost, "/notification-channels/"+channel.ID+"/test", nil, &tested)
+	require.Len(t, tested.Results, 1)
+	require.False(t, tested.Results[0].Delivered)
+	require.Contains(t, tested.Results[0].Error, connection.NotificationName)
+	require.Len(t, smtp.Deliveries(), sent)
+
+	setStatus(connection.TokenStatusConnected)
+	s.call(t, http.MethodPost, "/notification-channels/"+channel.ID+"/test", nil, &tested)
+	require.True(t, tested.Results[0].Delivered, tested.Results[0].Error)
+	require.Len(t, smtp.Deliveries(), sent+1)
 }
 
 // sweep collects what each surface showed, to search it for secrets.
@@ -211,6 +280,15 @@ func (s *sweep) call(t *testing.T, method, path string, body, out any) {
 	if out != nil {
 		require.NoError(t, json.Unmarshal([]byte(data), out))
 	}
+}
+
+// send sends body as JSON to path, records the answer, and returns its
+// status.
+func (s *sweep) send(t *testing.T, method, path string, body any) int {
+	t.Helper()
+	status, data := s.api.send(t, method, path, body)
+	s.add(method+" "+path, data)
+	return status
 }
 
 // run records a command's output and checks its exit code: code, or any
@@ -334,6 +412,20 @@ func (s *sweep) expectNone(t *testing.T, markers ...string) {
 			}
 		}
 	}
+}
+
+// encodedForms returns marker and the base64 text that holds it at each
+// byte offset, in the standard and URL-safe alphabets, as HTTP Basic auth
+// and XOAUTH2 carry a secret.
+func encodedForms(marker string) []string {
+	forms := []string{marker}
+	for offset := range 3 {
+		enc := base64.StdEncoding.EncodeToString(append(make([]byte, offset), marker...))
+		// Keep the characters whose six bits all come from marker.
+		std := enc[(8*offset+5)/6 : 8*(offset+len(marker))/6]
+		forms = append(forms, std, strings.NewReplacer("+", "-", "/", "_").Replace(std))
+	}
+	return forms
 }
 
 // expectSome fails for each part that no surface holds.

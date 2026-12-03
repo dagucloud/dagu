@@ -94,8 +94,10 @@ type Server struct {
 	codes   map[string]codeGrant
 	refresh map[string]bool
 	// devices are keyed by device code.
-	devices       map[string]*deviceGrant
-	requests      []Request
+	devices  map[string]*deviceGrant
+	requests []Request
+	// tokenCalls counts the token requests received, refused ones too.
+	tokenCalls    int
 	revoked       []string
 	registrations []map[string]any
 }
@@ -223,6 +225,14 @@ func (s *Server) Requests() []Request {
 	return slices.Clone(s.requests)
 }
 
+// TokenCalls returns how many token requests the server received, also
+// those it refused before answering.
+func (s *Server) TokenCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tokenCalls
+}
+
 // Revoked returns the tokens revoked so far, in order.
 func (s *Server) Revoked() []string {
 	s.mu.Lock()
@@ -256,6 +266,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.tokenCalls++
+	s.mu.Unlock()
 	if err := r.ParseForm(); err != nil {
 		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
