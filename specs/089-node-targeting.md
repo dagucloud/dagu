@@ -87,7 +87,8 @@ Each enabled node gets its own child run, bound to that node:
 - On a `dag.run` step, the child runs the named DAG, which must declare
   `node: required`. The step fails before any child starts when it does not.
 - On a command step, the child runs that step alone, in a `node: required`
-  DAG with the parent DAG's settings. The step reads what it would read
+  DAG with the parent DAG's settings. The step may be a handler, from the
+  DAG or from the base config. The step reads what it would read
   without `nodes`: the parent run's params, its env, and the outputs of
   earlier steps.
   `timeout_sec` and `retry_policy` apply

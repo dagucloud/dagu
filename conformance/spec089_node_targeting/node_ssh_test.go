@@ -130,4 +130,17 @@ func TestNodeStepsOverSSH(t *testing.T) {
 			"web01 role=web01,web\nweb02 role=web02,web\nweb03 role=web03,web\n")
 		requireNoSecret(t, result, home)
 	})
+
+	// A handler with nodes runs once on each node, as a command step does.
+	t.Run("command_handler.yaml", func(t *testing.T) {
+		t.Parallel()
+
+		env, home := sshFleet(t)
+		dagu := harness.NewRunner(t)
+		result := dagu.RunWithEnv(env, "start", "command_handler.yaml", "--", "DIR="+filepath.ToSlash(dagu.ProjectPath(".")))
+		result.ExpectExitCode(0)
+		require.Equal(t, []string{"web01=succeeded", "web02=succeeded", "web03=succeeded"}, nodeStatuses(t, dagu))
+		dagu.ExpectTextFileContent("handled.log", "web01\nweb02\nweb03\n")
+		requireNoSecret(t, result, home)
+	})
 }

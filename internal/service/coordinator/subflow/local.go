@@ -755,9 +755,12 @@ func inProcessLoadOptions(
 	workDir string,
 ) []spec.LoadOption {
 	cfg := config.GetConfig(ctx)
-	loadOpts := []spec.LoadOption{
-		spec.WithName(req.DAG.Name),
-		spec.WithSkipBaseHandlers(),
+	loadOpts := []spec.LoadOption{spec.WithName(req.DAG.Name)}
+	// A command step's child narrows its parent's definition, so it loads the
+	// handlers its parent did. Only a root run loads the base config's
+	// handlers, and one of them may be the step.
+	if req.NodeStep == "" || req.ParentDAGRun != req.RootDAGRun {
+		loadOpts = append(loadOpts, spec.WithSkipBaseHandlers())
 	}
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))
