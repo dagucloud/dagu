@@ -138,9 +138,9 @@ func runRestart(ctx *Context, args []string) error {
 	if slot.operatorChosen {
 		opts.triggerType = ir.TriggerTypeManual
 	}
-	// The run it read is stopped by its ID, which reaches a run on a worker
-	// too, where no local process holds it.
-	if err := handleRestartProcess(ctx, dag, dagStatus, dagStatus.BoundWorker, opts); err != nil {
+	// The attempt it read is stopped by its ID, which reaches a run on a
+	// worker too, where no local process holds it.
+	if err := handleRestartProcess(ctx, dag, stopTarget{attempt: attempt, status: dagStatus}, dagStatus.BoundWorker, opts); err != nil {
 		return fmt.Errorf("restart process failed for DAG %s: %w", dag.Name, err)
 	}
 
@@ -164,7 +164,7 @@ func errRestartServiceDAG(name string, policy ir.RestartPolicy) error {
 func handleRestartProcess(
 	ctx *Context,
 	d *ir.DAG,
-	old *ir.DAGRunStatus,
+	old stopTarget,
 	admitted string,
 	opts runOptions,
 ) error {
@@ -180,7 +180,13 @@ func handleRestartProcess(
 		}
 	}
 	opts.boundWorker = placement.worker
-	if err := stopDAGIfRunning(ctx, ctx.DAGRunMgr, ctx.Persistence.ProcRepository, d, old); err != nil {
+	stopper := runStopper{
+		cli:      ctx.DAGRunMgr,
+		procs:    ctx.Persistence.ProcRepository,
+		attempts: ctx.Persistence.DAGRunRepository,
+		dag:      d,
+	}
+	if err := stopper.stop(ctx, old); err != nil {
 		return err
 	}
 
@@ -307,6 +313,23 @@ func executeDAGWithRunID(
 	return nil
 }
 
+// restartStopPollInterval is how often a restart checks a run it stops.
+const restartStopPollInterval = 100 * time.Millisecond
+
+// runStopper stops the attempts of a DAG-run for a restart.
+type runStopper struct {
+	cli      runtime.Manager
+	procs    runLiveness
+	attempts attemptFinder
+	dag      *ir.DAG
+}
+
+// stopTarget is an attempt a restart stops and the status read from it.
+type stopTarget struct {
+	attempt dagrun.Attempt
+	status  *ir.DAGRunStatus
+}
+
 // runLiveness reports whether a run, or one attempt of it, holds a fresh
 // process record.
 type runLiveness interface {
@@ -314,24 +337,25 @@ type runLiveness interface {
 	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
 }
 
-// restartStopPollInterval is how often a restart checks a run it stops.
-const restartStopPollInterval = 100 * time.Millisecond
+// attemptFinder finds the latest attempt of a DAG-run.
+type attemptFinder interface {
+	FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error)
+}
 
-// stopDAGIfRunning stops the attempt whose status read as running, while it
-// still runs, and then any retry of the run that runs once it ended. It
-// returns when none runs. The attempt is followed by its ID, never looked up
-// again by run ID, as its status file can briefly read as an earlier
-// attempt's.
-func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, read *ir.DAGRunStatus) error {
-	for attempt := read; attempt != nil; {
-		if err := stopAttempt(ctx, cli, procs, dag, attempt); err != nil {
+// stop stops the target attempt while it still runs, and then any retry of
+// the run that runs once it ended. It returns when none runs. Each attempt is
+// followed by its ID and its own file, never looked up again by run ID, as
+// its status file can briefly read as an earlier attempt's.
+func (s runStopper) stop(ctx context.Context, target stopTarget) error {
+	for next := &target; next != nil; {
+		if err := s.stopAttempt(ctx, *next); err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
-		next, err := runningRetry(ctx, cli, procs, dag, attempt)
+		retry, err := s.runningRetry(ctx, next.status)
 		if err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
-		attempt = next
+		next = retry
 	}
 	return nil
 }
@@ -343,10 +367,10 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs runLivenes
 // the file when it compacts it, and on Windows a read during the replace
 // finds no file. The run's latest status then belongs to an earlier attempt,
 // or to none, and the stop leaves that attempt alone.
-func stopAttempt(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, attempt *ir.DAGRunStatus) error {
-	local := isLocalRun(attempt)
+func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
+	st := target.status
 	for {
-		running, err := isAttemptRunning(ctx, cli, procs, dag, attempt)
+		running, err := s.isRunning(ctx, target)
 		if err != nil {
 			return err
 		}
@@ -356,7 +380,7 @@ func stopAttempt(ctx context.Context, cli runtime.Manager, procs runLiveness, da
 
 		// A stop that finds no status for the attempt and no socket to reach
 		// did not reach it, and is sent again on the next check.
-		if err := cli.StopAttempt(ctx, dag, attempt.DAGRunID, attempt.AttemptID); err != nil && (!local || !errors.Is(err, dagrun.ErrNoStatusData)) {
+		if err := s.cli.StopAttempt(ctx, s.dag, st.DAGRunID, st.AttemptID); err != nil && (!isLocalRun(st) || !errors.Is(err, dagrun.ErrNoStatusData)) {
 			return err
 		}
 
@@ -364,60 +388,69 @@ func stopAttempt(ctx context.Context, cli runtime.Manager, procs runLiveness, da
 	}
 }
 
-// isAttemptRunning reports whether the attempt still runs, by its own
-// status when it reads. The run releases a local attempt's process record
-// only after it closes the status file, so while the attempt's own status
-// cannot be read, it runs as long as the record is fresh or, as for a
-// stale-run repair, its process lives. Another attempt's record does not
-// count: a retry may have started once this attempt ended.
-func isAttemptRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, attempt *ir.DAGRunStatus) (bool, error) {
-	dagStatus, err := cli.GetCurrentStatus(ctx, dag, attempt.DAGRunID)
-	if err == nil && dagStatus.AttemptID == attempt.AttemptID {
+// isRunning reports whether the target attempt still runs: by the run's
+// current status while that is the attempt's, and otherwise by the
+// attempt's own file. The run releases a local attempt's process record only
+// after it closes that file, so while the file cannot be read either, the
+// attempt runs as long as the record is fresh or, as for a stale-run repair,
+// its process lives.
+func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, error) {
+	st := target.status
+	dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, st.DAGRunID)
+	if err == nil && dagStatus.AttemptID == st.AttemptID {
 		return dagStatus.Status == ir.Running, nil
 	}
-	if !isLocalRun(attempt) {
+	if !isLocalRun(st) {
 		if err != nil {
 			return false, fmt.Errorf("failed to get current status: %w", err)
 		}
 		// A later attempt of a run on a worker starts only once this one ended.
 		return false, nil
 	}
-	alive, aliveErr := procs.IsAttemptAlive(ctx, dag.ProcGroup(), attempt.DAGRun(), attempt.AttemptID)
+	// A retry may be the latest attempt once this one ended, and a process
+	// that hosts runs in itself outlives the attempts it ran.
+	if own, ownErr := target.attempt.ReadStatus(ctx); ownErr == nil && own.Status != ir.Running {
+		return false, nil
+	}
+	alive, aliveErr := s.procs.IsAttemptAlive(ctx, s.dag.ProcGroup(), st.DAGRun(), st.AttemptID)
 	if aliveErr != nil {
-		return false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", attempt.DAGRunID, errors.Join(err, aliveErr))
+		return false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", st.DAGRunID, errors.Join(err, aliveErr))
 	}
 	if alive {
 		return true, nil
 	}
-	matched, _, _ := procutil.MatchesStartTime(int(attempt.PID), attempt.PIDStartedAt)
+	matched, _, _ := procutil.MatchesStartTime(int(st.PID), st.PIDStartedAt)
 	return matched, nil
 }
 
-// runningRetry returns the status of another attempt of the run that runs
-// after the ended attempt, or nil when none does.
+// runningRetry returns another attempt of the run that runs after the ended
+// attempt, or nil when none does.
 //
 // For a local run, a latest status that is not a running retry is accepted
 // only once no attempt of the run holds a fresh process record. The ended
 // attempt holds one until it closes its status file, and a retry whose
-// status file is being replaced reads as the attempt before it.
-func runningRetry(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, ended *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+// status file is being replaced reads as the attempt before it. For a run on
+// a worker, the ended attempt's final status was read, and a read that fails
+// while that file is replaced does not undo it.
+func (s runStopper) runningRetry(ctx context.Context, ended *ir.DAGRunStatus) (*stopTarget, error) {
 	for {
-		dagStatus, err := cli.GetCurrentStatus(ctx, dag, ended.DAGRunID)
-		if err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID {
-			return dagStatus, nil
-		}
-		if !isLocalRun(ended) {
-			if err != nil {
-				return nil, fmt.Errorf("failed to get current status: %w", err)
+		dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, ended.DAGRunID)
+		switch {
+		case err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID:
+			attempt, findErr := s.attempts.FindAttempt(ctx, dagStatus.DAGRun())
+			if findErr == nil && attempt.ID() == dagStatus.AttemptID {
+				return &stopTarget{attempt: attempt, status: dagStatus}, nil
 			}
+		case !isLocalRun(ended):
 			return nil, nil
-		}
-		alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), ended.DAGRun())
-		if aliveErr != nil {
-			return nil, fmt.Errorf("failed to check whether dag-run %s is alive: %w", ended.DAGRunID, errors.Join(err, aliveErr))
-		}
-		if !alive {
-			return nil, nil
+		default:
+			alive, aliveErr := s.procs.IsRunAlive(ctx, s.dag.ProcGroup(), ended.DAGRun())
+			if aliveErr != nil {
+				return nil, fmt.Errorf("failed to check whether dag-run %s is alive: %w", ended.DAGRunID, errors.Join(err, aliveErr))
+			}
+			if !alive {
+				return nil, nil
+			}
 		}
 		time.Sleep(restartStopPollInterval)
 	}
