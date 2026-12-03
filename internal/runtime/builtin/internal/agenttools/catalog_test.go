@@ -5,6 +5,7 @@ package agenttools
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -187,6 +188,31 @@ func TestBuildToolRegistryParams(t *testing.T) {
 	amount, _ := properties["amount"].(map[string]any)
 	assert.Equal(t, "Amount in euros", amount["description"])
 	assert.Equal(t, map[string]string{"customer_id": "c-42"}, registry.tools["refund"].Fixed)
+}
+
+// An object or list fixed input resolves each text before it becomes JSON, so
+// a resolved quote or newline stays escaped and a key stays literal.
+func TestBuildToolRegistryParamsKeepJSONValid(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"lookup": toolDAG("lookup", "Lookup", "CONFIG", "TAGS"),
+	}, "TITLE=Say \"hi\"\nthen \\ go")
+	entry := dagEntry("lookup")
+	entry.Params = map[string]ir.ToolParam{
+		"CONFIG": {Value: map[string]any{"title": "Re: ${TITLE}", "${TITLE}": 1}},
+		"TAGS":   {Value: []any{"${TITLE}!", true}},
+	}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.NoError(t, err)
+
+	fixed := registry.tools["lookup"].Fixed
+	var config map[string]any
+	require.NoError(t, json.Unmarshal([]byte(fixed["CONFIG"]), &config), fixed["CONFIG"])
+	assert.Equal(t, map[string]any{"title": "Re: Say \"hi\"\nthen \\ go", "${TITLE}": float64(1)}, config)
+	var tags []any
+	require.NoError(t, json.Unmarshal([]byte(fixed["TAGS"]), &tags), fixed["TAGS"])
+	assert.Equal(t, []any{"Say \"hi\"\nthen \\ go!", true}, tags)
 }
 
 func TestApplyFixedArgsWinOverTheModel(t *testing.T) {
