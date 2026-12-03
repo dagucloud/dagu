@@ -98,7 +98,7 @@ bodies over as a file. Deliveries reach the server over the connection of
   the process that runs the DAG, so it works on workers too.
   `WEBHOOK_PAYLOAD` stays set only while the body fits in one environment
   variable where the run executes (128 KiB on Linux and macOS, 32,767
-  characters on Windows). Local requests get the same.
+  characters on Windows) and holds no NUL byte. Local requests get the same.
 
 ## Deliveries and data
 
