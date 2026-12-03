@@ -16,8 +16,11 @@ import (
 const (
 	h2cNoSource = "Peer transport: h2c (from no TLS source)"
 	h2cInsecure = "Peer transport: h2c (from peer.insecure: true)"
+	// missingCAFile is a CA file no host has, as testdata/client-ca.yaml
+	// sets.
+	missingCAFile = "/nonexistent/dagu/ca.crt"
 	// ignoredFileCA starts the warning, which ends with the read error.
-	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: "
+	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (" + missingCAFile + ") has no effect, as the peer TLS files do not load: "
 )
 
 // A worker logs the transport it uses, and what selected it, at start
