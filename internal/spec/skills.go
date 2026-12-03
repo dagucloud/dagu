@@ -106,12 +106,20 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 	}
 	store := skill.NewStore(filepath.Join(ctx.opts.DAGsDir, SkillsDirName))
 	entries := make([]ir.SkillEntry, 0, len(names))
+	textBytes := 0
 	for i, name := range names {
 		entry, err := loadSkill(ctx, store, name)
 		if err != nil {
 			return nil, ir.NewValidationError(paths[i], nil, err)
 		}
 		entries = append(entries, entry)
+		// The check stops the load at the skill that passes the limit, so the
+		// load holds little more than the limit in memory.
+		if textBytes += skillTextBytes(entry); textBytes > skill.MaxStepTextBytes {
+			return nil, ir.NewValidationError(path, nil,
+				fmt.Errorf("the skills of the step up to %q hold %d bytes of text, above the limit of %d bytes",
+					name, textBytes, skill.MaxStepTextBytes))
+		}
 	}
 	if tokens := catalogTokens(entries); tokens > skill.CatalogTokenBudget {
 		return nil, ir.NewValidationError(path, nil,
@@ -150,6 +158,11 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 		Body:        body,
 		Hash:        sk.Hash,
 	}
+	// A skill above the limit of a step is refused before its files are read.
+	if size := len(body) + readableBytes(sk); size > skill.MaxStepTextBytes {
+		return ir.SkillEntry{}, fmt.Errorf("skill %q holds %d bytes of text, above the limit of %d bytes for the skills of a step",
+			name, size, skill.MaxStepTextBytes)
+	}
 	// The run keeps the files that read_skill_file serves. The tool refuses a
 	// file above its limit, so such a file keeps no text.
 	for _, f := range sk.Files {
@@ -169,6 +182,30 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 	}
 	ctx.skillLoads.add(entry, sk.Warnings())
 	return entry, nil
+}
+
+// readableBytes returns the size of the files of a skill whose text the run
+// keeps.
+func readableBytes(sk *skill.Skill) int {
+	n := 0
+	for _, f := range sk.Files {
+		if skill.IsReadable(f.Path) && f.Size <= skill.MaxReadFileBytes {
+			n += int(f.Size)
+		}
+	}
+	return n
+}
+
+// skillTextBytes returns the size of the text that the run keeps of a skill:
+// the body and the text of its files.
+func skillTextBytes(entry ir.SkillEntry) int {
+	n := len(entry.Body)
+	for _, f := range entry.Files {
+		if f.Text != nil {
+			n += len(*f.Text)
+		}
+	}
+	return n
 }
 
 // skillReadError reports a failed read of a skill. The error of the file

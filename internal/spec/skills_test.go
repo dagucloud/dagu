@@ -274,6 +274,45 @@ func TestSkillCapsOfAStep(t *testing.T) {
 	assert.Contains(t, err.Error(), "budget of 2000 tokens")
 }
 
+// The run keeps the text of the skills of a step: the bodies and the files
+// that read_skill_file returns. Above 4 MiB, the step is refused with the
+// number and the limit. A file above the limit of the tool does not count.
+func TestSkillTextLimitOfAStep(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	quarter := strings.Repeat("x", skill.MaxReadFileBytes)
+	// files returns n files of 256 KiB, the largest that the tool returns.
+	files := func(n int) map[string]string {
+		out := make(map[string]string, n)
+		for i := range n {
+			out[fmt.Sprintf("references/part-%02d.md", i)] = quarter
+		}
+		return out
+	}
+	for _, name := range []string{"left", "right"} {
+		writeSkill(t, dir, name, skillFile(name, "Rules for the topic "+name, "Body.\n"))
+		writeSkillFiles(t, dir, name, files(9))
+	}
+	writeSkill(t, dir, "huge", skillFile("huge", "Rules for the huge topic", "Body.\n"))
+	writeSkillFiles(t, dir, "huge", files(17))
+	writeSkill(t, dir, "uncounted", skillFile("uncounted", "Rules for a large file", "Body.\n"))
+	writeSkillFiles(t, dir, "uncounted", map[string]string{"references/big.md": strings.Repeat("y", 4<<20-1)})
+
+	_, err := loadSkillDAG(t, "      skills: [left, uncounted]\n", spec.WithDAGsDir(dir))
+	require.NoError(t, err, "9 files of 256 KiB fit, and a file above the limit of the tool keeps no text")
+
+	_, err = loadSkillDAG(t, "      skills: [left, right]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf(`field 'llm.skills': the skills of the step up to "right" hold %d bytes of text, above the limit of 4194304 bytes`,
+		2*(len("Body.\n")+9*skill.MaxReadFileBytes)))
+
+	_, err = loadSkillDAG(t, "      skills: [huge]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf(`field 'llm.skills[0]': skill "huge" holds %d bytes of text, above the limit of 4194304 bytes for the skills of a step`,
+		len("Body.\n")+17*skill.MaxReadFileBytes))
+}
+
 // A retry rebuilds the DAG of the run from its YAML. The steps keep the skills
 // that the run received, also when the folder changed or is gone.
 func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
