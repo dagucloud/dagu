@@ -356,9 +356,12 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	return 0, nil
 }
 
+// errStepTimeout marks the error of a step that its own timeout ended.
+var errStepTimeout = errors.New("step timed out")
+
 // handleTimeout handles step-level timeout errors.
 func (n *Node) handleTimeout(ctx context.Context, _ ir.Step, stepTimeout, elapsed time.Duration) (int, error) {
-	timeoutErr := fmt.Errorf("step timed out after %v (timeout: %v): %w",
+	timeoutErr := fmt.Errorf("%w after %v (timeout: %v): %w", errStepTimeout,
 		elapsed.Truncate(time.Millisecond), stepTimeout, context.DeadlineExceeded)
 	logger.Error(ctx, "Step execution timed out",
 		tag.Timeout(stepTimeout),
