@@ -387,3 +387,21 @@ func TestAPIKeyUpdateAfterDeleteElsewhere(t *testing.T) {
 	_, err = other.GetByID(ctx, key.ID)
 	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
 }
+
+// Recording a use of a key that another process deleted after the record
+// read it does not bring the key back.
+func TestAPIKeyUpdateLastUsedAfterDeleteElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("ci")
+	require.NoError(t, other.Create(ctx, key))
+	s, err := store.NewAPIKeyStore(&deleteOnGet{Collection: col, other: other})
+	require.NoError(t, err)
+
+	err = s.UpdateLastUsed(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+	_, err = other.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}

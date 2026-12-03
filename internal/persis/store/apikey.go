@@ -378,12 +378,17 @@ func (s *APIKeyStore) UpdateLastUsed(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.col.Put(ctx, &persis.Record{
-		ID:        rec.ID,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	})
+	// Written only over the key as read, so a key that another process
+	// changed or deleted meanwhile is not written back. A use is recorded
+	// at most once a minute anyway.
+	err = s.col.CompareAndSwap(ctx, rec.ID, rec.Data, data)
+	switch {
+	case errors.Is(err, persis.ErrNotFound):
+		return auth.ErrAPIKeyNotFound
+	case errors.Is(err, persis.ErrConflict):
+		return nil
+	}
+	return err
 }
 
 // RemoveProjectGrants removes every key's grant on the project with the
