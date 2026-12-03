@@ -97,6 +97,10 @@ declare -a UNINSTALL_COPILOT_FILES=()
 declare -a UNINSTALL_SERVICE_SCOPES=()
 UNINSTALL_MAC_SERVICE=0
 UNINSTALL_MULTIPLE_INSTALLS_CONFIRMED=0
+# The .deb and .rpm packages install dagu here, next to an install-owner
+# marker that names the package manager. While one is installed, it owns the
+# system-wide install: the system dagu.service, /etc/dagu, and /var/lib/dagu.
+PACKAGE_INSTALL_DIR="/usr/lib/dagu"
 
 usage() {
     cat <<'EOF'
@@ -782,21 +786,43 @@ resolve_service_path() {
     fi
 }
 
-# package_manager_of prints the package manager that installed the dagu
-# executable at path, from the install-owner marker that the .deb and .rpm
-# packages put next to it. It fails when no package manager did.
-package_manager_of() {
-    local marker
-    marker="$(dirname "$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")")/install-owner"
-    [[ -f "${marker}" ]] && cat "${marker}"
+# install_owner prints the package manager named by the install-owner marker
+# in dir, and fails when there is none.
+install_owner() {
+    [[ -f "$1/install-owner" ]] && cat "$1/install-owner"
+}
+
+# executable_owner prints the package manager that installed the dagu
+# executable at path, and fails when none did.
+executable_owner() {
+    install_owner "$(dirname "$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")")"
+}
+
+# system_package_owner prints the package manager that owns the system-wide
+# install, and fails when none does.
+system_package_owner() {
+    [[ "$OS" == "linux" ]] && install_owner "${PACKAGE_INSTALL_DIR}"
+}
+
+# validate_install_targets stops an install that would replace or shadow
+# files that a package manager owns.
+validate_install_targets() {
+    local owner
+    if [[ "$SERVICE_MODE" == "yes" && "$SERVICE_SCOPE" == "system" ]] && owner="$(system_package_owner)"; then
+        ui_error "${owner} installed Dagu as the system service on this host. Update it with ${owner}, or rerun with --service-scope user."
+        exit 1
+    fi
+    if owner="$(executable_owner "${INSTALL_PATH}")"; then
+        ui_error "${INSTALL_PATH} belongs to ${owner}. Update it with ${owner}, or rerun with --install-dir to install elsewhere."
+        exit 1
+    fi
 }
 
 add_uninstall_install_path() {
     local item="$1"
-    local existing owner
+    local existing
     [[ -z "$item" ]] && return 0
-    if owner="$(package_manager_of "$item")"; then
-        ui_warn "Keeping ${item}, which ${owner} installed. Remove it with ${owner} instead."
+    if executable_owner "$item" >/dev/null; then
         return 0
     fi
     for existing in "${UNINSTALL_INSTALL_PATHS[@]:-}"; do
@@ -1214,6 +1240,7 @@ apply_uninstall_filters() {
 
 discover_uninstall_artifacts() {
     local requested_scope="${SERVICE_SCOPE}"
+    local owner
     UNINSTALL_INSTALL_PATHS=()
     UNINSTALL_DAGU_HOMES=()
     UNINSTALL_PATH_PROFILES=()
@@ -1223,7 +1250,11 @@ discover_uninstall_artifacts() {
     UNINSTALL_MAC_SERVICE=0
 
     if [[ "$OS" == "linux" ]]; then
-        discover_linux_uninstall_scope "system"
+        if owner="$(system_package_owner)"; then
+            ui_warn "${owner} manages the system-wide Dagu install, so it is kept. Remove it with ${owner}."
+        else
+            discover_linux_uninstall_scope "system"
+        fi
         discover_linux_uninstall_scope "user"
     else
         discover_mac_uninstall
@@ -1241,8 +1272,7 @@ discover_uninstall_artifacts() {
     if [[ -d "${HOME}/.dagu" ]]; then
         add_uninstall_dagu_home "${HOME}/.dagu"
     fi
-    # The .deb and .rpm packages keep their data there too.
-    if [[ -d "/var/lib/dagu" ]] && ! package_manager_of /usr/bin/dagu >/dev/null; then
+    if [[ -d "/var/lib/dagu" ]] && ! system_package_owner >/dev/null; then
         add_uninstall_dagu_home "/var/lib/dagu"
     fi
     SERVICE_SCOPE="${requested_scope}"
@@ -2181,6 +2211,7 @@ main() {
     run_install_wizard
     configure_defaults
     validate_admin_bootstrap
+    validate_install_targets
     show_install_plan
 
     if [[ "$DRY_RUN" == "1" ]]; then
