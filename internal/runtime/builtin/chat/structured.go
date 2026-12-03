@@ -36,18 +36,23 @@ func validateStep(step ir.Step) error {
 	return validateToolNames(step)
 }
 
-// validateToolNames checks that no tool of the step takes the name of the
-// tool that Dagu adds for a skill: load_skill. The check of the respond tool
-// is in validateOutputSchema.
+// validateToolNames checks that no tool of the step takes the name of a tool
+// that Dagu adds for a skill: load_skill and read_skill_file. The check of the
+// respond tool is in validateOutputSchema.
 func validateToolNames(step ir.Step) error {
 	cfg := step.LLM
 	if cfg == nil || !cfg.HasSkills() {
 		return nil
 	}
 	for i, entry := range cfg.ToolEntries {
-		if name := entry.ToolName(); name == agenttools.LoadSkillToolName {
-			return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name,
+		path := agenttools.EntryPath(entry, i)
+		switch name := entry.ToolName(); name {
+		case agenttools.LoadSkillToolName:
+			return ir.NewValidationError(path, entry.Name,
 				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
+		case agenttools.ReadSkillFileToolName:
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that reads a file of a skill", name))
 		}
 	}
 	return nil
