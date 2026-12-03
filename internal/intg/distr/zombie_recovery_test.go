@@ -32,6 +32,7 @@ import (
 const (
 	testStaleHeartbeatThreshold = 2 * time.Second
 	testStaleLeaseThreshold     = 3 * time.Second
+	testDispatchReservationTTL  = 3 * time.Second
 	testZombieDetectorInterval  = 500 * time.Millisecond
 )
 
