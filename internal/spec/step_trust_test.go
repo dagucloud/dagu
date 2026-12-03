@@ -1237,6 +1237,8 @@ func TestStepTrustRunStartSecrets(t *testing.T) {
     ref: prod/smtp
   - name: SSH_PASS
     ref: prod/ssh
+  - name: OTEL_TOKEN
+    ref: prod/otel
 smtp:
   host: smtp.example.com
   port: "587"
@@ -1246,13 +1248,18 @@ ssh:
   user: deploy
   host: example.com
   password: ${SSH_PASS}
+otel:
+  enabled: true
+  endpoint: collector.example.com:4317
+  headers:
+    Authorization: Bearer ${OTEL_TOKEN}
 steps:
   - id: push
     secrets: [REG, SMTP_PASS]
     run: echo hi
 `))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"SMTP_PASS", "SSH_PASS"}, dag.RunStartSecrets)
+	assert.Equal(t, []string{"OTEL_TOKEN", "SMTP_PASS", "SSH_PASS"}, dag.RunStartSecrets)
 
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
@@ -1262,6 +1269,7 @@ steps:
 		assert.True(t, d.StepFetchesSecret("REG"))
 		assert.False(t, d.StepFetchesSecret("SMTP_PASS"))
 		assert.False(t, d.StepFetchesSecret("SSH_PASS"))
+		assert.False(t, d.StepFetchesSecret("OTEL_TOKEN"))
 		assert.False(t, d.StepFetchesSecret("API_KEY"), "a provider secret resolves at the run start")
 	}
 }

@@ -164,7 +164,7 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - the SSH login: `ssh` except `shell`
 - `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
   in with them
-- `registry_auths` and `s3`
+- `registry_auths`, `s3` and `otel`
 
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
 `kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step

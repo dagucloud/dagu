@@ -256,7 +256,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 
 // runStartSecrets returns, sorted, the secrets that a DAG-level field that only
 // Dagu reads refers to: the SSH login, smtp, mail_accounts, the mail
-// configurations, registry_auths and s3. These fields resolve with every
+// configurations, registry_auths, s3 and otel. These fields resolve with every
 // secret of the DAG (Spec 103, "Step scope"), so a worker resolves such a
 // secret when the run starts, not when a step starts.
 func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
@@ -274,7 +274,7 @@ func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
 			add(field.Value)
 		}
 	}
-	for _, value := range []any{dag.SMTP, dag.MailAccounts, dag.ErrorMail, dag.InfoMail, dag.WaitMail, dag.RegistryAuths, dag.S3} {
+	for _, value := range []any{dag.SMTP, dag.MailAccounts, dag.ErrorMail, dag.InfoMail, dag.WaitMail, dag.RegistryAuths, dag.S3, dag.OTel} {
 		eachString(reflect.ValueOf(value), add)
 	}
 	return slices.Sorted(maps.Keys(found))
