@@ -310,7 +310,11 @@ func TestAdmissionProcessExit(t *testing.T) {
 	require.Equal(t, 73, exitError.ExitCode(), "%s", output)
 
 	fixture.service.DAGRunRepository = testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{})
-	fixture.service.QueueStore = store.NewQueueStore(file.NewCollection(queueDir))
+	// A recovery call can run out of time after it creates the item, as a
+	// slow first lock acquisition does on Windows. The call that records the
+	// admission then finds the item present, so Result.Queued depends on
+	// timing; the stored admission and its single item do not.
+	fixture.service.QueueStore = store.NewQueueStore(&timedOutQueueCollection{Collection: file.NewCollection(queueDir)})
 	fixture.service.EnqueueTimeout = 200 * time.Millisecond
 	// The existing file-store lock lease lasts 30 seconds after an abrupt
 	// exit. Recovery retries it normally; the test never deletes the lock.
@@ -320,10 +324,31 @@ func TestAdmissionProcessExit(t *testing.T) {
 		return err == nil
 	}, 40*time.Second, 100*time.Millisecond)
 	require.NoError(t, err)
-	assert.True(t, result.Queued)
+	assert.True(t, result.ResumeRequested)
+	attempt, err := fixture.service.DAGRunRepository.FindAttempt(t.Context(), fixture.status.DAGRun())
+	require.NoError(t, err)
+	stored, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, stored.ResumeAdmission)
+	assert.True(t, stored.ResumeAdmission.Admitted)
 	items, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 	require.NoError(t, err)
-	assert.Len(t, items, 1)
+	require.Len(t, items, 1)
+	assert.True(t, queue.MatchesRetryAdmission(items[0], stored))
+}
+
+// timedOutQueueCollection reports a deadline from its first successful Create.
+type timedOutQueueCollection struct {
+	persis.Collection
+	timedOut bool
+}
+
+func (c *timedOutQueueCollection) Create(ctx context.Context, record *persis.Record) error {
+	if err := c.Collection.Create(ctx, record); err != nil || c.timedOut {
+		return err
+	}
+	c.timedOut = true
+	return context.DeadlineExceeded
 }
 
 type exitingQueueCollection struct{ persis.Collection }
