@@ -234,9 +234,6 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// Create a cancellable context for the entire execution
 	parentCtx := ctx
 	r.runDeadline, _ = parentCtx.Deadline()
-	if !r.runDeadline.IsZero() {
-		ctx = context.WithValue(ctx, runDeadlineKey{}, r.runDeadline)
-	}
 	var cancel context.CancelFunc
 	if r.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, r.timeout)
@@ -2302,10 +2299,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
-		// The run's deadline or the DAG timeout can end a step with a
-		// timeout of its own before that timeout passes. A deadline of the
-		// executor's own, such as a request timeout, fails the step.
-		if step.Timeout > 0 && (errors.Is(execErr, errStepTimeout) || ctx.Err() == nil) {
+		if step.Timeout > 0 {
 			// Step-level timeout: Node.Execute already set status to failed and exitCode=124.
 			// Keep failed status and ensure we don't retry.
 			logTimeout := logger.Info
@@ -2332,9 +2326,10 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
-	case r.runDeadlineEnded(ctx):
+	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, untrusted.ErrRunAborted):
 		// The run's deadline passed (non-context error case), so the step
-		// is not retried and the deadline is the run's error.
+		// is not retried and the deadline is the run's error. A step that
+		// broke its isolation still fails.
 		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
 		node.SetStatus(ir.NodeAborted)
 		r.recordDeadline(ctx)

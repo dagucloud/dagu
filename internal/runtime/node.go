@@ -333,11 +333,8 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		elapsed := time.Since(startTime)
 		step := n.Step()
 
-		// Check if this is a timeout error. The run's deadline that ends the
-		// step before its own timeout is not one.
-		ctxErr := ctx.Err()
-		if stepTimeout > 0 && !endedByRunDeadline(ctx, ctxErr) &&
-			(errors.Is(err, context.DeadlineExceeded) || ctxErr == context.DeadlineExceeded || elapsed >= stepTimeout) {
+		// Check if this is a timeout error
+		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
 			if errors.Is(err, untrusted.ErrRunAborted) {
 				// The run still stops.
@@ -353,34 +350,9 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	return 0, nil
 }
 
-// errStepTimeout marks the error of a step that its own timeout ended.
-var errStepTimeout = errors.New("step timed out")
-
-// stepTimeoutMark marks an error as the end of a step by its own timeout,
-// keeping the error's message.
-type stepTimeoutMark struct{ err error }
-
-func (m stepTimeoutMark) Error() string { return m.err.Error() }
-
-func (m stepTimeoutMark) Unwrap() []error { return []error{m.err, errStepTimeout} }
-
-// runDeadlineKey holds, in a run's context, the deadline of the context the
-// run was given.
-type runDeadlineKey struct{}
-
-// endedByRunDeadline reports whether the run's deadline, before the step's
-// own timeout or a DAG timeout, ended ctx, a context of the step whose error
-// the caller read once as ctxErr.
-func endedByRunDeadline(ctx context.Context, ctxErr error) bool {
-	runDeadline, _ := ctx.Value(runDeadlineKey{}).(time.Time)
-	deadline, _ := ctx.Deadline()
-	return !runDeadline.IsZero() && errors.Is(ctxErr, context.DeadlineExceeded) &&
-		!deadline.Before(runDeadline)
-}
-
 // handleTimeout handles step-level timeout errors.
 func (n *Node) handleTimeout(ctx context.Context, _ ir.Step, stepTimeout, elapsed time.Duration) (int, error) {
-	timeoutErr := fmt.Errorf("%w after %v (timeout: %v): %w", errStepTimeout,
+	timeoutErr := fmt.Errorf("step timed out after %v (timeout: %v): %w",
 		elapsed.Truncate(time.Millisecond), stepTimeout, context.DeadlineExceeded)
 	logger.Error(ctx, "Step execution timed out",
 		tag.Timeout(stepTimeout),
