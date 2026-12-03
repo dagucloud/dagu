@@ -139,6 +139,27 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, err, "nothing of the deleted project refuses a new one of its name")
 }
 
+// TestDeleteProjectFinishesPartialRemoval: a delete run again after one
+// that removed a state directory's record but not the rest of it removes
+// what is left, so a new project of the name finds none of it.
+func TestDeleteProjectFinishesPartialRemoval(t *testing.T) {
+	ctx := context.Background()
+	f := newDeleteFixture(t)
+	stateDir := filepath.Join(f.cfg.Paths.DataDir, "projects", "weather")
+	require.NoError(t, os.Remove(filepath.Join(stateDir, "project.json")))
+	leftover := filepath.Join(stateDir, "leftover.json")
+	require.NoError(t, os.WriteFile(leftover, []byte("{}"), 0o600))
+	_, err := f.registry.SetDeleting(ctx, f.weather.ID, true)
+	require.NoError(t, err)
+
+	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
+	require.NoError(t, err)
+	assert.NoFileExists(t, leftover)
+	_, err = persisfile.CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	assert.NoFileExists(t, leftover)
+}
+
 // changeOnGet is a collection whose first read of record id is followed by
 // change: a write another process makes between a read and the write after
 // it.

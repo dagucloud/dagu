@@ -399,14 +399,15 @@ func removeProject(
 }
 
 // removeStateDir removes dir, a state directory of p, unless it records
-// another project.
+// another project. A dir that records none, as one that a delete stopped
+// part way through left, is removed too: the registry entry, which keeps
+// the name from a new project, goes only after it.
 func removeStateDir(dir string, p project.Project) error {
 	record, err := projectrecord.Read(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
-	case record.ID != p.ID:
+	}
+	if err == nil && record.ID != p.ID {
 		return nil
 	}
 	if err := fileutil.RemoveAll(dir); err != nil {
