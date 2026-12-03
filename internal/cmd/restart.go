@@ -442,7 +442,9 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			if gone || len(newer) > 0 {
 				return nil
 			}
-			if !statusMissing(err) {
+			// A new attempt's status file is created empty and holds no
+			// status until its first write.
+			if !statusMissing(err) && !errors.Is(err, dagrun.ErrCorruptedStatusData) {
 				return fmt.Errorf("failed to read the status of attempt %s: %w", attempt.ID(), err)
 			}
 		}
@@ -509,6 +511,16 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	}
 	if alive {
 		return true, nil
+	}
+	// A process that hosts runs in itself outlives them, so its identity
+	// counts only while the attempt is still the run's newest and the run
+	// still exists.
+	newer, gone, listErr := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
+	if listErr != nil {
+		return false, listErr
+	}
+	if gone || len(newer) > 0 {
+		return false, nil
 	}
 	matched, _, _ := procutil.MatchesStartTime(int(st.PID), st.PIDStartedAt)
 	return matched, nil

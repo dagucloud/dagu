@@ -609,6 +609,61 @@ func (l *countingListCalls) ListAttempts(ctx context.Context, ref ir.DAGRunRef) 
 	return l.attemptLister.ListAttempts(ctx, ref)
 }
 
+// A new worker attempt's status file is created empty and holds no status
+// until its first write. The restart waits for that write instead of
+// failing, and then stops the attempt.
+func TestRestartStopEmptyWorkerRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-empty-retry"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, stopped)
+
+	retryStartedAt := startedAt.Add(time.Second)
+	retry, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, retryStartedAt, runID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(th.Context))
+	endAttempt(t, th, dag.DAG, runID, stopped, startedAt, onWorker)
+	requireKeepsWaiting(t, stop)
+
+	require.NoError(t, retry.Write(th.Context, ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Running, 0, retryStartedAt,
+		ir.WithAttemptID(retry.ID()), onWorker)))
+	require.NoError(t, retry.Close(th.Context))
+	require.Eventually(t, func() bool {
+		aborting, err := retry.IsAborting(th.Context)
+		return err == nil && aborting
+	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the retry to stop")
+	endAttempt(t, th, dag.DAG, runID, retry, retryStartedAt, onWorker)
+	require.NoError(t, <-stop.done)
+}
+
+// A run removed while a restart waits on its local attempt leaves no status
+// and no process record. The process that hosted the attempt outlives it, so
+// its identity does not keep the restart waiting.
+func TestRestartStopRemovedHostedRun(t *testing.T) {
+	t.Parallel()
+
+	pidStartedAt, ok := procutil.StartTime(os.Getpid())
+	if !ok {
+		t.Skip("the start time of a process cannot be read on this host")
+	}
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "hosted-removed"
+	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, os.Getpid(), pidStartedAt)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
+	require.NoError(t, handle.Stop(th.Context))
+	require.NoError(t, os.RemoveAll(runDir))
+	requireStopReturns(t, stop)
+}
+
 // requireStopReturns requires the restart's stop to return without an error.
 func requireStopReturns(t *testing.T, stop *backgroundStop) {
 	t.Helper()
