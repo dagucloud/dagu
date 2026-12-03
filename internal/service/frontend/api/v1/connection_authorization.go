@@ -63,8 +63,8 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 	if body.Mode != nil && *body.Mode == "" {
 		return api.ConnectionAuthorizationStart{}, badConnectionRequest("mode must be omitted or name a redirect mode")
 	}
-	// A client that cannot show a user code, such as the UI, learns where
-	// to sign in instead.
+	// A client that cannot show a user code learns where to sign in
+	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
 		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
 			conn.Name, conn.Name, workspaceFlag(conn.Workspace)))

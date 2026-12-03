@@ -3,6 +3,7 @@
 
 import {
   ConnectionAuthorizationPhase,
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
@@ -37,7 +38,12 @@ import {
 } from './shared';
 import { StarterDAGs } from './StarterDAGs';
 import { cimdRefused } from './mcp';
-import { type ConnectState, useConnectSession } from './useConnectSession';
+import {
+  type ConnectStart,
+  type ConnectState,
+  EXPIRED_REASON,
+  useConnectSession,
+} from './useConnectSession';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
 
@@ -91,11 +97,19 @@ export function ConnectDialog({
   onRemoved: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const flow = useConnectSession(connection.name, connection.workspace);
+  // A device_code connection signs in only in device code mode, which the
+  // server never picks on its own.
+  const deviceCode = connection.grant === ConnectionGrant.device_code;
+  const startMode = deviceCode ? ConnectionRedirectMode.device_code : undefined;
+  const flow = useConnectSession(
+    connection.name,
+    connection.workspace,
+    startMode
+  );
   const predicted = usePredictedRedirect(connection, open);
   const [pasted, setPasted] = useState('');
   const phase = flow.state?.phase;
-  const mode = flow.session?.mode ?? predicted.redirect?.mode;
+  const mode = flow.session?.mode ?? startMode ?? predicted.redirect?.mode;
   // A client that discovery obtained has its redirect URI already, so
   // nobody registers it.
   const discovered =
@@ -123,7 +137,8 @@ export function ConnectDialog({
   const notification = connection.workspace === '';
   const clientId = flow.session?.clientId ?? predicted.app?.clientId;
   const isPaste = mode === ConnectionRedirectMode.paste;
-  const unavailable = !flow.session && predicted.known && !predicted.redirect;
+  const unavailable =
+    !deviceCode && !flow.session && predicted.known && !predicted.redirect;
   const title =
     connection.status === ConnectionStatus.pending
       ? ts('Connect {name}', { name: connection.name })
@@ -189,6 +204,9 @@ export function ConnectDialog({
                   {ts('Signing in failed: {reason}', {
                     reason: flow.state?.reason ?? '',
                   })}
+                  {deviceCode && (
+                    <DeviceCodeFailure reason={flow.state?.reason ?? ''} />
+                  )}
                 </div>
               )}
               {offerDCR && <AddAgainWithDCR name={connection.name} dcr={dcr} />}
@@ -225,14 +243,17 @@ export function ConnectDialog({
                   )}
               </div>
               {phase === ConnectionAuthorizationPhase.waiting &&
-                flow.session && (
+                flow.session &&
+                (mode === ConnectionRedirectMode.device_code ? (
+                  <WaitingForCode session={flow.session} />
+                ) : (
                   <WaitingForConsent
                     authorizationUrl={flow.session.authorizationUrl}
                     expiresAt={flow.session.expiresAt}
                     popupBlocked={flow.popupBlocked}
                     shareable={mode === ConnectionRedirectMode.server_callback}
                   />
-                )}
+                ))}
               {isPaste && phase === ConnectionAuthorizationPhase.waiting && (
                 <div className="space-y-1.5">
                   <Label htmlFor="connection-pasted-url">
@@ -295,7 +316,9 @@ export function ConnectDialog({
               {flow.busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {phase === ConnectionAuthorizationPhase.failed
                 ? ts('Try again')
-                : ts('Open sign-in')}
+                : deviceCode
+                  ? ts('Get a sign-in code')
+                  : ts('Open sign-in')}
             </Button>
           ) : null}
         </DialogFooter>
@@ -458,6 +481,82 @@ function WaitingForConsent({
       </p>
     </div>
   );
+}
+
+/**
+ * The user code of a device code session and where to enter it. The
+ * server polls the provider, and the dialog reads the session until it
+ * moves on.
+ */
+function WaitingForCode({
+  session,
+}: {
+  session: ConnectStart;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <div className="space-y-2 rounded-md border border-border p-2">
+      <p className="flex items-center gap-2">
+        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        {ts('Waiting for the code to be entered on any device…')}
+      </p>
+      <CopyableValue
+        label={ts('Code to enter')}
+        value={session.userCode ?? ''}
+      />
+      <CopyableValue
+        label={ts('Where to enter the code')}
+        value={session.verificationUri ?? session.authorizationUrl}
+      />
+      <Button asChild size="sm" variant="outline">
+        <a
+          href={session.authorizationUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+          {ts('Open sign-in page')}
+        </a>
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        {ts('The session ends at {time}.', {
+          time: dayjs(session.expiresAt).format('HH:mm'),
+        })}
+      </p>
+    </div>
+  );
+}
+
+// The provider's error when the account's owner refuses (RFC 8628,
+// section 3.5).
+const ACCESS_DENIED = 'access_denied';
+
+// The reasons of a device code session whose code ran out: the session's
+// own expiry, and the provider's error.
+const EXPIRED_REASONS = new Set([EXPIRED_REASON, 'expired_token']);
+
+/** What the reason of a failed device code session means, when known. */
+function DeviceCodeFailure({
+  reason,
+}: {
+  reason: string;
+}): React.ReactElement | null {
+  const { ts } = useI18n();
+  // A provider's reason reads "<error code>: <description>".
+  const code = reason.split(':', 1)[0]?.trim() ?? '';
+  if (code === ACCESS_DENIED) {
+    return <p className="mt-1">{ts('The sign-in was denied.')}</p>;
+  }
+  if (EXPIRED_REASONS.has(code)) {
+    return (
+      <p className="mt-1">
+        {ts(
+          'The code expired before anyone entered it. Try again for a new code.'
+        )}
+      </p>
+    );
+  }
+  return null;
 }
 
 function ConfirmAccount({

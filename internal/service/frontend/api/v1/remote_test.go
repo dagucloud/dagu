@@ -47,36 +47,22 @@ func serveRemoteNodeRequest(t *testing.T, server config.Server, user *auth.User,
 	t.Helper()
 
 	var remoteCalled atomic.Bool
-	remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		remoteCalled.Store(true)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
-	})
-	status := serveRemoteNodeRequestTo(t, remote, server, user, method, path, "", nil)
+	status := serveRemoteNodeRequestTo(t, recordingRemoteNode(&remoteCalled), server, user, method, path, "", nil)
 	return status, remoteCalled.Load()
 }
 
 // serveRemoteNodeRequestTo sends a request with body for the "edge" remote
-// node, served by remote, through the API routes as user. It returns the local
-// response status.
+// node, served by remote, through the API routes as user under builtin auth.
+// It returns the local response status.
 func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.Server, user *auth.User, method, path, body string, header http.Header) int {
 	t.Helper()
 
-	remoteServer := httptest.NewServer(remote)
-	t.Cleanup(remoteServer.Close)
-
 	server.APIBasePath = "/api/v1"
 	server.Auth = config.Auth{Mode: config.AuthModeBuiltin}
-	a := &API{
+	router := remoteNodeRouter(t, &API{
 		config:      &config.Config{Server: server},
 		authService: remoteSyncAuthService{user: user},
-		remoteNodeResolver: remotenode.NewResolver([]config.RemoteNode{{
-			Name:       "edge",
-			APIBaseURL: remoteServer.URL + "/api/v1",
-		}}, nil),
-	}
-	router := chi.NewRouter()
-	require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
+	}, remote)
 
 	request := httptest.NewRequest(method, path+"?remoteNode=edge", strings.NewReader(body))
 	maps.Copy(request.Header, header)
@@ -85,6 +71,32 @@ func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.S
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 	return recorder.Code
+}
+
+// remoteNodeRouter returns the API routes of a, with the "edge" remote node
+// served by remote.
+func remoteNodeRouter(t *testing.T, a *API, remote http.Handler) http.Handler {
+	t.Helper()
+
+	remoteServer := httptest.NewServer(remote)
+	t.Cleanup(remoteServer.Close)
+	a.remoteNodeResolver = remotenode.NewResolver([]config.RemoteNode{{
+		Name:       "edge",
+		APIBaseURL: remoteServer.URL + "/api/v1",
+	}}, nil)
+	router := chi.NewRouter()
+	require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
+	return router
+}
+
+// recordingRemoteNode answers every request with an empty JSON object and
+// sets called.
+func recordingRemoteNode(called *atomic.Bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called.Store(true)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
 }
 
 // A remote node runs proxied requests with its stored credential, so the
@@ -181,6 +193,56 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 			assert.Equal(t, test.wantCall, called)
 			if !test.wantCall {
 				assert.Equal(t, http.StatusForbidden, status)
+			}
+		})
+	}
+}
+
+// A public path skips sign-in, but a remote node runs a forwarded request with
+// its stored credential, so a request for a remote node needs a signed-in
+// caller on every path.
+func TestRemoteNodeNeedsSignIn(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		signedIn   bool
+		wantCall   bool
+		wantStatus int
+	}{
+		{name: "public metrics", method: http.MethodGet, path: "/api/v1/metrics", wantStatus: http.StatusForbidden},
+		{name: "public metrics posted", method: http.MethodPost, path: "/api/v1/metrics", wantStatus: http.StatusUnauthorized},
+		{name: "health", method: http.MethodGet, path: "/api/v1/health", wantStatus: http.StatusUnauthorized},
+		{name: "setup", method: http.MethodGet, path: "/api/v1/auth/setup", wantStatus: http.StatusUnauthorized},
+		{name: "webhook", method: http.MethodGet, path: "/api/v1/webhooks/deploy", wantStatus: http.StatusUnauthorized},
+		{name: "signed-in caller", method: http.MethodGet, path: "/api/v1/dags", signedIn: true, wantCall: true},
+	}
+	server := config.Server{
+		APIBasePath: "/api/v1",
+		Metrics:     config.MetricsAccessPublic,
+		Auth: config.Auth{
+			Mode:  config.AuthModeBasic,
+			Basic: config.AuthBasic{Username: "admin", Password: "secret"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var remoteCalled atomic.Bool
+			router := remoteNodeRouter(t, &API{config: &config.Config{Server: server}}, recordingRemoteNode(&remoteCalled))
+
+			request := httptest.NewRequest(test.method, test.path+"?remoteNode=edge", nil)
+			if test.signedIn {
+				request.SetBasicAuth("admin", "secret")
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+
+			assert.Equal(t, test.wantCall, remoteCalled.Load())
+			if !test.wantCall {
+				assert.Equal(t, test.wantStatus, recorder.Code)
 			}
 		})
 	}
