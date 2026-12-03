@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,12 +26,16 @@ type logRecord struct {
 }
 
 const (
-	ignoredClientCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
-	ignoredCert     = "Peer TLS setting ignored: peer.cert_file (/etc/dagu/client.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
-	ignoredSkip     = "Peer TLS setting ignored: peer.skip_tls_verify (true) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
+	ignoredCert = "Peer TLS setting ignored: peer.cert_file (/etc/dagu/client.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
+	ignoredSkip = "Peer TLS setting ignored: peer.skip_tls_verify (true) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
 )
 
 func TestLogPeerTransport(t *testing.T) {
+	// /etc/dagu/ca.crt does not exist, so the TLS files do not load.
+	_, missing := os.ReadFile("/etc/dagu/ca.crt")
+	require.Error(t, missing)
+	ignoredClientCA := "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: failed to read CA certificate: " + missing.Error()
+
 	for _, tc := range []struct {
 		name    string
 		command string
@@ -44,7 +49,13 @@ func TestLogPeerTransport(t *testing.T) {
 			want:    []logRecord{{"INFO", "Peer transport: h2c (from no TLS source)"}},
 		},
 		{
-			name:    "UnsetIgnoresFile",
+			name:    "UnsetUsesFiles",
+			command: "worker",
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: publishedCAFile(t), SkipTLSVerify: true}),
+			want:    []logRecord{{"INFO", "Peer transport: TLS (from peer TLS files)"}},
+		},
+		{
+			name:    "UnsetIgnoresFileThatDoesNotLoad",
 			command: "worker",
 			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt"}),
 			want: []logRecord{

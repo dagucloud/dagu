@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	h2cNoSource   = "Peer transport: h2c (from no TLS source)"
-	h2cInsecure   = "Peer transport: h2c (from peer.insecure: true)"
-	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
+	h2cNoSource = "Peer transport: h2c (from no TLS source)"
+	h2cInsecure = "Peer transport: h2c (from peer.insecure: true)"
+	// ignoredFileCA starts the warning, which ends with the read error.
+	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: "
 )
 
 // A worker logs the transport it uses, and what selected it, at start
@@ -49,8 +50,8 @@ func TestWorkerCACertFileFlag(t *testing.T) {
 	waitForOutput(t, worker, "Peer transport: built-in TLS (from peer.ca_cert_file)")
 }
 
-// A TLS file without peer.insecure: false selects no TLS, as before Spec 108,
-// and the worker says how to use it (Spec 108 §Ignored File).
+// A TLS file that does not load selects no TLS, and the worker says why
+// (Spec 108 §Ignored Settings).
 func TestWorkerIgnoredFile(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
