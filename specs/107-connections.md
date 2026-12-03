@@ -59,7 +59,8 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
-  An `mcp` connection fails the step before any request.
+  An `mcp` connection fails the step before any request, without getting
+  a token.
 - `mail_accounts.<address>.connection`
   ([Declared Connections](#declared-connections),
   [Checks at Use](#checks-at-use), [Binding](#binding),
@@ -1103,12 +1104,17 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   asks again when the token runs low.
 - Token export asks for 50 minutes.
 - A token refreshes only when its remaining life is shorter than the
-  effective `minTTL`, or after a rejection of the stored token.
+  effective `minTTL`, or after a rejection of the stored token obtained at
+  least a minute earlier.
 - A caller whose token a resource rejected reports that token. The broker
-  refreshes only while the reported token is still the stored one.
-  Otherwise the report causes no refresh: it returns the stored token, as
-  any token request does, refreshing only when that token's remaining life
-  is shorter than the effective `minTTL`.
+  refreshes only while the reported token is still the stored one and was
+  obtained at least a minute earlier. Otherwise the report causes no
+  refresh: it returns the stored token, as any token request does,
+  refreshing only when that token's remaining life is shorter than the
+  effective `minTTL`. A server that refuses a token that new refuses it for
+  a reason a refresh does not fix, such as a wrong username, so a server
+  that refuses every token causes at most one refresh per connection and
+  resource a minute.
 - A connection in `pending` or `needs_reconnect`, or whose app is
   `invalid`, fails at once, without calling the provider. A run process
   keeps using a token it already holds, as
@@ -1336,7 +1342,9 @@ the coordinator must be upgraded, and the run's other steps run.
 #### Masking
 
 - A token that a step uses is masked in the step's logs, run status, and
-  outputs, without becoming an environment variable.
+  outputs, without becoming an environment variable. A step whose consumer
+  refuses its connection's provider, such as `http.request` or mail with
+  an `mcp` connection, gets no token.
 - A token minted while the step runs, such as by a forced refresh, is
   masked from then on.
 - The stdout and stderr logs of every step of a run with at least one
@@ -1357,6 +1365,8 @@ The owning specs define each field. Every use follows these rules.
 #### Rejected Tokens
 
 - A 401 whose token is the stored one causes one refresh and one retry.
+  When that token was obtained less than a minute earlier, the retry sends
+  it again without a refresh, as [Contract](#contract) states.
 - A 401 whose token is older than the stored one takes the stored token and
   retries once, without a refresh.
 - The grants `api_key` and `static` neither refresh nor retry. Specs 093
