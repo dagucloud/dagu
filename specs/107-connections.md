@@ -153,8 +153,9 @@ Implemented so far:
   grant, signing in through server callback or paste mode; loopback needs
   the CLI's listener. The connection page changes its scopes and bound
   hosts. A `device_code` connection on a `public` client with a device
-  URL signs in through [Device Code](#device-code) in the API and the
-  CLI; the UI does not start it yet.
+  URL signs in through [Device Code](#device-code) in the API, the CLI,
+  and the UI: the Custom OAuth2 tile registers a public client and offers
+  the grant, and Connect and Reconnect show the user code.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`. The getting started list
@@ -774,7 +775,7 @@ starter (UI or CLI)          Dagu server                       provider
 | Cloud relay | No usable public URL, and an online license whose Dagu Cloud serves the relay | `<cloud_url>/oauth/callback` | `web` |
 | Loopback | The CLI runs where a browser can open | An `http://127.0.0.1` URL on a random port that the CLI listens on | `desktop` |
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
-| Device code | A `device_code` connection, when the caller asks for it. `oauth2` now; Microsoft with its presets | None. The CLI shows a code to enter on another device | `public` |
+| Device code | A `device_code` connection, when the caller asks for it. `oauth2` now; Microsoft with its presets | None. The UI or the CLI shows a code to enter on another device | `public` |
 
 - The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
@@ -838,8 +839,8 @@ starter (UI or CLI)          Dagu server                       provider
   answered with `authorization_pending` or `slow_down`, or one that may
   pass, writes nothing.
 - A `POST .../authorization` for a `device_code` connection that names no
-  device code mode, as the UI's does, is refused with a message that
-  names `dagu connection reconnect`.
+  device code mode is refused with a message that names
+  `dagu connection reconnect`.
 - A process polls at most 16 device code sessions at once. A start beyond
   them is refused with `rate_limited`, and no session starts.
 - A session whose process stops is no longer polled, and expires.
@@ -1619,6 +1620,11 @@ dagu connection apps remove APP
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
+- Connect and Reconnect of a `device_code` connection open no popup. They
+  show the user code and the verification URI, each with a copy button,
+  and a link to the URI, and read the session as server callback mode
+  does until the server's poll moves it on. A denied or expired code, and
+  a start beyond the 16 sessions, each say so.
 - Try it asks before calling a tool that is not marked read-only.
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
