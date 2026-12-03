@@ -659,16 +659,15 @@ func TestRejected(t *testing.T) {
 		name     string
 		rejected string
 		// age is how long ago the stored token was obtained, zero when
-		// unknown, and expiresIn how long it stays valid.
+		// unknown.
 		age       time.Duration
-		expiresIn time.Duration
 		wantToken string
 		wantCalls int
 	}{
-		{name: "Stored", rejected: "at-1", expiresIn: time.Hour, wantToken: "at-2", wantCalls: 1},
-		{name: "Older", rejected: "at-0", expiresIn: time.Hour, wantToken: "at-1"},
-		{name: "Recent", rejected: "at-1", age: 10 * time.Second, expiresIn: time.Hour, wantToken: "at-1"},
-		{name: "PastFloor", rejected: "at-1", age: 2 * time.Minute, expiresIn: time.Hour, wantToken: "at-2", wantCalls: 1},
+		{name: "Stored", rejected: "at-1", wantToken: "at-2", wantCalls: 1},
+		{name: "Older", rejected: "at-0", wantToken: "at-1"},
+		{name: "Recent", rejected: "at-1", age: 10 * time.Second, wantToken: "at-1"},
+		{name: "PastFloor", rejected: "at-1", age: 2 * time.Minute, wantToken: "at-2", wantCalls: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -678,7 +677,7 @@ func TestRejected(t *testing.T) {
 			})
 			f.update(t, func(st *connection.TokenState) {
 				now := time.Now()
-				at := connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(tt.expiresIn)}
+				at := connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(time.Hour)}
 				if tt.age > 0 {
 					at.IssuedAt = now.Add(-tt.age)
 				}
@@ -722,8 +721,11 @@ func TestRejectedRefreshFloor(t *testing.T) {
 		at.IssuedAt = time.Now().Add(-2 * time.Minute)
 		st.AccessTokens[""] = at
 	})
-	_, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
+	// The refresh returns the rejected token again, which is new now, so
+	// the call hands it out rather than failing the refresh.
+	token, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
 	require.NoError(t, err)
+	assert.Equal(t, "at-2", token)
 	assert.Equal(t, 2, f.endpoint.calls())
 }
 

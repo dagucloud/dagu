@@ -56,8 +56,9 @@ func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome 
 			st.Status = connection.TokenStatusConnected
 			st.Generation = 1
 			st.RefreshToken = "conformance-refresh-token"
+			// The token is older than a minute, so a 401 to it refreshes.
 			st.AccessTokens = map[string]connection.AccessToken{
-				"": {Token: firstToken, IssuedAt: now, ExpiresAt: now.Add(time.Hour)},
+				"": {Token: firstToken, IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)},
 			}
 			return nil
 		})
