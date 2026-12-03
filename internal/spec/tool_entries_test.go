@@ -201,6 +201,12 @@ func TestToolMapErrors(t *testing.T) {
 		{"name not a string", "dags:\n        - name: {a: 1}\n", "name is required"},
 		{"unknown key", "dags:\n        - name: a\n          retries: 3\n", `llm.dags[0]: unknown field "retries".`},
 		{"misspelled key", "dags:\n        - nme: a\n", `llm.dags[0]: unknown field "nme". Did you mean "name"?`},
+		{"params not a map", "dags:\n        - name: a\n          params: [x]\n", "field 'llm.dags[0].params': params must be a map from an input name to a value"},
+		{"blank input name", "dags:\n        - name: a\n          params: {\" \": secret-text}\n", "field 'llm.dags[0].params': an input name must not be empty"},
+		{"from_ai false", "dags:\n        - name: a\n          params: {x: {from_ai: false}}\n", "field 'llm.dags[0].params.x.from_ai': from_ai must be true or an object"},
+		{"from_ai a string", "dags:\n        - name: a\n          params: {x: {from_ai: yes please}}\n", "field 'llm.dags[0].params.x.from_ai': from_ai must be true or an object"},
+		{"from_ai unknown key", "dags:\n        - name: a\n          params: {x: {from_ai: {descripton: d}}}\n", `llm.dags[0].params.x.from_ai: unknown field "descripton". Did you mean "description"?`},
+		{"blank description", "dags:\n        - name: a\n          params: {x: {from_ai: {description: \" \"}}}\n", "field 'llm.dags[0].params.x.from_ai.description': description must be a non-empty string"},
 		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
 		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},
 	}

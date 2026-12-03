@@ -129,17 +129,19 @@ func parseDAGEntry(item any, path string) (ir.ToolEntry, error) {
 	return entry, nil
 }
 
+// parseToolParams reads the key params of an entry of dags. An error names the
+// path and never the value, which can be a credential.
 func parseToolParams(raw any, path string) (map[string]ir.ToolParam, error) {
 	values, ok := raw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError(path, raw, fmt.Errorf("params must be a map from an input name to a value"))
+		return nil, ir.NewValidationError(path, nil, errors.New("params must be a map from an input name to a value"))
 	}
 	params := make(map[string]ir.ToolParam, len(values))
 	for _, name := range sortedKeys(values) {
 		value := values[name]
 		paramPath := path + "." + name
 		if strings.TrimSpace(name) == "" {
-			return nil, ir.NewValidationError(path, raw, fmt.Errorf("an input name must not be empty"))
+			return nil, ir.NewValidationError(path, nil, errors.New("an input name must not be empty"))
 		}
 		if object, ok := value.(map[string]any); ok {
 			if fromAI, isAI := object["from_ai"]; isAI {
@@ -161,12 +163,14 @@ func parseToolParams(raw any, path string) (map[string]ir.ToolParam, error) {
 	return params, nil
 }
 
+// parseFromAI reads the value of from_ai: true, or an object with the key
+// description.
 func parseFromAI(raw any, path string) (ir.ToolParam, error) {
 	switch v := raw.(type) {
 	case bool:
 		if !v {
-			return ir.ToolParam{}, ir.NewValidationError(path, raw,
-				fmt.Errorf("from_ai must be true or an object; omit the input to leave it to the model"))
+			return ir.ToolParam{}, ir.NewValidationError(path, nil,
+				errors.New("from_ai must be true or an object; omit the input to leave it to the model"))
 		}
 		return ir.ToolParam{FromAI: true}, nil
 	case map[string]any:
@@ -179,14 +183,15 @@ func parseFromAI(raw any, path string) (ir.ToolParam, error) {
 		for _, value := range v {
 			text, ok := value.(string)
 			if !ok || strings.TrimSpace(text) == "" {
-				return ir.ToolParam{}, ir.NewValidationError(path+".description", value,
-					fmt.Errorf("description must be a non-empty string"))
+				return ir.ToolParam{}, ir.NewValidationError(path+".description", nil,
+					errors.New("description must be a non-empty string"))
 			}
 			param.Description = strings.TrimSpace(text)
 		}
 		return param, nil
 	default:
-		return ir.ToolParam{}, ir.NewValidationError(path, raw, fmt.Errorf("from_ai must be true or an object"))
+		return ir.ToolParam{}, ir.NewValidationError(path, nil,
+			fmt.Errorf("from_ai must be true or an object, got %s", describeYAMLKind(raw)))
 	}
 }
 
