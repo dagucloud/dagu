@@ -476,6 +476,21 @@ func TestInPlacePages(t *testing.T) {
 	assert.True(t, holds())
 }
 
+// TestInPlacePagesThroughLink: a link in the in-place folder refuses the
+// delete, since a read by page ID follows it to the pages it leads to.
+func TestInPlacePagesThroughLink(t *testing.T) {
+	f := newWikiFixture(t)
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
+	if err := os.Symlink(t.TempDir(), filepath.Join(f.cfg.Paths.WikiDir, "ops", "alias")); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+
+	held, err := f.wikis.InPlacePages(t.Context(), f.ops)
+	require.NoError(t, err)
+	assert.True(t, held)
+}
+
 // TestInPlacePagesOfUnlistedFolder: a v2 workspace whose name is no valid
 // page ID, such as -billing, has no page the wiki shows, so nothing in its
 // folder refuses the delete.

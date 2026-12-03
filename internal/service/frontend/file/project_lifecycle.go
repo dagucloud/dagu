@@ -181,8 +181,8 @@ func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]
 }
 
 // holdsPages reports whether dir, the folder of the wiki path id, holds a
-// page that the wiki shows: a regular .md file, reached through no symbolic
-// link, whose page ID and folders' page IDs are valid.
+// page that the wiki shows, a regular .md file whose page ID and folders'
+// page IDs are valid, or a symbolic link, which a read may follow to pages.
 func holdsPages(dir, id string) (bool, error) {
 	if wiki.ValidatePageID(id) != nil {
 		return false, nil
@@ -198,6 +198,11 @@ func holdsPages(dir, id string) (bool, error) {
 		name := entry.Name()
 		switch {
 		case entry.Type()&fs.ModeSymlink != 0:
+			// A read by page ID follows a link, so the pages it may lead
+			// to count, whatever lists show.
+			if wiki.ValidatePageID(id+"/"+strings.TrimSuffix(name, ".md")) == nil {
+				return true, nil
+			}
 		case entry.IsDir():
 			if holds, err := holdsPages(filepath.Join(dir, name), id+"/"+name); holds || err != nil {
 				return holds, err
