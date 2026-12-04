@@ -183,22 +183,47 @@ publish() {
     done | { grep -oE '[0-9a-f]{64}' || true; } | sort -u
   )"
 
-  # Files go up before the indexes that point at them.
+  # An upload that stops part way can leave dnf's repomd.xml without its
+  # signature, and uploading the same tree again completes it. The retry
+  # keeps the hashes read above, those of the indexes this run replaces.
+  local attempt
+  for attempt in 1 2 3; do
+    if upload "$bucket"; then
+      break
+    fi
+    if [ "$attempt" -eq 3 ]; then
+      return 1
+    fi
+    echo "Upload attempt ${attempt} failed, retrying." >&2
+    sleep 30
+  done
+
+  prune "$bucket" "$existing" "$previous"
+}
+
+# Uploads the tree in the current directory, the files before the indexes
+# that point at them. It runs where set -e does not apply, so each command
+# returns its own failure.
+upload() {
+  local bucket="$1" key
   aws s3 sync . "$bucket" --no-progress --size-only --cache-control "$IMMUTABLE" \
     --exclude '*' \
     --include 'apt/pool/*' --include 'apt/dists/*/by-hash/*' \
     --include 'rpm/*/Packages/*' --include 'rpm/*/repodata/*' \
-    --exclude 'rpm/*/repodata/repomd.xml*'
+    --exclude 'rpm/*/repodata/repomd.xml*' || return
   for key in gpg.key \
     apt/dists/*/main/binary-*/Packages apt/dists/*/main/binary-*/Packages.gz \
     apt/dists/*/Release apt/dists/*/Release.gpg apt/dists/*/InRelease \
     rpm/*/repodata/repomd.xml rpm/*/repodata/repomd.xml.asc rpm/dagu.repo; do
-    aws s3 cp --no-progress --cache-control "$MUTABLE" "$key" "$bucket/$key"
+    aws s3 cp --no-progress --cache-control "$MUTABLE" "$key" "$bucket/$key" || return
   done
+}
 
-  # Packages that left the channels go at once. Hash-named indexes and
-  # metadata go once neither the new nor the replaced indexes name them.
-  local name
+# Deletes the packages that left the channels at once, and the hash-named
+# indexes and metadata once neither the new nor the replaced indexes name
+# them.
+prune() {
+  local bucket="$1" existing="$2" previous="$3" key name
   while read -r key; do
     [ -n "$key" ] && [ ! -e "$key" ] || continue
     case "$key" in

@@ -60,14 +60,4 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKAGES_R2_SECRET_ACCESS_KEY }}
           # R2 needs a region, and ignores it.
           AWS_DEFAULT_REGION: auto
-        # A publish that stops part way can leave dnf's repomd.xml without its
-        # signature. Publishing the same tree again completes it.
-        run: |
-          for attempt in 1 2 3; do
-            if scripts/ci/linux-package-repo.sh publish "${RUNNER_TEMP}/repo"; then
-              exit 0
-            fi
-            echo "Publish attempt ${attempt} failed."
-            sleep 30
-          done
-          exit 1
+        run: scripts/ci/linux-package-repo.sh publish "${RUNNER_TEMP}/repo"
