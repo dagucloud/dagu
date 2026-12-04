@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -46,9 +47,12 @@ type projectSyncs struct {
 	settings map[string]*gitsync.Config
 	// globalStarted reports that git_sync has started. mu guards it.
 	globalStarted bool
-	// stopped reports that stop was called. mu guards it.
-	stopped bool
-	// starts runs git_sync's start.
+	// stopped reports that stop was called, and retrying that a retry is
+	// due. mu guards them. quit closes on stop.
+	stopped  bool
+	retrying bool
+	quit     chan struct{}
+	// starts runs git_sync's start and the retries.
 	starts sync.WaitGroup
 }
 
@@ -77,6 +81,7 @@ func newProjectSyncs(
 		globalCfg: globalCfg,
 		running:   make(map[string]*projectSync),
 		settings:  make(map[string]*gitsync.Config),
+		quit:      make(chan struct{}),
 	}
 }
 
@@ -135,9 +140,14 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		running.stop()
 	}
 
+	unknown := false
 	for id, proj := range live {
 		stores, ok := p.stores.Get(id)
 		if !ok {
+			p.mu.Lock()
+			_, read := p.settings[id]
+			p.mu.Unlock()
+			unknown = unknown || !read
 			continue
 		}
 		p.mu.Lock()
@@ -150,23 +160,65 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		if err != nil {
 			logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
 				slog.String("project", proj.Name), tag.Error(err))
-			continue
 		}
 		p.mu.Lock()
 		if p.stopped {
 			p.mu.Unlock()
 			return
 		}
+		if settings == nil && err != nil {
+			// The settings are read again on the next change or retry;
+			// until then, the ones read last still apply.
+			_, read := p.settings[id]
+			unknown = unknown || !read
+			p.mu.Unlock()
+			continue
+		}
 		p.settings[id] = settings
 		running := &projectSync{stores: stores, cancel: func() {}}
 		p.running[id] = running
-		if settings != nil && settings.Enabled {
+		// Settings whose credentials did not decrypt name the paths
+		// git_sync leaves out, but do not run.
+		if err == nil && settings != nil && settings.Enabled {
 			p.startLocked(proj, running, settings)
 		}
 		p.mu.Unlock()
 	}
 
+	if unknown {
+		// git_sync waits until it knows what every project syncs.
+		p.retryLater()
+		return
+	}
 	p.startGlobal()
+}
+
+// readRetry is the wait before the settings that could not be read, or
+// the stores that did not open, are tried again.
+const readRetry = 30 * time.Second
+
+// retryLater follows the cache again after readRetry.
+func (p *projectSyncs) retryLater() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopped || p.retrying {
+		return
+	}
+	p.retrying = true
+	p.starts.Go(func() {
+		select {
+		case <-p.ctx.Done():
+		case <-p.quit:
+		case <-time.After(readRetry):
+			p.mu.Lock()
+			p.retrying = false
+			p.mu.Unlock()
+			if err := p.stores.Refresh(p.ctx); err != nil {
+				logger.Warn(p.ctx, "Failed to read the project registry", tag.Error(err))
+				p.retryLater()
+			}
+		}
+	})
 }
 
 // read returns the git sync settings of the project whose stores are
@@ -223,6 +275,9 @@ func (p *projectSyncs) startGlobal() {
 // have stopped.
 func (p *projectSyncs) stop() {
 	p.mu.Lock()
+	if !p.stopped {
+		close(p.quit)
+	}
 	p.stopped = true
 	running := make([]*projectSync, 0, len(p.running))
 	for _, r := range p.running {

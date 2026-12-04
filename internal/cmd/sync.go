@@ -688,8 +688,10 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 		if err != nil {
 			return nil, err
 		}
+		// Settings whose credentials do not decrypt still name the
+		// project's repository and path.
 		projectSync, err := store.Get(ctx)
-		if err != nil {
+		if err != nil && projectSync == nil {
 			return nil, fmt.Errorf("project %q: %w", p.Name, err)
 		}
 		syncs = append(syncs, projectSync)

@@ -187,6 +187,37 @@ func (c *GitClient) Open() error {
 	return nil
 }
 
+// remoteAuth returns the authentication for a fetch or push from the
+// clone. It refuses when the clone's origin is not the configured
+// repository, so no credential goes to a repository the configuration no
+// longer names.
+func (c *GitClient) remoteAuth() (transport.AuthMethod, error) {
+	if c.repo != nil {
+		if err := c.checkOrigin(); err != nil {
+			return nil, err
+		}
+	}
+	return c.getAuth()
+}
+
+// checkOrigin returns an error when the clone has an origin that is not the
+// configured repository.
+func (c *GitClient) checkOrigin() error {
+	remote, err := c.repo.Remote("origin")
+	if errors.Is(err, git.ErrRemoteNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read the clone's origin: %w", err)
+	}
+	urls := remote.Config().URLs
+	if len(urls) > 0 && repositoryKey(urls[0]) != repositoryKey(c.cfg.Repository) {
+		return fmt.Errorf("the clone at %s fetches from %v, not %s; remove the clone to sync the configured repository",
+			c.repoPath, urls, c.cfg.Repository)
+	}
+	return nil
+}
+
 // IsCloned checks if the repository has been cloned.
 func (c *GitClient) IsCloned() bool {
 	_, err := os.Stat(filepath.Join(c.repoPath, ".git"))
@@ -199,7 +230,7 @@ func (c *GitClient) Fetch(ctx context.Context) error {
 		return err
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return err
 	}
@@ -228,7 +259,7 @@ func (c *GitClient) Pull(ctx context.Context) (*PullResult, error) {
 		return nil, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return nil, err
 	}
@@ -632,7 +663,7 @@ func (c *GitClient) Push(ctx context.Context) error {
 		return ErrPushDisabled
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return err
 	}

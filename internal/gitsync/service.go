@@ -206,6 +206,11 @@ type serviceImpl struct {
 
 	// excluded returns the paths the service leaves out, or is nil.
 	excluded func() []string
+	// excludedNow holds excluded's paths while a pull or status check runs,
+	// so that all of its passes leave out the same paths. snapshot reports
+	// that it is set. mu guards both.
+	excludedNow []string
+	snapshot    bool
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
@@ -220,17 +225,32 @@ func WithExcludedPaths(excluded func() []string) ServiceOption {
 }
 
 // isExcluded reports whether relPath, an item ID or a path relative to
-// Config.Path, lies under a path that the service leaves out.
+// Config.Path, lies under a path that the service leaves out. The caller
+// holds mu.
 func (s *serviceImpl) isExcluded(relPath string) bool {
 	if s.excluded == nil {
 		return false
 	}
-	for _, dir := range s.excluded() {
+	excluded := s.excludedNow
+	if !s.snapshot {
+		excluded = s.excluded()
+	}
+	for _, dir := range excluded {
 		if dir == "." || strings.HasPrefix(relPath, dir+"/") {
 			return true
 		}
 	}
 	return false
+}
+
+// holdExcluded fixes the paths the service leaves out until the returned
+// func is called. The caller holds mu.
+func (s *serviceImpl) holdExcluded() (release func()) {
+	if s.excluded == nil {
+		return func() {}
+	}
+	s.excludedNow, s.snapshot = s.excluded(), true
+	return func() { s.excludedNow, s.snapshot = nil, false }
 }
 
 // NewService creates a new Git sync service. Empty Wiki and calendar paths
@@ -267,6 +287,7 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
 
@@ -1162,6 +1183,7 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
 
@@ -1260,6 +1282,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
 
@@ -1368,6 +1391,7 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1443,6 +1467,7 @@ func (s *serviceImpl) Forget(_ context.Context, itemIDs []string) ([]string, err
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1490,6 +1515,7 @@ func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1522,6 +1548,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1624,6 +1651,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1784,6 +1812,7 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1843,6 +1872,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -2037,6 +2067,7 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	status.Repository = s.cfg.Repository
 	status.Branch = s.cfg.Branch
@@ -2106,6 +2137,7 @@ func (s *serviceImpl) GetSyncItemStatus(_ context.Context, itemID string) (*Sync
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -2135,6 +2167,7 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -3201,6 +3234,13 @@ func (s *serviceImpl) safeItemRepoPath(itemID string, kind SyncItemKind, extensi
 	}
 	if s.isInventoryFile(repoPath) {
 		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "is the git sync inventory file, which Dagu never writes"}
+	}
+	relPath := repoPath
+	if s.cfg != nil && s.cfg.Path != "" {
+		relPath = strings.TrimPrefix(repoPath, cleanRepoPath(s.cfg.Path)+"/")
+	}
+	if s.isExcluded(relPath) {
+		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "lies in a path this git sync leaves out"}
 	}
 	return repoPath, nil
 }

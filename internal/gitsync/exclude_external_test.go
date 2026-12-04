@@ -119,9 +119,10 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 		excluded []string
 	)
 	svc := gitsync.NewService(&gitsync.Config{
-		Enabled:    true,
-		Repository: remotePath,
-		Branch:     "main",
+		Enabled:     true,
+		Repository:  remotePath,
+		Branch:      "main",
+		PushEnabled: true,
 	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithExcludedPaths(func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -135,6 +136,14 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	mu.Lock()
 	excluded = []string{"ops"}
 	mu.Unlock()
+
+	// While the state still lists it, the item cannot be deleted from the
+	// remote, and no item moves under the excluded path.
+	require.ErrorContains(t, svc.Delete(ctx, "ops/etl", "remove", true), "leaves out")
+	require.ErrorContains(t, svc.Move(ctx, "main", "ops/main", "move", true), "leaves out")
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "ops/etl.yaml"))
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "main.yaml"))
+
 	commitPullExternalTestFile(t, remoteRepo, remotePath, "ops/report.yaml", "steps: []\n", "report")
 	removePullExternalTestFile(t, remoteRepo, "ops/etl.yaml", "remove etl")
 
@@ -149,4 +158,32 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	assert.Contains(t, status.Items, "main")
 	assert.NotContains(t, status.Items, "ops/etl")
 	assert.NotContains(t, status.Items, "ops/report")
+}
+
+// A clone whose origin is not the configured repository is not fetched, so
+// no credential goes to the repository the settings named before.
+func TestPullRefusesCloneOfOtherRepository(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	oldRemote := filepath.Join(root, "old")
+	oldRepo := initPullExternalTestRepo(t, oldRemote)
+	commitPullExternalTestFile(t, oldRepo, oldRemote, "old.yaml", "steps: []\n", "old")
+	newRemote := filepath.Join(root, "new")
+	newRepo := initPullExternalTestRepo(t, newRemote)
+	commitPullExternalTestFile(t, newRepo, newRemote, "new.yaml", "steps: []\n", "new")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, oldRemote)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: newRemote,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+
+	_, err := svc.Pull(ctx)
+	require.ErrorContains(t, err, "remove the clone")
+	assert.NoFileExists(t, filepath.Join(dagsDir, "old.yaml"))
 }

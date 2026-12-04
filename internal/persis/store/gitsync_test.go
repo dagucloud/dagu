@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -58,6 +59,27 @@ func TestGitSyncStore(t *testing.T) {
 			assert.False(t, strings.Contains(string(data), secret), "%s holds %s", f, secret)
 		}
 	}
+}
+
+// Settings whose credentials another key encrypted still name their
+// repository and path.
+func TestGitSyncStoreOtherKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	saved := &gitsync.Config{
+		Enabled: true, Repository: "github.com/acme/dags", Branch: "main", Path: "ops",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "secret"},
+	}
+	require.NoError(t, store.NewGitSyncStore(file.NewCollection(dir), newTestEncryptor(t)).Save(t.Context(), saved))
+
+	other, err := crypto.NewEncryptor("another-key")
+	require.NoError(t, err)
+	got, err := store.NewGitSyncStore(file.NewCollection(dir), other).Get(t.Context())
+	require.Error(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "github.com/acme/dags", got.Repository)
+	assert.Equal(t, "ops", got.Path)
+	assert.Empty(t, got.Auth.Token)
 }
 
 func TestGitSyncStoreWithoutKey(t *testing.T) {

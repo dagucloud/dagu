@@ -52,7 +52,9 @@ func NewGitSyncStore(col persis.Collection, enc *crypto.Encryptor) *GitSyncStore
 	return &GitSyncStore{rec: NewSingleRecord[gitSyncRecord](col, gitSyncRecordID), enc: enc}
 }
 
-// Get returns the stored settings, or nil when none are stored.
+// Get returns the stored settings, or nil when none are stored. When a
+// credential cannot be decrypted, it returns the settings without that
+// credential along with the error, so the repository and path stay known.
 func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 	var rec gitSyncRecord
 	found, err := s.rec.Load(ctx, &rec)
@@ -77,6 +79,7 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 		},
 		Commit: gitsync.CommitConfig{AuthorName: rec.AuthorName, AuthorEmail: rec.AuthorEmail},
 	}
+	var errs []error
 	for _, field := range []struct {
 		enc string
 		dst *string
@@ -86,8 +89,11 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 		{rec.SSHPassphraseEnc, &cfg.Auth.SSHPassphrase},
 	} {
 		if *field.dst, err = s.decrypt(field.enc); err != nil {
-			return nil, fmt.Errorf("git sync store: decrypt credentials: %w", err)
+			errs = append(errs, err)
 		}
+	}
+	if len(errs) > 0 {
+		return cfg, fmt.Errorf("git sync store: decrypt credentials: %w", errors.Join(errs...))
 	}
 	return cfg, nil
 }
