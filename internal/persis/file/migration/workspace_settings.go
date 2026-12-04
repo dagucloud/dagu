@@ -180,10 +180,10 @@ type storedSecret struct {
 // moveSecrets writes the secrets of workspace ws, and every global secret
 // whose ref ws has no secret of, into to as to's own. The secrets of ws's
 // profile defaults, which layers maps to ws, take the refs of to's own
-// profile defaults. A profile's secret in to that no profile of to points
-// at, by inUse, is left from a deleted entry and gives its ref up. It
-// returns, by the ID of each secret it read, the ID of the secret of its
-// ref in to.
+// profile defaults. When a profile's secret in to that no profile of to
+// points at, by inUse, holds the ref, the secret is written under the ref
+// with migratedRefSuffix. It returns, by the ID of each secret it read, the
+// ID of the secret in to that stands for it.
 func moveSecrets(
 	ctx context.Context, from, to persis.Collection, ws string, layers, inUse map[string]string, held func() error,
 ) (map[string]string, error) {
@@ -212,9 +212,16 @@ func moveSecrets(
 				ids[s.Secret.ID] = taken
 				return nil
 			}
-			if err := to.Delete(ctx, taken); err != nil {
-				return fmt.Errorf("remove the unused secret %s: %w", s.Secret.Ref, err)
+			// A secret a deleted profile entry left behind holds the ref,
+			// and a DAG may still read it. The profile's secret keeps the
+			// value v2 used under a ref of its own; profiles find it by ID.
+			alternate := *s.Secret
+			alternate.Ref += migratedRefSuffix
+			if taken, ok := refs[alternate.Ref]; ok {
+				ids[s.Secret.ID] = taken
+				return nil
 			}
+			s = storedSecret{Secret: &alternate, Versions: s.Versions}
 		}
 		data, err := json.Marshal(s)
 		if err != nil {
@@ -253,8 +260,12 @@ func moveSecrets(
 	return ids, nil
 }
 
+// migratedRefSuffix ends the ref of a profile's secret that migration
+// writes beside another secret of the profile ref.
+const migratedRefSuffix = "-v2"
+
 // isProfileSecretRef reports whether ref is the ref a profile entry's secret
-// takes, which only that entry uses.
+// takes.
 func isProfileSecretRef(ref string) bool {
 	return strings.HasPrefix(ref, profileDefaultsRefPrefix) || strings.HasPrefix(ref, "runtime-profiles/")
 }
@@ -313,11 +324,7 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 	if err != nil {
 		return err
 	}
-	ref, err := profile.WorkspaceInheritedRef(ws)
-	if err != nil {
-		return err
-	}
-	own, err := inheritedProfile(ctx, from, ref)
+	own, err := workspaceDefaults(ctx, from, ws)
 	if err != nil {
 		return err
 	}
@@ -366,6 +373,17 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 		return fmt.Errorf("write the profile defaults: %w", err)
 	}
 	return nil
+}
+
+// workspaceDefaults returns the profile defaults of workspace ws, or nil
+// when it has none. A workspace whose name an older release accepted and
+// today's rules reserve has none.
+func workspaceDefaults(ctx context.Context, store profile.Store, ws string) (*profile.Profile, error) {
+	ref, err := profile.WorkspaceInheritedRef(ws)
+	if err != nil {
+		return nil, nil
+	}
+	return inheritedProfile(ctx, store, ref)
 }
 
 func inheritedProfile(ctx context.Context, store profile.Store, ref profile.InheritedRef) (*profile.Profile, error) {
@@ -629,12 +647,12 @@ func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws stri
 			}
 		}
 	}
-	ref, err := profile.WorkspaceInheritedRef(ws)
-	if err != nil {
-		return err
-	}
-	if err := from.profiles.Delete(ctx, ref.StorageName()); err != nil {
-		return err
+	// An older release accepted workspace names that today's rules
+	// reserve, and kept no profile defaults for them.
+	if ref, err := profile.WorkspaceInheritedRef(ws); err == nil {
+		if err := from.profiles.Delete(ctx, ref.StorageName()); err != nil {
+			return err
+		}
 	}
 	if err := from.notifications.DeleteRouteSet(ctx, notification.RouteScopeWorkspace, ws); err != nil &&
 		!errors.Is(err, notification.ErrRouteSetNotFound) {

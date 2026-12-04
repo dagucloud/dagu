@@ -467,4 +467,10 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 		ResolveRuntime(ctx, profile.RuntimeRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"TOKEN": "billing-default"}, resolved.Defaults.Secrets)
+	// The secret the removed entry left stays, since a DAG may read it.
+	left, err := secrets.GetByRef(ctx, "", profile.GlobalInheritedRef().SecretRef("TOKEN"))
+	require.NoError(t, err)
+	value, _, err := secrets.ResolveValue(ctx, left.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "removed", value)
 }

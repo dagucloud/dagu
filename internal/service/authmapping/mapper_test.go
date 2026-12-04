@@ -127,11 +127,7 @@ func TestMapperMapProjects(t *testing.T) {
 	mapper, err := New(Config{
 		DefaultRole:   auth.RoleOperator,
 		GroupMappings: map[string]auth.Role{"operators": auth.RoleOperator},
-		// Workspace keys are ignored while project mapping is on.
-		WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-			"operators": {{Workspace: "legacy", Role: auth.RoleManager}},
-		},
-		Projects: registry,
+		Projects:      registry,
 		ProjectMappings: map[string][]ProjectGrantConfig{
 			"payments-readers": {{Project: "payments", Role: auth.RoleViewer}},
 			"payments-devs":    {{Project: "Payments", Role: auth.RoleDeveloper}},
@@ -208,7 +204,8 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 	mappings := map[string][]ProjectGrantConfig{
 		"devs":    {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
 		"ops":     {{Project: "ops", Role: auth.RoleManager}},
-		"by-name": {{Project: "CON-2", Role: auth.RoleManager}},
+		"by-name": {{Project: "con-2", Role: auth.RoleManager}},
+		"stale":   {{Project: "OPS", Role: auth.RoleManager}},
 		"legacy":  {{Project: "billing", Role: auth.RoleOperator}},
 	}
 	native, err := New(Config{
@@ -243,6 +240,13 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 		auth.ProjectGrant{ProjectID: ids["ops"], Role: auth.RoleManager},
 	), result.ProjectGrants)
 	assert.Empty(t, result.UnknownProjects)
+
+	// v2 told workspaces apart by case, so a workspace name that no
+	// project came from names no project of another case.
+	result, err = mapper.Map(ctx, []string{"stale"})
+	require.NoError(t, err)
+	assert.Empty(t, result.ProjectGrants)
+	assert.Equal(t, []string{"OPS"}, result.UnknownProjects)
 
 	// Two names of one project keep the stronger role.
 	result, err = mapper.Map(ctx, []string{"devs", "by-name"})
