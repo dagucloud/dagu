@@ -224,7 +224,7 @@ func (s *ProjectStores) openLibrary(cfg *config.Config, name string, opts Projec
 
 	library := *s
 	library.ProjectSettings = &ProjectSettings{Paths: paths, cfg: cfg, server: s.server, backend: s.backend}
-	library.openRuns(cfg, paths, newProjectBackend(paths), runPaths(cfg, paths, false),
+	library.openRuns(cfg, paths, NewProjectBackend(paths), runPaths(cfg, paths, false),
 		filepath.Join(paths.OtherStateDir, ephemeralRunsDirName), opts)
 	library.libraryState = library.StateStore
 	library.StateStore = scopedStateStore{dag: library.libraryState, rootDAG: library.libraryState, other: s.projectState}
@@ -368,7 +368,7 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 		Paths:   paths,
 		cfg:     cfg,
 		server:  server,
-		backend: newProjectBackend(paths),
+		backend: NewProjectBackend(paths),
 		v2Dirs:  v2Dirs,
 	}, nil
 }

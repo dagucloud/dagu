@@ -76,8 +76,11 @@ type Mapper struct {
 	defaultRole       auth.Role
 	groupMappings     map[string]auth.Role
 	workspaceMappings map[string][]auth.WorkspaceGrant
-	projects          project.Registry
-	projectMappings   map[string][]ProjectGrantConfig
+	// workspaceNames reports that the project mappings were read from
+	// workspace_mappings, whose names are v2 workspace names.
+	workspaceNames  bool
+	projects        project.Registry
+	projectMappings map[string][]ProjectGrantConfig
 	// defaultAccess is the default workspace access, or the default project
 	// access while project mapping is on.
 	defaultAccess string
@@ -106,6 +109,9 @@ func New(config Config) (*Mapper, error) {
 	var err error
 	if config.Projects != nil {
 		mapper.projectMappings, err = compileProjectMappings(config.ProjectMappings)
+		// The workspace keys and the project keys are never both set, so
+		// workspace mappings beside project mapping are their source.
+		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
 	} else {
 		mapper.workspaceMappings, err = compileWorkspaceMappings(config.WorkspaceMappings)
 	}
@@ -178,7 +184,7 @@ func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][
 			if strings.TrimSpace(grant.Project) == "" {
 				return nil, fmt.Errorf("project mapping for group %q names no project", group)
 			}
-			key := strings.ToLower(grant.Project)
+			key := grant.Project
 			if _, ok := seen[key]; ok {
 				return nil, fmt.Errorf("duplicate project %q in mapping for group %q", grant.Project, group)
 			}
@@ -198,8 +204,8 @@ func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][
 func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 	var bestGlobal auth.Role
 	mergedGrants := make(map[string]auth.Role)
-	// projectGrants holds the strongest grant on each project, keyed by the
-	// lower-case name, since project names ignore case.
+	// projectGrants holds the strongest grant on each project name as
+	// written. Names that differ in case only meet when they resolve.
 	projectGrants := make(map[string]ProjectGrantConfig)
 	matchCount := 0
 
@@ -223,10 +229,9 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 		if grants, ok := m.projectMappings[group]; ok {
 			matched = true
 			for _, grant := range grants {
-				key := strings.ToLower(grant.Project)
-				current, exists := projectGrants[key]
+				current, exists := projectGrants[grant.Project]
 				if !exists || grant.Role.Outranks(current.Role) {
-					projectGrants[key] = grant
+					projectGrants[grant.Project] = grant
 				}
 			}
 		}
@@ -275,11 +280,21 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
 	}
+	if m.workspaceNames && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
+		// v2 limited such a user to no workspace, which still showed it
+		// the DAGs without a workspace.
+		named = map[string]ProjectGrantConfig{project.DefaultName: {Project: project.DefaultName, Role: auth.RoleViewer}}
+	}
 	grants, unknown, err := m.resolveProjects(ctx, named)
 	if err != nil {
 		return Result{}, err
 	}
 	result := Result{ProjectGrants: grants, UnknownProjects: unknown, MatchCount: matchCount}
+	if bestGlobal.Valid() && m.workspaceNames {
+		// v2 applied a matched global role in every workspace in place of
+		// the workspace grants.
+		result.ProjectGrants = nil
+	}
 	switch {
 	case bestGlobal.Valid():
 		result.Role, result.WorkspaceAccess = bestGlobal, auth.AllWorkspaceAccess()
@@ -292,7 +307,11 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 }
 
 // resolveProjects returns the grants of named on registered projects, ordered
-// by project ID, and the sorted names of the projects the registry lacks.
+// by project ID, and the sorted names of the projects the registry lacks. A
+// name read from workspace_mappings is first the exact name of the v2
+// workspace a project was migrated from, so a renamed workspace keeps its
+// groups, and no other project. Any other name is a project's exact name, and else a
+// project's name without regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
@@ -301,21 +320,47 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	if err != nil {
 		return nil, nil, fmt.Errorf("list projects for group mappings: %w", err)
 	}
-	ids := make(map[string]string, len(projects))
+	exact := make(map[string]string, len(projects))
+	migrated := make(map[string]string, len(projects))
+	folded := make(map[string]string, len(projects))
 	for _, p := range projects {
-		ids[strings.ToLower(p.Name)] = p.ID
+		exact[p.Name] = p.ID
+		folded[strings.ToLower(p.Name)] = p.ID
+		if p.MigratedFrom != "" && m.workspaceNames {
+			migrated[p.MigratedFrom] = p.ID
+		}
 	}
-	var (
-		grants  []auth.ProjectGrant
-		unknown []string
-	)
-	for key, grant := range named {
-		id, ok := ids[key]
+	roles := make(map[string]auth.Role, len(named))
+	var unknown []string
+	for name, grant := range named {
+		var (
+			id string
+			ok bool
+		)
+		switch {
+		case strings.EqualFold(name, project.DefaultName):
+			// The default project is never a migrated workspace's, also
+			// for a workspace an older release let take its name.
+			id, ok = folded[project.DefaultName]
+		case m.workspaceNames:
+			// A v2 workspace name names only the project made of it.
+			id, ok = migrated[name]
+		default:
+			if id, ok = exact[name]; !ok {
+				id, ok = folded[strings.ToLower(name)]
+			}
+		}
 		if !ok {
 			unknown = append(unknown, grant.Project)
 			continue
 		}
-		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: grant.Role})
+		if current, exists := roles[id]; !exists || grant.Role.Outranks(current) {
+			roles[id] = grant.Role
+		}
+	}
+	var grants []auth.ProjectGrant
+	for id, role := range roles {
+		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role})
 	}
 	slices.SortFunc(grants, func(a, b auth.ProjectGrant) int { return strings.Compare(a.ProjectID, b.ProjectID) })
 	slices.Sort(unknown)

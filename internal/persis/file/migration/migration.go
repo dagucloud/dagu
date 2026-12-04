@@ -50,8 +50,10 @@ const (
 	// that plans moves an earlier one did not make raises it, so the
 	// migration runs again where the earlier one finished. Version 1 planned
 	// no moves; version 2 moves the default project's state; version 3
-	// makes each workspace a project and moves its DAGs' state on into it.
-	planVersion = 3
+	// makes each workspace a project and moves its DAGs' state on into it;
+	// version 4 gives each such project its workspace's settings and grants
+	// and puts the logs of sub-DAG runs beside their records.
+	planVersion = 4
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -127,6 +129,9 @@ type Migrator struct {
 	// finished is the last plan version that the journal records as
 	// finished. Only the process that holds the lock sets it.
 	finished int
+	// held fences the writes a planner makes: it fails once this process
+	// lost the lock. It is set while the process holds the lock.
+	held func() error
 
 	mu       sync.Mutex
 	progress Progress
@@ -165,7 +170,14 @@ func New(
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
-	m.planMoves = versionPlanner(cfg, func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) })
+	m.planMoves = versionPlanner(cfg,
+		func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) },
+		func() error {
+			if m.held == nil {
+				return fmt.Errorf("plan the migration: %w", dirlock.ErrLockNotHeld)
+			}
+			return m.held()
+		})
 	return m
 }
 
@@ -238,7 +250,9 @@ func (m *Migrator) checkDone() (bool, error) {
 
 func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) error {
 	held, stopRenewing := m.keepLock(ctx)
+	m.held = held
 	defer func() {
+		m.held = nil
 		stopRenewing()
 		_ = m.lock.Unlock()
 	}()
