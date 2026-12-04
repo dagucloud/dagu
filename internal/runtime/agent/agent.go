@@ -940,7 +940,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	payload, err := webhookPayload(a.dag)
+	payload, err := webhookPayload(a.dag.Params)
 	if err != nil {
 		return err
 	}
@@ -1033,7 +1033,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.logWriterFactory != nil {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
-	ctx = runtime.NewContext(ctx, payload.dag, a.dagRunID, a.logFile, contextOpts...)
+	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)

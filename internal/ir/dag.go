@@ -950,7 +950,8 @@ func (d *DAG) ParamDeclarations() map[string]any {
 	return params
 }
 
-// ParamValues returns named runtime parameter values for ${params.name}.
+// ParamValues returns named runtime parameter values for ${params.name}, each
+// as ReferencedParamValue gives it.
 func (d *DAG) ParamValues() map[string]any {
 	if d == nil {
 		return nil
@@ -964,7 +965,7 @@ func (d *DAG) ParamValues() map[string]any {
 		if !isNamedValueParam(name) {
 			continue
 		}
-		params[name] = value
+		params[name] = ReferencedParamValue(name, value)
 	}
 	if len(params) == 0 {
 		return nil

@@ -157,6 +157,9 @@ func ResolveWorkingDir(ctx context.Context, dag *ir.DAG) (string, error) {
 func dotenvEnvScope(dag *ir.DAG) *cmnvalue.EnvScope {
 	scope := cmnvalue.NewEnvScope(nil, true)
 	if params := buildenv.ToMap(dag.Params); len(params) > 0 {
+		for name, value := range params {
+			params[name] = ir.ReferencedParamValue(name, value)
+		}
 		scope = scope.WithEntries(params, cmnvalue.EnvSourceParam)
 	}
 	if len(dag.PresolvedBuildEnv) > 0 {

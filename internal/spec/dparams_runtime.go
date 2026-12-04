@@ -644,7 +644,7 @@ func addEntryToParamScope(scope **cmnvalue.EnvScope, entry dagParamEntry, index 
 	if name == "" {
 		return
 	}
-	*scope = (*scope).WithEntry(name, entry.Value, cmnvalue.EnvSourceParam)
+	*scope = (*scope).WithEntry(name, ir.ReferencedParamValue(name, entry.Value), cmnvalue.EnvSourceParam)
 }
 
 func addEntryToParamValues(params cmnvalue.Values, entry dagParamEntry) {
@@ -655,7 +655,7 @@ func addEntryToParamValues(params cmnvalue.Values, entry dagParamEntry) {
 	if !isParamReferenceName(name) {
 		return
 	}
-	params[name] = entry.Value
+	params[name] = ir.ReferencedParamValue(name, entry.Value)
 }
 
 func paramScopeName(entry dagParamEntry, index int) string {

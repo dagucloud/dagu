@@ -935,7 +935,7 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	}
 	for _, p := range s.result.Params {
 		if k, v, ok := strings.Cut(p, "="); ok {
-			scope = scope.WithEntry(k, v, cmnvalue.EnvSourceParam)
+			scope = scope.WithEntry(k, ir.ReferencedParamValue(k, v), cmnvalue.EnvSourceParam)
 		}
 	}
 	// Merged env is ordered base-config entries first, DAG's own entries after,
@@ -2385,7 +2385,7 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 			paramVars := make(map[string]string, len(result.Params))
 			for _, p := range result.Params {
 				if k, v, ok := strings.Cut(p, "="); ok {
-					paramVars[k] = v
+					paramVars[k] = ir.ReferencedParamValue(k, v)
 				}
 			}
 			ctx.envScope.scope = ctx.envScope.scope.WithEntries(paramVars, cmnvalue.EnvSourceParam)
@@ -2418,7 +2418,7 @@ func paramValuesFromResult(result *paramsResult) cmnvalue.Values {
 	for _, param := range result.Params {
 		name, value, ok := strings.Cut(param, "=")
 		if ok && isParamReferenceName(name) {
-			params[name] = value
+			params[name] = ir.ReferencedParamValue(name, value)
 		}
 	}
 	if len(params) == 0 {
@@ -2483,11 +2483,40 @@ func detectJSONParams(input string) string {
 
 // buildResolvedParamsJSON returns a JSON representation of the resolved params.
 // If the raw input was JSON, the original payload is returned to preserve structure.
+// buildResolvedParamsJSON returns the params as JSON: the input itself when
+// it is JSON, else the pairs. A withheld param is left out.
 func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, error) {
-	if rawJSON := detectJSONParams(rawInput); rawJSON != "" {
-		return rawJSON, nil
+	paramsJSON := detectJSONParams(rawInput)
+	if paramsJSON == "" {
+		var err error
+		if paramsJSON, err = marshalParamPairs(paramPairs); err != nil {
+			return "", err
+		}
 	}
-	return marshalParamPairs(paramPairs)
+	for _, pair := range paramPairs {
+		if ir.WithheldParam(pair.Name, pair.Value) {
+			paramsJSON = withoutParam(paramsJSON, pair.Name)
+		}
+	}
+	return paramsJSON, nil
+}
+
+// withoutParam returns params JSON without name, or paramsJSON itself when it
+// is not an object holding name.
+func withoutParam(paramsJSON, name string) string {
+	var params map[string]json.RawMessage
+	if json.Unmarshal([]byte(paramsJSON), &params) != nil {
+		return paramsJSON
+	}
+	if _, ok := params[name]; !ok {
+		return paramsJSON
+	}
+	delete(params, name)
+	data, err := json.Marshal(params)
+	if err != nil {
+		return paramsJSON
+	}
+	return string(data)
 }
 
 func parseDAGRetryInterval(v any) (time.Duration, string, error) {

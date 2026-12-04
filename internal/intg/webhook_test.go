@@ -128,6 +128,9 @@ name: webhook-large-payload
 params:
   - WEBHOOK_PAYLOAD: '%s'
 
+env:
+  - DAG_PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+
 steps:
   - name: payload-file
     run: echo "$WEBHOOK_PAYLOAD_FILE"
@@ -135,7 +138,7 @@ steps:
       shell: bash
     output: PAYLOAD_FILE
   - name: payload-sizes
-    run: echo "${#WEBHOOK_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ')"
+    run: echo "${#WEBHOOK_PAYLOAD} ${#DAG_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ')"
     with:
       shell: bash
     output: PAYLOAD_SIZES
@@ -153,7 +156,7 @@ steps:
 `, strings.Repeat("a", 200_000)))
 		dag.Agent().RunSuccess(t)
 		dag.AssertOutputs(t, map[string]any{
-			"PAYLOAD_SIZES": "0 200000",
+			"PAYLOAD_SIZES": "0 0 200000",
 			"PARAMS_JSON":   "{}",
 			// Linux refuses to start a step with an entry this long.
 			"ENV_ENTRIES": "fits",
@@ -214,6 +217,7 @@ params:
 
 env:
   - DAG_PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+  - DAG_PARAMS: ${params}
 
 steps:
   - name: param
@@ -226,7 +230,7 @@ steps:
   - name: params
     env:
       - ALL_PARAMS: ${params}
-    run: echo "$ALL_PARAMS"
+    run: echo "$ALL_PARAMS $DAG_PARAMS"
     with:
       shell: bash
     output: ALL_PARAMS
@@ -234,7 +238,35 @@ steps:
 		dag.Agent().RunSuccess(t)
 		dag.AssertOutputs(t, map[string]any{
 			"PAYLOAD_LENGTHS": "0 0",
-			"ALL_PARAMS":      "{}",
+			"ALL_PARAMS":      "{} {}",
+		})
+	})
+
+	// A param derived from the body is resolved without it, so the body
+	// reaches no step's environment through it.
+	t.Run("NULNotThroughDerivedParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-derived-params
+
+params:
+  - name: WEBHOOK_PAYLOAD
+    default: "a\0b"
+  - name: DERIVED
+    eval: "${params.WEBHOOK_PAYLOAD}"
+
+steps:
+  - name: derived
+    run: echo "${#DERIVED} $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: DERIVED
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"DERIVED": "0 610062",
 		})
 	})
 }
