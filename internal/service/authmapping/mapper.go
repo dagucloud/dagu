@@ -76,6 +76,9 @@ type Mapper struct {
 	defaultRole       auth.Role
 	groupMappings     map[string]auth.Role
 	workspaceMappings map[string][]auth.WorkspaceGrant
+	// workspaceNames reports that the project mappings were read from
+	// workspace_mappings, whose names are v2 workspace names.
+	workspaceNames bool
 	projects          project.Registry
 	projectMappings   map[string][]ProjectGrantConfig
 	// defaultAccess is the default workspace access, or the default project
@@ -106,6 +109,9 @@ func New(config Config) (*Mapper, error) {
 	var err error
 	if config.Projects != nil {
 		mapper.projectMappings, err = compileProjectMappings(config.ProjectMappings)
+		// The workspace keys and the project keys are never both set, so
+		// workspace mappings beside project mapping are their source.
+		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
 	} else {
 		mapper.workspaceMappings, err = compileWorkspaceMappings(config.WorkspaceMappings)
 	}
@@ -292,10 +298,10 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 
 // resolveProjects returns the grants of named on registered projects, ordered
 // by project ID, and the sorted names of the projects the registry lacks. A
-// name is first the exact name of the v2 workspace a project was migrated
-// from, as workspace_mappings names it, so a renamed workspace keeps its
-// groups, then a project's exact name, and last a project's name without
-// regard to case.
+// name read from workspace_mappings is first the exact name of the v2
+// workspace a project was migrated from, so a renamed workspace keeps its
+// groups. Any name is then a project's exact name, and last a project's
+// name without regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
@@ -310,7 +316,7 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	for _, p := range projects {
 		exact[p.Name] = p.ID
 		folded[strings.ToLower(p.Name)] = p.ID
-		if p.MigratedFrom != "" {
+		if p.MigratedFrom != "" && m.workspaceNames {
 			migrated[p.MigratedFrom] = p.ID
 		}
 	}

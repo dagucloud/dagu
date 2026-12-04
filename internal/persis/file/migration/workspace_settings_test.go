@@ -330,6 +330,10 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 		{Workspace: "deleted", Role: auth.RoleManager},
 	}}
 	everyone := auth.NewUser("everyone", "hash", auth.RoleDeveloper)
+	// A user that projects-on mapping limited to no workspace keeps no grant.
+	mapped := auth.NewUser("mapped", "hash", auth.RoleViewer)
+	mapped.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+	require.NoError(t, users.Create(ctx, mapped))
 	require.NoError(t, users.Create(ctx, limited))
 	require.NoError(t, users.Create(ctx, everyone))
 	keys, err := server.APIKeyStore()
@@ -367,6 +371,9 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	got, err = users.GetByID(ctx, everyone.ID)
 	require.NoError(t, err)
 	assert.Empty(t, got.ProjectGrants)
+	got, err = users.GetByID(ctx, mapped.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.ProjectGrants)
 
 	keys, err = server.APIKeyStore()
 	require.NoError(t, err)
@@ -401,6 +408,8 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, v2Defaults.SetVariable("TIER", "billing", "", time.Time{}))
 	require.NoError(t, v2Defaults.SetVariable("REGION", "v2", "", time.Time{}))
 	require.NoError(t, v2.profiles.Create(ctx, v2Defaults))
+	_, err = profile.NewManager(v2.profiles, v2.secrets).SetSecret(ctx, v2Defaults, "TOKEN", "billing-default", "")
+	require.NoError(t, err)
 
 	errStop := errors.New("stopped after the earlier release's moves")
 	earlier := newStateMigrator(t, in.cfg)
@@ -429,6 +438,14 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, liveDefaults.SetVariable("REGION", "live", "", time.Time{}))
 	require.NoError(t, settings.ProfileStore(ctx).Create(ctx, liveDefaults))
+	// A TOKEN default the project set and then removed leaves its secret,
+	// which holds the ref billing's TOKEN takes.
+	secrets := settings.SecretStore(ctx)
+	require.NotNil(t, secrets)
+	manager := profile.NewManager(settings.ProfileStore(ctx), secrets)
+	withToken, err := manager.SetSecret(ctx, liveDefaults, "TOKEN", "removed", "")
+	require.NoError(t, err)
+	require.NoError(t, manager.DeleteEntry(ctx, withToken, "TOKEN", ""))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
@@ -444,6 +461,10 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	for _, entry := range defaults.Entries {
 		values[entry.Key] = entry.Value
 	}
-	assert.Equal(t, map[string]string{"REGION": "live", "TIER": "billing"}, values,
+	assert.Equal(t, map[string]string{"REGION": "live", "TIER": "billing", "TOKEN": ""}, values,
 		"the project's own key stays and the workspace's other keys join it")
+	resolved, err := profile.NewProjectResolver(settings.ProfileStore(ctx), settings.SecretStore(ctx)).
+		ResolveRuntime(ctx, profile.RuntimeRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"TOKEN": "billing-default"}, resolved.Defaults.Secrets)
 }
