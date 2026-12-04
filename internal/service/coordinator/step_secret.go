@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -64,10 +65,11 @@ func (h *Handler) authorizeStepSecretReference(
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
 		return nil
 	}
-	// The agent of an agent DAG can run an action again while the attempt
-	// runs, and the request comes before the worker reports the new run, so
-	// the last status of an action is not final.
-	if dag.IsAgent() {
+	// The agent of an agent DAG can run an action, a step of dag.Steps, again
+	// while the attempt runs, and the request comes before the worker reports
+	// the new run, so the last status of an action is not final. A handler
+	// runs once.
+	if dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == stepName }) {
 		return nil
 	}
 	if node := statusNode(runStatus, stepName); node != nil && !nodeMayFetchSecret(node.Status) {

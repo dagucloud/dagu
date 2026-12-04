@@ -213,12 +213,41 @@ func TestStepSecretRunStart(t *testing.T) {
 
 // Spec 103, "Resolution": the agent of an agent DAG can run an action again
 // while the attempt runs, so an action that finished before still gets the
-// secret of its list.
+// secret of its list. The list and the attempt are still checked, and a
+// handler, which runs once, keeps the check of its status.
 func TestStepSecretAgentAction(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	f := newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.Type = ir.TypeAgent })
+	withHandler := f.status
+	withHandler.OnExit = &ir.Node{Step: ir.Step{Name: "on_exit"}, Status: ir.NodeSucceeded}
+	require.NoError(t, f.attempt.Write(ctx, withHandler))
 
-	resp, err := f.handler.ResolveSecretReference(context.Background(), f.request("done", false))
+	resp, err := f.handler.ResolveSecretReference(ctx, f.request("done", false))
 	require.NoError(t, err)
 	assert.Equal(t, stepSecretValue, resp.GetValue())
+
+	for _, tc := range []struct {
+		name     string
+		step     string
+		finished bool
+		want     string
+	}{
+		{"action without the list", "other", false, "does not list"},
+		{"finished handler", "on_exit", false, "the step has the final status succeeded"},
+		// Last: it writes the final status of the attempt.
+		{"finished attempt", "done", true, "the attempt has the final status succeeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.finished {
+				finished := withHandler
+				finished.Status = ir.Succeeded
+				require.NoError(t, f.attempt.Write(ctx, finished))
+			}
+			_, err := f.handler.ResolveSecretReference(ctx, f.request(tc.step, false))
+			require.Error(t, err)
+			assert.Equal(t, codes.PermissionDenied, status.Code(err))
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 }
