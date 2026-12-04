@@ -171,7 +171,7 @@ type projectUnits struct {
 	done     chan struct{}
 	stopOnce sync.Once
 
-	// mu guards projects, started, and busy. A unit joins running under mu,
+	// mu guards projects, started, busy, and the changes to missing. A unit joins running under mu,
 	// so it never joins after a change that drops its project was heard.
 	mu sync.Mutex
 	// projects is the registry's content as last heard.
@@ -191,7 +191,7 @@ type projectUnits struct {
 	tickMu  sync.Mutex
 	running map[string]*unit
 	// missing holds the projects last found missing, so each change is
-	// logged once. Only run touches it.
+	// logged once. Only run changes it, under mu.
 	missing map[string]bool
 }
 
@@ -261,6 +261,20 @@ func (u *projectUnits) wants(id string) bool {
 	defer u.mu.Unlock()
 	_, ok := u.wanted(id)
 	return ok
+}
+
+// awaited returns the IDs of the projects to have a unit by the
+// registry's content as last heard that were not found missing.
+func (u *projectUnits) awaited() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var ids []string
+	for _, p := range u.projects {
+		if _, ok := u.wanted(p.ID); ok && !u.missing[p.ID] {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
 }
 
 // wanted returns the project with the given ID when it is to have a unit
@@ -419,11 +433,15 @@ func (u *projectUnits) follow(ctx context.Context) {
 func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, missing bool) bool {
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
+		u.mu.Lock()
 		u.missing[p.ID] = true
+		u.mu.Unlock()
 		logger.Warn(ctx, "Not scheduling a project with no DAG directory or file that runs in place",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	case !missing && was:
+		u.mu.Lock()
 		delete(u.missing, p.ID)
+		u.mu.Unlock()
 		logger.Info(ctx, "Scheduling a project that is no longer missing",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	}

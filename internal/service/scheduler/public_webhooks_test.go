@@ -147,6 +147,30 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrWebhookNotFound)
 }
 
+// A registered project whose unit has not run since the scheduler
+// started holds back the relay's set, which would otherwise drop what
+// waits for its URLs; a missing one does not.
+func TestPublicWebhooksWaitForEveryProject(t *testing.T) {
+	t.Parallel()
+	f := newIdleUnitsFixture(t, 0)
+	f.process.webhooks = &fakeWebhooks{}
+	f.failOpen = map[string]bool{"sim": true}
+	f.startUnits(t)
+	sim := f.create(t, "sim")
+	f.writeDAG(t, sim, "auction")
+	f.registry.show(f.defaults, sim)
+	f.awaitPasses(t, 1)
+	every := newProjectWebhooks(f.process)
+
+	_, err := every.ListComplete(context.Background())
+	assert.Error(t, err)
+
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	f.awaitPasses(t, 2)
+	_, err = every.ListComplete(context.Background())
+	assert.NoError(t, err)
+}
+
 // fakeWebhooks is a project's webhooks.
 type fakeWebhooks struct {
 	list []*auth.Webhook

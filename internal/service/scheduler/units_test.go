@@ -522,6 +522,8 @@ type unitsFixture struct {
 	onRelease func([]string)
 	// webhooks holds, by project name, the webhooks a unit is built with.
 	webhooks map[string]publicwebhook.Webhooks
+	// failOpen names the projects whose units fail to build.
+	failOpen map[string]bool
 
 	// ctx and wg run the cache and the units until the test ends.
 	ctx context.Context
@@ -601,6 +603,9 @@ func (f *unitsFixture) startUnits(t *testing.T) {
 func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 	if f.onOpen != nil {
 		f.onOpen(p)
+	}
+	if f.failOpen[p.Name] {
+		return nil, errors.New("the unit cannot be built")
 	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
