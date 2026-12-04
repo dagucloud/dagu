@@ -171,6 +171,10 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	// which no profile default points at, stays global.
 	lookalike := "runtime-profile-defaults/workspaces/" + hex.EncodeToString([]byte("billing")) + "/key-00"
 	v2.putSecret(t, "", lookalike, "lookalike")
+	// billing's ordinary secret holds the ref billing's TOKEN default takes
+	// in the project. Both keep their values.
+	tokenRef := profile.GlobalInheritedRef().SecretRef("TOKEN")
+	v2.putSecret(t, "billing", tokenRef, "ordinary")
 
 	// Named profile, global defaults, and billing's defaults, each with a
 	// secret entry.
@@ -292,6 +296,7 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	assert.Equal(t, "global-pass", resolve(defaultSecrets, "db/pass"))
 	assert.Equal(t, "lookalike", resolve(defaultSecrets, lookalike))
 	assert.Equal(t, "lookalike", resolve(billingSecrets, lookalike))
+	assert.Equal(t, "ordinary", resolve(billingSecrets, tokenRef))
 	left, err := defaultSecrets.List(ctx, secret.ListOptions{})
 	require.NoError(t, err)
 	for _, sec := range left {
