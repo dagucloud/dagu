@@ -49,6 +49,9 @@ type Shared struct {
 	// each resolved path to the watched paths that resolve to it.
 	reals   map[string]string
 	aliases map[string][]string
+	// retired holds, by resolved path, the spellings released while
+	// another spelling is still held.
+	retired map[string][]string
 	open    int
 }
 
@@ -59,6 +62,7 @@ func NewShared(newWatcher func() FileWatcher) *Shared {
 		holders:    make(map[string][]*sharedWatcher),
 		reals:      make(map[string]string),
 		aliases:    make(map[string][]string),
+		retired:    make(map[string][]string),
 	}
 }
 
@@ -220,6 +224,7 @@ func (w *sharedWatcher) Add(name string) error {
 		real := resolve(name)
 		s.reals[name] = real
 		s.aliases[real] = append(s.aliases[real], name)
+		s.retired[real] = slices.DeleteFunc(s.retired[real], func(retired string) bool { return retired == name })
 	}
 	s.holders[name] = append(holders, w)
 	return nil
@@ -276,18 +281,19 @@ func (s *Shared) release(w *sharedWatcher, name string) {
 	delete(s.holders, name)
 	real := s.reals[name]
 	delete(s.reals, name)
-	aliases := slices.DeleteFunc(s.aliases[real], func(alias string) bool { return alias == name })
-	if len(aliases) > 0 {
+	// inotify keeps one watch for every spelling of a directory, so it is
+	// removed, under each spelling it had, only with the last one held.
+	if aliases := slices.DeleteFunc(s.aliases[real], func(alias string) bool { return alias == name }); len(aliases) > 0 {
 		s.aliases[real] = aliases
-	} else {
-		delete(s.aliases, real)
+		s.retired[real] = append(s.retired[real], name)
+		return
 	}
+	delete(s.aliases, real)
 	_ = s.base.Remove(name)
-	// inotify keeps one watch for every spelling of a directory, so the
-	// removal also ended the watch of the spellings still held.
-	for _, alias := range aliases {
-		_ = s.base.Add(alias)
+	for _, retired := range s.retired[real] {
+		_ = s.base.Remove(retired)
 	}
+	delete(s.retired, real)
 }
 
 // sendError hands err to w unless its queue is full. The caller holds the

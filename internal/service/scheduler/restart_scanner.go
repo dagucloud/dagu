@@ -176,9 +176,9 @@ type RestartScanner struct {
 	// onRunEnd, when set, learns the DAG of each run end the scanner reads,
 	// so another loop can follow run ends without reading the events again.
 	onRunEnd func(dagName string)
-	// followsRunEnds, when set, reports whether that loop needs the run
-	// ends now.
-	followsRunEnds func() bool
+	// followed, when set, returns the DAGs whose run ends that loop
+	// follows now.
+	followed func() []string
 
 	lastErrorLog      map[string]time.Time
 	lastEventErrorLog time.Time
@@ -268,19 +268,21 @@ func (s *RestartScanner) scan(ctx context.Context) {
 	now := s.cfg.Clock()
 	entries := s.cfg.Entries()
 	// The events are read while a DAG has a restart policy, or while the
-	// backfill dispatcher follows run ends through onRunEnd. Otherwise none
+	// backfill dispatcher follows the run ends of some DAG through onRunEnd. Otherwise none
 	// are read, and the next scan that reads them starts at the head of the
 	// event store and checks every DAG, as the first scan does.
-	if slices.ContainsFunc(entries, isService) || (s.followsRunEnds != nil && s.followsRunEnds()) {
+	var followed []string
+	if s.followed != nil {
+		followed = s.followed()
+	}
+	if slices.ContainsFunc(entries, isService) || len(followed) > 0 {
 		resumed := !s.tailing
 		s.readEvents(ctx, now)
 		// A run may have ended while no event was read, so onRunEnd hears
-		// of every DAG once when the reads resume.
+		// of every followed DAG once when the reads resume.
 		if resumed && s.tailing && s.onRunEnd != nil {
-			for _, entry := range entries {
-				if entry.DAG != nil {
-					s.onRunEnd(entry.DAG.Name)
-				}
+			for _, name := range followed {
+				s.onRunEnd(name)
 			}
 		}
 	} else {

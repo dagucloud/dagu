@@ -339,14 +339,6 @@ func (s *Scheduler) wakeBackfills(dagName string) {
 	}
 }
 
-// hasOpenBackfill reports whether a DAG the scheduler knows had an open
-// backfill when the dispatcher last read the backfills.
-func (s *Scheduler) hasOpenBackfill() bool {
-	return slices.ContainsFunc(s.entryReader.Entries(), func(entry DAGEntry) bool {
-		return entry.DAG != nil && s.backfills.HasOpen(entry.DAG.Name)
-	})
-}
-
 // advanceBackfills advances the open backfills of dagNames, or of every DAG
 // when dagNames is nil.
 func (s *Scheduler) advanceBackfills(ctx context.Context, dagNames []string) {

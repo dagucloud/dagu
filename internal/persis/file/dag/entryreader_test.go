@@ -566,7 +566,8 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 }
 
 // After the watcher drops events, which may have removed a directory made
-// again since, the reader watches its directories afresh.
+// again since, the reader's next refresh adds its watches again, keeping
+// the ones it has meanwhile.
 func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 	dir := t.TempDir()
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
@@ -584,8 +585,9 @@ func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 
 	watcher.errors <- fsnotify.ErrEventOverflow
 	require.Eventually(t, func() bool {
-		return watcher.count("remove", dir) == 1 && watcher.count("add", dir) == 2
+		return watcher.count("add", dir) == 2
 	}, 5*time.Second, 10*time.Millisecond)
+	assert.Zero(t, watcher.count("remove", dir))
 }
 
 // recordingWatcher records the watches added and removed; its events and

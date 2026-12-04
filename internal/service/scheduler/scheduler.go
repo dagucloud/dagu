@@ -284,7 +284,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
-			scheduler.restartScanner.followsRunEnds = scheduler.hasOpenBackfill
+			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs
 		}
 	}
 	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, scheduler)

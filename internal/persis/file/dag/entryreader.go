@@ -63,6 +63,9 @@ type entryReaderImpl struct {
 	// watching reports that Start uses the watcher, so Start closes it
 	// rather than Stop. Guarded by lock.
 	watching bool
+	// rewatch makes the next refresh add every watch again, after the
+	// watcher dropped events.
+	rewatch bool
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -427,12 +430,9 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			// Dropped events may have named DAG files, so the directory is
 			// read again rather than at the next resync. They may also have
 			// removed a directory that was made again since, whose watch is
-			// gone, so every directory is watched afresh by that read.
+			// gone, so that read watches every directory again.
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				for dir := range er.watchedDirs {
-					_ = er.watcher.Remove(dir)
-					delete(er.watchedDirs, dir)
-				}
+				er.rewatch = true
 				scheduleRefresh()
 			}
 		}
@@ -694,9 +694,11 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		return
 	}
 	next := make(map[string]struct{}, len(dirs))
+	rewatch := er.rewatch
+	er.rewatch = false
 	for _, dir := range dirs {
 		next[dir] = struct{}{}
-		if _, exists := er.watchedDirs[dir]; exists {
+		if _, exists := er.watchedDirs[dir]; exists && !rewatch {
 			continue
 		}
 		if err := er.watcher.Add(dir); err != nil {

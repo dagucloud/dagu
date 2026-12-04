@@ -912,8 +912,9 @@ func TestRestartScannerReportsRunEnds(t *testing.T) {
 	events := h.withEvents()
 	var ended []string
 	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
-	h.scanner.followsRunEnds = func() bool { return true }
+	h.scanner.followed = func() []string { return []string{"etl"} }
 	h.scan()
+	ended = nil
 
 	events.add("etl", ir.Running)
 	events.add("etl", ir.Succeeded)
@@ -924,31 +925,30 @@ func TestRestartScannerReportsRunEnds(t *testing.T) {
 }
 
 // The scanner reads no event while no DAG has a restart policy and no
-// backfill follows run ends. Once one does, it starts at the head of the
-// event store, and reports every DAG once in place of the run ends of the
-// idle time.
+// backfill follows run ends. Once a backfill does, also one of a DAG whose
+// file does not load, it starts at the head of the event store, and reports
+// each followed DAG once in place of the run ends of the idle time.
 func TestRestartScannerIdlesWithoutWork(t *testing.T) {
 	t.Parallel()
-	h := newRestartHarness(t, &ir.DAG{Name: "etl"})
+	h := newRestartHarness(t)
 	events := h.withEvents()
-	var ended []string
-	follows := false
+	var ended, followed []string
 	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
-	h.scanner.followsRunEnds = func() bool { return follows }
+	h.scanner.followed = func() []string { return followed }
 	h.scan()
 	h.scan()
 	assert.Zero(t, events.reads)
 
-	events.add("etl", ir.Succeeded)
-	follows = true
+	events.add("pinned", ir.Succeeded)
+	followed = []string{"pinned"}
 	h.scan()
-	assert.Equal(t, []string{"etl"}, ended)
+	assert.Equal(t, []string{"pinned"}, ended)
 
-	events.add("etl", ir.Failed)
+	events.add("pinned", ir.Failed)
 	h.scan()
-	assert.Equal(t, []string{"etl", "etl"}, ended)
+	assert.Equal(t, []string{"pinned", "pinned"}, ended)
 
-	follows = false
+	followed = nil
 	reads := events.reads
 	h.scan()
 	assert.Equal(t, reads, events.reads)
