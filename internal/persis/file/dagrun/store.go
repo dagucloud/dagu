@@ -257,7 +257,13 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		}
 	}()
 
-	run, err := root.FindByDAGRunID(ctx, rootRef.ID)
+	var run *DAGRun
+	var err error
+	if req.CreatedAt.IsZero() {
+		run, err = root.FindByDAGRunID(ctx, rootRef.ID)
+	} else {
+		run, err = root.findCreatedDAGRun(persis.NewUTC(req.CreatedAt), rootRef.ID)
+	}
 	if err != nil {
 		return nil, false, err
 	}

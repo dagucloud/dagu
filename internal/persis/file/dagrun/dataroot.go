@@ -317,6 +317,30 @@ func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, 
 	return run, final, err
 }
 
+// findCreatedDAGRun returns the run with dagRunID created at ts, without a
+// search of the run history.
+func (dr *DataRoot) findCreatedDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
+	dir, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return nil, err
+	}
+	if run, err := dr.dagRunAt(dir); run != nil || err != nil {
+		return run, err
+	}
+	return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunIDNotFound, dagRunID)
+}
+
+// dagRunAt returns the run in dir, or nil when dir does not exist.
+func (dr *DataRoot) dagRunAt(dir string) (*DAGRun, error) {
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return newDAGRun(dir, dr.artifactDir, dr.paths)
+}
+
 func (dr *DataRoot) dagRunDir(ts persis.TimeInUTC, dagRunID string) (string, error) {
 	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
 		return "", fmt.Errorf("invalid dag-run ID: %w", err)

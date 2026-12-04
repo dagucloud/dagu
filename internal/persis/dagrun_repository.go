@@ -312,6 +312,7 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		ExpectedAttemptID:  expectedAttemptID,
 		ExpectedAttemptKey: options.ExpectedAttemptKey,
 		ExpectedStatus:     expectedStatus,
+		CreatedAt:          options.CreatedAt,
 		Mutate: func(status *ir.DAGRunStatus) error {
 			if err := mutate(status); err != nil {
 				return err

@@ -118,6 +118,8 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	ExpectedAttemptKey string
 	ExpectedStatus     ir.Status
 	Mutate             func(*ir.DAGRunStatus) error
+	// CreatedAt is DAGRunCompareAndSwapOptions.CreatedAt.
+	CreatedAt time.Time
 }
 
 // DAGRunRetentionRequest describes normalized DAG-run cleanup policy.
@@ -258,6 +260,10 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
+	// CreatedAt, when set, is when the root run was created, which locates it
+	// without a search of the DAG's run history. A root run absent there is
+	// reported with dagrun.ErrDAGRunIDNotFound.
+	CreatedAt time.Time
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

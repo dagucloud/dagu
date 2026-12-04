@@ -6,7 +6,9 @@ package queue_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -75,6 +78,26 @@ func TestRepairAdmissions(t *testing.T) {
 		assert.Empty(t, fixture.items(t, admission.Queue))
 		assert.Empty(t, fixture.admissions(t))
 	})
+
+	// The run is found absent without a search of the DAG's run history,
+	// which here holds a day the repair cannot read.
+	t.Run("ForgetsAbsentRunWithoutReadingHistory", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("directory permissions do not deny reading here")
+		}
+		fixture := newAdmissionFixture(t)
+		unreadable := filepath.Join(fixture.history, filedagrun.DAGDirName(fixture.history, fixture.dag.Name), "dag-runs", "2020", "01", "01")
+		require.NoError(t, os.MkdirAll(unreadable, 0o750))
+		require.NoError(t, os.Chmod(unreadable, 0))
+		t.Cleanup(func() { _ = os.Chmod(unreadable, 0o750) })
+		status := ir.DAGRunStatus{Name: fixture.dag.Name, DAGRunID: "absent", AttemptID: "attempt", Status: ir.Queued,
+			QueuedAt: "2026-10-22T01:02:03Z"}
+		require.NoError(t, fixture.queueStore.RecordAdmission(t.Context(), queue.NewAdmission(fixture.dag.Name, &status, time.Now())))
+
+		require.NoError(t, queue.RepairAdmissions(t.Context(), fixture.repository, fixture.queueStore))
+
+		assert.Empty(t, fixture.admissions(t))
+	})
 }
 
 type admissionFixture struct {
@@ -103,11 +126,12 @@ func newAdmissionFixture(t *testing.T) admissionFixture {
 func (f admissionFixture) recordQueued(t *testing.T, runID string) queue.Admission {
 	t.Helper()
 	var admission queue.Admission
-	_, err := f.repository.CreateAttempt(t.Context(), f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{
+	now := time.Now()
+	_, err := f.repository.CreateAttempt(t.Context(), f.dag, now, runID, persis.DAGRunCreateAttemptOptions{
 		QueuedStatus: func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error) {
 			status := ir.DAGRunStatus{Name: f.dag.Name, DAGRunID: runID, AttemptID: attemptID, Status: ir.Queued,
 				QueuedAt: "2026-10-22T01:02:03Z"}
-			admission = queue.NewAdmission(f.dag.Name, &status, time.Now())
+			admission = queue.NewAdmission(f.dag.Name, &status, now)
 			return status, f.queueStore.RecordAdmission(ctx, admission)
 		},
 	})

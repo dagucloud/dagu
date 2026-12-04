@@ -16,7 +16,8 @@ import (
 )
 
 // NewAdmission gives a new run's queued status an admission for an item on
-// queueName, ordered by enqueuedAt, and returns that admission.
+// queueName and returns that admission. enqueuedAt is the time the run is
+// created with.
 func NewAdmission(queueName string, status *ir.DAGRunStatus, enqueuedAt time.Time) Admission {
 	status.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
 	return Admission{
@@ -47,7 +48,7 @@ func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, 
 			// the dispatcher acknowledges an item before removing it.
 			latest.ResumeAdmission = &ir.ResumeAdmission{ID: identity.ID, Admitted: true}
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: identity.Root, ExpectedAttemptKey: identity.AttemptKey},
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: identity.Root, ExpectedAttemptKey: identity.AttemptKey, CreatedAt: admission.EnqueuedAt},
 	)
 	if errors.Is(err, errAdmissionUnchanged) {
 		return nil
@@ -58,8 +59,9 @@ func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, 
 // RepairAdmissions publishes each recorded admission that its publisher left
 // unpublished, and forgets each admission that needs nothing more. A run's
 // admission is recorded under the lock that publication takes, before the run
-// becomes visible, so an admission whose run publication finds absent belongs
-// to a run that never became visible or is gone.
+// becomes visible, and publication finds the run by its creation time, so an
+// admission whose run publication finds absent belongs to a run that never
+// became visible or is gone.
 func RepairAdmissions(ctx context.Context, repository *persis.DAGRunRepository, store AdmissionStore) error {
 	admissions, err := store.Admissions(ctx)
 	if err != nil {
