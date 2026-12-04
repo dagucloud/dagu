@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -85,6 +87,8 @@ type projectSettings struct {
 	profileStore  profile.Store
 	notifications notification.Store
 	incidents     incident.Store
+	// runsDir is the directory of the project's run records.
+	runsDir string
 }
 
 func openSettings(cfg *config.Config, server *persisfile.ServerStores, name string) (*projectSettings, error) {
@@ -112,6 +116,7 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 		profileStore:  profileStore,
 		notifications: notifications,
 		incidents:     incidents,
+		runsDir:       settings.Paths.DAGRunsDir,
 	}, nil
 }
 
@@ -139,7 +144,7 @@ func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p pro
 	if err := moveRoutes(ctx, from.notifications, to.notifications, ws, p.MigratedDAGs, held); err != nil {
 		return err
 	}
-	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, held); err != nil {
+	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, from.runsDir, to.runsDir, held); err != nil {
 		return err
 	}
 	return removeWorkspaceSettings(ctx, from, ws, layers, held)
@@ -181,8 +186,8 @@ type storedSecret struct {
 // moveSecrets writes the secrets of workspace ws, and every global secret
 // whose ref ws has no secret of, into to as to's own. The secrets of ws's
 // profile defaults, which layers maps to ws, take the refs of to's own
-// profile defaults. When a profile's secret in to that no profile of to
-// points at, by inUse, holds the ref, the secret is written under the ref
+// profile defaults. A profile's secret whose ref an ordinary secret, or a
+// secret no profile of to points at by inUse, holds is written under the ref
 // with the first free suffix -v2, -v3, and so on. It returns, by the ID of each secret it read, the
 // ID of the secret in to that stands for it.
 func moveSecrets(
@@ -207,29 +212,33 @@ func moveSecrets(
 		}
 	}
 	ids := make(map[string]string)
-	// ownWritten holds the IDs of the workspace's own secrets written so far.
-	ownWritten := make(map[string]bool)
-	put := func(rec *persis.Record, s storedSecret, own bool) error {
+	// profileHeld holds the IDs of the secrets in to that a profile points
+	// at: those of to's profiles and the profile secrets written so far.
+	profileHeld := make(map[string]bool, len(inUse))
+	for id := range inUse {
+		profileHeld[id] = true
+	}
+	put := func(rec *persis.Record, s storedSecret) error {
 		if err := held(); err != nil {
 			return err
 		}
+		_, isProfile := layers[rec.ID]
 		if written[s.Secret.ID] {
 			ids[s.Secret.ID] = s.Secret.ID
-			ownWritten[s.Secret.ID] = own
+			profileHeld[s.Secret.ID] = isProfile
 			return nil
 		}
 		if taken, ok := refs[s.Secret.Ref]; ok {
-			_, used := inUse[taken]
-			// Two of the workspace's own secrets meet on one ref when an
-			// ordinary secret holds the ref its profile default takes.
-			kept := used || (ids[taken] == taken && !(own && ownWritten[taken]))
-			if kept || !isProfileSecretRef(s.Secret.Ref) || taken == s.Secret.ID {
+			// A DAG reads an ordinary secret by its ref, so the ref stays
+			// with the secret that holds it. A profile secret meets
+			// another profile's on a ref only for one key, where the
+			// project's entry wins, so it stands for that one.
+			if !isProfile || profileHeld[taken] {
 				ids[s.Secret.ID] = taken
 				return nil
 			}
-			// A secret a deleted profile entry left behind holds the ref,
-			// and a DAG may still read it. The profile's secret keeps the
-			// value v2 used under a ref of its own; profiles find it by ID.
+			// A profile finds its secret by ID, so the profile secret
+			// takes a ref of its own and the other one keeps its value.
 			alternate := *s.Secret
 			for n := 2; ; n++ {
 				alternate.Ref = s.Secret.Ref + "-v" + strconv.Itoa(n)
@@ -250,37 +259,37 @@ func moveSecrets(
 		}
 		refs[s.Secret.Ref] = s.Secret.ID
 		ids[s.Secret.ID] = s.Secret.ID
-		ownWritten[s.Secret.ID] = own
+		profileHeld[s.Secret.ID] = isProfile
 		return nil
 	}
 
-	var global []*persis.Record
+	// The workspace's own secrets go first and its ordinary ones before
+	// its profile secrets, so an ordinary secret keeps its ref.
+	var own, ownProfile, global []*persis.Record
+	byID := make(map[string]storedSecret, len(records))
 	for _, rec := range records {
 		s, err := decodeSecret(rec)
 		if err != nil {
 			continue
 		}
-		if own, ok := ownSecret(s, ws, layers); ok {
-			if err := put(rec, own, true); err != nil {
-				return nil, err
+		if mine, ok := ownSecret(s, ws, layers); ok {
+			byID[rec.ID] = mine
+			if _, isProfile := layers[rec.ID]; isProfile {
+				ownProfile = append(ownProfile, rec)
+			} else {
+				own = append(own, rec)
 			}
 		} else if layer, ok := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "") {
+			byID[rec.ID] = s
 			global = append(global, rec)
 		}
 	}
-	for _, rec := range global {
-		s, _ := decodeSecret(rec)
-		if err := put(rec, s, false); err != nil {
+	for _, rec := range slices.Concat(own, ownProfile, global) {
+		if err := put(rec, byID[rec.ID]); err != nil {
 			return nil, err
 		}
 	}
 	return ids, nil
-}
-
-// isProfileSecretRef reports whether ref is the ref a profile entry's secret
-// takes.
-func isProfileSecretRef(ref string) bool {
-	return strings.HasPrefix(ref, profileDefaultsRefPrefix) || strings.HasPrefix(ref, "runtime-profiles/")
 }
 
 // ownSecret returns s as a project's own secret when it is a secret of
@@ -523,7 +532,9 @@ func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet 
 // events, as to's own, when to has none yet, the policies of the DAGs in
 // dags, and the open incidents of ws. The policies follow the rule of
 // moveRoutes.
-func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags []string, held func() error) error {
+func movePolicies(
+	ctx context.Context, from, to incident.Store, ws string, dags []string, fromRuns, toRuns string, held func() error,
+) error {
 	if _, err := to.GetPolicySet(ctx, incident.PolicyScopeGlobal, "", ""); errors.Is(err, incident.ErrPolicySetNotFound) {
 		global, err := policySet(ctx, from, incident.PolicyScopeGlobal, "", "")
 		if err != nil {
@@ -574,9 +585,9 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		return err
 	}
 	for _, state := range states {
-		// After version 3 a workspace label is an ordinary label, so the
-		// state follows its DAG's file to the project.
-		if state.Workspace != ws || !slices.Contains(dags, state.DAGName) {
+		// After version 3 a workspace label is an ordinary label, so an
+		// incident moves only when its DAG's runs are the project's alone.
+		if state.Workspace != ws || !runsOnlyIn(toRuns, fromRuns, state.DAGName) {
 			continue
 		}
 		if err := held(); err != nil {
@@ -597,6 +608,16 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		}
 	}
 	return nil
+}
+
+// runsOnlyIn reports whether the runs of the DAG called name are in the run
+// directory toRuns and not in fromRuns.
+func runsOnlyIn(toRuns, fromRuns, name string) bool {
+	in := func(dir string) bool {
+		found, err := exists(filepath.Join(dir, filedagrun.DAGDirName(dir, name)))
+		return err == nil && found
+	}
+	return in(toRuns) && !in(fromRuns)
 }
 
 func policySet(ctx context.Context, store incident.Store, scope incident.PolicyScope, ws, dag string) (*incident.PolicySet, error) {
