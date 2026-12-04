@@ -213,52 +213,80 @@ func TestCompareAndSwapLatestAttemptStatusLeavesCachedStatusAlone(t *testing.T) 
 
 // A swap whose Mutate fails writes nothing, so it must not compact the status
 // file either: that rewrite could replace a newer writer's file.
-func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenMutateFails(t *testing.T) {
+func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	baseDir := t.TempDir()
-	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
-	dag := &ir.DAG{Name: "cas-mutate-fails"}
-
-	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-cas", persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(ctx))
-	t.Cleanup(func() { _ = attempt.Close(ctx) })
-	queued := ir.DAGRunStatus{
-		Name:      dag.Name,
-		DAGRunID:  "run-cas",
-		AttemptID: attempt.ID(),
-		Status:    ir.Queued,
-	}
-	// Two records, so that a compaction would rewrite the file.
-	require.NoError(t, attempt.Write(ctx, queued))
-	require.NoError(t, attempt.Write(ctx, queued))
-
-	statusFile := findOnlyStatusFile(t, baseDir)
-	before, err := os.ReadFile(statusFile)
-	require.NoError(t, err)
-	beforeInfo, err := os.Stat(statusFile)
-	require.NoError(t, err)
-
 	mutateErr := errors.New("nothing to change")
-	_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
-		ctx,
-		ir.NewDAGRunRef(dag.Name, "run-cas"),
-		attempt.ID(),
-		ir.Queued,
-		func(*ir.DAGRunStatus) error { return mutateErr },
-		persis.DAGRunCompareAndSwapOptions{},
-	)
-	require.ErrorIs(t, err, mutateErr)
-	require.False(t, swapped)
+	tests := []struct {
+		name        string
+		mutate      func(*ir.DAGRunStatus) error
+		wantErr     error
+		wantSwapped bool
+	}{
+		{
+			name:    "MutateFails",
+			mutate:  func(*ir.DAGRunStatus) error { return mutateErr },
+			wantErr: mutateErr,
+		},
+		{
+			name:        "MutateChangesNothing",
+			mutate:      func(*ir.DAGRunStatus) error { return nil },
+			wantSwapped: true,
+		},
+	}
 
-	after, err := os.ReadFile(statusFile)
-	require.NoError(t, err)
-	afterInfo, err := os.Stat(statusFile)
-	require.NoError(t, err)
-	require.Equal(t, string(before), string(after), "the status file content is unchanged")
-	require.True(t, os.SameFile(beforeInfo, afterInfo), "the status file is not replaced")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			baseDir := t.TempDir()
+			repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
+			dag := &ir.DAG{Name: "cas-no-write"}
+
+			attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-cas", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			t.Cleanup(func() { _ = attempt.Close(ctx) })
+			queued := ir.DAGRunStatus{
+				Name:      dag.Name,
+				DAGRunID:  "run-cas",
+				AttemptID: attempt.ID(),
+				Status:    ir.Queued,
+			}
+			// Two records, so that a compaction would rewrite the file.
+			require.NoError(t, attempt.Write(ctx, queued))
+			require.NoError(t, attempt.Write(ctx, queued))
+
+			statusFile := findOnlyStatusFile(t, baseDir)
+			before, err := os.ReadFile(statusFile)
+			require.NoError(t, err)
+			beforeInfo, err := os.Stat(statusFile)
+			require.NoError(t, err)
+
+			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
+				ctx,
+				ir.NewDAGRunRef(dag.Name, "run-cas"),
+				attempt.ID(),
+				ir.Queued,
+				tt.mutate,
+				persis.DAGRunCompareAndSwapOptions{},
+			)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantSwapped, swapped)
+
+			after, err := os.ReadFile(statusFile)
+			require.NoError(t, err)
+			afterInfo, err := os.Stat(statusFile)
+			require.NoError(t, err)
+			require.Equal(t, string(before), string(after), "the status file content is unchanged")
+			require.True(t, os.SameFile(beforeInfo, afterInfo), "the status file is not replaced")
+		})
+	}
 }
 
 func newFileRepository(baseDir string, options persis.DAGRunRepositoryOptions) *persis.DAGRunRepository {

@@ -4,7 +4,9 @@
 package dagrun
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -291,8 +293,23 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, false, nil
 	}
 
+	// Keep the encoded status from before Mutate, so a Mutate that changes
+	// nothing can be told apart from one that does.
+	unchanged, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
+	}
 	if err := req.Mutate(status); err != nil {
 		return nil, false, err
+	}
+	mutated, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
+	}
+	if bytes.Equal(unchanged, mutated) {
+		// The stored status already is the requested one: report the swap,
+		// but leave the file as it was.
+		return status, true, nil
 	}
 	// Mutate may wait on side effects, such as a queue publication, and nothing
 	// renews the lock meanwhile. Past the stale threshold a contender can take
