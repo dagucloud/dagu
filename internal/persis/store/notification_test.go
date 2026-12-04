@@ -5,6 +5,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -412,4 +413,28 @@ func TestNotificationStoreMissingRecords(t *testing.T) {
 	assert.ErrorIs(t, s.DeleteByDAGName(ctx, "missing"), notification.ErrSettingsNotFound)
 	assert.ErrorIs(t, s.DeleteChannel(ctx, "missing"), notification.ErrChannelNotFound)
 	assert.ErrorIs(t, s.DeleteRouteSet(ctx, notification.RouteScopeGlobal, ""), notification.ErrRouteSetNotFound)
+}
+
+// A list leaves out a record it cannot read, and fails on it under strict
+// reads, so a check of what the records name never misses one.
+func TestNotificationStoreStrictReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, id := range []string{"routes/global", "routes/workspaces/ops", "dags/etl"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			s, routes, _ := newMemoryNotificationStore(t, false)
+			require.NoError(t, routes.Put(ctx, &persis.Record{ID: id, Data: []byte("{not json")}))
+
+			_, err := s.ListRouteSets(ctx)
+			require.NoError(t, err)
+			_, err = s.List(ctx)
+			require.NoError(t, err)
+
+			strict := persis.WithStrictReads(ctx)
+			_, routeErr := s.ListRouteSets(strict)
+			_, settingsErr := s.List(strict)
+			assert.Error(t, errors.Join(routeErr, settingsErr))
+		})
+	}
 }

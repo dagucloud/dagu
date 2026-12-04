@@ -201,3 +201,27 @@ func TestIncidentStoreNotFoundErrors(t *testing.T) {
 	assert.ErrorIs(t, s.DeletePolicySet(ctx, incident.PolicyScopeGlobal, "", ""), incident.ErrPolicySetNotFound)
 	assert.ErrorIs(t, s.DeleteState(ctx, "missing", "missing"), os.ErrNotExist)
 }
+
+// A policy set list leaves out a record it cannot read, and fails on it
+// under strict reads.
+func TestIncidentStoreStrictReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, id := range []string{"policies/global", "policies/dags/etl"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			backend := testutil.NewMemoryBackend()
+			providers, err := store.NewIncidentProviderStore(backend.Collection(persis.CollectionIncidentProviders), newTestEncryptor(t))
+			require.NoError(t, err)
+			policies := backend.Collection(persis.CollectionIncidents)
+			s, err := store.NewIncidentStore(policies, providers)
+			require.NoError(t, err)
+			require.NoError(t, policies.Put(ctx, &persis.Record{ID: id, Data: []byte("{not json")}))
+
+			_, err = s.ListPolicySets(ctx)
+			require.NoError(t, err)
+			_, err = s.ListPolicySets(persis.WithStrictReads(ctx))
+			assert.Error(t, err)
+		})
+	}
+}

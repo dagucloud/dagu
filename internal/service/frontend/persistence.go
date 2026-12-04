@@ -90,6 +90,9 @@ type Stores struct {
 	// ProjectLifecycle creates and deletes the registry's projects. It is
 	// nil while projects are off.
 	ProjectLifecycle apiv1.ProjectLifecycle
+	// ProjectWiki returns the wiki of a registered project other than the
+	// default one. It is nil while projects are off.
+	ProjectWiki func(project.Project) wiki.PageStore
 }
 
 // ConnectEvents passes the reports of a connect engine, which the stores

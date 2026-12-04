@@ -308,7 +308,16 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.notificationService.DeleteChannel(ctx, request.ChannelId); err != nil {
+	err := a.checkProjects(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
+		if target.notificationService == nil {
+			return errProjectSettingsUnreadable
+		}
+		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
+	})
+	if err == nil {
+		err = a.notificationService.DeleteChannel(ctx, request.ChannelId)
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, notificationmodel.ErrChannelNotFound):
 			return nil, notificationNotFound(err.Error())
@@ -497,7 +506,7 @@ func (a *API) requireNotificationManagement(ctx context.Context) error {
 	if a.notificationService == nil {
 		return errNotificationManagementNotAvailable
 	}
-	return a.requireDeveloperOrAbove(ctx)
+	return a.requireDeveloperInScope(ctx)
 }
 
 // requireChannelManagement guards changing a notification channel or the

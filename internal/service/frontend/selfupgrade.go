@@ -39,14 +39,19 @@ type selfUpgrader struct {
 	fetch     func(context.Context) (*upgrade.ReleaseInfo, error)
 	install   func(context.Context, *upgrade.ReleaseInfo, func(downloaded, total int64)) error
 
+	// updateInstead names how to update an install that cannot upgrade
+	// itself, such as one that apt owns. It is empty when unknown.
+	updateInstead string
+
 	mu     sync.Mutex
 	status api.SelfUpgradeStatus
 }
 
 func newSelfUpgrader(ctx context.Context, cfg *config.Config, store upgrade.CacheStore, restart func()) *selfUpgrader {
+	available, updateInstead := canUpgradeFromWeb(ctx, cfg)
 	return &selfUpgrader{
 		ctx:       ctx,
-		available: canUpgradeFromWeb(ctx, cfg),
+		available: available,
 		current:   config.Version,
 		timeout:   selfUpgradeTimeout,
 		restart:   restart,
@@ -57,27 +62,29 @@ func newSelfUpgrader(ctx context.Context, cfg *config.Config, store upgrade.Cach
 			_, err := upgrade.UpgradeWithReleaseInfo(ctx, upgrade.Options{OnProgress: onProgress}, info, store)
 			return err
 		},
-		status: api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle},
+		updateInstead: updateInstead,
+		status:        api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle},
 	}
 }
 
 // canUpgradeFromWeb reports whether this Dagu can replace its own binary
-// and has a service that restarts it afterwards.
-func canUpgradeFromWeb(ctx context.Context, cfg *config.Config) bool {
+// and has a service that restarts it afterwards. When the install cannot
+// replace its own binary, it also returns how to update it instead.
+func canUpgradeFromWeb(ctx context.Context, cfg *config.Config) (bool, string) {
+	if ok, updateInstead := upgrade.CanSelfUpgrade(); !ok {
+		return false, updateInstead
+	}
 	if !cfg.Server.AllowWebUpgrade {
-		return false
+		return false, ""
 	}
 	if _, err := upgrade.ParseVersion(config.Version); err != nil {
-		return false
-	}
-	if ok, _ := upgrade.CanSelfUpgrade(); !ok {
-		return false
+		return false, ""
 	}
 	// Only a service that restarts this process starts the new binary after
 	// the exit.
 	service := upgrade.DetectService()
 	if service == nil || !service.RestartsOnExit || !upgrade.RunsUnderService() {
-		return false
+		return false, ""
 	}
 	execPath, err := upgrade.GetExecutablePath()
 	if err == nil {
@@ -85,9 +92,9 @@ func canUpgradeFromWeb(ctx context.Context, cfg *config.Config) bool {
 	}
 	if err != nil {
 		logger.Info(ctx, "Upgrading from the web UI is unavailable", tag.Error(err))
-		return false
+		return false, ""
 	}
-	return true
+	return true, ""
 }
 
 // Status implements apiv1.SelfUpgrader.
@@ -104,6 +111,9 @@ func (u *selfUpgrader) Start() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if !u.available {
+		if u.updateInstead != "" {
+			return fmt.Errorf("%w: %s", apiv1.ErrSelfUpgradeUnavailable, u.updateInstead)
+		}
 		return apiv1.ErrSelfUpgradeUnavailable
 	}
 	switch u.status.State {

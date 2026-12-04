@@ -1,0 +1,291 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A project's base config, secrets, and notification routes are its own:
+// a change through one project is not seen through another (Spec 102
+// "Settings").
+func TestProjectParam_SettingsStayInProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+
+	spec := "env:\n  - REGION: eu\n"
+	server.Client().Put("/api/v1/settings/base-config?project=infra", api.UpdateBaseConfigJSONBody{Spec: spec}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	infraPaths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	written, err := os.ReadFile(filepath.Join(infraPaths.DAGsDir, "base.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, spec, string(written))
+	assert.Equal(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=Infra"))
+	assert.NotEqual(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config"))
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=payments"))
+
+	value := "s3cret"
+	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+		Ref:          "db-password",
+		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
+		Value:        &value,
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?project=infra"))
+	assert.Empty(t, secretRefs(t, server, token, "/api/v1/secrets"))
+
+	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+		Enabled: true,
+		Routes:  []api.NotificationRouteInput{},
+	}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global?project=infra"))
+	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global"),
+		"the default project's routes stay unsaved")
+}
+
+func baseConfigSpec(t *testing.T, server test.Server, token, path string) string {
+	t.Helper()
+	var body api.GetBaseConfig200JSONResponse
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	return body.Spec
+}
+
+func secretRefs(t *testing.T, server test.Server, token, path string) []string {
+	t.Helper()
+	var body api.SecretListResponse
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	var refs []string
+	for _, sec := range body.Secrets {
+		refs = append(refs, sec.Ref)
+	}
+	return refs
+}
+
+// savedRouteSetID returns the ID of the route set at path, which is nil
+// until the route set is saved.
+func savedRouteSetID(t *testing.T, server test.Server, token, path string) *string {
+	t.Helper()
+	var body api.NotificationRouteSet
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	return body.Id
+}
+
+// A role in a project lets its holder change that project's settings, and
+// no other project's (Spec 102 "Roles").
+func TestProjectParam_SettingsNeedProjectRole(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	manager := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-manager",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleManager}))
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+
+	value := "v"
+	createSecret := func(token, project string) int {
+		return server.Client().Post("/api/v1/secrets?project="+project, api.CreateSecretJSONRequestBody{
+			Ref:          "token-" + project,
+			ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
+			Value:        &value,
+		}).WithBearerToken(token).Send(t).Response.StatusCode()
+	}
+	assert.Equal(t, http.StatusCreated, createSecret(manager.Key, "infra"))
+	assert.Equal(t, http.StatusNotFound, createSecret(manager.Key, "payments"))
+	assert.Equal(t, http.StatusNotFound, createSecret(manager.Key, "default"))
+	assert.Equal(t, http.StatusForbidden, createSecret(developer.Key, "infra"))
+
+	assert.Equal(t, "", baseConfigSpec(t, server, developer.Key, "/api/v1/settings/base-config?project=infra"))
+	server.Client().Get("/api/v1/profiles/_global?project=infra").WithBearerToken(developer.Key).
+		ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/profiles?project=infra").WithBearerToken(developer.Key).
+		ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Get("/api/v1/profiles?project=infra").WithBearerToken(manager.Key).
+		ExpectStatus(http.StatusOK).Send(t)
+}
+
+// A project's wiki is its own, and a caller with no role in a project gets
+// 404 for its pages (Spec 102 "Wiki").
+func TestProjectParam_WikiInProject(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/wiki?project=infra", api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\n"}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+
+	infraPaths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(infraPaths.DAGsDir, "wiki", "runbook.md"))
+	server.Client().Get("/api/v1/wiki/page?project=infra&path=runbook").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/wiki/page?path=runbook").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNotFound).Send(t)
+
+	viewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	resp := projectGet(t, server, viewer.Key, "/api/v1/wiki/page?project=infra&path=runbook")
+	assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+}
+
+// Webhook management addresses the webhooks of the project a request
+// names, and an audit entry of the change names the project.
+func TestProjectParam_WebhooksInProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Server.Audit.Enabled = true
+	})
+	server.Client().Post("/api/v1/dags/etl/webhook?project=infra", nil).WithBearerToken(token).
+		ExpectStatus(http.StatusCreated).Send(t)
+
+	_, err := projectWebhooks(t, server, "infra").GetByDAGName(server.Context, "etl")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"etl"}, webhookDAGNames(t, server, token, "/api/v1/webhooks?project=infra"))
+	assert.Empty(t, webhookDAGNames(t, server, token, "/api/v1/webhooks"))
+	assert.Empty(t, webhookDAGNames(t, server, token, "/api/v1/webhooks?project=payments"))
+	server.Client().Post("/api/v1/dags/etl/webhook/toggle?project=infra", api.ToggleDAGWebhookJSONRequestBody{Enabled: false}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/dags/etl/webhook?project=payments").WithBearerToken(token).
+		ExpectStatus(http.StatusNotFound).Send(t)
+
+	audits, err := file.NewServerStores(server.Config).AuditStore(0)
+	require.NoError(t, err)
+	var entry *audit.Entry
+	require.Eventually(t, func() bool {
+		result, err := audits.Query(server.Context, audit.QueryFilter{Action: "webhook_create"})
+		if err != nil || len(result.Entries) == 0 {
+			return false
+		}
+		entry = result.Entries[0]
+		return true
+	}, 10*time.Second, 50*time.Millisecond)
+	infra, err := projectregistry.New(server.Config.Paths.DataDir).Get(server.Context, "infra")
+	require.NoError(t, err)
+	assert.Equal(t, infra.ID, entry.ProjectID)
+	assert.Equal(t, "infra", entry.Project)
+}
+
+func webhookDAGNames(t *testing.T, server test.Server, token, path string) []string {
+	t.Helper()
+	var body api.WebhookListResponse
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	var names []string
+	for _, hook := range body.Webhooks {
+		names = append(names, hook.DagName)
+	}
+	return names
+}
+
+// A channel that only another project's routes name cannot be deleted, and
+// a developer of that project sees the channels its routes can name, without
+// their delivery details (Spec 102 "Settings").
+func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	var channel api.NotificationChannel
+	server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
+		Name:    "Ops",
+		Type:    api.NotificationProviderTypeWebhook,
+		Enabled: true,
+		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+		Enabled: true,
+		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+	listed := server.Client().Get("/api/v1/notification-channels?project=infra").
+		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
+	assert.Contains(t, listed.Body, channel.Id)
+	assert.NotContains(t, listed.Body, "hooks.example.com")
+	server.Client().Get("/api/v1/notification-settings?project=infra").
+		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project infra")
+}
+
+// A webhook is never made for a library DAG, which no webhook URL reaches,
+// and a project's secret takes no workspace, which its runs never read.
+func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
+	t.Parallel()
+	library := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(library, "shared.yaml"), []byte(projectTestDAG), 0o600))
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Paths.AltDAGsDir = library
+	})
+
+	server.Client().Post("/api/v1/dags/shared/webhook?project=infra", nil).WithBearerToken(token).
+		ExpectStatus(http.StatusNotFound).Send(t)
+
+	value, workspace := "v", "ops"
+	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+		Ref:          "scoped",
+		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
+		Value:        &value,
+		Workspace:    &workspace,
+	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+}
+
+// A missing project, one with no DAG directory and no DAG running in place,
+// reads no base config, and a write is refused rather than bring its DAG
+// directory back.
+func TestProjectParam_BaseConfigOfMissingProject(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "gone")
+	token := getAdminToken(t, server)
+	paths, err := server.Config.ProjectPaths("gone")
+	require.NoError(t, err)
+	require.NoDirExists(t, paths.DAGsDir)
+
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=gone"))
+	resp := server.Client().Put("/api/v1/settings/base-config?project=gone", api.UpdateBaseConfigJSONBody{Spec: "env: []\n"}).
+		WithBearerToken(token).Send(t)
+	assert.Equal(t, http.StatusConflict, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project gone is missing")
+	assert.NoDirExists(t, paths.DAGsDir)
+}
+
+// A channel delete fails closed: while a project's route set cannot be
+// read, the delete answers 503 naming the project and the channel stays.
+func TestProjectParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	var channel api.NotificationChannel
+	server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
+		Name:    "Ops",
+		Type:    api.NotificationProviderTypeWebhook,
+		Enabled: true,
+		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+		Enabled: true,
+		Routes:  []api.NotificationRouteInput{},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	paths, err := file.ProjectStorePaths(server.Config, "infra")
+	require.NoError(t, err)
+	routes := filepath.Join(paths.SettingsDir, "notifications", "routes", "global.json")
+	require.FileExists(t, routes)
+	require.NoError(t, os.WriteFile(routes, []byte("{not json"), 0o600))
+
+	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusServiceUnavailable, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project infra")
+	server.Client().Get("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t)
+}

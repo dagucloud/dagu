@@ -5,26 +5,39 @@ package frontend
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
 // projectAPIs keeps an API for each project other than the default one,
@@ -216,6 +229,156 @@ func projectAPIOptions(
 		opts = append(opts, apiv1.WithEventService(eventstore.New(events)))
 	}
 	return opts, nil
+}
+
+// projectSettingServices builds what serves a project's notification routes,
+// incident policies, base config, and wiki.
+type projectSettingServices struct {
+	// notifications builds a notification service on a project's stores,
+	// or is nil when the server serves no notification routes.
+	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository) *notificationservice.Service
+	// incidents builds an incident service on a project's store, or is nil
+	// when the server serves no incident policies.
+	incidents func(incident.Store) *incidentservice.Service
+	publicURL func() string
+	// wiki returns a project's wiki, or is nil when the server serves no
+	// wiki.
+	wiki func(project.Project) wiki.PageStore
+	// missing reports whether a project is missing.
+	missing func(context.Context, project.Project) (bool, error)
+}
+
+// options returns the options that give p's API the services of its own
+// settings in place of the default project's.
+func (s projectSettingServices) options(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) []apiv1.APIOption {
+	var opts []apiv1.APIOption
+	// A store that fails to open leaves only its own paths unavailable, and
+	// never falls back to the default project's service.
+	if s.notifications != nil {
+		var notifications apiv1.NotificationService
+		if store, err := stores.NotificationStore(); err != nil {
+			logger.Warn(ctx, "Failed to open a project's notification store", tag.Name(p.Name), tag.Error(err))
+		} else {
+			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
+			svc.SetPublicURLResolver(s.publicURL)
+			notifications = svc
+		}
+		opts = append(opts, apiv1.WithNotificationService(notifications))
+	}
+	if s.incidents != nil {
+		var incidents apiv1.IncidentService
+		if store, err := stores.IncidentStore(); err != nil {
+			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
+		} else {
+			svc := s.incidents(store)
+			svc.SetPublicURLResolver(s.publicURL)
+			incidents = svc
+		}
+		opts = append(opts, apiv1.WithIncidentService(incidents))
+	}
+	opts = append(opts, apiv1.WithBaseConfigStore(projectBaseConfigStore(p, stores, s.missing)))
+	var pages wiki.PageStore
+	if s.wiki != nil {
+		pages = s.wiki(p)
+	}
+	return append(opts, apiv1.WithWikiStore(pages))
+}
+
+// projectBaseConfigStore returns the base config of p, a project other than
+// the default one, or nil when p has none. missing reports whether p is a
+// missing project.
+func projectBaseConfigStore(
+	p project.Project,
+	stores *persisfile.ProjectStores,
+	missing func(context.Context, project.Project) (bool, error),
+) dagsettings.BaseConfigStore {
+	file, _ := stores.BaseConfig()
+	if file == "" {
+		return nil
+	}
+	return &projectBaseConfig{
+		project: p,
+		file:    file,
+		// Base config edits change every DAG of the project, so they signal
+		// the scheduler on other hosts as DAG edits do.
+		onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump,
+		missing:  missing,
+	}
+}
+
+// projectMissing returns what reports whether a project is missing, by the
+// state that lifecycle gives it. Without lifecycle, no project is missing.
+func projectMissing(lifecycle apiv1.ProjectLifecycle) func(context.Context, project.Project) (bool, error) {
+	return func(ctx context.Context, p project.Project) (bool, error) {
+		if lifecycle == nil {
+			return false, nil
+		}
+		state, err := lifecycle.State(ctx, p)
+		return state == api.ProjectStateMissing, err
+	}
+}
+
+// baseConfigFileMode is the mode of a project's base.yaml, as of the
+// default project's.
+const baseConfigFileMode = 0o600
+
+// projectBaseConfig is a project's base.yaml in its DAG directory. A read
+// never makes that directory. A write makes it for a project whose DAGs all
+// run in place, which may lack it, and is refused for a missing project, so
+// a write never brings a missing project back.
+type projectBaseConfig struct {
+	project  project.Project
+	file     string
+	onChange func(context.Context)
+	missing  func(context.Context, project.Project) (bool, error)
+
+	// mu serializes writes, which open the store each time, so each sees
+	// the DAG directory as it is.
+	mu sync.Mutex
+}
+
+func (b *projectBaseConfig) GetSpec(_ context.Context) (string, error) {
+	data, err := fileutil.ReadFile(b.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the base config: %w", err)
+	}
+	return string(data), nil
+}
+
+func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	dir := filepath.Dir(b.file)
+	_, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		missing, err := b.missing(ctx, b.project)
+		if err != nil {
+			return err
+		}
+		if missing {
+			return &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeBadRequest,
+				Message:    fmt.Sprintf("project %s is missing: its DAG directory does not exist", b.project.Name),
+			}
+		}
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return fmt.Errorf("make the DAG directory: %w", err)
+		}
+	case err != nil:
+		return fmt.Errorf("check the DAG directory: %w", err)
+	}
+	// The write makes no directory, so a DAG directory removed since the
+	// check, as by a project delete, stays removed and the write fails.
+	if err := fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode); err != nil {
+		return fmt.Errorf("write the base config: %w", err)
+	}
+	b.onChange(ctx)
+	return nil
 }
 
 // projectBackoff returns the part of backoff that holds the restart backoff

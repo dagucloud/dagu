@@ -580,6 +580,8 @@ Rules:
   under that name while that DAG exists, and otherwise the default
   project's DAG of that name.
 - Neither URL reaches a library DAG: a request for one gets `404`.
+- The API paths that list webhooks or create and change a DAG's webhook
+  take `project` and address that project's webhooks.
 - A project's webhooks, public ones included, belong to that project. Each
   is the webhook of one DAG name in that project, so two projects may each
   have a webhook for a DAG of the same name, each with its own token.

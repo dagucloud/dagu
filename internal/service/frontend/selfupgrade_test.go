@@ -174,6 +174,19 @@ func TestSelfUpgraderUnavailable(t *testing.T) {
 	assert.Equal(t, api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle}, u.Status())
 }
 
+// An install that another updater owns names that updater in the refusal.
+func TestSelfUpgraderUnavailableNamesOwner(t *testing.T) {
+	t.Parallel()
+
+	u, _ := testSelfUpgrader(t, "v9.9.9", func(func(downloaded, total int64)) error { return nil })
+	u.available = false
+	u.updateInstead = "Installed with apt. Update with apt."
+
+	err := u.Start()
+	assert.ErrorIs(t, err, apiv1.ErrSelfUpgradeUnavailable)
+	assert.ErrorContains(t, err, "Update with apt.")
+}
+
 // Serving ends with a restart request, so the service starts the new binary.
 func TestServeEndsOnRestartRequest(t *testing.T) {
 	t.Parallel()

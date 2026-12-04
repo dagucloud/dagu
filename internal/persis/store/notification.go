@@ -105,7 +105,9 @@ func (s *NotificationStore) List(ctx context.Context) ([]*notification.Settings,
 	for _, rec := range recs {
 		settings, err := s.settingsFromRecord(rec)
 		if err != nil {
-			logger.Warn(ctx, "notification store: failed to load settings", slog.String("record", rec.ID), tag.Error(err))
+			if err := s.tolerate(ctx, "settings", rec.ID, err); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		result = append(result, settings)
@@ -223,12 +225,16 @@ func (s *NotificationStore) ListRouteSets(ctx context.Context) ([]*notification.
 	if rec, err := s.col.Get(ctx, notificationGlobalRouteSetID); err == nil {
 		routeSet, decodeErr := routeSetFromRecord(rec)
 		if decodeErr != nil {
-			logger.Warn(ctx, "notification store: failed to load global route set", tag.Error(decodeErr))
+			if err := s.tolerate(ctx, "route set", notificationGlobalRouteSetID, decodeErr); err != nil {
+				return nil, err
+			}
 		} else {
 			result = append(result, routeSet)
 		}
 	} else if !errors.Is(err, persis.ErrNotFound) {
-		logger.Warn(ctx, "notification store: failed to load global route set", tag.Error(err))
+		if err := s.tolerate(ctx, "route set", notificationGlobalRouteSetID, err); err != nil {
+			return nil, err
+		}
 	}
 
 	recs, err := s.listTolerant(ctx, "routes/workspaces/", "route set")
@@ -238,7 +244,9 @@ func (s *NotificationStore) ListRouteSets(ctx context.Context) ([]*notification.
 	for _, rec := range recs {
 		routeSet, err := routeSetFromRecord(rec)
 		if err != nil {
-			logger.Warn(ctx, "notification store: failed to load route set", slog.String("record", rec.ID), tag.Error(err))
+			if err := s.tolerate(ctx, "route set", rec.ID, err); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		result = append(result, routeSet)

@@ -31,6 +31,8 @@ type Runner struct {
 	dir string
 	// commandTimeout replaces the platform default budget when set.
 	commandTimeout time.Duration
+	// binary replaces the configured Dagu binary when set.
+	binary string
 }
 
 // Result captures a completed Dagu command invocation.
@@ -139,6 +141,48 @@ func (r *Runner) WithCommandTimeout(timeout time.Duration) *Runner {
 	return r
 }
 
+// WithBinary returns a runner whose commands run the Dagu binary at path
+// instead of the configured one.
+func (r *Runner) WithBinary(path string) *Runner {
+	clone := *r
+	clone.binary = path
+	return &clone
+}
+
+// CopyBinary places the configured Dagu binary in dir and returns its path
+// there, for behavior that depends on the folder of the executable. The
+// binary is large, so it is linked when dir is on the same volume.
+func CopyBinary(t *testing.T, dir string) string {
+	t.Helper()
+
+	// A link to a symlink would still run the binary from its own folder.
+	src, err := filepath.EvalSymlinks(daguBinary(t))
+	if err != nil {
+		t.Fatalf("resolving DAGU_BIN: %v", err)
+	}
+	dst := filepath.Join(dir, filepath.Base(src))
+	if err := os.Link(src, dst); err == nil {
+		return dst
+	}
+	in, err := os.Open(src) //nolint:gosec // src is the configured test binary
+	if err != nil {
+		t.Fatalf("opening DAGU_BIN %q: %v", src, err)
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // dst is in the test's directory
+	if err != nil {
+		t.Fatalf("creating %q: %v", dst, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		t.Fatalf("copying DAGU_BIN to %q: %v", dst, err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatalf("closing %q: %v", dst, err)
+	}
+	return dst
+}
+
 // Run executes the configured Dagu binary inside the isolated project.
 func (r *Runner) Run(args ...string) *Result {
 	r.t.Helper()
@@ -173,7 +217,7 @@ func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	stdout := &lockedBuffer{}
 	stderr := &lockedBuffer{}
 	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.Command(daguBinary(r.t), args...) //nolint:gosec
+	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
 	cmd.Stdout = stdout
@@ -319,7 +363,7 @@ func (r *Runner) run(extraEnv []string, stdin io.Reader, stdoutTo io.Writer, arg
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.CommandContext(ctx, daguBinary(r.t), args...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), extraEnv...)
 	cmd.Stdin = stdin
@@ -620,6 +664,14 @@ func commandTimeout(t *testing.T) time.Duration {
 		t.Fatalf("invalid DAGU_CONFORMANCE_COMMAND_TIMEOUT %q: must be positive", raw)
 	}
 	return timeout
+}
+
+func (r *Runner) binaryPath() string {
+	r.t.Helper()
+	if r.binary != "" {
+		return r.binary
+	}
+	return daguBinary(r.t)
 }
 
 func daguBinary(t *testing.T) string {

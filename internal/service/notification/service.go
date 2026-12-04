@@ -367,6 +367,19 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 	if s.store == nil {
 		return notificationmodel.ErrChannelNotFound
 	}
+	if err := s.CheckChannelUnused(ctx, channelID); err != nil {
+		return err
+	}
+	return s.store.DeleteChannel(ctx, channelID)
+}
+
+// CheckChannelUnused returns an error wrapping ErrChannelInUse when a DAG's
+// notification settings or a route set of the service's store names the
+// channel.
+func (s *Service) CheckChannelUnused(ctx context.Context, channelID string) error {
+	if s.store == nil {
+		return nil
+	}
 	settings, err := s.listSettings(ctx)
 	if err != nil {
 		return err
@@ -389,7 +402,7 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 			}
 		}
 	}
-	return s.store.DeleteChannel(ctx, channelID)
+	return nil
 }
 
 func (s *Service) Save(ctx context.Context, settings *notificationmodel.Settings, updatedBy string) (*notificationmodel.Settings, error) {
