@@ -167,6 +167,11 @@ func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	// A sub-DAG run in its parent's process may keep its log directly in
+	// logDir, named for the run.
+	if len(parts) == 1 && strings.Contains(parts[0], status.DAGRunID) {
+		return rel
+	}
 	// The outermost match wins, so a runner directory inside the run's
 	// directory moves with it.
 	for i := 0; i < len(parts)-1; i++ {
