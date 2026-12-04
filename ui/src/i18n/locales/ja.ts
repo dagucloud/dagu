@@ -1215,6 +1215,8 @@ export const baseJapanese = {
   'No workers connected': 'ワーカーが接続されていません',
   'Version not reported': 'バージョン未報告',
   'older than the server': 'サーバーより古い',
+  'gets only default-project runs':
+    'デフォルトプロジェクトの実行のみを受け取ります',
   'newer than the server': 'サーバーより新しい',
   '{count} worker runs an older Dagu version than the server.':
     '{count} 台のワーカーがサーバーより古い Dagu を実行しています。',

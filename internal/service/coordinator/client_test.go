@@ -687,6 +687,90 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
+// A worker with projects on takes no task from a coordinator that answers
+// without projects, and polls it no more; a poll without projects, as with
+// projects off, takes its task as before.
+func TestClientPollSkipsOlderCoordinators(t *testing.T) {
+	t.Parallel()
+
+	var olderPolls atomic.Int32
+	older := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			olderPolls.Add(1)
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-older"}}, nil
+		},
+	}
+	current := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Projects: true}, nil
+		},
+	}
+	var members []serviceregistry.HostInfo
+	for i, service := range []*mockCoordinatorService{older, current} {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		host, port := parseHostPort(addr)
+		members = append(members, serviceregistry.HostInfo{ID: fmt.Sprintf("coordinator-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive})
+	}
+	client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
+	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
+	policy.MaxRetries = 3
+
+	for range 5 {
+		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+		require.NoError(t, err)
+		assert.Equal(t, "from-current", task.GetDagRunId())
+	}
+	assert.LessOrEqual(t, olderPolls.Load(), int32(1))
+
+	olderOnly := coordinator.New(&mockServiceMonitor{members: members[:1]}, coordinator.DefaultConfig())
+	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+	require.Error(t, err)
+	task, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker"})
+	require.NoError(t, err)
+	assert.Equal(t, "from-older", task.GetDagRunId())
+}
+
+// A heartbeat that finds a coordinator older ends a poll of a worker with
+// projects on that waits on it, so the poller does not idle there.
+func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
+	t.Parallel()
+
+	polling := make(chan struct{})
+	older := &mockCoordinatorService{
+		pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			close(polling)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+	}
+	server, addr := startMockServer(t, older)
+	t.Cleanup(server.Stop)
+	registry, err := coordinator.NewStaticRegistry([]string{addr})
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
+	policy.MaxRetries = 1
+
+	polled := make(chan error, 1)
+	go func() {
+		_, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+		polled <- err
+	}()
+	<-polling
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	require.Error(t, err)
+	select {
+	case err := <-polled:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the poll still waits on the older coordinator")
+	}
+}
+
 func TestClientGetWorkers(t *testing.T) {
 	t.Parallel()
 

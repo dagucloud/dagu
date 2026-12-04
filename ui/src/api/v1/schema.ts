@@ -9846,6 +9846,8 @@ export interface components {
             inviteId?: string;
             /** @description True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise. */
             removing?: boolean;
+            /** @description True when projects are on and the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise. */
+            defaultProjectOnly?: boolean;
             environment?: components["schemas"]["HostEnvironment"];
         };
         /**

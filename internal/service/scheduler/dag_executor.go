@@ -20,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
@@ -70,9 +69,6 @@ type DAGExecutor struct {
 	// nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no run to a worker.
 	nodes runtime.NodeSelector
-	// project is the project whose runs the executor starts, or "" for the
-	// default project while projects are off.
-	project string
 }
 
 type DAGProfileResolver interface {
@@ -91,14 +87,6 @@ func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOpti
 func WithDAGExecutorWorkspaceBaseConfigDir(dir string) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.workspaceBaseConfigDir = dir
-	}
-}
-
-// withDAGExecutorProject makes the executor start the runs of the named
-// project.
-func withDAGExecutorProject(name string) DAGExecutorOption {
-	return func(e *DAGExecutor) {
-		e.project = name
 	}
 }
 
@@ -159,9 +147,6 @@ func (e *DAGExecutor) HandleJob(
 	if e.shouldUseDistributedExecution(dag) && operation == dispatch.DispatchOperationStart {
 		if dag.Type == ir.TypeBuild {
 			return dispatch.ErrBuildRequiresLocal
-		}
-		if err := e.checkProjectDispatch(); err != nil {
-			return err
 		}
 		ctx = logger.WithValues(ctx,
 			tag.DAG(dag.Name),
@@ -257,9 +242,6 @@ func (e *DAGExecutor) executeDAG(
 	if worker != "" || e.shouldUseDistributedExecution(dag) {
 		if dag.Type == ir.TypeBuild {
 			return dispatch.ErrBuildRequiresLocal
-		}
-		if err := e.checkProjectDispatch(); err != nil {
-			return err
 		}
 		dag, err = spec.RefreshBaseSMTP(dag,
 			spec.WithBaseConfig(e.baseConfigPath),
@@ -406,18 +388,6 @@ func validateDispatchOperation(operation dispatch.DispatchOperation) error {
 	default:
 		return fmt.Errorf("unknown operation: %s", operation)
 	}
-}
-
-// checkProjectDispatch refuses to send a run of a project other than the
-// default one to a worker: the executor does not put its project on the
-// dispatch task yet, so the coordinator would record the run in the default
-// project. The run can never be dispatched, so the refusal is a definition
-// error.
-func (e *DAGExecutor) checkProjectDispatch() error {
-	if err := project.RefuseOtherProject(e.project, project.ErrWorkerRun); err != nil {
-		return &dispatch.DefinitionError{Err: err}
-	}
-	return nil
 }
 
 // shouldUseDistributedExecution checks if distributed execution should be used.

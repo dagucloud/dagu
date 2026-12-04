@@ -36,6 +36,7 @@ type queueDispatchDeps struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -57,6 +58,7 @@ type queueDispatcher struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -405,6 +407,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		dagRunLeaseStore:       deps.dagRunLeaseStore,
 		dispatchTaskStore:      deps.dispatchTaskStore,
 		dispatchAdmissionStore: deps.dispatchAdmissionStore,
+		dispatchScope:          deps.dispatchScope,
 		workerHeartbeatStore:   deps.workerHeartbeatStore,
 		workerStaleAfter:       deps.workerStaleAfter,
 		dagExecutor:            deps.dagExecutor,
@@ -1102,6 +1105,7 @@ func (d *queueDispatcher) reserveDistributedAdmission(
 		AttemptID:             attemptID,
 		DAGRun:                runRef,
 		StaleThreshold:        d.leaseStaleThresholdOrDefault(),
+		Project:               d.dispatchScope,
 	})
 	if err != nil {
 		logger.Error(ctx, "Failed to reserve distributed queue admission",
@@ -1712,15 +1716,16 @@ func isDispatchAdmissionLost(err error) bool {
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
-// that the coordinator refused because the worker is offline or being
-// removed.
+// that the coordinator refused because the worker is offline, being
+// removed, or without projects for another project's run.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
 	}
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
-		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`))
+		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
+			strings.Contains(message, "runs a Dagu version without projects"))
 }
 
 func errorMessage(err error) string {
@@ -1989,7 +1994,7 @@ func (d *queueDispatcher) countOutstandingDispatchReservations(ctx context.Conte
 	if d.dispatchTaskStore == nil {
 		return 0, nil
 	}
-	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, queueName, d.leaseStaleThresholdOrDefault())
+	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, d.dispatchScope, queueName, d.leaseStaleThresholdOrDefault())
 	if err != nil {
 		return 0, fmt.Errorf("list outstanding distributed dispatches for queue %q: %w", queueName, err)
 	}

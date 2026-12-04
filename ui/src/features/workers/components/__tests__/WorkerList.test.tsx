@@ -94,4 +94,22 @@ describe('WorkerList', () => {
 
     expect(screen.getByText('Version not reported')).toBeInTheDocument();
   });
+
+  // A worker without projects gets no run of another project, so the page
+  // says why its runs never come.
+  it('marks a worker that gets only default-project runs', () => {
+    renderList([
+      { ...worker, defaultProjectOnly: true },
+      {
+        ...worker,
+        id: 'worker-2',
+        version: undefined,
+        defaultProjectOnly: true,
+      },
+    ]);
+
+    expect(screen.getAllByText('gets only default-project runs')).toHaveLength(
+      2
+    );
+  });
 });
