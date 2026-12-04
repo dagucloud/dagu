@@ -9,12 +9,14 @@
 package spec110_desktop_mode
 
 import (
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,7 @@ import (
 )
 
 const (
+	testTag              = "dagu_desktop_test"
 	markerName           = "desktop-profile"
 	settingsFileName     = "settings.json"
 	desktopFolderEnv     = "DAGU_TEST_DESKTOP_FOLDER"
@@ -79,6 +82,12 @@ func TestMain(m *testing.M) {
 func newDesktopInstall(t *testing.T) *desktopInstall {
 	t.Helper()
 	shared.once.Do(func() {
+		// A binary without the hook would read the Desktop folder of the
+		// user, so it never runs next to the marker.
+		if err := requireTestTag(harness.Binary(t)); err != nil {
+			shared.failure = err.Error()
+			return
+		}
 		binary := filepath.Join(installDir, filepath.Base(harness.Binary(t)))
 		if err := errors.Join(
 			copyExecutable(harness.Binary(t), binary),
@@ -88,9 +97,6 @@ func newDesktopInstall(t *testing.T) *desktopInstall {
 			return
 		}
 		shared.binary = binary
-		if !readsTestFolder(t, binary) {
-			shared.failure = "DAGU_BIN does not read " + desktopFolderEnv + ": build it with -tags dagu_desktop_test"
-		}
 	})
 	if shared.failure != "" {
 		t.Fatal(shared.failure)
@@ -98,14 +104,19 @@ func newDesktopInstall(t *testing.T) *desktopInstall {
 	return newInstall(t, shared.binary)
 }
 
-// readsTestFolder reports whether binary takes its Desktop folder from
-// DAGU_TEST_DESKTOP_FOLDER. A binary that does not reads the Desktop folder
-// of the user, which later parts of Spec 110 write.
-func readsTestFolder(t *testing.T, binary string) bool {
-	t.Helper()
-	probe := newInstall(t, binary)
-	probe.writeSettings(t, "{")
-	return strings.Contains(probe.run(t, nil, "config").Stderr(), cannotReadSettingsAt+probe.settingsFile())
+// requireTestTag fails unless binary was built with the dagu_desktop_test
+// tag, which makes it take its Desktop folder from DAGU_TEST_DESKTOP_FOLDER.
+func requireTestTag(binary string) error {
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		return fmt.Errorf("reading the build of DAGU_BIN: %w", err)
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-tags" && slices.Contains(strings.Split(setting.Value, ","), testTag) {
+			return nil
+		}
+	}
+	return errors.New("DAGU_BIN was built without -tags " + testTag + ", so it would read your own Desktop folder")
 }
 
 // newInstall returns an install that runs binary with a new Desktop folder.

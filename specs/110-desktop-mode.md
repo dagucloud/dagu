@@ -186,7 +186,7 @@ A desktop binary resolves its profile from the first row that applies:
 With the desktop profile:
 
 - The config file is `profile.configFile`. A missing file counts as an
-  empty one.
+  empty one. Without `profile.configFile`, it is the default config file.
 - Each `paths.*` setting in `profile.paths` takes that value, over the
   config file and the environment. A flag that sets a folder, such as
   `start-all --dags`, still overrides it.

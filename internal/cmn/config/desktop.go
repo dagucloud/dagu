@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
@@ -57,23 +56,25 @@ const (
 	ignoredVariableLine = "%s is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.\n"
 )
 
-// deprecatedPathVariables are the deprecated path variables that
-// loadLegacyEnv reads.
+// deprecatedPathVariables are the deprecated path variables: the ones that
+// loadLegacyEnv reads, and the one that the deprecated key admin_logs_dir
+// reads through the automatic environment.
 var deprecatedPathVariables = []pathVariable{
 	{name: "DAGU__DATA", setting: "paths.data_dir"},
 	{name: "DAGU__SUSPEND_FLAGS_DIR", setting: "paths.suspend_flags_dir"},
 	{name: "DAGU__ADMIN_LOGS_DIR", setting: "paths.admin_logs_dir"},
 	{name: "DAGU__EVENT_STORE_DIR", setting: "paths.event_store_dir"},
+	{name: "DAGU_ADMIN_LOGS_DIR", setting: "paths.admin_logs_dir"},
 }
 
-// pathVariables returns the DAGU_* variables of paths.* settings, with
-// their deprecated names.
+// pathVariables returns the DAGU_* variables of paths.* settings: the bound
+// ones, the automatic ones such as DAGU_PATHS.DATA_DIR, and the deprecated
+// ones.
 func pathVariables() []pathVariable {
-	prefix := strings.ToUpper(AppSlug) + "_"
 	var variables []pathVariable
-	for _, b := range envBindings {
-		if strings.HasPrefix(b.key, "paths.") {
-			variables = append(variables, pathVariable{name: prefix + b.env, setting: b.key})
+	for _, setting := range slices.Sorted(maps.Keys(pathSettingValues(PathsConfig{}))) {
+		for _, name := range envNames(setting) {
+			variables = append(variables, pathVariable{name: name, setting: setting})
 		}
 	}
 	return append(variables, deprecatedPathVariables...)

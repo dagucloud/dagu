@@ -6,10 +6,15 @@
 package desktop
 
 import (
-	"errors"
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 )
 
 func defaultFolder() (string, error) {
@@ -24,15 +29,22 @@ func defaultFolder() (string, error) {
 }
 
 // accountHome returns the home folder that the OS account database records
-// for the user, not HOME. A Linux build without cgo reads /etc/passwd, and
-// falls back to HOME for a user it does not list, such as one from LDAP.
+// for the user, never HOME.
 func accountHome() (string, error) {
-	current, err := user.Current()
+	uid := strconv.Itoa(os.Getuid())
+	if account, err := user.LookupId(uid); err == nil && account.HomeDir != "" {
+		return account.HomeDir, nil
+	}
+	// A build without cgo reads only /etc/passwd. getent asks every account
+	// source the system uses, such as LDAP.
+	out, err := exec.Command("getent", "passwd", uid).Output() //nolint:gosec // the ID of the running user
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("find the home folder of user %s: %w", uid, err)
 	}
-	if current.HomeDir == "" {
-		return "", errors.New("the user account records no home folder")
+	line, _, _ := bytes.Cut(out, []byte("\n"))
+	fields := strings.Split(strings.TrimSpace(string(line)), ":")
+	if len(fields) < 7 || fields[5] == "" {
+		return "", fmt.Errorf("find the home folder of user %s: getent gave %q", uid, line)
 	}
-	return current.HomeDir, nil
+	return fields[5], nil
 }

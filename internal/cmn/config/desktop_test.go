@@ -32,6 +32,7 @@ paths:
 	t.Setenv("DAGU_HOME", filepath.Join(home, "env-home"))
 	t.Setenv("DAGU_DATA_DIR", filepath.Join(home, "env-data"))
 	t.Setenv("DAGU__ADMIN_LOGS_DIR", filepath.Join(home, "env-admin"))
+	t.Setenv("DAGU_PATHS.LOG_DIR", filepath.Join(home, "env-logs"))
 	useDesktopProfile(t, &desktop.Profile{
 		ConfigFile: configFile,
 		Paths: map[string]string{
@@ -48,11 +49,11 @@ paths:
 	assert.Equal(t, filepath.Join(profileDir, "dags"), cfg.Paths.DAGsDir)
 	assert.Equal(t, filepath.Join(profileDir, "users"), cfg.Paths.UsersDir)
 	assert.Equal(t, filepath.Join(home, "file-logs"), cfg.Paths.LogDir)
-	assert.Equal(t, ignoredLines("DAGU_DATA_DIR", "DAGU_HOME", "DAGU__ADMIN_LOGS_DIR"), stderr)
+	assert.Equal(t, ignoredLines("DAGU_DATA_DIR", "DAGU_HOME", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"), stderr)
 	assert.Contains(t, loader.Settings(cfg), Setting{Key: "paths.data_dir", Value: filepath.Join(profileDir, "data"), Source: SourceFile})
 	// Runs and steps that the process starts do not inherit the variables.
 	baseEnv := cfg.Core.BaseEnv.AsSlice()
-	for _, name := range []string{"DAGU_HOME", "DAGU_DATA_DIR", "DAGU__ADMIN_LOGS_DIR"} {
+	for _, name := range []string{"DAGU_HOME", "DAGU_DATA_DIR", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"} {
 		_, ok := envValue(baseEnv, name)
 		assert.False(t, ok, name)
 	}
