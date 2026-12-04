@@ -2467,13 +2467,13 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(statusJSON)
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
-			// Handle Stop request for the dag-run.
+			// Handle Stop request for the dag-run. The stop is recorded
+			// before the reply, so a run still starting up when the caller
+			// reads OK starts no step.
+			logger.Info(ctx, "Stop request received")
+			a.requestStop(ctx, syscall.SIGTERM, true)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))
-			go func() {
-				logger.Info(ctx, "Stop request received")
-				a.stopChildren(ctx, syscall.SIGTERM, true)
-			}()
 		default:
 			// Unknown request
 			encodeError(
