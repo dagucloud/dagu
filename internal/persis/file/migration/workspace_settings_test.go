@@ -373,7 +373,8 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 		{Workspace: "deleted", Role: auth.RoleManager},
 	}}
 	everyone := auth.NewUser("everyone", "hash", auth.RoleDeveloper)
-	// A user that projects-on mapping limited to no workspace keeps no grant.
+	// v2's OIDC mapping limited a user no group matched to no workspace,
+	// which still showed it the DAGs without a workspace.
 	mapped := auth.NewUser("mapped", "hash", auth.RoleViewer)
 	mapped.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
 	require.NoError(t, users.Create(ctx, mapped))
@@ -416,7 +417,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	assert.Empty(t, got.ProjectGrants)
 	got, err = users.GetByID(ctx, mapped.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.ProjectGrants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: id(project.DefaultName), Role: auth.RoleViewer}}, got.ProjectGrants)
 
 	keys, err = server.APIKeyStore()
 	require.NoError(t, err)

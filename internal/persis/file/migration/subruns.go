@@ -48,11 +48,16 @@ func subRunMovePlanner(cfg *config.Config) func(context.Context) ([]move, error)
 			for _, dir := range subRuns {
 				for _, status := range attemptStatuses(ctx, dir) {
 					for _, log := range statusLogs(status) {
-						moves, _ = appendStray(moves, seen, holder.LogDir,
-							logUnit(holder.LogDir, mapper.ResolveLog(log), status), logDirs(others))
+						if moves, _, err = appendStray(moves, seen, holder.LogDir,
+							logUnit(holder.LogDir, mapper.ResolveLog(log), status), logDirs(others)); err != nil {
+							return nil, err
+						}
 					}
 					if status.ArchiveDir != "" {
-						moves = appendStrayArtifact(moves, seen, holder, mapper.ResolveArtifact(status.ArchiveDir), status, others)
+						moves, err = appendStrayArtifact(moves, seen, holder, mapper.ResolveArtifact(status.ArchiveDir), status, others)
+						if err != nil {
+							return nil, err
+						}
 					}
 				}
 			}
@@ -221,48 +226,53 @@ var legacyArtifactYear = regexp.MustCompile(`^[0-9]{4}$`)
 func appendStrayArtifact(
 	moves []move, seen map[string]struct{}, holder config.ProjectPaths, path string,
 	status *ir.DAGRunStatus, others []config.ProjectPaths,
-) []move {
+) ([]move, error) {
 	rel := artifactUnit(holder.ArtifactDir, path, status)
 	if rel == "" {
-		return moves
+		return moves, nil
 	}
-	moves, src := appendStray(moves, seen, holder.ArtifactDir, rel, artifactDirs(others))
-	if src == "" {
-		return moves
+	moves, src, err := appendStray(moves, seen, holder.ArtifactDir, rel, artifactDirs(others))
+	if err != nil || src == "" {
+		return moves, err
 	}
 	if meta, ok := artifactpath.MetaPath(src, filepath.Join(src, rel)); ok {
 		if metaRel, ok := within(src, meta); ok {
-			moves, _ = appendStray(moves, seen, holder.ArtifactDir, metaRel, []string{src})
+			moves, _, err = appendStray(moves, seen, holder.ArtifactDir, metaRel, []string{src})
 		}
 	}
-	return moves
+	return moves, err
 }
 
 // appendStray adds the move of rel into holderDir from the first of dirs
 // that holds it, when holderDir lacks it, and returns that directory. A rel
-// that is empty, seen already, or found nowhere adds nothing.
-func appendStray(moves []move, seen map[string]struct{}, holderDir, rel string, dirs []string) ([]move, string) {
+// that is empty, seen already, or found nowhere adds nothing. A failed check
+// fails the plan, so the next start plans again.
+func appendStray(moves []move, seen map[string]struct{}, holderDir, rel string, dirs []string) ([]move, string, error) {
 	if rel == "" {
-		return moves, ""
+		return moves, "", nil
 	}
 	to := filepath.Join(holderDir, rel)
 	if _, ok := seen[planKey(to)]; ok {
-		return moves, ""
+		return moves, "", nil
 	}
 	seen[planKey(to)] = struct{}{}
 	if found, err := exists(to); err != nil || found {
-		return moves, ""
+		return moves, "", err
 	}
 	for _, dir := range dirs {
 		if planKey(dir) == planKey(holderDir) {
 			continue
 		}
 		from := filepath.Join(dir, rel)
-		if found, err := exists(from); err == nil && found {
-			return append(moves, move{From: from, To: to}), dir
+		found, err := exists(from)
+		if err != nil {
+			return moves, "", err
+		}
+		if found {
+			return append(moves, move{From: from, To: to}), dir, nil
 		}
 	}
-	return moves, ""
+	return moves, "", nil
 }
 
 func logDirs(paths []config.ProjectPaths) []string {
