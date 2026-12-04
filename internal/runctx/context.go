@@ -80,6 +80,11 @@ type Context struct {
 	// SecretValues, when non-nil, holds the secret values the run resolved
 	// its secrets from in place of their providers.
 	SecretValues map[string]string
+	// RunSecrets holds the registry secrets that a step fetches when it starts
+	// (Spec 103). It is nil when no secret waits for its step.
+	RunSecrets *RunSecrets
+	// fetchedStep names the step whose fetched secrets the scope holds.
+	fetchedStep string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -457,6 +462,14 @@ func WithRuntimeProfileValues(defaultEnvs, defaultSecrets, selectedEnvs, selecte
 		o.profileDefaultSec = append([]string(nil), defaultSecrets...)
 		o.profileSelected = append([]string(nil), selectedEnvs...)
 		o.profileSelectedSec = append([]string(nil), selectedSecrets...)
+	}
+}
+
+// WithRunSecrets sets the holder of the registry secrets that a step fetches
+// when it starts.
+func WithRunSecrets(secrets *RunSecrets) ContextOption {
+	return func(o *contextOptions) {
+		o.RunSecrets = secrets
 	}
 }
 

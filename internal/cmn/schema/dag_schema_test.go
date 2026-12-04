@@ -370,6 +370,18 @@ steps:
 			valid: true,
 		},
 		{
+			name: "HandlerStep",
+			spec: `
+steps:
+  - run: ./build.sh
+handler_on:
+  exit:
+    untrusted: true
+    run: ./cleanup.sh
+`,
+			valid: true,
+		},
+		{
 			name: "RejectNotBoolean",
 			spec: `
 steps:

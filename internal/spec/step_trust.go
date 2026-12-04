@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -188,12 +189,8 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
 		}
-		// The runtime path of an untrusted step is not yet tested for a
-		// handler or for the agent loop, so the key is refused there.
-		if step.IsUntrusted() && strings.HasPrefix(ts.path, "handler_on.") {
-			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
-				fmt.Errorf("handler step %q: untrusted handler steps are not supported yet", step.Name)))
-		}
+		// The runtime path of an untrusted step is not yet tested for the
+		// agent loop, so the key is refused there.
 		if step.IsUntrusted() && dag.IsAgent() {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
@@ -244,6 +241,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	fields = append(fields, paramFields(dag)...)
 	fields = append(fields, taskFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
+	dag.RunStartSecrets = runStartSecrets(dag, fields)
 	return errs
 }
 
@@ -287,6 +285,61 @@ func agentFieldError(field ReferenceField, agentPath, name, secret string) error
 	return ir.NewValidationError(path, nil,
 		fmt.Errorf("%s, so in an agent DAG with step scope it cannot refer to %s%s",
 			reason, secretReference(name, secret), hint))
+}
+
+// runStartSecrets returns, sorted, the secrets that a DAG-level field that only
+// Dagu reads refers to: the SSH login, smtp, mail_accounts, the mail
+// configurations, registry_auths, s3 and otel. These fields resolve with every
+// secret of the DAG (Spec 103, "Step scope"), so a worker resolves such a
+// secret when the run starts, not when a step starts.
+func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
+	shared := sharedSecretNames(dag)
+	found := make(map[string]struct{})
+	add := func(text string) {
+		for _, name := range cmnvalue.EnvReferenceNames(text) {
+			if secret, ok := shared[name]; ok {
+				found[secret] = struct{}{}
+			}
+		}
+	}
+	for _, field := range fields {
+		if field.OwnerStepPath == "" && dagOnlyField(field.Path) {
+			add(field.Value)
+		}
+	}
+	for _, value := range []any{dag.SMTP, dag.MailAccounts, dag.ErrorMail, dag.InfoMail, dag.WaitMail, dag.RegistryAuths, dag.S3, dag.OTel} {
+		eachString(reflect.ValueOf(value), add)
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// eachString calls visit with each string that v holds, in an exported field,
+// an element or a map value.
+func eachString(v reflect.Value, visit func(string)) {
+	//nolint:exhaustive // Only these kinds can hold a string.
+	switch v.Kind() {
+	case reflect.String:
+		visit(v.String())
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			eachString(v.Elem(), visit)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				eachString(v.Field(i), visit)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			eachString(v.Index(i), visit)
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			eachString(iter.Value(), visit)
+		}
+	}
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an

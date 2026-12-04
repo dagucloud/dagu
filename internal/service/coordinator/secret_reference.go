@@ -38,6 +38,9 @@ type WorkerAttempt struct {
 	AttemptKey string
 	AttemptID  string
 	DAGName    string
+	// StepName is the step that fetches a registry secret of its list when it
+	// starts (Spec 103). It is empty at the start of the run.
+	StepName string
 	// Project is the project whose run the attempt runs.
 	Project dispatch.ProjectScope
 }
@@ -70,6 +73,14 @@ func (r *secretReferenceResolver) ResolveReference(ctx context.Context, ref secr
 func (r *secretReferenceResolver) CheckReferenceAccessibility(ctx context.Context, ref secretref.Ref) error {
 	_, err := r.resolve(ctx, ref, true)
 	return err
+}
+
+// ResolveStepReference fetches the value of a registry secret for the step
+// that lists it (Spec 103). The request names the step.
+func (r *secretReferenceResolver) ResolveStepReference(ctx context.Context, step string, ref secretref.Ref) (string, error) {
+	run := r.run
+	run.StepName = step
+	return r.client.ResolveSecretReference(ctx, r.owner, ref, r.workspace, false, run)
 }
 
 func (r *secretReferenceResolver) resolve(ctx context.Context, ref secretref.Ref, checkOnly bool) (string, error) {
@@ -163,6 +174,7 @@ func secretReferenceRequest(ref secretref.Ref, workspace string, checkOnly bool,
 		AttemptKey: run.AttemptKey,
 		AttemptId:  run.AttemptID,
 		DagName:    run.DAGName,
+		StepName:   run.StepName,
 		Project:    convert.ProjectScopeToProto(run.Project),
 	}
 }
@@ -223,7 +235,15 @@ func (h *Handler) secretReferenceResolver(ctx context.Context, workspace string)
 }
 
 func (h *Handler) authorizeSecretReference(ctx context.Context, req *coordinatorv1.ResolveSecretReferenceRequest, ref secretref.Ref) error {
-	dag, err := h.leaseDAG(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), req.GetDagName(), secretReferenceAccessDenied)
+	lease, err := h.heldLease(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), secretReferenceAccessDenied)
+	if err != nil {
+		return err
+	}
+	attempt, err := h.authorizedAttempt(ctx, lease, secretReferenceAccessDenied)
+	if err != nil {
+		return err
+	}
+	dag, err := h.authorizedDAG(ctx, attempt, req.GetDagName(), secretReferenceAccessDenied)
 	if err != nil {
 		return err
 	}
@@ -236,7 +256,7 @@ func (h *Handler) authorizeSecretReference(ctx context.Context, req *coordinator
 	if !secretReferenceDeclared(dag, ref) {
 		return status.Error(codes.PermissionDenied, secretReferenceAccessDenied)
 	}
-	return nil
+	return h.authorizeStepSecretReference(ctx, attempt, dag, req, ref)
 }
 
 // leaseDAG returns the DAG a worker's request acts for: the DAG of the
