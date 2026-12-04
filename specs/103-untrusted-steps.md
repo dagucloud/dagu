@@ -16,8 +16,8 @@ Dagu has the step key `untrusted`, the configuration block `untrusted`, and the 
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`. The
 action `agent.run` does not exist yet, so no DAG is an agent DAG, and no step is untrusted by
-default. For now, `dagu validate` also rejects `untrusted: true` on a handler step and on a step of a
-DAG of `type: agent`, naming the step.
+default. For now, `dagu validate` also rejects `untrusted: true` on a step of a DAG of `type: agent`,
+naming the step.
 
 ## Scope
 
