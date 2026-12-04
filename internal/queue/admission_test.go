@@ -98,6 +98,20 @@ func TestRepairAdmissions(t *testing.T) {
 
 		assert.Empty(t, fixture.admissions(t))
 	})
+
+	// An admission that cannot be read is set aside, and the others are
+	// published.
+	t.Run("PublishesPastUnreadableAdmission", func(t *testing.T) {
+		fixture := newAdmissionFixture(t)
+		admission := fixture.recordQueued(t, "run")
+		require.NoError(t, os.WriteFile(filepath.Join(fixture.queueDir, admission.Queue, "admission_unreadable.json"), []byte("{"), 0o600))
+
+		require.Error(t, queue.RepairAdmissions(t.Context(), fixture.repository, fixture.queueStore))
+		assert.Len(t, fixture.items(t, admission.Queue), 1)
+
+		require.NoError(t, queue.RepairAdmissions(t.Context(), fixture.repository, fixture.queueStore))
+		assert.Empty(t, fixture.admissions(t))
+	})
 }
 
 type admissionFixture struct {

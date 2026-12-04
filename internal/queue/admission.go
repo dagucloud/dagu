@@ -61,13 +61,14 @@ func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, 
 // admission is recorded under the lock that publication takes, before the run
 // becomes visible, and publication finds the run by its creation time, so an
 // admission whose run publication finds absent belongs to a run that never
-// became visible, will not, or is gone.
+// became visible, will not, or is gone. An admission that cannot be read does
+// not keep the others from being published.
 func RepairAdmissions(ctx context.Context, repository *persis.DAGRunRepository, store AdmissionStore) error {
 	admissions, err := store.Admissions(ctx)
-	if err != nil {
-		return fmt.Errorf("list queue admissions: %w", err)
-	}
 	var errs []error
+	if err != nil {
+		errs = append(errs, fmt.Errorf("list queue admissions: %w", err))
+	}
 	for _, admission := range admissions {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -137,7 +137,9 @@ type Admission struct {
 type AdmissionStore interface {
 	// RecordAdmission durably records an admission.
 	RecordAdmission(ctx context.Context, admission Admission) error
-	// Admissions returns the recorded admissions.
+	// Admissions returns the recorded admissions it can read. Its error names
+	// those it cannot, which do not keep the others from being returned. One
+	// that can never be read is discarded.
 	Admissions(ctx context.Context) ([]Admission, error)
 	// ForgetAdmission removes a recorded admission. Removing one that is not
 	// recorded succeeds.

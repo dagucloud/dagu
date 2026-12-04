@@ -166,13 +166,19 @@ func (s *QueueStore) RecordAdmission(ctx context.Context, admission queue.Admiss
 	return s.col.Put(ctx, &persis.Record{ID: admissionRecordID(admission), Data: data, CreatedAt: now, UpdatedAt: now})
 }
 
-// Admissions returns the admissions recorded in every queue.
+// Admissions returns the admissions recorded in every queue that it can read.
+// A record that fails to read is retried on the next call. A record that is
+// not valid JSON, or not an admission, stays that way, since records are
+// written whole, so it is discarded. Either is named in the returned error.
 func (s *QueueStore) Admissions(ctx context.Context) ([]queue.Admission, error) {
 	ids, err := s.queueRecordIDs(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	var admissions []queue.Admission
+	var (
+		admissions []queue.Admission
+		errs       []error
+	)
 	for _, id := range ids {
 		if _, name, ok := splitQueueRecordID(id); !ok || !strings.HasPrefix(name, queueAdmissionPrefix) {
 			continue
@@ -181,16 +187,23 @@ func (s *QueueStore) Admissions(ctx context.Context) ([]queue.Admission, error) 
 		if errors.Is(err, persis.ErrNotFound) {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
 		var admission queue.Admission
-		if err := persis.Decode(rec, &admission); err != nil {
-			return nil, fmt.Errorf("queue store: decode %q: %w", id, err)
+		if err == nil {
+			err = persis.Decode(rec, &admission)
+			if err != nil {
+				err = fmt.Errorf("%w: %v", persis.ErrCorrupt, err)
+			}
 		}
-		admissions = append(admissions, admission)
+		switch {
+		case err == nil:
+			admissions = append(admissions, admission)
+		case errors.Is(err, persis.ErrCorrupt):
+			errs = append(errs, errors.Join(fmt.Errorf("queue store: discarded unreadable admission %q: %w", id, err), s.col.Delete(ctx, id)))
+		default:
+			errs = append(errs, fmt.Errorf("queue store: read admission %q: %w", id, err))
+		}
 	}
-	return admissions, nil
+	return admissions, errors.Join(errs...)
 }
 
 // ForgetAdmission removes a recorded admission.
