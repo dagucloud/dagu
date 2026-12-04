@@ -531,13 +531,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores, globalCfg)
 	}
 	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
-	if projectGitSyncs != nil {
-		var global gitsync.Service
-		if syncSvc != nil && cfg.GitSync.AutoSync.Enabled {
-			global = syncSvc
-		}
-		projectGitSyncs.follow(global)
-	}
 	if syncSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
@@ -978,6 +971,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
+	}
+	if projectGitSyncs != nil {
+		var global gitsync.Service
+		if syncSvc != nil && cfg.GitSync.AutoSync.Enabled {
+			global = syncSvc
+		}
+		projectGitSyncs.follow(global)
 	}
 
 	return srv, nil
