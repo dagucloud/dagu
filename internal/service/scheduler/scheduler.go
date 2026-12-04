@@ -127,7 +127,21 @@ type Scheduler struct {
 	backfillSummaries chan *backfill.Record
 	incidentMonitor   *chatbridge.NotificationMonitor
 	publicWebhooks    *publicwebhook.Service
-	folderWatcher     *folderWatcher // Starts runs for files arriving in watched folders
+	// webhooks are the webhooks of the scheduler's project, nil when it
+	// keeps none. A unit's are relayed by the scheduler it runs in, which
+	// queues a delivery's run under relayMu while relayDone is unset.
+	webhooks publicwebhook.Webhooks
+	// libraryDAG reports whether a DAG file is a library DAG.
+	libraryDAG func(ctx context.Context, path string) (bool, error)
+	relayMu    sync.RWMutex
+	relayDone  bool
+	// stopRelay ends the relay connection the scheduler holds, and
+	// relayStopped waits for it; once relayEnded is set none starts.
+	// s.lock guards stopRelay and relayEnded.
+	stopRelay     context.CancelFunc
+	relayStopped  sync.WaitGroup
+	relayEnded    bool
+	folderWatcher *folderWatcher // Starts runs for files arriving in watched folders
 	// scope is the project the scheduler schedules.
 	scope scope
 	// events records the run events of the scheduler's project; nil when
@@ -183,7 +197,9 @@ type Dependencies struct {
 	NewIncidentLease        func() chatbridge.Lease
 	LicenseManager          *license.Manager
 	// Webhooks, PublicWebhookStore, and CloudCredentials enable public
-	// webhook URLs; the feature is off unless all are set.
+	// webhook URLs; the feature is off unless all are set. A unit's
+	// Webhooks alone puts its project's public URLs in the relay of the
+	// scheduler it runs in.
 	Webhooks           publicwebhook.Webhooks
 	PublicWebhookStore publicwebhook.Store
 	CloudCredentials   func() (license.CloudCredentials, bool)
@@ -204,6 +220,9 @@ type Dependencies struct {
 	// OpenProject returns for it. Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// LibraryDAG reports whether a DAG file is a library DAG, which no
+	// public webhook URL reaches. Nil reports none.
+	LibraryDAG func(ctx context.Context, path string) (bool, error)
 	// InPlace records the files that run in place as each project's. A
 	// project with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
@@ -235,6 +254,10 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				}
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
+		if scheduler.publicWebhooks != nil {
+			every := newProjectWebhooks(scheduler)
+			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
+		}
 	}
 	return scheduler, nil
 }
@@ -286,7 +309,9 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
 		}
 	}
-	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, scheduler)
+	scheduler.webhooks = deps.Webhooks
+	scheduler.libraryDAG = deps.LibraryDAG
+	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, deps.Webhooks, scheduler.webhookRuns())
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes
@@ -1066,7 +1091,50 @@ func (s *Scheduler) startPublicWebhooks(ctx context.Context) {
 	if s.publicWebhooks == nil {
 		return
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !s.holdRelay(cancel) {
+		return
+	}
+	defer s.relayStopped.Done()
+	// The relay drops what waits for a URL its first set leaves out, so the
+	// set waits for the units that start with the scheduler.
+	if s.units != nil {
+		select {
+		case <-s.units.ready:
+		case <-ctx.Done():
+			return
+		case <-s.quit:
+			return
+		}
+	}
 	s.publicWebhooks.Run(ctx)
+}
+
+// holdRelay records how to stop the relay, unless it was ended, and
+// reports whether the relay may run.
+func (s *Scheduler) holdRelay(cancel context.CancelFunc) bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.relayEnded {
+		return false
+	}
+	s.stopRelay = cancel
+	s.relayStopped.Add(1)
+	return true
+}
+
+// endRelayConnection stops the relay and waits until it has, so no set it
+// sends leaves out a unit being stopped.
+func (s *Scheduler) endRelayConnection() {
+	s.lock.Lock()
+	s.relayEnded = true
+	stop := s.stopRelay
+	s.lock.Unlock()
+	if stop != nil {
+		stop()
+	}
+	s.relayStopped.Wait()
 }
 
 func (s *Scheduler) startHeartbeat(ctx context.Context) {
@@ -1327,7 +1395,11 @@ func (s *Scheduler) IsRunning() bool {
 func (s *Scheduler) Stop(ctx context.Context) {
 	s.stopOnce.Do(func() {
 		// Units dispatch runs only while the lock is held, so they stop
-		// first, while the lock is still renewed.
+		// first, while the lock is still renewed. The relay stops before
+		// them, so it sends no set that leaves their URLs out.
+		if s.units != nil {
+			s.endRelayConnection()
+		}
 		s.units.stop()
 
 		var wg sync.WaitGroup

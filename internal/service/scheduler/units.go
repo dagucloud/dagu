@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -119,6 +120,14 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	return unit, nil
 }
 
+// projectName names the scheduler's project.
+func (s *Scheduler) projectName() string {
+	if s.scope.project == "" {
+		return project.DefaultName
+	}
+	return s.scope.project
+}
+
 // startAsUnit migrates the suspension state of the unit's project and
 // starts the unit. The unit's loops run on wg until ctx ends or the unit
 // stops.
@@ -153,12 +162,16 @@ type projectUnits struct {
 
 	// changed wakes run when the registry changed.
 	changed chan struct{}
+	// ready closes once the first pass after the registry was heard has
+	// started the units it wants.
+	ready     chan struct{}
+	readyOnce sync.Once
 	// quit ends run; done closes when run has stopped every unit.
 	quit     chan struct{}
 	done     chan struct{}
 	stopOnce sync.Once
 
-	// mu guards projects, started, and busy. A unit joins running under mu,
+	// mu guards projects, started, busy, and the changes to missing. A unit joins running under mu,
 	// so it never joins after a change that drops its project was heard.
 	mu sync.Mutex
 	// projects is the registry's content as last heard.
@@ -177,8 +190,15 @@ type projectUnits struct {
 	// running and each unit's ticked.
 	tickMu  sync.Mutex
 	running map[string]*unit
+	// view is a copy of running, replaced with each change, which readers
+	// that must not wait for a tick take without a lock.
+	view atomic.Pointer[map[string]*unit]
+	// registered holds, by ID, the registered projects other than the
+	// default one as last heard; replaced with each change, it is read
+	// without a lock.
+	registered atomic.Pointer[map[string]registration]
 	// missing holds the projects last found missing, so each change is
-	// logged once. Only run touches it.
+	// logged once. Only run changes it, under mu.
 	missing map[string]bool
 }
 
@@ -209,6 +229,7 @@ func newProjectUnits(
 		open:    open,
 		recheck: missingCheckInterval,
 		changed: make(chan struct{}, 1),
+		ready:   make(chan struct{}),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 		running: make(map[string]*unit),
@@ -226,6 +247,7 @@ func newProjectUnits(
 func (u *projectUnits) heard(projects []project.Project) {
 	u.mu.Lock()
 	u.projects = projects
+	u.publishRegistered()
 	var gone []string
 	for _, id := range slices.Concat(slices.Collect(maps.Keys(u.snapshot())), slices.Collect(maps.Keys(u.busy))) {
 		if _, ok := u.wanted(id); !ok {
@@ -238,6 +260,49 @@ func (u *projectUnits) heard(projects []project.Project) {
 	case u.changed <- struct{}{}:
 	default:
 	}
+}
+
+// registration is how the registry, and the checks of DAG directories,
+// last left a project.
+type registration struct {
+	deleting bool
+	missing  bool
+}
+
+// registration returns how the project with the given ID was last left,
+// and false when the registry does not hold it.
+func (u *projectUnits) registration(id string) (registration, bool) {
+	if registered := u.registered.Load(); registered != nil {
+		r, ok := (*registered)[id]
+		return r, ok
+	}
+	return registration{}, false
+}
+
+// awaited returns the IDs of the registered projects, other than the
+// default one, neither marked deleting nor found missing.
+func (u *projectUnits) awaited() []string {
+	var ids []string
+	if registered := u.registered.Load(); registered != nil {
+		for id, r := range *registered {
+			if !r.missing && !r.deleting {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// publishRegistered replaces what registration and awaited read. The caller
+// holds mu.
+func (u *projectUnits) publishRegistered() {
+	registered := make(map[string]registration, len(u.projects))
+	for _, p := range u.projects {
+		if !strings.EqualFold(p.Name, project.DefaultName) {
+			registered[p.ID] = registration{deleting: p.Deleting, missing: u.missing[p.ID]}
+		}
+	}
+	u.registered.Store(&registered)
 }
 
 // wanted returns the project with the given ID when it is to have a unit
@@ -336,7 +401,10 @@ func (u *projectUnits) follow(ctx context.Context) {
 	projects := u.projects
 	u.mu.Unlock()
 	if projects != nil {
-		defer func() { u.recovery = 0 }()
+		defer func() {
+			u.recovery = 0
+			u.readyOnce.Do(func() { close(u.ready) })
+		}()
 	}
 
 	stores := make(map[string]*persisfile.ProjectStores)
@@ -393,11 +461,17 @@ func (u *projectUnits) follow(ctx context.Context) {
 func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, missing bool) bool {
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
+		u.mu.Lock()
 		u.missing[p.ID] = true
+		u.publishRegistered()
+		u.mu.Unlock()
 		logger.Warn(ctx, "Not scheduling a project with no DAG directory or file that runs in place",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	case !missing && was:
+		u.mu.Lock()
 		delete(u.missing, p.ID)
+		u.publishRegistered()
+		u.mu.Unlock()
 		logger.Info(ctx, "Scheduling a project that is no longer missing",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	}
@@ -519,6 +593,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 		u.tickMu.Lock()
 		u.firstTick(r)
 		u.running[p.ID] = r
+		u.publish()
 		u.tickMu.Unlock()
 	}
 	u.mu.Unlock()
@@ -556,6 +631,7 @@ func (u *projectUnits) stopUnit(id string) {
 	u.tickMu.Lock()
 	r := u.running[id]
 	delete(u.running, id)
+	u.publish()
 	u.tickMu.Unlock()
 	if r == nil {
 		busy := u.busy[id]
@@ -581,7 +657,9 @@ func (u *projectUnits) stopUnit(id string) {
 // stopStarted stops a started unit and waits for its loops.
 func (u *projectUnits) stopStarted(r *unit) {
 	// The unit flushes its state as it stops, so stopping must not be cut
-	// short by the context that ended it.
+	// short by the context that ended it. It first lets the relay's
+	// deliveries to its project finish.
+	r.scheduler.endRelay()
 	stopCtx := context.WithoutCancel(r.ctx)
 	r.scheduler.Stop(stopCtx)
 	r.cancel()
@@ -596,6 +674,22 @@ func (u *projectUnits) stopAll() {
 	ids := slices.Concat(slices.Collect(maps.Keys(u.snapshot())), slices.Collect(maps.Keys(u.busy)))
 	u.mu.Unlock()
 	u.stopUnits(ids)
+}
+
+// publish replaces the view of the running units. The caller holds
+// tickMu.
+func (u *projectUnits) publish() {
+	view := maps.Clone(u.running)
+	u.view.Store(&view)
+}
+
+// current returns the running units, read-only, without waiting for a
+// tick.
+func (u *projectUnits) current() map[string]*unit {
+	if view := u.view.Load(); view != nil {
+		return *view
+	}
+	return nil
 }
 
 func (u *projectUnits) snapshot() map[string]*unit {
