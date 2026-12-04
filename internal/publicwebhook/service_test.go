@@ -180,10 +180,12 @@ func digestOf(token string) string {
 
 // fakeRuns records the runs deliveries queue.
 type fakeRuns struct {
-	mu       sync.Mutex
-	queued   int
-	err      error
-	enqueued []enqueued
+	// unavailable makes DAG report the project unavailable.
+	unavailable atomic.Bool
+	mu          sync.Mutex
+	queued      int
+	err         error
+	enqueued    []enqueued
 }
 
 type enqueued struct {
@@ -191,6 +193,9 @@ type enqueued struct {
 }
 
 func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
+	if r.unavailable.Load() {
+		return nil, publicwebhook.ErrUnavailable
+	}
 	if wh.DAGName == "missing" {
 		return nil, errors.New("DAG missing not found")
 	}
@@ -480,6 +485,21 @@ func TestServiceReportsLeftOutWithTheSetUnchanged(t *testing.T) {
 		return len(left) == 1 && left[0] == newer.ID
 	}, 5*time.Second, 10*time.Millisecond)
 	ws.none(t, "hooks", 100*time.Millisecond)
+}
+
+// A delivery whose webhook's project cannot take it now waits at the
+// relay.
+func TestServiceRetriesUnavailableProject(t *testing.T) {
+	h := newHarness(t, 1000)
+	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
+	h.runs.unavailable.Store(true)
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+
+	ws.write(t, deliveryFrame("d-wait", hookOf(wh), map[string]string{"X-Github-Event": "push"}, "{}"))
+	delivered := ws.next(t, "delivered")
+	assert.Equal(t, "retry", delivered["outcome"])
 }
 
 // A read that cannot account for every webhook never changes the relay's

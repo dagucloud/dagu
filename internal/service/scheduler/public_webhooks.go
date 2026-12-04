@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -121,74 +122,107 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 
 // projectWebhooks reaches the webhooks, and queues the runs, of every
 // project the scheduler schedules: its own and each running unit's.
+//
+// A registered project whose unit is not running now, as while it
+// restarts or its stores fail to open, keeps its URLs in the relay's set
+// as last read, and its deliveries wait at the relay; only a project the
+// registry drops or marks deleting leaves the set.
 type projectWebhooks struct {
 	root *Scheduler
 
 	mu sync.Mutex
-	// known holds each unit's webhooks as last read, so a unit whose
-	// webhooks cannot be read keeps its URLs in the relay's set.
-	known map[*Scheduler][]*auth.Webhook
+	// known holds, by project ID, each unit's webhooks as last read.
+	known map[string][]*auth.Webhook
+	// byWebhook holds, by webhook ID, the scheduler that last had the webhook,
+	// so a delivery reads its webhook once.
+	byWebhook map[string]*Scheduler
 }
 
 func newProjectWebhooks(root *Scheduler) *projectWebhooks {
-	return &projectWebhooks{root: root, known: make(map[*Scheduler][]*auth.Webhook)}
+	return &projectWebhooks{
+		root:      root,
+		known:     make(map[string][]*auth.Webhook),
+		byWebhook: make(map[string]*Scheduler),
+	}
 }
 
-// owners returns the schedulers whose webhooks the relay holds, the root's
-// first.
-func (p *projectWebhooks) owners() []*Scheduler {
-	owners := []*Scheduler{p.root}
-	for _, r := range p.root.units.snapshot() {
+// running returns, by project ID, the units whose webhooks the relay
+// holds.
+func (p *projectWebhooks) running() map[string]*Scheduler {
+	running := make(map[string]*Scheduler)
+	for id, r := range p.root.units.snapshot() {
 		if r.scheduler.webhooks != nil {
-			owners = append(owners, r.scheduler)
+			running[id] = r.scheduler
 		}
 	}
-	return owners
+	return running
 }
 
 // ListComplete returns the webhooks of every project. When the root's
-// cannot be read it fails, so the relay keeps its set; a unit whose
-// webhooks cannot be read contributes those it had when last read.
+// cannot be read, or a running unit's that were never read, it fails, so
+// the relay keeps its set: a set without a project's URLs drops what
+// waits for them.
 func (p *projectWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
 	all, err := p.root.webhooks.ListComplete(ctx)
 	if err != nil {
 		return nil, err
 	}
+	running := p.running()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	known := make(map[*Scheduler][]*auth.Webhook)
-	for _, owner := range p.owners()[1:] {
+	known := make(map[string][]*auth.Webhook)
+	for id, owner := range running {
 		webhooks, err := owner.webhooks.ListComplete(ctx)
 		if err != nil {
-			last, read := p.known[owner]
+			last, read := p.known[id]
 			if !read {
-				// A set without the project's URLs would drop what waits
-				// for them, so the relay keeps its set.
 				return nil, fmt.Errorf("project %s: %w", owner.projectName(), err)
 			}
 			logger.Warn(ctx, "Public webhooks: a project's webhooks could not be read; the relay keeps its URLs as last read",
 				slog.String("project", owner.projectName()), tag.Error(err))
 			webhooks = last
 		}
-		known[owner] = webhooks
+		known[id] = webhooks
+	}
+	for id, last := range p.known {
+		if _, ok := known[id]; !ok && p.root.units.wants(id) {
+			known[id] = last
+		}
+	}
+	for _, webhooks := range known {
 		all = append(all, webhooks...)
 	}
 	p.known = known
+	for id := range p.byWebhook {
+		if !slices.ContainsFunc(all, func(wh *auth.Webhook) bool { return wh.ID == id }) {
+			delete(p.byWebhook, id)
+		}
+	}
 	return all, nil
 }
 
 func (p *projectWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
-	wh, _, err := p.find(ctx, id)
+	wh, owner, err := p.find(ctx, id)
+	if err == nil {
+		p.mu.Lock()
+		p.byWebhook[id] = owner
+		p.mu.Unlock()
+	}
 	return wh, err
 }
 
 // find returns the webhook with the given ID and the scheduler of its
 // project. A project whose webhooks cannot be read keeps no other
 // project's webhook from being found; its error is returned only when no
-// project has the webhook.
+// project has the webhook. A webhook of a project kept in the set while
+// its unit does not run is reported unavailable.
 func (p *projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *Scheduler, error) {
+	owners := []*Scheduler{p.root}
+	for _, owner := range p.running() {
+		owners = append(owners, owner)
+	}
 	var errs []error
-	for _, owner := range p.owners() {
+	for _, owner := range owners {
 		wh, err := owner.webhooks.GetByID(ctx, id)
 		switch {
 		case err == nil:
@@ -200,22 +234,44 @@ func (p *projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *
 	if len(errs) > 0 {
 		return nil, nil, errors.Join(errs...)
 	}
+	if p.kept(id) {
+		return nil, nil, publicwebhook.ErrUnavailable
+	}
 	return nil, nil, auth.ErrWebhookNotFound
+}
+
+// kept reports whether the webhook with the given ID is in the set only
+// as last read, its project's unit not running.
+func (p *projectWebhooks) kept(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, webhooks := range p.known {
+		if slices.ContainsFunc(webhooks, func(wh *auth.Webhook) bool { return wh.ID == id }) {
+			return true
+		}
+	}
+	return false
 }
 
 // inProject runs fn with what queues the runs of wh's project, while that
 // project's scheduler serves deliveries: a unit that stops waits for fn,
-// so its project is released only once no delivery writes to it.
+// so its project is released only once no delivery writes to it. A
+// project that does not serve deliveries now is reported unavailable.
 func (p *projectWebhooks) inProject(ctx context.Context, wh *auth.Webhook, fn func(context.Context, *webhookRuns) error) error {
-	_, owner, err := p.find(ctx, wh.ID)
-	if err != nil {
-		return fmt.Errorf("find the project of the webhook: %w", err)
+	p.mu.Lock()
+	owner := p.byWebhook[wh.ID]
+	p.mu.Unlock()
+	if owner == nil {
+		var err error
+		if _, owner, err = p.find(ctx, wh.ID); err != nil {
+			return fmt.Errorf("find the project of the webhook: %w", err)
+		}
 	}
 	ctx = inProjectEvents(ctx, owner)
 	owner.relayMu.RLock()
 	defer owner.relayMu.RUnlock()
 	if owner.relayDone {
-		return fmt.Errorf("find the project of the webhook: %w", auth.ErrWebhookNotFound)
+		return fmt.Errorf("the webhook's project stopped: %w", publicwebhook.ErrUnavailable)
 	}
 	return fn(ctx, owner.webhookRuns())
 }

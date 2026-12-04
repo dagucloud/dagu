@@ -253,6 +253,15 @@ func (u *projectUnits) heard(projects []project.Project) {
 	}
 }
 
+// wants reports whether the project with the given ID is to have a unit
+// by the registry's content as last heard.
+func (u *projectUnits) wants(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	_, ok := u.wanted(id)
+	return ok
+}
+
 // wanted returns the project with the given ID when it is to have a unit
 // by the registry's content. The caller holds mu.
 func (u *projectUnits) wanted(id string) (project.Project, bool) {
