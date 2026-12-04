@@ -169,6 +169,9 @@ type fakeBackend struct {
 	removes []string
 	closed  bool
 	addErr  error
+	// block, when set, holds each Add until it closes; blocked hears of it.
+	block   chan struct{}
+	blocked chan struct{}
 }
 
 func (f *fakeBackend) Events() <-chan fsnotify.Event { return f.events }
@@ -176,9 +179,30 @@ func (f *fakeBackend) Errors() <-chan error          { return f.errors }
 
 func (f *fakeBackend) Add(name string) error {
 	f.mu.Lock()
+	block, blocked := f.block, f.blocked
+	f.mu.Unlock()
+	if block != nil {
+		blocked <- struct{}{}
+		<-block
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.adds = append(f.adds, name)
 	return f.addErr
+}
+
+func (f *fakeBackend) blockAdd(release chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.block, f.blocked = release, make(chan struct{}, 1)
+}
+
+func (f *fakeBackend) waitBlocked(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	blocked := f.blocked
+	f.mu.Unlock()
+	receive(t, blocked)
 }
 
 func (f *fakeBackend) failAdd(err error) {
@@ -263,4 +287,27 @@ func TestSharedReportsFailedRewatch(t *testing.T) {
 	require.NoError(t, w.Add("dags"))
 	backends.opened[0].failAdd(os.ErrNotExist)
 	assert.ErrorIs(t, w.Add("dags"), os.ErrNotExist)
+}
+
+// A watch that waits on a slow file system holds back no other watcher's
+// events.
+func TestSharedRoutesWhileAnAddWaits(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	stalled, healthy := shared.Watcher(), shared.Watcher()
+	t.Cleanup(func() { _ = stalled.Close(); _ = healthy.Close() })
+	require.NoError(t, healthy.Add("dags"))
+	backend := backends.opened[0]
+
+	release := make(chan struct{})
+	backend.blockAdd(release)
+	added := make(chan error, 1)
+	go func() { added <- stalled.Add("mount") }()
+	backend.waitBlocked(t)
+
+	backend.events <- fsnotify.Event{Name: filepath.Join("dags", "a.yaml"), Op: fsnotify.Write}
+	assert.Equal(t, filepath.Join("dags", "a.yaml"), receive(t, healthy.Events()).Name)
+	close(release)
+	require.NoError(t, receive(t, added))
 }

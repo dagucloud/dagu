@@ -703,8 +703,12 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		}
 		if err := er.watcher.Add(dir); err != nil {
 			logger.Error(ctx, "Failed to watch DAG directory", tag.Dir(dir), tag.Error(err))
-			// The next refresh tries again.
-			delete(er.watchedDirs, dir)
+			// A watch held from before is let go, and the next refresh
+			// that lists the directory tries again.
+			if _, held := er.watchedDirs[dir]; held {
+				_ = er.watcher.Remove(dir)
+				delete(er.watchedDirs, dir)
+			}
 			continue
 		}
 		er.watchedDirs[dir] = struct{}{}

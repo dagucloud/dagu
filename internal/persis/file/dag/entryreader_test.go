@@ -611,6 +611,7 @@ func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return watcher.count("add", dir) >= 3
 	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 1, watcher.count("remove", dir), "the failed watch is let go")
 }
 
 // recordingWatcher records the watches added and removed; its events and
