@@ -872,12 +872,13 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err == nil {
-		// A coordinator a worker with projects on refused would answer
-		// for its project runs as for default-project ones.
-		for _, member := range cli.older.serving(members, time.Now()) {
+		for _, member := range members {
 			add(member)
 		}
 	}
+	// A coordinator a worker with projects on refused would answer for its
+	// project runs as for default-project ones.
+	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
 			for i, member := range candidates[:len(candidates)-1] {

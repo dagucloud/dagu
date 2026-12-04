@@ -36,11 +36,15 @@ type olderCoordinators struct {
 }
 
 // track records the poll that cancel ends as waiting on the coordinator
-// member, and returns what forgets it.
+// member, and returns what forgets it. A poll of a coordinator refused
+// meanwhile ends at once.
 func (o *olderCoordinators) track(member serviceregistry.HostInfo, cancel context.CancelFunc) func() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	key := coordinatorMemberKey(member)
+	if time.Now().Before(o.until[key]) {
+		cancel()
+	}
 	if o.polls == nil {
 		o.polls = make(map[string]map[*context.CancelFunc]struct{})
 	}

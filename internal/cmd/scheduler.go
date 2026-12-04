@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -93,11 +91,6 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.BackfillStore = ctx.Persistence.BackfillStore
 	deps.WatchStore = ctx.Persistence.WatchStateStore
 	leases := ctx.Persistence.DAGRunLeaseStore
-	if projects != nil {
-		// Every project's queue scans list the leases; they share one
-		// listing.
-		leases = shareLeases(leases)
-	}
 	deps.DAGRunLeaseStore = ownLeases(leases, dispatch.ProjectScope{})
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
@@ -230,61 +223,6 @@ func (l projectLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispatch
 		}
 	}
 	return own, nil
-}
-
-// leaseListingTTL is how long a listing of the leases serves the queue
-// scans of the scheduler's projects. A queue's admission recounts the
-// leases it reserves against, so a listing this old only delays a run by a
-// pass.
-const leaseListingTTL = time.Second
-
-// sharedLeases lists the leases for queue scans once per leaseListingTTL,
-// however many projects' queues ask, so the reads grow with the leases and
-// not with leases times queues. ListAll, which restart decisions read,
-// stays uncached.
-type sharedLeases struct {
-	dispatch.DAGRunLeaseStore
-	mu       sync.Mutex
-	listedAt time.Time
-	leases   []dispatch.DAGRunLease
-}
-
-// shareLeases returns leases whose ListAll is shared, or nil when there is
-// no lease store.
-func shareLeases(leases dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
-	if leases == nil {
-		return nil
-	}
-	return &sharedLeases{DAGRunLeaseStore: leases}
-}
-
-func (s *sharedLeases) ListByQueue(ctx context.Context, queueName string) ([]dispatch.DAGRunLease, error) {
-	leases, err := s.listing(ctx)
-	if err != nil {
-		return nil, err
-	}
-	queued := make([]dispatch.DAGRunLease, 0, len(leases))
-	for _, lease := range leases {
-		if lease.QueueName == queueName {
-			queued = append(queued, lease)
-		}
-	}
-	return queued, nil
-}
-
-// listing returns the leases listed within leaseListingTTL.
-func (s *sharedLeases) listing(ctx context.Context) ([]dispatch.DAGRunLease, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.leases != nil && time.Since(s.listedAt) < leaseListingTTL {
-		return s.leases, nil
-	}
-	leases, err := s.DAGRunLeaseStore.ListAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.leases, s.listedAt = leases, time.Now()
-	return leases, nil
 }
 
 // unitEventDedupeShare is the part of a project's event dedupe budget that
