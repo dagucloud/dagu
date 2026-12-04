@@ -40,11 +40,8 @@ type DAGStatePath struct {
 // DAGStateKeys names the state that one DAG name keys.
 type DAGStateKeys struct {
 	// Name is the DAG's name, which keys its runs, logs, artifacts, DAG
-	// state, slot index, and own queue.
+	// state, and slot index, and which its runs' queue records name.
 	Name string
-	// OwnQueue reports that the DAG's runs queue in the queue of its own
-	// name, which no other DAG uses.
-	OwnQueue bool
 	// Others names every other DAG, so a directory that a released version
 	// named for one of them as well is left where it is.
 	Others []string
@@ -63,8 +60,9 @@ var legacyArtifactDirPattern = regexp.MustCompile(`^[0-9]{4}$`)
 // DAGStatePaths returns each file and directory that holds state that the
 // DAG name of keys keys in the stores on from, paired with where the stores
 // on to keep it: its runs, ephemeral runs, run work directories, logs,
-// artifacts, queue, the DAG state it keeps for itself and for its sub-DAG
-// runs, and slot index. Both are a project's paths while projects are on.
+// artifacts, the queue records of its runs, in whichever queue holds them,
+// the DAG state it keeps for itself and for its sub-DAG runs, and slot
+// index. Both are a project's paths while projects are on.
 // A path that does not exist is left out. DAGFileStatePaths returns the
 // state that a DAG's file name keys.
 func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStatePath, error) {
@@ -77,9 +75,6 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStateP
 		{&roots.logs, fileutil.SafeKey(name)},
 		{&roots.artifacts, fileutil.SafeKey(name)},
 		{&roots.slots, hex.EncodeToString([]byte(name))},
-	}
-	if keys.OwnQueue {
-		entries = append(entries, rootEntry{&roots.queue, escapeSegment(name, true)})
 	}
 	// Released versions named a DAG's directory of logs, and of artifacts
 	// before artifacts were kept by date, with SafeName, which other names
@@ -107,7 +102,12 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStateP
 	if err != nil {
 		return nil, err
 	}
-	return append(paths, artifacts...), nil
+	records, err := queueRecords(from)
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, artifacts...)
+	return append(paths, queueRecordPaths(from, to, records, func(run ir.DAGRunRef) bool { return run.Name == name })...), nil
 }
 
 // DAGFileStatePaths returns each file that holds state that the file name
@@ -148,9 +148,10 @@ func DAGFileStatePaths(ctx context.Context, from, to config.ProjectPaths, fileNa
 // name in the stores on from, the default project's, that dest places in
 // another project by the labels each run's latest attempt recorded, paired
 // with their places in that project's stores. Each such run takes along its
-// queue item and, in from's own directories, the logs of every attempt and
-// its artifacts. A directory that holds the logs of other runs as well, as
-// in an older layout, stays; its run's files move one by one.
+// queue records, in whichever queue holds them, and, in from's own
+// directories, the logs of every attempt and its artifacts. A directory
+// that holds the logs of other runs as well, as in an older layout, stays;
+// its run's files move one by one.
 func DAGRunPaths(
 	ctx context.Context, cfg *config.Config, from config.ProjectPaths, name string,
 	dest func(labels []string) (config.ProjectPaths, bool),
@@ -165,8 +166,7 @@ func DAGRunPaths(
 		runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir},
 		true,
 	)
-	queue := escapeSegment(name, true)
-	records, err := queueRecordsByRun(filepath.Join(queueDirOf(from), queue))
+	records, err := queueRecords(from)
 	if err != nil {
 		return nil, err
 	}
@@ -209,47 +209,70 @@ func DAGRunPaths(
 				}
 			}
 		}
-		for _, record := range records[ir.NewDAGRunRef(latest.Name, latest.DAGRunID)] {
-			paths = append(paths, DAGStatePath{
-				From: filepath.Join(queueDirOf(from), queue, record),
-				To:   filepath.Join(queueDirOf(to), queue, record),
-			})
-		}
+		run := ir.NewDAGRunRef(latest.Name, latest.DAGRunID)
+		paths = append(paths, queueRecordPaths(from, to, records, func(ref ir.DAGRunRef) bool { return ref == run })...)
 	}
 	return paths, nil
 }
 
-// queueRecordsByRun returns the names of the record files in the queue
-// directory dir, its items and the admissions not yet published as items,
-// by the run each record stores. A file name need not name its run: an
-// admitted run's item is named by its admission. A file that names no run
-// is left out.
-func queueRecordsByRun(dir string) (map[ir.DAGRunRef][]string, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	records := make(map[ir.DAGRunRef][]string)
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		data, err := fileutil.ReadFile(filepath.Join(dir, entry.Name()))
+// queueRecord is a record of a queue, an item or an admission not yet
+// published as an item, and the run it names.
+type queueRecord struct {
+	run ir.DAGRunRef
+	// rel is the record's path in the directory of the queues.
+	rel string
+}
+
+// queueRecords returns the records of every queue of the stores on p that
+// name a run, in the order of their paths. A run's records lie in the queue
+// it was enqueued to, which need not be named for its DAG, and a file name
+// need not name its run: an admitted run's item is named by its admission.
+func queueRecords(p config.ProjectPaths) ([]queueRecord, error) {
+	dir := queueDirOf(p)
+	var records []queueRecord
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return nil, err
+			if path == dir && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return err
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".json" {
+			return nil
+		}
+		data, err := fileutil.ReadFile(path)
+		if err != nil {
+			return err
 		}
 		var record struct {
 			DAGRun ir.DAGRunRef `json:"dagRun"`
 		}
 		if json.Unmarshal(data, &record) != nil || record.DAGRun.Zero() {
-			continue
+			return nil
 		}
-		records[record.DAGRun] = append(records[record.DAGRun], entry.Name())
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		records = append(records, queueRecord{run: record.DAGRun, rel: rel})
+		return nil
+	})
+	return records, err
+}
+
+// queueRecordPaths returns each of records, which the stores on from hold,
+// whose run moves, paired with its place in the stores on to.
+func queueRecordPaths(from, to config.ProjectPaths, records []queueRecord, moves func(ir.DAGRunRef) bool) []DAGStatePath {
+	var paths []DAGStatePath
+	for _, record := range records {
+		if moves(record.run) {
+			paths = append(paths, DAGStatePath{
+				From: filepath.Join(queueDirOf(from), record.rel),
+				To:   filepath.Join(queueDirOf(to), record.rel),
+			})
+		}
 	}
-	return records, nil
+	return paths
 }
 
 // queueDirOf returns the directory of the queues of the stores on p.

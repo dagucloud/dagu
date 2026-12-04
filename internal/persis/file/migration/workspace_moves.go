@@ -127,9 +127,8 @@ func planWorkspaceMoves(
 			}
 		} else {
 			found, err = persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
-				Name:     dag.name,
-				OwnQueue: ownsQueue(cfg, dags, dag),
-				Others:   slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
+				Name:   dag.name,
+				Others: slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
 			})
 			if err != nil {
 				return nil, err
@@ -269,20 +268,6 @@ func spellings(dags []scannedDAG, key string) []string {
 		}
 	}
 	return names
-}
-
-// ownsQueue reports whether dag's runs wait in the queue of its own name,
-// which no queue of config.yaml and no other DAG uses.
-func ownsQueue(cfg *config.Config, dags []scannedDAG, dag scannedDAG) bool {
-	if dag.queue != "" && dag.queue != dag.name {
-		return false
-	}
-	if slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == dag.name }) {
-		return false
-	}
-	return !slices.ContainsFunc(dags, func(other scannedDAG) bool {
-		return other.name != dag.name && other.queue == dag.name
-	})
 }
 
 // uniqueMoves drops each move of a path that an earlier move moves, as when

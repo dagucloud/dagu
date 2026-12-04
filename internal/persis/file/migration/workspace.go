@@ -40,8 +40,6 @@ type scannedDAG struct {
 	fileName string
 	// path is the file, absolute with its symbolic links resolved.
 	path string
-	// queue is the queue the DAG's runs wait in, "" for the DAG's own.
-	queue string
 	// workspace is the v2 workspace whose label the file's first document
 	// carries, or "" when the file is the default project's.
 	workspace string
@@ -131,7 +129,6 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			name:     dag.Name,
 			fileName: fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(file.RelPath))),
 			path:     path,
-			queue:    dag.Queue,
 		}
 		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok && slices.Contains(workspaces, ws) {
 			scanned.workspace = ws
