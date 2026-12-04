@@ -178,7 +178,10 @@ func (w *sharedWatcher) Add(name string) error {
 	s.holds[real] = append(s.holds[real], sharedHold{watcher: w, name: name})
 	s.mu.Unlock()
 	if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
-		s.dropHold(w, name, real)
+		// A watch can fail part way, holding what it registered so far.
+		if s.dropHold(w, name, real) {
+			_ = s.base.Remove(real)
+		}
 		return err
 	}
 	return nil

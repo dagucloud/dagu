@@ -337,3 +337,16 @@ func TestSharedRoutesEventsOfANewWatch(t *testing.T) {
 	require.NoError(t, w.Add("dags"))
 	assert.Equal(t, fsnotify.Event{Name: "dags", Op: fsnotify.Remove}, receive(t, w.Events()))
 }
+
+// A watch that fails part way is removed, so what it registered is not
+// kept.
+func TestSharedRemovesFailedWatch(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	w := shared.Watcher()
+	t.Cleanup(func() { _ = w.Close() })
+	backends.opened[0].failAdd(errors.New("too many open files"))
+	require.Error(t, w.Add("dags"))
+	assert.Equal(t, []string{"dags"}, backends.opened[0].removed())
+}

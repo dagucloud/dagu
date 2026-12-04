@@ -268,9 +268,10 @@ func (s *RestartScanner) scan(ctx context.Context) {
 	now := s.cfg.Clock()
 	entries := s.cfg.Entries()
 	// The events are read while a DAG has a restart policy, or while the
-	// backfill dispatcher follows the run ends of some DAG through onRunEnd. Otherwise none
-	// are read, and the next scan that reads them starts at the head of the
-	// event store and checks every DAG, as the first scan does.
+	// backfill dispatcher follows the run ends of some DAG through
+	// onRunEnd. Otherwise none are read, and the next scan that reads them
+	// starts at the head of the event store and checks every DAG, as the
+	// first scan does.
 	var followed []string
 	if s.followed != nil {
 		followed = s.followed()
@@ -278,6 +279,8 @@ func (s *RestartScanner) scan(ctx context.Context) {
 	if slices.ContainsFunc(entries, isService) || len(followed) > 0 {
 		resumed := !s.tailing
 		s.readEvents(ctx, now)
+		// The DAGs may have changed during the read.
+		entries = s.cfg.Entries()
 		// A run may have ended while no event was read, so onRunEnd hears
 		// once, when the reads resume, of every DAG followed by then.
 		if resumed && s.tailing && s.onRunEnd != nil {

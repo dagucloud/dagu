@@ -272,6 +272,8 @@ type fakeRunEvents struct {
 	headErr error
 	// reads counts the reads of the store, heads included.
 	reads int
+	// onRead, when set, runs at each read.
+	onRead func()
 }
 
 func (f *fakeRunEvents) add(dagName string, status ir.Status) {
@@ -290,6 +292,9 @@ func (f *fakeRunEvents) DAGRunHeadCursor(context.Context) (eventstore.DAGRunCurs
 
 func (f *fakeRunEvents) ReadDAGRunEvents(context.Context, eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
 	f.reads++
+	if f.onRead != nil {
+		f.onRead()
+	}
 	events := f.pending
 	f.pending = nil
 	return events, eventstore.DAGRunCursor{}, nil
@@ -977,6 +982,22 @@ func TestRestartScannerWakesBackfillOpenedOnResume(t *testing.T) {
 	}
 	h.scan()
 	assert.Equal(t, []string{"etl"}, ended)
+}
+
+// A DAG whose restart policy is removed while the events are read gets no
+// run from the scan.
+func TestRestartScannerReadsEntriesAfterEvents(t *testing.T) {
+	t.Parallel()
+	h := newRestartHarness(t, serviceDAG("svc", ir.RestartPolicyAlways))
+	events := h.withEvents()
+	h.endRun(ir.Running, 0)
+	h.scan()
+	h.endRun(ir.Succeeded, time.Hour)
+	events.add("svc", ir.Succeeded)
+	events.onRead = func() { h.entries = []DAGEntry{{DefinitionID: "svc", DAG: &ir.DAG{Name: "svc"}}} }
+	h.now = h.now.Add(time.Second)
+	h.scan()
+	assert.Empty(t, h.enqueued)
 }
 
 func TestRestartIsSchedulerManaged(t *testing.T) {
