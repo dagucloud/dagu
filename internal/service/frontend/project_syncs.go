@@ -314,8 +314,8 @@ func (p *projectSyncs) startGlobal() {
 	})
 }
 
-// stop stops every sync, git_sync included, and waits until they have
-// stopped, or for at most stopWait.
+// stop stops every sync, git_sync included, and waits until the projects'
+// syncs have stopped, and git_sync for at most stopWait.
 func (p *projectSyncs) stop() {
 	// A pull in flight, git_sync's startup pull included, ends at once.
 	p.cancel()
@@ -332,41 +332,33 @@ func (p *projectSyncs) stop() {
 	}
 	clear(p.running)
 	p.mu.Unlock()
-	// A pull stalled where it does not heed its context, as in an SSH
-	// handshake, holds shutdown at most stopWait; the process then ends it.
-	deadline, cancel := context.WithTimeout(context.Background(), stopWait)
-	defer cancel()
-	wait := func(fn func()) {
-		done := make(chan struct{})
-		go func() {
-			fn()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-deadline.Done():
-			logger.Warn(p.ctx, "Git sync pulls did not end in time; stopping without them")
-		}
+	// The projects' pulls are waited for in full: the server unregisters
+	// only after stop returns, and a delete must not overlap their writes.
+	for _, r := range running {
+		r.stop()
 	}
-	// synced closes only once the pulls have ended, so a release heard
-	// meanwhile is never recorded before they do.
-	wait(func() {
-		for _, r := range running {
-			r.stop()
-		}
-		p.draining.Wait()
-		close(p.synced)
-	})
-	// git_sync's startup pull and loop, and a retry following the cache.
-	wait(func() {
+	p.draining.Wait()
+	close(p.synced)
+
+	// git_sync's startup pull and loop, and a retry following the cache,
+	// touch no project, so a pull stalled where it does not heed its
+	// context, as in an SSH handshake, holds shutdown at most stopWait.
+	done := make(chan struct{})
+	go func() {
 		if p.global != nil {
 			_ = p.global.Stop()
 		}
 		p.starts.Wait()
-	})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(stopWait):
+		logger.Warn(p.ctx, "Git sync did not stop in time; stopping without it")
+	}
 }
 
-// stopWait bounds how long stop waits for the pulls in flight.
+// stopWait bounds how long stop waits for git_sync.
 const stopWait = 10 * time.Second
 
 // stop stops the sync and waits for its start and auto-sync loop to end.

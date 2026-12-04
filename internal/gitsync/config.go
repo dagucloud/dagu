@@ -127,12 +127,26 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		return nil
 	}
 	var excluded []string
-	if cfg.Paths.ProjectsDir != "" && cfg.Paths.DAGsDir != "" {
-		// Compared without regard to case, as a case-insensitive volume
-		// may spell one directory two ways; exclusions match so anyway.
-		rel, err := filepath.Rel(strings.ToLower(resolvedPath(cfg.Paths.DAGsDir)), strings.ToLower(resolvedPath(cfg.Paths.ProjectsDir)))
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), filepath.ToSlash(rel))))
+	// paths.projects_dir is left out under each local folder git_sync
+	// writes that holds it: the DAG directory, and the wiki folder, which
+	// takes the repository's wiki/ or legacy docs/.
+	wikiDir := cfg.Paths.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(cfg.Paths.DAGsDir, "wiki")
+	}
+	for _, root := range []struct {
+		local    string
+		repoDirs []string
+	}{
+		{cfg.Paths.DAGsDir, []string{"."}},
+		{wikiDir, []string{"wiki", "docs"}},
+	} {
+		rel, ok := projectsDirWithin(cfg.Paths.ProjectsDir, root.local)
+		if !ok {
+			continue
+		}
+		for _, dir := range root.repoDirs {
+			excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir, rel)))
 		}
 	}
 	for _, project := range projects {
@@ -148,6 +162,21 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		}
 	}
 	return excluded
+}
+
+// projectsDirWithin returns the slash path of projectsDir relative to
+// root, and reports whether it lies inside root. Paths are compared after
+// resolving links and without regard to case, as a case-insensitive volume
+// may spell one directory two ways; exclusions match so anyway.
+func projectsDirWithin(projectsDir, root string) (string, bool) {
+	if projectsDir == "" || root == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(strings.ToLower(resolvedPath(root)), strings.ToLower(resolvedPath(projectsDir)))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 // resolvedPath returns dir with the symbolic links of its longest existing

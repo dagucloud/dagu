@@ -113,8 +113,10 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 		// A clone takes a URL without a scheme as an HTTPS one.
 		repo = "https://" + repo
 	}
-	if u, err := url.Parse(repo); err == nil && u.User != nil &&
-		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) {
+	u, parseErr := url.Parse(repo)
+	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
+	if isHTTP && (parseErr != nil || u.User != nil) {
+		// A URL that does not parse may still carry credentials.
 		return errGitSyncURLCredentials
 	}
 	rec := gitSyncRecord{

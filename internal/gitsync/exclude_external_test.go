@@ -35,6 +35,12 @@ func TestExcludedPaths(t *testing.T) {
 		nil,
 	}
 	assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
+	// Inside the wiki folder, projects are left out of wiki/ and docs/,
+	// which both land there.
+	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "wiki", "projects")
+	assert.Equal(t, []string{"wiki/projects", "wiki/projects", "docs/projects"}, gitsync.ExcludedPaths(cfg, global, nil))
+	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+
 	sshGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host/srv/dags.git"}
 	scpProject := []*gitsync.Config{{Enabled: true, Repository: "git@host:/srv/dags.git", Path: "ops"}}
 	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, sshGlobal, scpProject))
