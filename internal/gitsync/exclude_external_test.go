@@ -71,6 +71,7 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	remoteRepo := initPullExternalTestRepo(t, remotePath)
 	commitPullExternalTestFile(t, remoteRepo, remotePath, "main.yaml", "steps: []\n", "main")
 	commitPullExternalTestFile(t, remoteRepo, remotePath, "ops/etl.yaml", "steps: []\n", "ops")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "ops.yaml", "steps: []\n", "beside ops")
 
 	dataDir := filepath.Join(root, "data")
 	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
@@ -130,6 +131,7 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	status, err := svc.GetStatus(ctx)
 	require.NoError(t, err)
 	assert.Contains(t, status.Items, "main")
+	assert.Contains(t, status.Items, "ops", "ops.yaml lies beside the excluded ops/, not in it")
 	assert.NotContains(t, status.Items, "ops/etl")
 	assert.NotContains(t, status.Items, "ops/report")
 }

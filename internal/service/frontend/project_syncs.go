@@ -314,15 +314,14 @@ func (p *projectSyncs) startGlobal() {
 	})
 }
 
-// stop stops every sync, git_sync's start included, and waits until they
-// have stopped.
+// stop stops every sync, git_sync included, and waits until they have
+// stopped, or for at most stopWait.
 func (p *projectSyncs) stop() {
 	// A pull in flight, git_sync's startup pull included, ends at once.
 	p.cancel()
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
-		<-p.synced
 		return
 	}
 	close(p.quit)
@@ -349,16 +348,22 @@ func (p *projectSyncs) stop() {
 			logger.Warn(p.ctx, "Git sync pulls did not end in time; stopping without them")
 		}
 	}
+	// synced closes only once the pulls have ended, so a release heard
+	// meanwhile is never recorded before they do.
 	wait(func() {
 		for _, r := range running {
 			r.stop()
 		}
 		p.draining.Wait()
+		close(p.synced)
 	})
-	close(p.synced)
-	// git_sync's startup pull, and a retry following the cache, which
-	// waits for synced.
-	wait(p.starts.Wait)
+	// git_sync's startup pull and loop, and a retry following the cache.
+	wait(func() {
+		if p.global != nil {
+			_ = p.global.Stop()
+		}
+		p.starts.Wait()
+	})
 }
 
 // stopWait bounds how long stop waits for the pulls in flight.

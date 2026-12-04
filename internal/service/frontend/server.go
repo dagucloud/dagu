@@ -2130,11 +2130,9 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 
 	if srv.syncService != nil || srv.projectSyncs != nil {
 		actions.stopSync = func() error {
-			// The projects' syncs start git_sync, so they stop first.
+			// The projects' syncs start and stop git_sync.
 			if srv.projectSyncs != nil {
 				srv.projectSyncs.stop()
-			}
-			if srv.syncService == nil {
 				return nil
 			}
 			if err := srv.syncService.Stop(); err != nil {

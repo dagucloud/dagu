@@ -126,7 +126,9 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 	}
 	var excluded []string
 	if cfg.Paths.ProjectsDir != "" && cfg.Paths.DAGsDir != "" {
-		rel, err := filepath.Rel(resolvedPath(cfg.Paths.DAGsDir), resolvedPath(cfg.Paths.ProjectsDir))
+		// Compared without regard to case, as a case-insensitive volume
+		// may spell one directory two ways; exclusions match so anyway.
+		rel, err := filepath.Rel(strings.ToLower(resolvedPath(cfg.Paths.DAGsDir)), strings.ToLower(resolvedPath(cfg.Paths.ProjectsDir)))
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 			excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), filepath.ToSlash(rel))))
 		}

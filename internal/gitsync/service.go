@@ -194,8 +194,11 @@ type serviceImpl struct {
 	stateManager *StateManager
 	gitClient    *GitClient
 	mu           sync.Mutex
-	stopCh       chan struct{}
-	running      bool
+	// loopMu guards stopCh and running apart from mu, so Stop does not
+	// wait for an operation in flight to take them.
+	loopMu  sync.Mutex
+	stopCh  chan struct{}
+	running bool
 
 	// loops runs the auto-sync loop, so Stop can wait for it to end.
 	loops sync.WaitGroup
@@ -248,15 +251,15 @@ func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
 	return false
 }
 
-// checkWritable returns an error when the service may not write the item
-// with the given ID: it lies under an excluded path, or the excluded paths
-// are unknown. The caller holds mu and the paths.
-func (s *serviceImpl) checkWritable(itemID string) error {
+// checkWritable returns an error when the service may not write the file
+// at relPath, relative to Config.Path: it lies under an excluded path, or
+// the excluded paths are unknown. The caller holds mu and the paths.
+func (s *serviceImpl) checkWritable(relPath string) error {
 	if s.excludedErr != nil {
 		return s.excludedErr
 	}
-	if s.isExcluded(itemID) {
-		return &InvalidDAGIDError{DAGID: itemID, Reason: "lies in a path this git sync leaves out"}
+	if s.isExcluded(relPath) {
+		return &InvalidDAGIDError{DAGID: relPath, Reason: "lies in a path this git sync leaves out"}
 	}
 	return nil
 }
@@ -307,8 +310,8 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1137,7 +1140,7 @@ func (s *serviceImpl) reconcile(state *State) bool {
 	for dagID, dagState := range state.Items {
 		// The item's file name counts too: a project may sync a directory
 		// named like it, such as ops.yaml/.
-		if s.isExcluded(dagID) || s.isExcluded(dagID+s.syncItemFileExtension(dagID, dagState)) {
+		if s.isExcluded(dagID + s.syncItemFileExtension(dagID, dagState)) {
 			// Another sync owns the item now; its file stays as it is.
 			toDelete = append(toDelete, dagID)
 			changed = true
@@ -1210,8 +1213,8 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1314,8 +1317,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1428,8 +1431,8 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1442,7 +1445,7 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 		return &DAGNotFoundError{DAGID: dagID}
 	}
 
-	if err := s.checkWritable(dagID); err != nil {
+	if err := s.checkWritable(dagID + s.syncItemFileExtension(dagID, dagState)); err != nil {
 		return err
 	}
 
@@ -1508,8 +1511,8 @@ func (s *serviceImpl) Forget(_ context.Context, itemIDs []string) ([]string, err
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1556,8 +1559,8 @@ func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1589,8 +1592,8 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1692,8 +1695,8 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1853,8 +1856,8 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1913,8 +1916,8 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2108,8 +2111,8 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 		return status, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	status.Repository = s.cfg.Repository
@@ -2178,8 +2181,8 @@ func (s *serviceImpl) GetSyncItemStatus(_ context.Context, itemID string) (*Sync
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2208,8 +2211,8 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2410,16 +2413,16 @@ func (s *serviceImpl) fetchRemoteContent(itemID string, kind SyncItemKind, fileE
 // It is a copy, so a caller that changes it changes nothing until
 // UpdateConfig.
 func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	cfg := *s.cfg
 	return &cfg, nil
 }
 
 // UpdateConfig updates the configuration.
 func (s *serviceImpl) UpdateConfig(_ context.Context, cfg *Config) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
@@ -2463,15 +2466,15 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 		return nil
 	}
 
-	s.mu.Lock()
+	s.loopMu.Lock()
 	if s.running {
-		s.mu.Unlock()
+		s.loopMu.Unlock()
 		return nil
 	}
 	s.running = true
 	stop := make(chan struct{})
 	s.stopCh = stop
-	s.mu.Unlock()
+	s.loopMu.Unlock()
 
 	// Initial sync on startup
 	if s.cfg.AutoSync.OnStartup {
@@ -2481,11 +2484,11 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	// Start periodic sync if interval > 0, unless Stop came during the
 	// initial sync.
 	if s.cfg.AutoSync.Enabled && s.cfg.AutoSync.Interval > 0 {
-		s.mu.Lock()
+		s.loopMu.Lock()
 		if s.stopCh == stop && s.running {
 			s.loops.Go(func() { s.runAutoSync(ctx, stop) })
 		}
-		s.mu.Unlock()
+		s.loopMu.Unlock()
 	}
 
 	return nil
@@ -2493,14 +2496,14 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 
 // Stop stops the auto-sync background worker and waits until it has ended.
 func (s *serviceImpl) Stop() error {
-	s.mu.Lock()
+	s.loopMu.Lock()
 	if !s.running {
-		s.mu.Unlock()
+		s.loopMu.Unlock()
 		return nil
 	}
 	close(s.stopCh)
 	s.running = false
-	s.mu.Unlock()
+	s.loopMu.Unlock()
 
 	s.loops.Wait()
 	return nil
