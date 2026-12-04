@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2504,13 +2505,18 @@ func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, e
 
 // withoutParam returns params JSON without the member name, in each shape
 // that params JSON takes: an object, or an array of objects and positional
-// values. Every other value keeps its JSON, and so its type.
+// values. Every other value keeps its JSON, and so its type, and whitespace
+// is dropped.
 func withoutParam(paramsJSON, name string) (string, error) {
 	kept, err := withoutMembers(paramsJSON, name)
 	if err != nil {
 		return "", fmt.Errorf("failed to remove %s from params JSON: %w", name, err)
 	}
-	return kept, nil
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, []byte(kept)); err != nil {
+		return "", fmt.Errorf("failed to remove %s from params JSON: %w", name, err)
+	}
+	return compacted.String(), nil
 }
 
 // withoutMembers returns the JSON object without the member name, or the JSON

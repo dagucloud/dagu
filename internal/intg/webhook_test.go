@@ -219,6 +219,36 @@ steps:
 		}
 	})
 
+	// Params given as JSON lose their whitespace with a withheld body, as
+	// indentation could keep the params JSON from fitting in one entry.
+	t.Run("CompactedJSONParamsWithoutBody", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-compacted-json-params
+
+steps:
+  - name: params-lengths
+    run: echo "${#DAG_PARAMS_JSON} ${#DAGU_PARAMS_JSON}"
+    with:
+      shell: bash
+    output: PARAMS_LENGTHS
+`)
+		// 20,000 zeros, one per indented line: some 140,000 bytes as given.
+		options := strings.Repeat("\n    0,", 19_999) + "\n    0"
+		params := "{\n  \"WEBHOOK_PAYLOAD\": \"a\\u0000b\",\n  \"options\": [" + options + "\n  ]\n}"
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		// {"options":[0,0,...,0]} holds the zeros and the commas between them.
+		compacted := len(`{"options":[]}`) + 2*20_000 - 1
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS_LENGTHS": fmt.Sprintf("%d %d", compacted, compacted),
+		})
+	})
+
 	// Withholding a body from params given as JSON leaves every other param
 	// as it was written, an object still an object.
 	t.Run("WithheldFromJSONParamsOnly", func(t *testing.T) {
