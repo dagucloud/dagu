@@ -187,11 +187,18 @@ func TestMapperMapProjects(t *testing.T) {
 
 // A workspace_mappings entry names the v2 workspace exactly, and so reaches
 // the project migration made of it under another name: con, a Windows
-// device name, became con-2, and Ops became Ops-2 beside the workspace ops.
+// device name, became con-2, Ops became Ops-2 beside the workspace ops, and
+// billing became billing-2 beside a project billing.
 func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	registry := projectregistry.New(t.TempDir())
 	ids := make(map[string]string)
+	created, err := registry.Create(ctx, project.CreateInput{Name: "billing"})
+	require.NoError(t, err)
+	billing, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "billing-2", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	require.NotEqual(t, created.ID, billing.ID)
+	ids["billing"] = billing.ID
 	for ws, name := range map[string]string{"con": "con-2", "ops": "ops", "Ops": "Ops-2"} {
 		p, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: name, DisplayName: ws, MigratedFrom: ws})
 		require.NoError(t, err)
@@ -204,12 +211,17 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 			"devs":    {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
 			"ops":     {{Project: "ops", Role: auth.RoleManager}},
 			"by-name": {{Project: "CON-2", Role: auth.RoleManager}},
+			"legacy":  {{Project: "billing", Role: auth.RoleOperator}},
 		},
 		DefaultProjectAccess: DefaultWorkspaceAccessNone,
 	})
 	require.NoError(t, err)
 
-	result, err := mapper.Map(ctx, []string{"devs", "ops"})
+	result, err := mapper.Map(ctx, []string{"legacy"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: ids["billing"], Role: auth.RoleOperator}}, result.ProjectGrants)
+
+	result, err = mapper.Map(ctx, []string{"devs", "ops"})
 	require.NoError(t, err)
 	assert.Equal(t, sortedGrants(
 		auth.ProjectGrant{ProjectID: ids["con"], Role: auth.RoleDeveloper},

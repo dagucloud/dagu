@@ -143,21 +143,23 @@ func statusLogs(status *ir.DAGRunStatus) []string {
 }
 
 // logUnit returns, relative to logDir, the directory of the logs of the run
-// of status that holds the log at path, <DAG>/<run>, or the log itself when
-// it lies directly in the DAG's directory. It returns "" for a path whose
-// first directory is not the DAG's, or whose run directory or file does not
-// name the run, such as one under a log directory a DAG set, which holds
-// other runs' logs and stays.
+// of status that holds the log at path, .../<DAG>/<run>, or the log itself
+// when it lies directly in the DAG's directory. The DAG's directory may lie
+// in a log directory the DAG set inside logDir. It returns "" when no
+// directory of the path is the DAG's with the run's directory or file in it,
+// so a directory that holds other runs' logs stays.
 func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 	rel, ok := within(logDir, path)
 	if !ok {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) < 2 || !isDAGDir(parts[0], status.Name) || !strings.Contains(parts[1], status.DAGRunID) {
-		return ""
+	for i := len(parts) - 2; i >= 0; i-- {
+		if isDAGDir(parts[i], status.Name) && strings.Contains(parts[i+1], status.DAGRunID) {
+			return filepath.Join(parts[:i+2]...)
+		}
 	}
-	return filepath.Join(parts[0], parts[1])
+	return ""
 }
 
 // isDAGDir reports whether dir is a name under which a released version
