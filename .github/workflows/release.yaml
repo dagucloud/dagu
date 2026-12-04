@@ -337,3 +337,13 @@ jobs:
       tag: ${{ github.ref_name }}
     secrets:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+
+  # Publishes the .deb and .rpm packages to the apt and dnf repository at
+  # https://pkg.dagu.sh, stable releases and prereleases alike. It runs apart
+  # from the jobs above, so a failed upload leaves the release whole.
+  linux-packages:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-packages.yaml
