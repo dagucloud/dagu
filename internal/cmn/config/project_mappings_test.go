@@ -291,7 +291,9 @@ auth:
 
 	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
 	require.NoError(t, err)
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "developer"}}}, policy.RoleMapping.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "developer"}, {Project: "default", Role: "viewer"},
+	}}, policy.RoleMapping.ProjectMappings)
 	require.Equal(t, projectAccessNone, policy.RoleMapping.DefaultProjectAccess)
 
 	// While projects are off, the workspace rules apply and the project key
