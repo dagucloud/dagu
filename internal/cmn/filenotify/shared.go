@@ -33,12 +33,13 @@ type Shared struct {
 	newWatcher func() FileWatcher
 
 	// opMu serializes the calls to the underlying watcher, which may wait
-	// on a slow file system, so routing under mu never waits on them. A
-	// caller that takes both takes opMu first.
+	// on a slow file system; mu guards the rest, and is never held during
+	// such a call, so routing and closing never wait on one. A caller that
+	// takes both takes opMu first.
 	opMu sync.Mutex
 	mu   sync.Mutex
 	// base is the underlying watcher, nil while no watcher is open; stop
-	// ends the loop that reads it. Both locks guard it.
+	// ends the loop that reads it.
 	base FileWatcher
 	stop chan struct{}
 	// holds maps each watched resolved path to the watchers that hold it,
@@ -59,8 +60,6 @@ func NewShared(newWatcher func() FileWatcher) *Shared {
 
 // Watcher returns a new watcher that shares the underlying one.
 func (s *Shared) Watcher() FileWatcher {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.base == nil {
@@ -138,8 +137,8 @@ func (s *Shared) broadcast(base FileWatcher, err error) {
 	}
 }
 
-// sharedWatcher is the backend of a watcher a Shared hands out. Its
-// fields other than the channels change under both of the Shared's locks.
+// sharedWatcher is the backend of a watcher a Shared hands out. The
+// Shared's mu guards its fields other than the channels.
 type sharedWatcher struct {
 	shared *Shared
 	events chan fsnotify.Event
@@ -157,30 +156,32 @@ func (w *sharedWatcher) Add(name string) error {
 	real := resolve(name)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.mu.Lock()
 	if w.closed {
+		s.mu.Unlock()
 		return errSharedWatcherClosed
 	}
+	base := s.base
 	old, held := w.reals[name]
-	if held && old != real {
-		s.release(w, name)
-		held = false
+	moved := held && old != real && s.dropHold(w, name, old)
+	if !held || old != real {
+		// The route goes up before the watch, so an event that comes as
+		// soon as the watch does, such as the directory's removal,
+		// reaches w.
+		w.reals[name] = real
+		s.holds[real] = append(s.holds[real], sharedHold{watcher: w, name: name})
 	}
-	if held {
-		if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
-			return err
-		}
-		return nil
-	}
-	// The route goes up before the watch, so an event that comes as soon
-	// as the watch does, such as the directory's removal, reaches w.
-	s.mu.Lock()
-	w.reals[name] = real
-	s.holds[real] = append(s.holds[real], sharedHold{watcher: w, name: name})
 	s.mu.Unlock()
-	if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+	if moved {
+		_ = base.Remove(old)
+	}
+	if err := base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
 		// A watch can fail part way, holding what it registered so far.
-		if s.dropHold(w, name, real) {
-			_ = s.base.Remove(real)
+		s.mu.Lock()
+		gone := s.dropHold(w, name, real)
+		s.mu.Unlock()
+		if gone {
+			_ = base.Remove(real)
 		}
 		return err
 	}
@@ -191,57 +192,69 @@ func (w *sharedWatcher) Add(name string) error {
 // watcher holds what it resolved to.
 func (w *sharedWatcher) Remove(name string) error {
 	s := w.shared
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if w.closed {
 		return errSharedWatcherClosed
 	}
-	s.release(w, name)
+	if real, held := w.reals[name]; held && s.dropHold(w, name, real) {
+		go s.unwatch(s.base, []string{real}, false)
+	}
 	return nil
 }
 
-// Close releases every path the watcher holds and ends its channels.
+// Close releases every path the watcher holds and ends its channels. It
+// returns without waiting on the underlying watcher, which may be busy
+// with another watcher's Add on a slow file system.
 func (w *sharedWatcher) Close() error {
 	s := w.shared
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if w.closed {
 		return nil
 	}
-	for name := range w.reals {
-		s.release(w, name)
-	}
-	s.mu.Lock()
 	w.closed = true
+	var gone []string
+	for name, real := range w.reals {
+		if s.dropHold(w, name, real) {
+			gone = append(gone, real)
+		}
+	}
 	close(w.events)
 	close(w.errors)
 	s.open--
-	base := s.base
-	if s.open == 0 {
+	base, last := s.base, s.open == 0
+	if last {
 		close(s.stop)
 		s.base, s.stop = nil, nil
 	}
-	s.mu.Unlock()
-	if s.open > 0 {
-		return nil
-	}
-	return base.Close()
+	go s.unwatch(base, gone, last)
+	return nil
 }
 
-// release drops the hold of w on name. The caller holds s.opMu.
-func (s *Shared) release(w *sharedWatcher, name string) {
-	real, held := w.reals[name]
-	if held && s.dropHold(w, name, real) {
-		_ = s.base.Remove(real)
+// unwatch removes from base the paths no watcher held, unless one holds
+// them again by now, or closes base once its last watcher closed.
+func (s *Shared) unwatch(base FileWatcher, paths []string, closeBase bool) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if closeBase {
+		_ = base.Close()
+		return
+	}
+	for _, real := range paths {
+		s.mu.Lock()
+		held := s.base != base || len(s.holds[real]) > 0
+		s.mu.Unlock()
+		if !held {
+			_ = base.Remove(real)
+		}
 	}
 }
 
 // dropHold drops the hold of w on name, which resolved to real, and
 // reports whether no watcher holds real any longer. The caller holds
-// s.opMu.
+// s.mu.
 func (s *Shared) dropHold(w *sharedWatcher, name, real string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(w.reals, name)
 	holds := slices.DeleteFunc(s.holds[real], func(hold sharedHold) bool {
 		return hold.watcher == w && hold.name == name

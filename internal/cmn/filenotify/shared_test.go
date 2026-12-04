@@ -59,7 +59,7 @@ func TestSharedKeepsPathWhileHeld(t *testing.T) {
 	receive(t, b.Events())
 
 	require.NoError(t, b.Remove("calendars"))
-	assert.Equal(t, []string{"calendars"}, backend.removed())
+	assert.Eventually(t, func() bool { return slices.Equal([]string{"calendars"}, backend.removed()) }, 5*time.Second, time.Millisecond)
 }
 
 // Two watchers that add one directory under two spellings, one through a
@@ -89,7 +89,7 @@ func TestSharedWatchesAliasesOnce(t *testing.T) {
 	require.NoError(t, viaLink.Close())
 	assert.Empty(t, backend.removed())
 	require.NoError(t, viaReal.Remove(real))
-	assert.Equal(t, []string{real}, backend.removed())
+	assert.Eventually(t, func() bool { return slices.Equal([]string{real}, backend.removed()) }, 5*time.Second, time.Millisecond)
 }
 
 // The underlying watcher closes with the last watcher, and opens again with
@@ -102,7 +102,7 @@ func TestSharedClosesWithLastWatcher(t *testing.T) {
 	require.NoError(t, a.Close())
 	assert.False(t, backends.opened[0].isClosed())
 	require.NoError(t, b.Close())
-	assert.True(t, backends.opened[0].isClosed())
+	assert.Eventually(t, backends.opened[0].isClosed, 5*time.Second, time.Millisecond)
 	_, open := <-a.Events()
 	assert.False(t, open, "Events closes with the watcher")
 
@@ -349,4 +349,29 @@ func TestSharedRemovesFailedWatch(t *testing.T) {
 	backends.opened[0].failAdd(errors.New("too many open files"))
 	require.Error(t, w.Add("dags"))
 	assert.Equal(t, []string{"dags"}, backends.opened[0].removed())
+}
+
+// A watcher closes, as when its project is deleted, while another
+// watcher's Add waits on a slow file system.
+func TestSharedClosesWhileAnAddWaits(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	stalled, closing := shared.Watcher(), shared.Watcher()
+	t.Cleanup(func() { _ = stalled.Close() })
+	require.NoError(t, closing.Add("dags"))
+	backend := backends.opened[0]
+
+	release := make(chan struct{})
+	backend.blockAdd(release)
+	added := make(chan error, 1)
+	go func() { added <- stalled.Add("mount") }()
+	backend.waitBlocked(t)
+
+	closed := make(chan error, 1)
+	go func() { closed <- closing.Close() }()
+	require.NoError(t, receive(t, closed))
+	close(release)
+	require.NoError(t, receive(t, added))
+	assert.Eventually(t, func() bool { return slices.Contains(backend.removed(), "dags") }, 5*time.Second, time.Millisecond)
 }

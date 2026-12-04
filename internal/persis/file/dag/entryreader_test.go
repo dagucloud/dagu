@@ -552,6 +552,8 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 
 	writeDAGFile(t, filepath.Join(projectsDir, "weather"), "forecast.yaml", "forecast")
 	writeDAGFile(t, filepath.Join(projectsDir, "sim"), "model.yaml", "model")
+	// A create may come with a write, so a DAG may be added and then
+	// updated; neither reader hears of the other's DAG.
 	for events, want := range map[chan persis.DAGChangeEvent]string{weather: "forecast", sim: "model"} {
 		select {
 		case event := <-events:
@@ -561,8 +563,12 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 			t.Fatalf("missing the add of %q", want)
 		}
 	}
-	assert.Empty(t, weather)
-	assert.Empty(t, sim)
+	for events, want := range map[chan persis.DAGChangeEvent]string{weather: "forecast", sim: "model"} {
+		for len(events) > 0 {
+			event := <-events
+			assert.Equal(t, want, event.DAG.Name)
+		}
+	}
 }
 
 // After the watcher drops events, which may have removed a directory made
