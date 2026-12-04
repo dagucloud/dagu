@@ -72,7 +72,7 @@ type callbackSession struct {
 // route that the main listener serves at path.
 func newCallbackListeners(handler http.Handler, path string) *callbackListeners {
 	return &callbackListeners{
-		handler:  securityHeadersMiddleware(false)(handler),
+		handler:  handler,
 		path:     path,
 		open:     make(map[string]*callbackListener),
 		sessions: make(map[string]*callbackSession),

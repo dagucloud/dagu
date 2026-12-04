@@ -836,15 +836,17 @@ listener moved or stopped listening on that port.
   `GET /connection-providers` reports `appCallbacks` for a request to
   which this applies, and the UI shows `callback_uri` as the redirect URI
   to register.
-- The server receives that redirect on its own listener when the listener
-  serves plain HTTP on `callback_uri`'s port, on every address or on
-  `callback_uri`'s loopback address, and serves its callback at
+- The server receives that redirect on its own listener when the
+  starter's request reached Dagu at `callback_uri`'s origin, or when the
+  listener serves plain HTTP on `callback_uri`'s port, on every address
+  or on `callback_uri`'s loopback address, and serves its callback at
   `callback_uri`'s path. Otherwise it also listens at `callback_uri`'s
   loopback address and port, `127.0.0.1` for `localhost`, from the
   session's start until a callback with the session's `state` arrives,
   the session is cancelled, replaced, or expires, or its connection is
   removed. That listener serves only `GET` of `callback_uri`'s host and
-  path, by the [Callback](#callback) rules, and closes once no session
+  path, by the [Callback](#callback) rules and the same request checks
+  as Dagu's own listener, such as `ip_access`, and closes once no session
   waits on it.
 - When the server cannot listen there, as when another program holds the
   address, the start is refused with `bad_request`, naming `callback_uri`

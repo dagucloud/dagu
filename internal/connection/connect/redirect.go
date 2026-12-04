@@ -125,7 +125,7 @@ func redirectFor(app *connection.App, mode RedirectMode, opts RedirectOptions) (
 		case opts.PublicURL == "":
 			return unavailable("the server has no public URL")
 		}
-		return Redirect{Mode: mode, URI: strings.TrimRight(opts.PublicURL, "/") + CallbackPath}, nil
+		return Redirect{Mode: mode, URI: callbackUnder(opts.PublicURL)}, nil
 	case RedirectLoopback:
 		if app.ClientType != connection.ClientTypeDesktop {
 			return unavailable("it needs a desktop client")
@@ -147,6 +147,12 @@ func redirectFor(app *connection.App, mode RedirectMode, opts RedirectOptions) (
 	default:
 		return unavailable("unknown mode")
 	}
+}
+
+// callbackUnder returns the server callback under base, a URL with the
+// server's base path.
+func callbackUnder(base string) string {
+	return strings.TrimRight(base, "/") + CallbackPath
 }
 
 func isLoopbackURI(raw string) bool {

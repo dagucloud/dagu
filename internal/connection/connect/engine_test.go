@@ -781,8 +781,11 @@ func TestRecordedCallbackListens(t *testing.T) {
 	require.NoError(t, err)
 	local := connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true}}
 
-	// A configured public URL keeps its own callback.
+	// A configured public URL keeps its own callback, and a starter at the
+	// callback's own origin reaches the server there.
 	f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback})
+	assert.Empty(t, callbacks.waiting())
+	f.start(t, connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{PublicURL: "http://localhost:8080", Localhost: true}})
 	assert.Empty(t, callbacks.waiting())
 
 	first := f.start(t, local)

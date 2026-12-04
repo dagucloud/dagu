@@ -372,8 +372,11 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		return nil, fmt.Errorf("connection %q: seal the state parameter: %w", conn.Name, err)
 	}
 	// A recorded callback may be an address that only a listener of this
-	// process takes, so the session starts only once it listens there.
-	if e.callbacks != nil && opts.Redirect.Localhost && redirect.Mode == RedirectServerCallback && redirect.URI == app.CallbackURI {
+	// process takes, so the session starts only once it listens there. One
+	// at the starter's own origin arrives the way the start did, also
+	// through a port that a container or an SSH tunnel forwards.
+	recorded := redirect.Mode == RedirectServerCallback && redirect.URI == app.CallbackURI
+	if e.callbacks != nil && opts.Redirect.Localhost && recorded && redirect.URI != callbackUnder(opts.Redirect.PublicURL) {
 		if err := e.callbacks.Serve(redirect.URI, sessionID, expiresAt); err != nil {
 			return nil, fmt.Errorf("%w: OAuth app %q receives its sign-in at %s, where this server cannot listen: %w. Free that address and try again",
 				ErrRedirectUnavailable, app.Name, redirect.URI, err)

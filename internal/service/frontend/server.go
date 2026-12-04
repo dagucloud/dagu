@@ -1672,7 +1672,9 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		srv.wakeConnectionAttention()
 	})
 	r.Get(callbackPath, callback)
-	srv.oauthCallbacks = newCallbackListeners(callback, callbackPath)
+	// A callback-only listener checks requests as the main listener does,
+	// such as against the IP allowlist.
+	srv.oauthCallbacks = newCallbackListeners(r.Middlewares().Handler(callback), callbackPath)
 	srv.connectEngine.ServeCallbacks(srv.oauthCallbacks)
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
