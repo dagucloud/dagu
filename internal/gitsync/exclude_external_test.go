@@ -29,7 +29,7 @@ func TestExcludedPaths(t *testing.T) {
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 	projects := []*gitsync.Config{
-		{Enabled: true, Repository: "https://github.com:443/acme/dags.git", Path: "/ops/"},
+		{Enabled: true, Repository: "github.com:443/acme/dags.git", Path: "/ops/"},
 		{Enabled: false, Repository: "github.com/acme/dags", Path: "billing"},
 		{Enabled: true, Repository: "github.com/acme/other", Path: "sales"},
 		nil,

@@ -167,6 +167,10 @@ func resolvedPath(dir string) string {
 // repository's URL compare equal.
 func repositoryKey(repo string) string {
 	repo = strings.ToLower(strings.TrimSpace(repo))
+	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
+		// A clone takes a URL without a scheme as an HTTPS one.
+		repo = "https://" + repo
+	}
 	if u, err := url.Parse(repo); err == nil && u.Host != "" {
 		// A URL names host/org/repo; a port is kept only when it is not
 		// its scheme's default.

@@ -968,13 +968,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
 	}
-	if projectGitSyncs != nil {
-		var global gitsync.Service
-		if syncSvc != nil && cfg.GitSync.AutoSync.Enabled {
-			global = syncSvc
-		}
-		projectGitSyncs.follow(global)
-	}
 
 	return srv, nil
 }
@@ -1303,6 +1296,16 @@ func (srv *Server) Serve(ctx context.Context) error {
 			_ = srv.listener.Close()
 			return err
 		}
+	}
+
+	if srv.projectSyncs != nil {
+		// The syncs start once the server listens, so a server that fails
+		// to start leaves no pull running after it unregisters.
+		var global gitsync.Service
+		if srv.syncService != nil && srv.config.GitSync.AutoSync.Enabled {
+			global = srv.syncService
+		}
+		srv.projectSyncs.follow(global)
 	}
 
 	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)

@@ -108,7 +108,12 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 // It refuses an HTTP or HTTPS repository URL that carries credentials,
 // which would be stored in plain text.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
-	if u, err := url.Parse(cfg.Repository); err == nil && u.User != nil &&
+	repo := cfg.Repository
+	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
+		// A clone takes a URL without a scheme as an HTTPS one.
+		repo = "https://" + repo
+	}
+	if u, err := url.Parse(repo); err == nil && u.User != nil &&
 		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) {
 		return errGitSyncURLCredentials
 	}

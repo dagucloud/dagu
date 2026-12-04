@@ -95,7 +95,7 @@ func TestGitSyncStoreWithoutKey(t *testing.T) {
 func TestGitSyncStoreRefusesURLCredentials(t *testing.T) {
 	t.Parallel()
 	s := store.NewGitSyncStore(file.NewCollection(t.TempDir()), newTestEncryptor(t))
-	for _, repo := range []string{"https://user:secret@github.com/acme/dags.git", "https://token@github.com/acme/dags.git"} {
+	for _, repo := range []string{"https://user:secret@github.com/acme/dags.git", "https://token@github.com/acme/dags.git", "user:secret@github.com/acme/dags"} {
 		require.Error(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: repo}), repo)
 	}
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git"}))
