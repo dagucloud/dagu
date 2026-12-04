@@ -504,7 +504,9 @@ func routeSet(ctx context.Context, store notification.Store, scope notification.
 }
 
 // projectRouteSet returns the route set of a project made from a workspace
-// whose route set was own, or nil when v2 sent its events by none.
+// whose route set was own: the set v2 sent the workspace's events by, or nil
+// when it sent them by none. A set that inherited the global one gives the
+// global routes; its own, which v2 never sent by, are dropped.
 func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet {
 	var set notification.RouteSet
 	switch {
@@ -512,21 +514,6 @@ func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet 
 		set = *own
 	case global != nil:
 		set = *global
-		set.Routes = slices.Clone(global.Routes)
-		if own != nil {
-			for _, route := range own.Routes {
-				if !slices.ContainsFunc(set.Routes, func(r notification.Route) bool { return r.ChannelID == route.ChannelID }) {
-					route.Enabled = false
-					set.Routes = append(set.Routes, route)
-				}
-			}
-		}
-	case own != nil:
-		set = *own
-		set.Routes = slices.Clone(own.Routes)
-		for i := range set.Routes {
-			set.Routes[i].Enabled = false
-		}
 	default:
 		return nil
 	}
@@ -635,8 +622,10 @@ func policySet(ctx context.Context, store incident.Store, scope incident.PolicyS
 }
 
 // projectPolicySet returns the policy set of a project made from a
-// workspace whose policy set was own, or nil when v2 applied the global
-// set's default.
+// workspace whose policy set was own: the set v2 applied to the workspace's
+// events, or nil when v2 applied the global set's default. A set that
+// inherited gives the global policies; its own, which v2 never applied, are
+// dropped.
 func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 	var set incident.PolicySet
 	switch {
@@ -644,23 +633,6 @@ func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 		set = *own
 	case global != nil:
 		set = *global
-		set.Policies = slices.Clone(global.Policies)
-		if own != nil {
-			for _, policy := range own.Policies {
-				if !slices.ContainsFunc(set.Policies, func(p incident.Policy) bool { return p.ID == policy.ID }) {
-					policy.Enabled = false
-					set.Policies = append(set.Policies, policy)
-				}
-			}
-		}
-	case own != nil:
-		set = *own
-		set.Policies = slices.Clone(own.Policies)
-		for i := range set.Policies {
-			set.Policies[i].Enabled = false
-		}
-		// The default global set v2 applied delivers nothing.
-		set.Enabled = true
 	default:
 		return nil
 	}
