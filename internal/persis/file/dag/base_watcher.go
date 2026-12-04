@@ -27,10 +27,11 @@ func (er *entryReaderImpl) addInitialWatches(dirs []string) error {
 		if _, exists := er.watchedDirs[dir]; exists {
 			continue
 		}
+		resolved := resolveDir(dir)
 		if err := er.watcher.Add(dir); err != nil {
 			return fmt.Errorf("failed to watch directory %s: %w", dir, err)
 		}
-		er.watchedDirs[dir] = struct{}{}
+		er.watchedDirs[dir] = resolved
 	}
 	return nil
 }

@@ -620,35 +620,46 @@ func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	assert.Equal(t, 1, watcher.count("remove", dir), "the failed watch is let go")
 }
 
-// A refresh watches a DAG directory symlink afresh, so a link pointed
-// elsewhere is watched where it points now, also by a polling watcher.
+// A refresh watches afresh each directory that resolves elsewhere, so a
+// DAG directory symlink pointed elsewhere is watched where it points now,
+// its subdirectories included, also by a polling watcher.
 func TestEntryReaderFollowsRepointedDirectory(t *testing.T) {
-	root := t.TempDir()
-	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	require.NoError(t, os.Mkdir(first, 0o750))
-	require.NoError(t, os.Mkdir(second, 0o750))
-	dir := filepath.Join(root, "weather")
-	require.NoError(t, os.Symlink(first, dir))
-	shared := filenotify.NewShared(func() filenotify.FileWatcher { return filenotify.NewPollingWatcher(20 * time.Millisecond) })
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "", WithWatcher(shared.Watcher))
-	er.events = make(chan persis.DAGChangeEvent, 10)
-	require.NoError(t, er.Init(context.Background()))
-	t.Cleanup(func() { _ = er.watcher.Close() })
-
-	require.NoError(t, os.Remove(dir))
-	require.NoError(t, os.Symlink(second, dir))
-	require.NoError(t, er.refreshRegistry(context.Background()))
-	writeDAGFile(t, second, "forecast.yaml", "forecast")
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case event := <-er.watcher.Events():
-			if filepath.Base(event.Name) == "forecast.yaml" {
-				return
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recursive=%v", recursive), func(t *testing.T) {
+			root := t.TempDir()
+			first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+			for _, target := range []string{first, second} {
+				require.NoError(t, os.MkdirAll(filepath.Join(target, "jobs"), 0o750))
 			}
-		case <-timeout:
-			t.Fatal("the new target of the link is not watched")
-		}
+			dir := filepath.Join(root, "weather")
+			require.NoError(t, os.Symlink(first, dir))
+			shared := filenotify.NewShared(func() filenotify.FileWatcher { return filenotify.NewPollingWatcher(20 * time.Millisecond) })
+			repo := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+			er := NewFileEntryReader(dir, repo, recursive, "", "", WithWatcher(shared.Watcher))
+			er.events = make(chan persis.DAGChangeEvent, 10)
+			require.NoError(t, er.Init(context.Background()))
+			t.Cleanup(func() { _ = er.watcher.Close() })
+
+			require.NoError(t, os.Remove(dir))
+			require.NoError(t, os.Symlink(second, dir))
+			require.NoError(t, er.refreshRegistry(context.Background()))
+			added := second
+			if recursive {
+				added = filepath.Join(second, "jobs")
+			}
+			writeDAGFile(t, added, "forecast.yaml", "forecast")
+			timeout := time.After(5 * time.Second)
+			for {
+				select {
+				case event := <-er.watcher.Events():
+					if filepath.Base(event.Name) == "forecast.yaml" {
+						return
+					}
+				case <-timeout:
+					t.Fatal("the new target of the link is not watched")
+				}
+			}
+		})
 	}
 }
 

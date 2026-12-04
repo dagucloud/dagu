@@ -39,7 +39,7 @@ type entryReaderImpl struct {
 	targetDir              string
 	registry               map[string]*ir.DAG
 	loads                  map[string]dagFileLoad
-	watchedDirs            map[string]struct{}
+	watchedDirs            map[string]string // the path each resolved to when watched
 	lock                   sync.Mutex
 	dagRepository          *persis.DAGRepository
 	dagSource              *dagFileSource
@@ -222,7 +222,7 @@ func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursi
 		workspaceBaseConfigDir: workspaceBaseConfigDir,
 		registry:               make(map[string]*ir.DAG),
 		loads:                  make(map[string]dagFileLoad),
-		watchedDirs:            make(map[string]struct{}),
+		watchedDirs:            make(map[string]string),
 		dagRepository:          dagRepository,
 		dagSource:              newDAGFileSource(dir, dagRepository),
 		recursive:              recursive,
@@ -687,10 +687,13 @@ func (er *entryReaderImpl) reportIssues(ctx context.Context, issues []string) {
 	er.reportedIssues = reported
 }
 
-// isSymlink reports whether path is a symlink.
-func isSymlink(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
+// resolveDir returns the path dir resolves to, or dir when it cannot be
+// resolved.
+func resolveDir(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
 }
 
 func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
@@ -704,12 +707,14 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	er.rewatch = false
 	for _, dir := range dirs {
 		next[dir] = struct{}{}
-		if _, exists := er.watchedDirs[dir]; exists && !rewatch {
-			if !isSymlink(dir) {
+		resolved := resolveDir(dir)
+		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
+			if was == resolved {
 				continue
 			}
-			// A symlink may point elsewhere now, and a watch stays on the
-			// directory it pointed to, so it is watched afresh.
+			// The path resolves elsewhere now, through a symlink on it,
+			// and a watch stays on the directory it resolved to, so it is
+			// watched afresh.
 			_ = er.watcher.Remove(dir)
 			delete(er.watchedDirs, dir)
 		}
@@ -723,7 +728,7 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 			}
 			continue
 		}
-		er.watchedDirs[dir] = struct{}{}
+		er.watchedDirs[dir] = resolved
 	}
 
 	for dir := range er.watchedDirs {
