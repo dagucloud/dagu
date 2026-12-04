@@ -591,8 +591,10 @@ Rules:
   queues its run in the project of the webhook that has the URL. A
   project deleted or marked deleting has its public URLs left out of the
   relay's set. A registered project that is not scheduled for now, as
-  while it is missing, keeps them, and their deliveries wait at Dagu
-  Cloud.
+  while it is missing, keeps those the scheduler last read, and their
+  deliveries wait at Dagu Cloud. Until it has read the webhooks of every
+  registered project that is not missing, the scheduler leaves the
+  relay's set as it was.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.
