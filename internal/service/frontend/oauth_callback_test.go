@@ -164,6 +164,20 @@ func TestCallbackListenerExpires(t *testing.T) {
 	assert.Eventually(t, func() bool { return !listening(addr) }, 5*time.Second, 20*time.Millisecond)
 }
 
+// A start right after the last session at an address ended listens there
+// again, so the ended listener frees the address before it is forgotten.
+func TestCallbackListenerReopens(t *testing.T) {
+	t.Parallel()
+	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	t.Cleanup(listeners.close)
+	callback := "http://127.0.0.1:" + freeLoopbackPort(t) + connect.CallbackPath
+	until := time.Now().Add(time.Minute)
+	for _, session := range []string{"s1", "s2", "s3"} {
+		require.NoError(t, listeners.Serve(callback, session, until))
+		listeners.Release(session)
+	}
+}
+
 // localStart starts a session from a request that reached a server
 // without a public URL at localhost.
 var localStart = connect.StartOptions{

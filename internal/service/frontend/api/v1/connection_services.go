@@ -29,7 +29,7 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 		return nil, errConnectionsUnavailable
 	}
 	publicURL := a.usablePublicURL(ctx)
-	resp := api.ListConnectionProviders200JSONResponse{PublicUrl: ptrOf(publicURL)}
+	resp := api.ListConnectionProviders200JSONResponse{PublicUrl: ptrOf(publicURL), AppCallbacks: ptrOf(a.appCallbacks(ctx))}
 	for _, offer := range connect.Offers(publicURL) {
 		resp.Redirects = append(resp.Redirects, api.ConnectionRedirect{
 			Mode:        api.ConnectionRedirectMode(offer.Mode),

@@ -56,8 +56,9 @@ type callbackListeners struct {
 // callbackListener is one callback-only listener and the number of
 // sessions that wait at each of its routes.
 type callbackListener struct {
-	server *http.Server
-	routes map[string]int
+	listener net.Listener
+	server   *http.Server
+	routes   map[string]int
 }
 
 // callbackSession is a session that waits at a callback listener.
@@ -116,7 +117,7 @@ func (l *callbackListeners) Serve(uri, session string, expires time.Time) error 
 		if err != nil {
 			return err
 		}
-		cl = &callbackListener{routes: make(map[string]int)}
+		cl = &callbackListener{listener: ln, routes: make(map[string]int)}
 		cl.server = &http.Server{Handler: l.route(cl), ReadHeaderTimeout: callbackReadHeaderTimeout}
 		go func() { _ = cl.server.Serve(ln) }()
 		l.open[addr.String()] = cl
@@ -151,6 +152,9 @@ func (l *callbackListeners) Release(session string) {
 	if len(cl.routes) > 0 {
 		return
 	}
+	// The address is free for the next Serve once its entry is gone, so
+	// the socket closes now and only the page being sent drains later.
+	_ = cl.listener.Close()
 	delete(l.open, s.addr)
 	go shutdownCallbackServer(cl.server)
 }
@@ -227,7 +231,8 @@ func callbackRoute(host, path string) string {
 func shutdownCallbackServer(server *http.Server) {
 	ctx, cancel := context.WithTimeout(context.Background(), callbackShutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
+	// The listener is already closed, so only a timeout matters here.
+	if err := server.Shutdown(ctx); errors.Is(err, context.DeadlineExceeded) {
 		_ = server.Close()
 	}
 }

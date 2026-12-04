@@ -766,8 +766,8 @@ func TestStartRefusesUnavailableRedirect(t *testing.T) {
 // A session of an app with a recorded callback, started at localhost,
 // redirects there, and starts only once the server listens there. The
 // listening ends with the wait for consent: at a callback with a valid
-// state, a cancel, or a replacing start. A failed listen starts no
-// session and keeps the earlier one.
+// state, a cancel, a replacing start, or a remove. A failed listen starts
+// no session and keeps the earlier one.
 func TestRecordedCallbackListens(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -806,6 +806,9 @@ func TestRecordedCallbackListens(t *testing.T) {
 	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
 	assert.ErrorContains(t, err, localCallback)
 	assert.Equal(t, kept.SessionID, f.state(t).Session.ID)
+	assert.Equal(t, map[string]string{kept.SessionID: localCallback}, callbacks.waiting())
+	require.NoError(t, f.engine.Remove(ctx, f.conn))
+	assert.Empty(t, callbacks.waiting())
 }
 
 type fixture struct {

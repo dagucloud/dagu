@@ -52,9 +52,10 @@ type RedirectOptions struct {
 	// PublicURL is the server's usable public URL, including its base
 	// path, or empty when it has none.
 	PublicURL string
-	// Localhost reports that PublicURL is the origin at which the starter
-	// reached the server at localhost, not a configured or tunnel URL. A
-	// web app's recorded callback then replaces the callback under it.
+	// Localhost reports that PublicURL is the origin at which a starter on
+	// this host reached the server at localhost, not a configured or tunnel
+	// URL. A web app's recorded callback then replaces the callback under
+	// it.
 	Localhost bool
 	// LoopbackURI is the http://127.0.0.1 URL that the CLI listens on, or
 	// empty when no listener runs.
