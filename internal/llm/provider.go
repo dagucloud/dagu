@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Provider is the interface that all LLM providers must implement.
@@ -166,6 +167,7 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = DefaultBaseURL(providerType)
 	}
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
 	provider, err := factory(cfg)
 	if err != nil {

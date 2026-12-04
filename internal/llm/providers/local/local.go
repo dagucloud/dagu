@@ -45,6 +45,7 @@ func New(cfg llm.Config) (llm.Provider, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = llm.DefaultBaseURL(llm.ProviderLocal)
 	}
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
 	return &Provider{
 		config:     cfg,
