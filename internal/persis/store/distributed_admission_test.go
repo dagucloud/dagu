@@ -655,3 +655,56 @@ func TestDispatchAdmissionStore_OccupancySkipsUnreadableAttempt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, count)
 }
+
+// afterActiveRunGet runs hook once, after the lookup of an active run that
+// skip lookups follow. A lookup of an active run is the last check a cleanup
+// makes before it drops a reservation.
+type afterActiveRunGet struct {
+	dispatch.ActiveDistributedRunStore
+	skip int
+	hook func()
+}
+
+func (a *afterActiveRunGet) Get(ctx context.Context, attemptKey string) (*dispatch.ActiveDistributedRun, error) {
+	run, err := a.ActiveDistributedRunStore.Get(ctx, attemptKey)
+	if a.hook != nil && a.skip > 0 {
+		a.skip--
+	} else if a.hook != nil {
+		hook := a.hook
+		a.hook = nil
+		hook()
+	}
+	return run, err
+}
+
+// A reservation that its dispatch binds after a cleanup's last check finds
+// no task keeps its slot: the cleanup drops the attempt only as it read it.
+func TestDispatchAdmissionStore_CleanupKeepsReservationBoundMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	active := &afterActiveRunGet{ActiveDistributedRunStore: store.NewActiveDistributedRunStore(backend.Collection("active_runs"))}
+	s := store.NewDispatchTaskStore(backend.Collection("dispatch_tasks"),
+		store.WithDispatchAdmissionLiveness(store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")), active))
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1)
+	result := reserveAdmission(ctx, s, req)
+	require.NoError(t, result.err)
+	require.True(t, result.decision.Reserved)
+	time.Sleep(50 * time.Millisecond)
+
+	// The cleanup checks twice, the second time with a fresh listing of the
+	// claims; the bind comes after the second.
+	active.skip = 1
+	active.hook = func() {
+		require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+			ReservationToken: result.decision.ReservationToken,
+			Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+		}))
+	}
+	// The scheduler's threshold is shorter than the store's, so this check
+	// finds the reservation stale while the bind does not.
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", 25*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}

@@ -387,11 +387,26 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 		if evidence {
 			continue
 		}
-		if err := s.deleteAdmissionReservationRecords(ctx, payload, rec.ID); err != nil {
+		if err := s.dropStaleReservation(ctx, rec, payload); err != nil {
 			return err
 		}
 	}
 	return s.cleanupOrphanAdmissionSlots(ctx, staleThreshold, now)
+}
+
+// dropStaleReservation drops the reservation of the attempt record rec,
+// read as payload. The attempt record goes first, and only as read: a bind
+// or a retry that wrote it since keeps it, and with it the slot. A bind
+// that comes after finds the reservation gone.
+func (s *DispatchTaskStore) dropStaleReservation(ctx context.Context, rec *persis.Record, payload dispatchAdmissionAttemptPayload) error {
+	err := s.col.CompareAndDelete(ctx, rec)
+	switch {
+	case errors.Is(err, persis.ErrNotFound), errors.Is(err, persis.ErrConflict):
+		return nil
+	case err != nil:
+		return err
+	}
+	return s.deleteAdmissionReservationRecords(ctx, payload, "")
 }
 
 // AdmissionOccupancy counts the dispatched runs of the queue queueName. A
@@ -834,7 +849,9 @@ func (s *DispatchTaskStore) cleanupOrphanAdmissionSlots(
 	for _, rec := range recs {
 		var slot dispatchAdmissionSlotPayload
 		if err := persis.Decode(rec, &slot); err != nil {
-			return fmt.Errorf("dispatch admission slot: decode %q: %w", rec.ID, err)
+			// One unreadable slot must not stop every queue's capacity
+			// check; only its own queue's count reads it.
+			continue
 		}
 		createdAt := dispatchRecordTimestamp(slot.CreatedAt, rec.CreatedAt)
 		if now.Sub(createdAt) < staleThreshold {
