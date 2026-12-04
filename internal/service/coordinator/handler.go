@@ -2334,6 +2334,11 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
 	}
+	if req.Projects && !h.servesProjects() {
+		// The worker takes nothing from a coordinator without projects, so
+		// it is not recorded as available here.
+		return &coordinatorv1.HeartbeatResponse{}, nil
+	}
 	receivedAt := h.clock().UTC()
 	cert := h.callerCertificate(ctx)
 	connection := callerConnection(ctx, cert)
