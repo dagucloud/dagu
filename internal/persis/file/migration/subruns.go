@@ -142,7 +142,7 @@ func attemptStatuses(ctx context.Context, dir string) []*ir.DAGRunStatus {
 // statusLogs returns the log and step output paths that status records.
 func statusLogs(status *ir.DAGRunStatus) []string {
 	logs := []string{status.Log}
-	for _, node := range status.Nodes {
+	for _, node := range status.NodesInRunOrder() {
 		if node != nil {
 			logs = append(logs, node.Stdout, node.Stderr)
 		}
@@ -162,7 +162,9 @@ func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	for i := len(parts) - 2; i >= 0; i-- {
+	// The outermost match wins, so a runner directory inside the run's
+	// directory moves with it.
+	for i := 0; i < len(parts)-1; i++ {
 		if isDAGDir(parts[i], status.Name) && strings.Contains(parts[i+1], status.DAGRunID) {
 			return filepath.Join(parts[:i+2]...)
 		}

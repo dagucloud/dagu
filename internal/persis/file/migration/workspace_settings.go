@@ -147,7 +147,7 @@ func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p pro
 	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, from.runsDir, to.runsDir, held); err != nil {
 		return err
 	}
-	return removeWorkspaceSettings(ctx, from, ws, layers, held)
+	return removeWorkspaceSettings(ctx, from, ws, layers, secretIDs, held)
 }
 
 // profileSecrets returns, by the ID of each secret that a profile in the
@@ -668,9 +668,12 @@ func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 	return &set
 }
 
-// removeWorkspaceSettings removes workspace ws's secrets, profile defaults,
-// route set, and policy set from the default project's stores.
-func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string, layers map[string]string, held func() error) error {
+// removeWorkspaceSettings removes workspace ws's secrets that moved maps to
+// a project secret, its profile defaults, route set, and policy set from
+// the default project's stores.
+func removeWorkspaceSettings(
+	ctx context.Context, from *projectSettings, ws string, layers, moved map[string]string, held func() error,
+) error {
 	if err := held(); err != nil {
 		return err
 	}
@@ -683,7 +686,8 @@ func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws stri
 		if err != nil {
 			continue
 		}
-		if _, own := ownSecret(s, ws, layers); own {
+		// Only a secret the project now has is removed.
+		if _, own := ownSecret(s, ws, layers); own && moved[rec.ID] != "" {
 			if err := from.secrets.Delete(ctx, rec.ID); err != nil {
 				return err
 			}
