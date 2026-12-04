@@ -596,6 +596,11 @@ Rules:
 
 - Search reads the index of each project the caller can see, a few at a
   time, and merges the results.
+- A search of DAGs or wiki pages that names no project covers every
+  project the caller can see, in the order of their names, and each result
+  names its project. A search that names a project covers that project
+  alone. A page of results may end inside a project; its cursor resumes
+  there.
 - Search runs only when a caller asks. No server-wide index copies the
   projects' indexes.
 
@@ -708,6 +713,10 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   project DAG of its name.
 - API paths, URLs, and CLI commands address a library DAG in a project with
   `library` beside `project`.
+- Through the API, `library=true` reads the library's DAGs and the runs of
+  library DAGs in the project, and stops those runs, even where the
+  project has a DAG of the same name. A path that starts, retries, queues,
+  or changes runs or DAGs takes no `library` and refuses it with `400`.
 - An explicit start of a library DAG is refused in a project that has a DAG
   of the same name.
 - A library DAG that sets no `working_dir` has its file's directory as its
