@@ -595,6 +595,46 @@ func TestQueueProcessor_CountsOutstandingDispatchReservationsAgainstQueueConcurr
 	assert.Contains(t, f.logs(), "Max concurrency reached")
 }
 
+// Under durable admission, a dispatched run whose task waits for a busy
+// worker holds its queue slot: a local run of the same queue, limited to one
+// run, must not start beside it.
+func TestQueueProcessor_AdmittedDispatchHoldsSlotFromLocalRun(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admitted-dispatch-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold),
+		WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+
+	reservation, err := admissionStore.ReserveAdmission(f.ctx, dispatch.DispatchAdmissionRequest{
+		QueueName:      f.dag.Name,
+		MaxConcurrency: 1,
+		AttemptKey:     "remote-attempt-key",
+		AttemptID:      "remote-attempt",
+		DAGRun:         ir.NewDAGRunRef(f.dag.Name, "run-remote"),
+		StaleThreshold: time.Minute,
+	})
+	require.NoError(t, err)
+	require.True(t, reservation.Reserved)
+	require.NoError(t, admissionStore.BindAdmission(f.ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: reservation.ReservationToken,
+		Task: &dispatch.DispatchTask{
+			Operation: dispatch.DispatchOperationStart, DAGRunID: "run-remote", Target: f.dag.Name,
+			QueueName: f.dag.Name, AttemptID: "remote-attempt", AttemptKey: "remote-attempt-key",
+		},
+	}))
+	f.enqueueRuns(1)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the local run started beside the admitted dispatch")
+	assert.Contains(t, f.logs(), "Max concurrency reached")
+}
+
 func TestQueueProcessor_SelectRunnableQueueItemsSkipsOutstandingReservations(t *testing.T) {
 	f := newQueueFixture(t).withDAG("distributed-select-dag", 2).
 		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
