@@ -1227,11 +1227,14 @@ Rules:
 #### Access After Migration
 
 - Each user and API key can see and do what it could on v2, and no more,
-  with three exceptions: every user can read a library DAG that carried a
+  with four exceptions: every user can read a library DAG that carried a
   `workspace` label; a user limited to workspaces can read default-project
-  DAGs through MCP, as through the UI on v2; and a user with a role in the
+  DAGs through MCP, as through the UI on v2; a user with a role in the
   default project can read the past runs of a DAG with an
-  [unsettled label](#unsettled-labels). The report lists each of these.
+  [unsettled label](#unsettled-labels); and a user with a role in a root
+  run's project can read the logs and artifacts of that run's sub-DAG runs
+  made before migration, which move with the run's record, also when the
+  sub-DAG is another project's. The report lists each of these.
 - A user or API key limited to workspaces gets, for each workspace it had
   a role in, a grant with that role on the workspace's project, and a
   `viewer` grant on the default project. It keeps no server-wide role.
