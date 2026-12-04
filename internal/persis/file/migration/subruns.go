@@ -166,9 +166,20 @@ func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 		if isDAGDir(parts[i], status.Name) && strings.Contains(parts[i+1], status.DAGRunID) {
 			return filepath.Join(parts[:i+2]...)
 		}
+		// A runner keeps its steps' logs in run_<time>_<attempt ID> of
+		// the log directory it was given, which for a sub-DAG run in the
+		// parent's process may be the log directory itself.
+		if status.AttemptID != "" && strings.HasPrefix(parts[i], runnerLogDirPrefix) &&
+			strings.HasSuffix(parts[i], "_"+status.AttemptID) {
+			return filepath.Join(parts[:i+1]...)
+		}
 	}
 	return ""
 }
+
+// runnerLogDirPrefix starts the directory where a runner keeps the logs of
+// its steps.
+const runnerLogDirPrefix = "run_"
 
 // isDAGDir reports whether dir is a name under which a released version
 // kept the logs or artifacts of the DAG called name.
