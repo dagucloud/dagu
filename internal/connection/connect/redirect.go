@@ -52,6 +52,10 @@ type RedirectOptions struct {
 	// PublicURL is the server's usable public URL, including its base
 	// path, or empty when it has none.
 	PublicURL string
+	// Localhost reports that PublicURL is the origin at which the starter
+	// reached the server at localhost, not a configured or tunnel URL. A
+	// web app's recorded callback then replaces the callback under it.
+	Localhost bool
 	// LoopbackURI is the http://127.0.0.1 URL that the CLI listens on, or
 	// empty when no listener runs.
 	LoopbackURI string
@@ -90,7 +94,9 @@ func Offers(publicURL string) []Offer {
 // ChooseRedirect returns the redirect for a session of app. Without a mode
 // in opts, it picks the first of server callback, loopback, and paste that
 // works for opts and the app's client type. A named mode that does not
-// work fails with ErrRedirectUnavailable.
+// work fails with ErrRedirectUnavailable. The server callback is the
+// app's recorded callback for a starter at localhost, else the one under
+// the public URL.
 func ChooseRedirect(app *connection.App, opts RedirectOptions) (Redirect, error) {
 	if opts.Mode != "" {
 		return redirectFor(app, opts.Mode, opts)
@@ -112,7 +118,10 @@ func redirectFor(app *connection.App, mode RedirectMode, opts RedirectOptions) (
 		if app.ClientType != connection.ClientTypeWeb {
 			return unavailable("it needs a web client")
 		}
-		if opts.PublicURL == "" {
+		switch {
+		case opts.Localhost && app.CallbackURI != "":
+			return Redirect{Mode: mode, URI: app.CallbackURI}, nil
+		case opts.PublicURL == "":
 			return unavailable("the server has no public URL")
 		}
 		return Redirect{Mode: mode, URI: strings.TrimRight(opts.PublicURL, "/") + CallbackPath}, nil

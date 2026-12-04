@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -76,6 +77,29 @@ func validateEndpointURL(raw string) error {
 		return nil
 	}
 	return errors.New("it must be HTTPS, or plain HTTP to a loopback address")
+}
+
+// validateCallbackURI reports whether raw is a localhost callback that the
+// server can listen at: plain HTTP to a loopback address, without
+// credentials, a query, or a fragment.
+func validateCallbackURI(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("it is not a URL")
+	case u.Scheme == "https":
+		return errors.New("HTTPS callbacks are not supported")
+	case u.Scheme != "http" || !isLoopback(u.Hostname()):
+		return errors.New("it must be plain HTTP to a loopback address")
+	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return errors.New("it must have no credentials, query, or fragment")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return errors.New("its port is not valid")
+		}
+	}
+	return nil
 }
 
 func holdsSecretParam(query url.Values) bool {

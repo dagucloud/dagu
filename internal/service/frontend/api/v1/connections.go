@@ -196,6 +196,7 @@ func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnecti
 		App:               valueOf(body.App),
 		Name:              body.Name,
 		PublicURL:         a.usablePublicURL(ctx),
+		CallbackURI:       a.localCallback(ctx, connection.ClientTypeWeb),
 		ClientMetadataURL: connect.ClientMetadataURL(configured),
 		Client:            connection.AppKind(valueOf(body.Client)),
 	})

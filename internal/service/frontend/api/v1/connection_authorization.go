@@ -81,6 +81,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 		Redirect: connect.RedirectOptions{
 			Mode:        connect.RedirectMode(valueOf(body.Mode)),
 			PublicURL:   a.usablePublicURL(ctx),
+			Localhost:   a.configuredPublicURL() == "" && requestOrigin(ctx) != "",
 			LoopbackURI: valueOf(body.LoopbackRedirectUri),
 		},
 		ExpectedAccount: strings.TrimSpace(valueOf(body.ExpectedAccount)),
@@ -228,13 +229,38 @@ func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connecti
 // or tunnel URL, else the origin of a request that reached the server
 // directly at localhost, or empty.
 func (a *API) usablePublicURL(ctx context.Context) string {
-	if a.publicURL != nil {
-		if u := a.publicURL(); u != "" {
-			return u
-		}
+	if u := a.configuredPublicURL(); u != "" {
+		return u
 	}
+	return requestOrigin(ctx)
+}
+
+// configuredPublicURL returns the configured or tunnel URL, or empty.
+func (a *API) configuredPublicURL() string {
+	if a.publicURL == nil {
+		return ""
+	}
+	return a.publicURL()
+}
+
+// requestOrigin returns the origin, with the base path, of a request that
+// reached the server directly at localhost, or empty.
+func requestOrigin(ctx context.Context) string {
 	origin, _ := ctx.Value(localhostOriginKey{}).(string)
 	return origin
+}
+
+// localCallback returns the callback that a client of clientType
+// registered now records: for a web client, the one at the localhost
+// origin of the request in ctx, on a server without a configured or tunnel
+// URL. It is empty otherwise, also for a request over HTTPS, since no
+// callback over HTTPS is served.
+func (a *API) localCallback(ctx context.Context, clientType connection.ClientType) string {
+	origin := requestOrigin(ctx)
+	if clientType != connection.ClientTypeWeb || a.configuredPublicURL() != "" || !strings.HasPrefix(origin, "http://") {
+		return ""
+	}
+	return origin + connect.CallbackPath
 }
 
 // localhostOrigin records the origin, with basePath, of a request that

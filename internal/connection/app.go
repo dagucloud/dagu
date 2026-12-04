@@ -19,6 +19,10 @@ type App struct {
 	// is the account's private key.
 	ClientSecret string
 	ClientType   ClientType
+	// CallbackURI is the localhost server callback, in full, that a web
+	// client was registered with on a server without a public URL, or
+	// empty.
+	CallbackURI string
 	// Agent records the admin's attestation that the client is set up for
 	// use by an AI-powered agent.
 	Agent bool
@@ -142,6 +146,14 @@ func (a *App) Validate() error {
 		}
 	default:
 		return invalidf("unknown client type %q", a.ClientType)
+	}
+	if a.CallbackURI != "" {
+		if a.ClientType != ClientTypeWeb {
+			return invalidf("only a %s client has a callback URI", ClientTypeWeb)
+		}
+		if err := validateCallbackURI(a.CallbackURI); err != nil {
+			return invalidf("callback URI %s: %v", a.CallbackURI, err)
+		}
 	}
 	if a.Tenant != "" && a.Provider != ProviderMicrosoft {
 		return invalidf("a tenant is set only for %s", ProviderMicrosoft)

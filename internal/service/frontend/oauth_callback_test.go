@@ -6,9 +6,12 @@ package frontend
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +53,129 @@ func TestOAuthCallbackRunsCompleted(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	engine, connections := newCallbackEngine(t)
+	conn := newCallbackConnection(t, connections, "")
+	auth, err := engine.Start(ctx, conn, connect.StartOptions{
+		User:     "alice",
+		Redirect: connect.RedirectOptions{PublicURL: "https://dagu.example.com"},
+	})
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+callbackQuery(t, auth), nil)
+	completed := 0
+	oauthCallbackHandler(engine, func() { completed++ }).ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 1, completed)
+}
+
+// A session whose recorded callback the main listener does not take is
+// served on a listener at that loopback address while it waits: only GET
+// of the callback's host and path, by the callback's rules, so a forged
+// state is refused and keeps the listener open. The callback that
+// completes the session closes it.
+func TestCallbackListenerServesRecordedCallback(t *testing.T) {
+	t.Parallel()
+	engine, connections := newCallbackEngine(t)
+	var completed atomic.Int32
+	listeners := newCallbackListeners(oauthCallbackHandler(engine, func() { completed.Add(1) }), connect.CallbackPath)
+	t.Cleanup(listeners.close)
+	engine.ServeCallbacks(listeners)
+	port := freeLoopbackPort(t)
+	host := "localhost:" + port
+	callback := "http://" + host + connect.CallbackPath
+	auth, err := engine.Start(context.Background(), newCallbackConnection(t, connections, callback), localStart)
+	require.NoError(t, err)
+	require.Equal(t, callback, auth.Redirect.URI)
+
+	get := func(host, target string) int {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+port+target, nil)
+		require.NoError(t, err)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	query := callbackQuery(t, auth)
+	assert.Equal(t, http.StatusNotFound, get(host, "/other?"+query))
+	assert.Equal(t, http.StatusNotFound, get("dagu.example.com", connect.CallbackPath+"?"+query))
+	assert.Equal(t, http.StatusBadRequest, get(host, connect.CallbackPath+"?state=forged&code=code"))
+	assert.Equal(t, http.StatusOK, get(host, connect.CallbackPath+"?"+query))
+	assert.Equal(t, int32(1), completed.Load())
+	assert.Eventually(t, func() bool { return !listening("127.0.0.1:" + port) }, 5*time.Second, 20*time.Millisecond)
+}
+
+// While another program holds the recorded callback's address, a start
+// is refused with a message that names the callback, and no session
+// starts.
+func TestCallbackListenerAddressTaken(t *testing.T) {
+	t.Parallel()
+	engine, connections := newCallbackEngine(t)
+	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	t.Cleanup(listeners.close)
+	engine.ServeCallbacks(listeners)
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+	callback := "http://localhost:" + strconv.Itoa(other.Addr().(*net.TCPAddr).Port) + connect.CallbackPath
+	conn := newCallbackConnection(t, connections, callback)
+
+	_, err = engine.Start(context.Background(), conn, localStart)
+	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
+	assert.ErrorContains(t, err, callback)
+	state, err := connections.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Nil(t, state.Session)
+}
+
+// The main listener takes a recorded callback at its own plain HTTP
+// address, on every address or the callback's, and at its callback path,
+// so no listener opens there. One that serves TLS takes none. Here the
+// main listener's port is held, so a listener that opened would fail.
+func TestCallbackListenerMainServes(t *testing.T) {
+	t.Parallel()
+	main, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = main.Close() })
+	port := main.Addr().(*net.TCPAddr).Port
+	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	t.Cleanup(listeners.close)
+	until := time.Now().Add(time.Minute)
+	callback := "http://localhost:" + strconv.Itoa(port) + connect.CallbackPath
+
+	listeners.useMain(main.Addr(), false)
+	assert.NoError(t, listeners.Serve(callback, "s1", until))
+	assert.Error(t, listeners.Serve("http://localhost:"+strconv.Itoa(port)+"/dagu"+connect.CallbackPath, "s2", until))
+	listeners.useMain(&net.TCPAddr{IP: net.IPv4zero, Port: port}, false)
+	assert.NoError(t, listeners.Serve(callback, "s3", until))
+	listeners.useMain(main.Addr(), true)
+	assert.Error(t, listeners.Serve(callback, "s4", until))
+}
+
+// A listener closes when its last session expires without a callback.
+func TestCallbackListenerExpires(t *testing.T) {
+	t.Parallel()
+	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	t.Cleanup(listeners.close)
+	addr := "127.0.0.1:" + freeLoopbackPort(t)
+	require.NoError(t, listeners.Serve("http://"+addr+connect.CallbackPath, "s1", time.Now().Add(100*time.Millisecond)))
+	assert.True(t, listening(addr))
+	assert.Eventually(t, func() bool { return !listening(addr) }, 5*time.Second, 20*time.Millisecond)
+}
+
+// localStart starts a session from a request that reached a server
+// without a public URL at localhost.
+var localStart = connect.StartOptions{
+	User:     "alice",
+	Redirect: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true},
+}
+
+// newCallbackConnection returns an oauth2 connection on a web app that
+// recorded callback, or none when callback is empty.
+func newCallbackConnection(t *testing.T, connections connection.Store, callback string) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
 	app, err := connections.CreateApp(ctx, &connection.App{
 		Name:         "Example",
 		Provider:     connection.ProviderOAuth2,
@@ -57,6 +183,7 @@ func TestOAuthCallbackRunsCompleted(t *testing.T) {
 		ClientID:     "client",
 		ClientSecret: "secret",
 		ClientType:   connection.ClientTypeWeb,
+		CallbackURI:  callback,
 		Endpoints:    &connection.Endpoints{Token: callbackTokenURL},
 	})
 	require.NoError(t, err)
@@ -70,22 +197,36 @@ func TestOAuthCallbackRunsCompleted(t *testing.T) {
 		Services:  []connection.Service{{Name: "svc", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
-	auth, err := engine.Start(ctx, conn, connect.StartOptions{
-		User:     "alice",
-		Redirect: connect.RedirectOptions{PublicURL: "https://dagu.example.com"},
-	})
-	require.NoError(t, err)
+	return conn
+}
+
+// callbackQuery returns the query of the provider's redirect after a
+// consent to auth.
+func callbackQuery(t *testing.T, auth *connect.Authorization) string {
+	t.Helper()
 	authURL, err := url.Parse(auth.URL)
 	require.NoError(t, err)
+	return url.Values{"state": {authURL.Query().Get("state")}, "code": {"code"}}.Encode()
+}
 
-	rec := httptest.NewRecorder()
-	query := url.Values{"state": {authURL.Query().Get("state")}, "code": {"code"}}
-	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+query.Encode(), nil)
-	completed := 0
-	oauthCallbackHandler(engine, func() { completed++ }).ServeHTTP(rec, req)
+// freeLoopbackPort returns a port on 127.0.0.1 that nothing listens on.
+func freeLoopbackPort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, ln.Close())
+	return port
+}
 
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, 1, completed)
+// listening reports whether something accepts connections at addr.
+func listening(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // newCallbackEngine returns a connect engine on a fresh data directory,

@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +86,70 @@ func TestOAuth2AuthorizationCode(t *testing.T) {
 	dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(liveToken(t, store))))
 	result.ExpectStdoutNotContains(oauth2ClientSecret)
 	result.ExpectStderrNotContains(oauth2ClientSecret)
+}
+
+// A web client added from a request at localhost, on a server without a
+// public URL, records the callback at that origin. After the server moves
+// to another port, a connect still redirects there: the server listens at
+// that address only while the session waits, and closes it once the
+// callback arrives. While another program holds the address, the app's
+// connect is refused with a message that names the callback.
+func TestLocalhostCallback(t *testing.T) {
+	t.Parallel()
+	provider := oauth2test.New(t, oauth2test.Options{
+		ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600,
+		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+	})
+	_, home, store := newHome(t)
+	first := serveHome(t, home, store)
+	origin := strings.TrimSuffix(string(first.api), "/api/v1")
+	var app struct {
+		ID          string
+		CallbackURI string `json:"callbackUri"`
+	}
+	first.api.call(t, http.MethodPost, "/oauth-apps", map[string]any{
+		"name": "example", "provider": "oauth2", "clientId": oauth2ClientID, "clientSecret": oauth2ClientSecret,
+		"clientType": "web",
+		"endpoints":  map[string]string{"authorizeUrl": provider.AuthorizeURL(), "tokenUrl": provider.TokenURL()},
+	}, &app)
+	require.Equal(t, origin+"/oauth/callback", app.CallbackURI)
+	first.api.call(t, http.MethodPost, "/connections", map[string]any{
+		"name": "work-api", "app": app.ID, "services": []any{}, "scopes": []string{"openid"}, "boundHosts": []string{"api.example.com"},
+	}, nil)
+	first.server.Stop()
+
+	second := serveHome(t, home, store)
+	var start struct {
+		Session          string
+		AuthorizationURL string `json:"authorizationUrl"`
+		Mode             string
+		RedirectURI      string `json:"redirectUri"`
+	}
+	second.api.call(t, http.MethodPost, "/connections/work-api/authorization", map[string]any{}, &start)
+	require.Equal(t, "server_callback", start.Mode)
+	require.Equal(t, app.CallbackURI, start.RedirectURI)
+	landed := provider.Consent(t, start.AuthorizationURL)
+	require.True(t, strings.HasPrefix(landed, app.CallbackURI+"?"), landed)
+	callback, err := http.NewRequestWithContext(t.Context(), http.MethodGet, landed, nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(callback)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var session struct{ Phase string }
+	second.api.call(t, http.MethodGet, "/connections/work-api/authorization?session="+start.Session, nil, &session)
+	require.Equal(t, "confirm", session.Phase)
+
+	address := strings.TrimPrefix(origin, "http://")
+	var other net.Listener
+	require.Eventually(t, func() bool {
+		other, err = net.Listen("tcp", address)
+		return err == nil
+	}, harness.WaitTimeout(t), 50*time.Millisecond, "the callback's address stays held after the callback")
+	t.Cleanup(func() { _ = other.Close() })
+	status, body := second.api.send(t, http.MethodPost, "/connections/work-api/authorization", map[string]any{})
+	require.Equal(t, http.StatusBadRequest, status, body)
+	require.Contains(t, body, app.CallbackURI)
 }
 
 // A client_credentials connection, added from the CLI with its app's
@@ -187,9 +253,17 @@ type serverHome struct {
 func startServer(t *testing.T, extra ...string) serverHome {
 	t.Helper()
 	_, home, store := newHome(t)
+	return serveHome(t, home, store, extra...)
+}
+
+// serveHome starts a server without authentication on a free port of
+// 127.0.0.1, in the home that the environment home names, with extra
+// added to it.
+func serveHome(t *testing.T, home []string, store connection.Store, extra ...string) serverHome {
+	t.Helper()
 	dagu := harness.NewRunner(t)
 	port := harness.FreePort(t)
-	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
+	env := append(slices.Clone(home), "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
 	env = append(env, extra...)
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)

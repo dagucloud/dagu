@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -41,6 +42,9 @@ const (
 	revokePath = "/revoke"
 	sessionTTL = 10 * time.Minute
 )
+
+// localCallback is a web app's recorded localhost callback.
+const localCallback = "http://localhost:8080/oauth/callback"
 
 var serverCallback = connect.RedirectOptions{PublicURL: publicURL}
 
@@ -706,6 +710,7 @@ func TestChooseRedirect(t *testing.T) {
 	web := &connection.App{ClientType: connection.ClientTypeWeb}
 	desktop := &connection.App{ClientType: connection.ClientTypeDesktop}
 	loopback := "http://127.0.0.1:53682/callback"
+	recorded := &connection.App{ClientType: connection.ClientTypeWeb, CallbackURI: localCallback}
 	tests := []struct {
 		name    string
 		app     *connection.App
@@ -716,6 +721,13 @@ func TestChooseRedirect(t *testing.T) {
 		{name: "ServerCallback", app: web, opts: connect.RedirectOptions{PublicURL: publicURL + "/"},
 			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: publicURL + "/oauth/callback"}},
 		{name: "WebWithoutPublicURL", app: web, wantErr: true},
+		// The recorded callback serves a starter at localhost, whatever
+		// origin reached the server, and never replaces a configured URL.
+		{name: "RecordedCallback", app: recorded, opts: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true},
+			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: localCallback}},
+		{name: "RecordedCallbackBehindPublicURL", app: recorded, opts: connect.RedirectOptions{PublicURL: publicURL},
+			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: publicURL + "/oauth/callback"}},
+		{name: "RecordedCallbackForRemoteStarter", app: recorded, wantErr: true},
 		{name: "Loopback", app: desktop, opts: connect.RedirectOptions{PublicURL: publicURL, LoopbackURI: loopback},
 			want: connect.Redirect{Mode: connect.RedirectLoopback, URI: loopback}},
 		{name: "Paste", app: desktop, opts: connect.RedirectOptions{PublicURL: publicURL},
@@ -749,6 +761,51 @@ func TestStartRefusesUnavailableRedirect(t *testing.T) {
 	_, err := f.engine.Start(context.Background(), f.conn, connect.StartOptions{User: starter})
 	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
 	assert.Nil(t, f.state(t).Session)
+}
+
+// A session of an app with a recorded callback, started at localhost,
+// redirects there, and starts only once the server listens there. The
+// listening ends with the wait for consent: at a callback with a valid
+// state, a cancel, or a replacing start. A failed listen starts no
+// session and keeps the earlier one.
+func TestRecordedCallbackListens(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	callbacks := &fakeCallbacks{}
+	f.engine.ServeCallbacks(callbacks)
+	_, err := f.store.UpdateApp(ctx, f.conn.App, func(app *connection.App) error {
+		app.CallbackURI = localCallback
+		return nil
+	})
+	require.NoError(t, err)
+	local := connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true}}
+
+	// A configured public URL keeps its own callback.
+	f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback})
+	assert.Empty(t, callbacks.waiting())
+
+	first := f.start(t, local)
+	assert.Equal(t, connect.Redirect{Mode: connect.RedirectServerCallback, URI: localCallback}, first.Redirect)
+	assert.Equal(t, map[string]string{first.SessionID: localCallback}, callbacks.waiting())
+	second := f.start(t, local)
+	assert.Equal(t, map[string]string{second.SessionID: localCallback}, callbacks.waiting())
+	forged := connect.CallbackParams{State: "forged", Code: "code"}
+	assert.ErrorIs(t, f.engine.Callback(ctx, forged), connect.ErrCallbackRefused)
+	assert.Equal(t, map[string]string{second.SessionID: localCallback}, callbacks.waiting())
+	require.NoError(t, f.engine.Callback(ctx, f.provider.consent(t, second)))
+	assert.Empty(t, callbacks.waiting())
+
+	third := f.start(t, local)
+	require.NoError(t, f.engine.Cancel(ctx, f.conn, third.SessionID))
+	assert.Empty(t, callbacks.waiting())
+
+	kept := f.start(t, local)
+	callbacks.fail(errors.New("address already in use"))
+	_, err = f.engine.Start(ctx, f.conn, local)
+	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
+	assert.ErrorContains(t, err, localCallback)
+	assert.Equal(t, kept.SessionID, f.state(t).Session.ID)
 }
 
 type fixture struct {
@@ -1167,6 +1224,46 @@ func (c *clock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
+}
+
+// fakeCallbacks records the sessions that wait at a recorded callback, or
+// fails each Serve with err.
+type fakeCallbacks struct {
+	mu       sync.Mutex
+	err      error
+	sessions map[string]string
+}
+
+func (c *fakeCallbacks) Serve(uri, session string, _ time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	if c.sessions == nil {
+		c.sessions = make(map[string]string)
+	}
+	c.sessions[session] = uri
+	return nil
+}
+
+func (c *fakeCallbacks) Release(session string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.sessions, session)
+}
+
+func (c *fakeCallbacks) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
+}
+
+// waiting returns the URI of each session that waits, by session ID.
+func (c *fakeCallbacks) waiting() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.sessions)
 }
 
 type revocations struct {

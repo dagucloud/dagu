@@ -104,6 +104,9 @@ Implemented so far:
   [checks after consent](#checks-after-consent), and the
   [consent errors](#consent-errors), in server callback, loopback, and
   paste modes.
+- [Localhost Callbacks](#localhost-callbacks), for `web` apps that the
+  API or a registration through RFC 7591 creates, with `callback_uri` in
+  the API's apps.
 - [REST API](#rest-api): `/connection-providers`, `/oauth-apps`,
   `/connections`, `/connections/{name}/authorization` with its complete,
   confirm, and cancel, `POST /connections/{name}/test`, and
@@ -368,6 +371,7 @@ A worker has neither.
 | `client_id` | Required, except for a `model` app |
 | `client_secret` | Encrypted. Optional for a `public` client. For `service_account`, the service account's private key |
 | `client_type` | `web`, `desktop`, `public`, or `service_account`. Decides the grants and redirect modes that work |
+| `callback_uri` | `web` only: the localhost server callback, in full, that the client was registered with on a server without a public URL. See [Localhost Callbacks](#localhost-callbacks) |
 | `agent` | True when the user attests that the client has Google's "Use this client for an AI-powered agent" set |
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
@@ -774,7 +778,7 @@ starter (UI or CLI)          Dagu server                       provider
 
 | Mode | Used when | Redirect URI | Client type |
 | --- | --- | --- | --- |
-| Server callback | The server has a usable public URL | `<public_url>/oauth/callback` | `web` |
+| Server callback | The server has a usable public URL, or the app has a `callback_uri` and the starter reached Dagu at localhost | `<public_url>/oauth/callback`, or the app's `callback_uri` | `web` |
 | Cloud relay | No usable public URL, and an online license whose Dagu Cloud serves the relay | `<cloud_url>/oauth/callback` | `web` |
 | Loopback | The CLI runs where a browser can open | An `http://127.0.0.1` URL on a random port that the CLI listens on | `desktop` |
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
@@ -806,6 +810,41 @@ starter (UI or CLI)          Dagu server                       provider
   the user sends the pasted URL. Both go to
   `POST .../authorization/complete`, which follows the
   [Callback](#callback) rules.
+
+#### Localhost Callbacks
+
+On a server without `public_url` or a tunnel URL, a `web` app keeps the
+localhost callback that its client lists. Its sessions redirect there
+whatever origin the starter used, and still reach Dagu after Dagu's own
+listener moved or stopped listening on that port.
+
+- A `web` app registered from a request that reached Dagu at a localhost
+  origin, as [Redirect Modes](#redirect-modes) counts one, over plain
+  HTTP, records the server callback at that origin in full as its
+  `callback_uri`, such as `http://localhost:8080/oauth/callback`. So does
+  a client that Dagu registers through RFC 7591. A change of an app's
+  client type records it again, or clears it for a type other than
+  `web`.
+- A session of an app with a `callback_uri`, started from a request at a
+  localhost origin, redirects to `callback_uri`, whatever that origin is.
+  A session started elsewhere uses the usable public URL as before, so a
+  server with `public_url` or a tunnel URL never uses `callback_uri`.
+- The server receives that redirect on its own listener when the listener
+  serves plain HTTP on `callback_uri`'s port, on every address or on
+  `callback_uri`'s loopback address, and serves its callback at
+  `callback_uri`'s path. Otherwise it also listens at `callback_uri`'s
+  loopback address and port, `127.0.0.1` for `localhost`, from the
+  session's start until a callback with the session's `state` arrives,
+  or the session is cancelled, replaced, or expires. That listener serves
+  only `GET` of `callback_uri`'s host and path, by the
+  [Callback](#callback) rules, and closes once no session waits on it.
+- When the server cannot listen there, as when another program holds the
+  address, the start is refused with `bad_request`, naming `callback_uri`
+  and the reason, and no session starts. Other apps connect as before.
+- `callback_uri` is plain HTTP to a loopback address, without
+  credentials, a query, or a fragment. HTTPS callbacks are not supported:
+  a request that reached Dagu over HTTPS records none, and the app's
+  sessions use the usable public URL as before.
 
 #### Device Code
 
@@ -1785,6 +1824,8 @@ Token issuance is not audited. No audit entry holds a secret.
   refused, and the connect fails.
 - A redirect mode that does not work for the server or the app's client
   type is refused, and no session starts.
+- A start whose app's `callback_uri` the server cannot listen at is
+  refused, naming `callback_uri`, and no session starts.
 - A device code start beyond the 16 sessions a process polls is refused
   with `rate_limited`, and no session starts.
 - A service account or client credentials connection whose first token

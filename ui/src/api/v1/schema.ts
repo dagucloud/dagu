@@ -11014,6 +11014,8 @@ export interface components {
             kind: OAuthAppKind;
             clientId: string;
             clientType: components["schemas"]["OAuthClientType"];
+            /** @description A web client's localhost callback, which the server recorded when the client was registered from a request at localhost on a server without a public URL. A session started at localhost on such a server redirects to it, and the server listens there during consent when its own listener does not. */
+            callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
             tenant?: string;

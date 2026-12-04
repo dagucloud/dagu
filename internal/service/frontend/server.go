@@ -166,6 +166,7 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
@@ -1277,6 +1278,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 	if err := srv.listen(addr); err != nil {
 		return err
 	}
+	if srv.oauthCallbacks != nil {
+		srv.oauthCallbacks.useMain(srv.listener.Addr(), srv.config.Server.TLS != nil)
+	}
 	if !srv.notificationMonitorsDisabled {
 		if err := srv.startMonitors(ctx); err != nil {
 			_ = srv.listener.Close()
@@ -1656,15 +1660,20 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 
 // setupOAuthCallbackRoute serves the public callback of connect sessions
 // and the Client ID Metadata Document that authorization servers fetch,
-// which need no Dagu login.
+// which need no Dagu login. The callback is also served at apps' recorded
+// localhost callbacks that the main listener does not take.
 func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
 	}
-	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
+	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
+	callback := oauthCallbackHandler(srv.connectEngine, func() {
 		srv.apiV1.ConnectionsChanged()
 		srv.wakeConnectionAttention()
-	}))
+	})
+	r.Get(callbackPath, callback)
+	srv.oauthCallbacks = newCallbackListeners(callback, callbackPath)
+	srv.connectEngine.ServeCallbacks(srv.oauthCallbacks)
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
 	}
@@ -2139,6 +2148,9 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 			// shutdown budget.
 			if srv.apiV1 != nil {
 				srv.apiV1.CancelToolCalls()
+			}
+			if srv.oauthCallbacks != nil {
+				srv.oauthCallbacks.close()
 			}
 		}
 		actions.disableHTTPKeepAlives = func() {
