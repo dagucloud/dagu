@@ -14,6 +14,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
@@ -279,19 +281,22 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
 }
 
-// errProjectSettingsUnreadable is what a check of checkOtherProjects returns
-// when a project's settings it needs did not open.
+// errProjectSettingsUnreadable is what a check of checkProjects returns when
+// a project's settings it needs did not open.
 var errProjectSettingsUnreadable = errors.New("the project's settings cannot be read")
 
-// checkOtherProjects calls check with the API of each registered project
-// other than the default one while projects are on, and returns the first
-// error, naming its project. A project whose API cannot be served fails the
-// check with 503, a project being deleted included, since a refused delete
-// keeps its settings.
-func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) error {
+// checkProjects calls check with the API of each registered project while
+// projects are on, the default project's included, under strict reads. It
+// returns the first error that wraps inUse, naming its project. Any other
+// failure, as a record or a project's settings that cannot be read, fails
+// the check with 503 naming the project, since the check cannot tell that
+// the project does not use what it checks. A project being deleted counts,
+// since a refused delete keeps its settings.
+func (a *API) checkProjects(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
 	if a.projectRequests == nil || a.projectAPIs == nil {
 		return nil
 	}
+	ctx = persis.WithStrictReads(ctx)
 	// Every project counts, whatever the caller's role in it.
 	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
 	if err != nil {
@@ -299,24 +304,25 @@ func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) er
 	}
 	for _, access := range projects {
 		p := access.Project
-		if strings.EqualFold(p.Name, project.DefaultName) {
-			continue
+		target, ok := a, true
+		if !strings.EqualFold(p.Name, project.DefaultName) {
+			target, ok = a.projectAPIs(p)
 		}
-		target, ok := a.projectAPIs(p)
-		if !ok {
-			err = errProjectSettingsUnreadable
-		} else {
-			err = check(target)
+		err := errProjectSettingsUnreadable
+		if ok {
+			err = check(ctx, target)
 		}
-		if errors.Is(err, errProjectSettingsUnreadable) {
+		switch {
+		case err == nil:
+		case errors.Is(err, inUse):
+			return fmt.Errorf("project %s: %w", p.Name, err)
+		default:
+			logger.Warn(ctx, "Failed to check a project's settings", tag.Name(p.Name), tag.Error(err))
 			return &Error{
 				HTTPStatus: http.StatusServiceUnavailable,
 				Code:       api.ErrorCodeInternalError,
 				Message:    fmt.Sprintf("project %s: its settings cannot be read", p.Name),
 			}
-		}
-		if err != nil {
-			return fmt.Errorf("project %s: %w", p.Name, err)
 		}
 	}
 	return nil

@@ -122,7 +122,7 @@ func (a *API) DeleteIncidentProvider(ctx context.Context, request api.DeleteInci
 	if err := a.requireProviderManagement(ctx); err != nil {
 		return nil, err
 	}
-	err := a.checkOtherProjects(ctx, func(target *API) error {
+	err := a.checkProjects(ctx, incidentmodel.ErrProviderInUse, func(ctx context.Context, target *API) error {
 		if target.incidentService == nil {
 			return errProjectSettingsUnreadable
 		}

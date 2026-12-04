@@ -259,3 +259,33 @@ func TestProjectParam_BaseConfigOfMissingProject(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "project gone is missing")
 	assert.NoDirExists(t, paths.DAGsDir)
 }
+
+// A channel delete fails closed: while a project's route set cannot be
+// read, the delete answers 503 naming the project and the channel stays.
+func TestProjectParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	var channel api.NotificationChannel
+	server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
+		Name:    "Ops",
+		Type:    api.NotificationProviderTypeWebhook,
+		Enabled: true,
+		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+		Enabled: true,
+		Routes:  []api.NotificationRouteInput{},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	paths, err := file.ProjectStorePaths(server.Config, "infra")
+	require.NoError(t, err)
+	routes := filepath.Join(paths.SettingsDir, "notifications", "routes", "global.json")
+	require.FileExists(t, routes)
+	require.NoError(t, os.WriteFile(routes, []byte("{not json"), 0o600))
+
+	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusServiceUnavailable, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project infra")
+	server.Client().Get("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t)
+}

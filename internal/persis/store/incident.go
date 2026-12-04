@@ -162,12 +162,16 @@ func (s *IncidentStore) ListPolicySets(ctx context.Context) ([]*incident.PolicyS
 	if rec, err := s.col.Get(ctx, incidentGlobalPolicySetID); err == nil {
 		policySet, decodeErr := policySetFromRecord(rec)
 		if decodeErr != nil {
-			logger.Warn(ctx, "incident store: failed to load global policy set", tag.Error(decodeErr))
+			if err := s.tolerate(ctx, "policy set", incidentGlobalPolicySetID, decodeErr); err != nil {
+				return nil, err
+			}
 		} else {
 			result = append(result, policySet)
 		}
 	} else if !errors.Is(err, persis.ErrNotFound) {
-		logger.Warn(ctx, "incident store: failed to load global policy set", tag.Error(err))
+		if err := s.tolerate(ctx, "policy set", incidentGlobalPolicySetID, err); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, prefix := range []string{"policies/workspaces/", "policies/dags/"} {
@@ -178,7 +182,9 @@ func (s *IncidentStore) ListPolicySets(ctx context.Context) ([]*incident.PolicyS
 		for _, rec := range recs {
 			policySet, err := policySetFromRecord(rec)
 			if err != nil {
-				logger.Warn(ctx, "incident store: failed to load policy set", slog.String("record", rec.ID), tag.Error(err))
+				if err := s.tolerate(ctx, "policy set", rec.ID, err); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			result = append(result, policySet)
