@@ -32,13 +32,15 @@ func newLeaseStores(cfg *config.Config, backend *Backend) (dispatch.DAGRunLeaseS
 	if !cfg.ProjectsEnabled {
 		return leases, activeRuns
 	}
-	return &splitLeases{
-			defaults: leases,
-			projects: store.NewDAGRunLeaseStore(backend.Collection(collectionProjectDAGRunLeases)),
-		}, &splitActiveRuns{
-			defaults: activeRuns,
-			projects: store.NewActiveDistributedRunStore(backend.Collection(collectionProjectActiveDistributedRuns)),
-		}
+	splitLeaseStore := &splitLeases{
+		defaults: leases,
+		projects: store.NewDAGRunLeaseStore(backend.Collection(collectionProjectDAGRunLeases)),
+	}
+	splitActiveRunStore := &splitActiveRuns{
+		defaults: activeRuns,
+		projects: store.NewActiveDistributedRunStore(backend.Collection(collectionProjectActiveDistributedRuns)),
+	}
+	return splitLeaseStore, splitActiveRunStore
 }
 
 // splitLeases keeps the leases of the default project's own DAGs' runs in
