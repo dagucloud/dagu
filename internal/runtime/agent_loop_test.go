@@ -270,9 +270,9 @@ type agentHelper struct {
 	model  *fakeModel
 	// secrets are the NAME=value secrets of the run.
 	secrets []string
-	// runSecrets are the registry secrets that a step fetches when it
-	// starts, as on a worker.
-	runSecrets *runctx.RunSecrets
+	// runSecrets returns, for each process of the run, the registry secrets
+	// that a step fetches when it starts, as on a worker.
+	runSecrets func() *runctx.RunSecrets
 	// runErr is what Run returned, which determines the process exit code.
 	runErr error
 }
@@ -335,7 +335,7 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 	ch.dag.WorkingDir = t.TempDir()
 	logPath := path.Join(ch.cfg.LogDir, fmt.Sprintf("%s_%s.log", ch.dag.Name, ch.cfg.DAGRunID))
 	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath,
-		runtime.WithSecrets(ch.secrets), runtime.WithRunSecrets(ch.runSecrets))
+		runtime.WithSecrets(ch.secrets), runtime.WithRunSecrets(ch.processRunSecrets()))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -345,6 +345,15 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 	<-drained
 
 	return ch.runner.Status(context.Background(), ch.plan)
+}
+
+// processRunSecrets returns the registry secrets that a step of a new process
+// of the run fetches, or nil when the run resolves every secret at its start.
+func (ch *agentHelper) processRunSecrets() *runctx.RunSecrets {
+	if ch.runSecrets == nil {
+		return nil
+	}
+	return ch.runSecrets()
 }
 
 func (ch *agentHelper) node(t *testing.T, name string) *runtime.Node {
@@ -1276,7 +1285,8 @@ func resumeAgentWith(
 	runner := runtime.New(cfg)
 
 	logPath := path.Join(cfg.LogDir, fmt.Sprintf("%s_resume.log", dag.Name))
-	ctx := runtime.NewContext(prev.Context, dag, cfg.DAGRunID, logPath)
+	ctx := runtime.NewContext(prev.Context, dag, cfg.DAGRunID, logPath,
+		runtime.WithSecrets(prev.secrets), runtime.WithRunSecrets(prev.processRunSecrets()))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -1545,8 +1555,9 @@ tasks:
 // Spec 032, "Secrets": in a DAG with step scope, an action gets the secrets
 // of its list and not the model key, the model call gets the key, and a
 // question that the model writes resolves no secret. The value of a secret
-// that the action prints is masked in what the model receives, also when the
-// action fetches it when it starts, as on a worker.
+// that the action prints is masked in what the model receives and in the
+// transcript, also when the action fetches it when it starts, as on a worker,
+// where a process that resumes the run does not know the value.
 func TestAgentLoop_StepSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -1564,8 +1575,10 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 			ch.secrets = []string{"MODEL_KEY=model-secret", "DEPLOY_TOKEN=deploy-secret"}
 			if worker {
 				ch.secrets = ch.secrets[:1]
-				ch.runSecrets = runctx.NewRunSecrets(
-					[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+				ch.runSecrets = func() *runctx.RunSecrets {
+					return runctx.NewRunSecrets(
+						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+				}
 			}
 
 			require.Equal(t, ir.Waiting, ch.run(t))
@@ -1577,10 +1590,32 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 			assert.Contains(t, observations[0], "no-model-key")
 			assert.NotContains(t, observations[0], "deploy-secret")
 
-			events := agentloop.EventsFromState(ch.node(t, ir.AgentStepName).State().AgentState)
+			agent := ch.node(t, ir.AgentStepName)
+			if worker {
+				// A secret resolved at the start of the run is masked when
+				// the model is called; a fetched one before it is stored.
+				assert.NotContains(t, transcript(agent.GetChatMessages()), "deploy-secret")
+			}
+			events := agentloop.EventsFromState(agent.State().AgentState)
 			last := events[len(events)-1]
 			assert.Equal(t, agentloop.EventAskUser, last.Kind)
 			assert.NotContains(t, last.Reason, "deploy-secret")
+
+			restored := roundTripNodes(t, ch, func(node *ir.Node) {
+				if node.Step.Name == ir.AskUserStepName {
+					node.Status = ir.NodeSucceeded
+					node.HumanTaskInput = json.RawMessage(`{"answer":"yes"}`)
+				}
+			})
+			resumed := resumeAgentWith(t, ch, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)), restored,
+				turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+					"task": "deployed", "status": "completed", "reason": "deploy ran"}},
+			)
+			require.Equal(t, ir.Succeeded, resumed.status)
+			resumedObservations := resumed.model.observations()
+			require.Len(t, resumedObservations, 2)
+			assert.NotContains(t, resumedObservations[0], "deploy-secret",
+				"the process that resumes the run sends the masked transcript")
 		})
 	}
 }
