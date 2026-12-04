@@ -1,0 +1,89 @@
+# Temporary: spike D3 probes. Removed before the pull request.
+name: D3 spike
+
+on:
+  push:
+    branches:
+      - desktop/d3-windows-launch-spike
+    paths:
+      - spike/d3/**
+      - .github/workflows/d3-spike.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Rust
+        run: |
+          $target = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $arch = $target.Split('-')[0]
+            Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe" -OutFile "$env:RUNNER_TEMP\rustup-init.exe"
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --profile minimal --default-toolchain stable
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          rustup target add $target
+          "RUST_TARGET=$target" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          rustc -vV
+
+      - name: Set up users and folders
+        run: ./spike/d3/probe.ps1 -Section setup
+
+      - name: Build probes
+        run: |
+          go build -o C:\d3\bin\gosock.exe ./spike/d3/gosock
+          cargo build --release --target $env:RUST_TARGET --manifest-path spike/d3/rs/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item "spike/d3/rs/target/$env:RUST_TARGET/release/d3probe.exe", "spike/d3/rs/target/$env:RUST_TARGET/release/d3webview.exe" C:\d3\bin\
+
+      - name: Environment
+        run: ./spike/d3/probe.ps1 -Section env
+
+      - name: "T1: interactive task, limited token"
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section t1
+
+      - name: "T1S: as T1 inside a job that refuses breakaway"
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section t1s
+
+      - name: "T2: standard user's own S4U task"
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section t2
+
+      - name: "T3: standard user registers the interactive task"
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section t3
+
+      - name: AF_UNIX from Go and Rust
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section uds
+
+      - name: WebView2 interception
+        if: always()
+        timeout-minutes: 5
+        run: |
+          & C:\d3\bin\d3webview.exe
+          "exit=$LASTEXITCODE"
