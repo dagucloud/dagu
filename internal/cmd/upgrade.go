@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -51,7 +52,16 @@ Examples:
   dagu upgrade -y -f              # Skip prompt and allow downgrade
 
 Note: This command cannot be used if dagu was installed via Homebrew, Snap,
-go install, or is running in Docker. Use the appropriate package manager instead.`,
+go install, Dagu Desktop, or its apt or dnf package, or is running in Docker.
+It then names the way to update instead.`,
+			// The install is checked before the command opens the profile, so
+			// a refused upgrade changes nothing.
+			PreRunE: func(*cobra.Command, []string) error {
+				if canUpgrade, reason := upgrade.CanSelfUpgrade(); !canUpgrade {
+					return errors.New(reason)
+				}
+				return nil
+			},
 		},
 		upgradeFlags,
 		runUpgrade,
@@ -92,11 +102,6 @@ func runUpgrade(ctx *Context, _ []string) error {
 	includePreRelease, err := ctx.Command.Flags().GetBool("pre-release")
 	if err != nil {
 		return fmt.Errorf("failed to get pre-release flag: %w", err)
-	}
-
-	canUpgrade, reason := upgrade.CanSelfUpgrade()
-	if !canUpgrade {
-		return fmt.Errorf("%s", reason)
 	}
 
 	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()

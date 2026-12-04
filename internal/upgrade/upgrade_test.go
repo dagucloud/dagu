@@ -505,6 +505,51 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
+// An install-owner marker next to the executable decides the install method
+// before any other sign, here SNAP. Other content leaves the marker without
+// effect.
+func TestDetectInstallOwner(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	tests := []struct {
+		marker string
+		want   InstallMethod
+	}{
+		{"desktop", InstallMethodDesktop},
+		{"apt\n", InstallMethodApt},
+		{" dnf\r\n", InstallMethodDnf},
+		{"managed-copy", InstallMethodManagedCopy},
+		{"binary", InstallMethodSnap},
+		{"Desktop", InstallMethodSnap},
+		{"", InstallMethodSnap},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q", tt.marker), func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "install-owner"), []byte(tt.marker), 0o600))
+
+			require.Equal(t, tt.want, detectInstallMethod(filepath.Join(dir, "dagu")))
+		})
+	}
+}
+
+func TestCanSelfUpgradeInstallOwner(t *testing.T) {
+	tests := map[InstallMethod]string{
+		InstallMethodDesktop:     "Installed with Dagu Desktop. Update from Dagu Desktop.",
+		InstallMethodApt:         "Installed with apt. Update with apt.",
+		InstallMethodDnf:         "Installed with dnf. Update with dnf.",
+		InstallMethodManagedCopy: "Managed by Dagu Desktop. Update from Dagu Desktop.",
+	}
+
+	for method, want := range tests {
+		t.Run(method.String(), func(t *testing.T) {
+			ok, reason := canSelfUpgrade(method)
+			require.False(t, ok)
+			require.Equal(t, want, reason)
+		})
+	}
+}
+
 func TestInstallMethodString(t *testing.T) {
 	tests := []struct {
 		method InstallMethod
@@ -516,6 +561,10 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodSnap, "snap"},
 		{InstallMethodContainer, "container"},
 		{InstallMethodGoInstall, "go install"},
+		{InstallMethodDesktop, "desktop"},
+		{InstallMethodApt, "apt"},
+		{InstallMethodDnf, "dnf"},
+		{InstallMethodManagedCopy, "managed-copy"},
 		{InstallMethod(99), "unknown"},
 	}
 
@@ -541,6 +590,11 @@ func TestInstallMethodUpgradeCommand(t *testing.T) {
 		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
 		// Updating a container means pulling an image and recreating it.
 		{InstallMethodContainer, ""},
+		// The owner of an install-owner marker updates it.
+		{InstallMethodDesktop, ""},
+		{InstallMethodApt, ""},
+		{InstallMethodDnf, ""},
+		{InstallMethodManagedCopy, ""},
 	}
 
 	for _, tt := range tests {

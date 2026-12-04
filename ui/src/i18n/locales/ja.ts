@@ -3226,6 +3226,12 @@ export const baseJapanese = {
     '更新があります：v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
     '更新があります：v{current} → {latest} {guideLink} · コンテナイメージを {latest} に更新',
+  'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop':
+    '更新があります：v{current} → {latest} {guideLink} · Dagu Desktop から更新',
+  'Update available: v{current} → {latest} {guideLink} · Update with apt':
+    '更新があります：v{current} → {latest} {guideLink} · apt で更新',
+  'Update available: v{current} → {latest} {guideLink} · Update with dnf':
+    '更新があります：v{current} → {latest} {guideLink} · dnf で更新',
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '更新があります：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '今すぐ更新',
