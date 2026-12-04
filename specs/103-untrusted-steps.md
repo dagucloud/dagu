@@ -4,11 +4,13 @@
 
 Partially implemented.
 
-Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key. A
-worker still resolves each registry secret when the run starts: the request for the value when a
-step that lists the secret starts, in [Resolution](#resolution), is not implemented yet. In a DAG
-of `type: agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such
-a DAG has no step scope and each of its steps gets every secret of the run.
+Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key, and
+the two phases of [Resolution](#resolution) on a worker. A registry secret that a DAG-level field
+that only Dagu reads refers to, such as the SSH login or `smtp`, resolves when the run starts, also
+on a worker. For a step of a child DAG that runs in the process of its parent, the coordinator
+checks that the attempt has no final status, but not the status of the step. In a DAG of `type:
+agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such a DAG has
+no step scope and each of its steps gets every secret of the run.
 
 Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
@@ -162,7 +164,7 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - the SSH login: `ssh` except `shell`
 - `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
   in with them
-- `registry_auths` and `s3`
+- `registry_auths`, `s3` and `otel`
 
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
 `kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step

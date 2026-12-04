@@ -17,20 +17,33 @@ import (
 )
 
 func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
-	if a.secretMasker == nil {
+	masker := a.statusSecretMasker()
+	if masker == nil {
 		return
 	}
 
 	for _, node := range status.Nodes {
-		maskNodeSecrets(a.secretMasker, node)
+		maskNodeSecrets(masker, node)
 	}
-	maskNodeSecrets(a.secretMasker, status.OnInit)
-	maskNodeSecrets(a.secretMasker, status.OnExit)
-	maskNodeSecrets(a.secretMasker, status.OnSuccess)
-	maskNodeSecrets(a.secretMasker, status.OnFailure)
-	maskNodeSecrets(a.secretMasker, status.OnAbort)
-	maskNodeSecrets(a.secretMasker, status.OnWait)
-	status.Error = a.secretMasker.MaskString(status.Error)
+	maskNodeSecrets(masker, status.OnInit)
+	maskNodeSecrets(masker, status.OnExit)
+	maskNodeSecrets(masker, status.OnSuccess)
+	maskNodeSecrets(masker, status.OnFailure)
+	maskNodeSecrets(masker, status.OnAbort)
+	maskNodeSecrets(masker, status.OnWait)
+	status.Error = masker.MaskString(status.Error)
+}
+
+// statusSecretMasker returns the masker of the status. It also covers each
+// registry secret value that a step fetched when it started (Spec 103).
+func (a *Agent) statusSecretMasker() *masking.Masker {
+	a.secretMaskerMu.Lock()
+	defer a.secretMaskerMu.Unlock()
+	if fetched := a.runSecrets.Pairs(); len(fetched) != a.maskedFetched {
+		a.secretMasker = newStatusSecretMasker(append(slices.Clone(a.statusSecrets), fetched...))
+		a.maskedFetched = len(fetched)
+	}
+	return a.secretMasker
 }
 
 // newStatusSecretMasker returns a masker for run status. Stored outputs are

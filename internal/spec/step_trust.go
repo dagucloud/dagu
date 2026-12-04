@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -249,7 +250,63 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
 	fields = append(fields, paramFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
+	dag.RunStartSecrets = runStartSecrets(dag, fields)
 	return errs
+}
+
+// runStartSecrets returns, sorted, the secrets that a DAG-level field that only
+// Dagu reads refers to: the SSH login, smtp, mail_accounts, the mail
+// configurations, registry_auths, s3 and otel. These fields resolve with every
+// secret of the DAG (Spec 103, "Step scope"), so a worker resolves such a
+// secret when the run starts, not when a step starts.
+func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
+	shared := sharedSecretNames(dag)
+	found := make(map[string]struct{})
+	add := func(text string) {
+		for _, name := range cmnvalue.EnvReferenceNames(text) {
+			if secret, ok := shared[name]; ok {
+				found[secret] = struct{}{}
+			}
+		}
+	}
+	for _, field := range fields {
+		if field.OwnerStepPath == "" && dagOnlyField(field.Path) {
+			add(field.Value)
+		}
+	}
+	for _, value := range []any{dag.SMTP, dag.MailAccounts, dag.ErrorMail, dag.InfoMail, dag.WaitMail, dag.RegistryAuths, dag.S3, dag.OTel} {
+		eachString(reflect.ValueOf(value), add)
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// eachString calls visit with each string that v holds, in an exported field,
+// an element or a map value.
+func eachString(v reflect.Value, visit func(string)) {
+	//nolint:exhaustive // Only these kinds can hold a string.
+	switch v.Kind() {
+	case reflect.String:
+		visit(v.String())
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			eachString(v.Elem(), visit)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				eachString(v.Field(i), visit)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			eachString(v.Index(i), visit)
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			eachString(iter.Value(), visit)
+		}
+	}
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an
