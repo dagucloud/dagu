@@ -307,17 +307,3 @@ jobs:
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${current_id}"
           fi
           echo "Published ${asset} on ${RELEASE_TAG}"
-
-  # WinGet installs the Windows installer, so it follows every publish of it:
-  # a manual rebuild changes the installer's hash, which WinGet checks. Stable
-  # releases only, like Homebrew and Scoop. It runs apart from the jobs above,
-  # so a rejected WinGet submission does not fail the release.
-  winget:
-    needs: windows-installer
-    if: ${{ always() && needs.windows-installer.result == 'success' && !contains(inputs.tag || github.ref_name, '-') }}
-    permissions: {}
-    uses: ./.github/workflows/winget.yaml
-    with:
-      tag: ${{ inputs.tag || github.ref_name }}
-    secrets:
-      WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
