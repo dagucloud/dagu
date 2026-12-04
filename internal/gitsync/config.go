@@ -4,6 +4,7 @@
 package gitsync
 
 import (
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -166,16 +167,23 @@ func resolvedPath(dir string) string {
 // repository's URL compare equal.
 func repositoryKey(repo string) string {
 	repo = strings.ToLower(strings.TrimSpace(repo))
-	repo = strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
-	for _, scheme := range []string{"https://", "http://", "ssh://"} {
-		repo = strings.TrimPrefix(repo, scheme)
-	}
-	// git@host:org/repo and ssh://git@host/org/repo name host/org/repo.
-	if rest, ok := strings.CutPrefix(repo, "git@"); ok {
+	if u, err := url.Parse(repo); err == nil && u.Host != "" {
+		// A URL names host/org/repo; a port is kept only when it is not
+		// its scheme's default.
+		host := u.Hostname()
+		if port := u.Port(); port != "" && port != defaultPorts[u.Scheme] {
+			host += ":" + port
+		}
+		repo = host + u.Path
+	} else if rest, ok := strings.CutPrefix(repo, "git@"); ok {
+		// git@host:org/repo names host/org/repo.
 		repo = strings.Replace(rest, ":", "/", 1)
 	}
-	return repo
+	return strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
 }
+
+// defaultPorts holds the port each URL scheme uses when it names none.
+var defaultPorts = map[string]string{"https": "443", "http": "80", "ssh": "22"}
 
 // cleanRepoPath returns p, a path in a repository, cleaned and relative to
 // the repository's root, which it spells ".".

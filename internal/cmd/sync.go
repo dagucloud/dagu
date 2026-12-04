@@ -695,6 +695,11 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 		if err != nil && projectSync == nil {
 			return nil, fmt.Errorf("project %q: %w", p.Name, err)
 		}
+		// A delete removes the settings before the registry entry, so a
+		// deleting project without them may still own files.
+		if p.Deleting && projectSync == nil {
+			return nil, fmt.Errorf("project %q is being deleted; run the command again once the delete has ended", p.Name)
+		}
 		syncs = append(syncs, projectSync)
 	}
 	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil

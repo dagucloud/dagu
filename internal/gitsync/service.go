@@ -310,8 +310,8 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1213,8 +1213,8 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1317,8 +1317,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
@@ -1431,8 +1431,8 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 		return err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1511,8 +1511,8 @@ func (s *serviceImpl) Forget(_ context.Context, itemIDs []string) ([]string, err
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1559,8 +1559,8 @@ func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1592,8 +1592,8 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 		return err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1695,8 +1695,8 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1856,8 +1856,8 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -1916,8 +1916,8 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2111,8 +2111,8 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 		return status, nil
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	status.Repository = s.cfg.Repository
@@ -2181,8 +2181,8 @@ func (s *serviceImpl) GetSyncItemStatus(_ context.Context, itemID string) (*Sync
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2211,8 +2211,8 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		return nil, err
 	}
 
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
@@ -2413,16 +2413,16 @@ func (s *serviceImpl) fetchRemoteContent(itemID string, kind SyncItemKind, fileE
 // It is a copy, so a caller that changes it changes nothing until
 // UpdateConfig.
 func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	cfg := *s.cfg
 	return &cfg, nil
 }
 
 // UpdateConfig updates the configuration.
 func (s *serviceImpl) UpdateConfig(_ context.Context, cfg *Config) error {
-	s.loopMu.Lock()
-	defer s.loopMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
