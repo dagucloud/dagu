@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -120,7 +121,11 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 // project's stores.
 func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project) error {
 	ws := p.MigratedFrom
-	secretIDs, err := moveSecrets(ctx, from.secrets, to.secrets, ws)
+	layers, err := defaultsSecrets(ctx, from.profiles)
+	if err != nil {
+		return err
+	}
+	secretIDs, err := moveSecrets(ctx, from.secrets, to.secrets, ws, layers)
 	if err != nil {
 		return err
 	}
@@ -133,7 +138,36 @@ func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p pro
 	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs); err != nil {
 		return err
 	}
-	return removeWorkspaceSettings(ctx, from, ws)
+	return removeWorkspaceSettings(ctx, from, ws, layers)
+}
+
+// defaultsSecrets returns, by the ID of each secret that a workspace's
+// profile defaults in the profiles collection col point at, the name of
+// that workspace.
+func defaultsSecrets(ctx context.Context, col persis.Collection) (map[string]string, error) {
+	records, err := listRecords(ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[string]string)
+	for _, rec := range records {
+		var stored struct {
+			Profile *profile.Profile `json:"profile"`
+		}
+		if err := persis.Decode(rec, &stored); err != nil || stored.Profile == nil {
+			continue
+		}
+		ws, ok := profile.InheritedWorkspaceName(stored.Profile.Name)
+		if !ok {
+			continue
+		}
+		for _, entry := range stored.Profile.Entries {
+			if entry.Kind == profile.EntryKindSecret && entry.SecretID != "" {
+				owners[entry.SecretID] = ws
+			}
+		}
+	}
+	return owners, nil
 }
 
 // storedSecret is a secret's record as the secret store keeps it. Only the
@@ -145,9 +179,10 @@ type storedSecret struct {
 
 // moveSecrets writes the secrets of workspace ws, and every global secret
 // whose ref ws has no secret of, into to as to's own. The secrets of ws's
-// profile defaults take the refs of to's own profile defaults. It returns,
-// by the ID of each global secret, the ID of the secret of its ref in to.
-func moveSecrets(ctx context.Context, from, to persis.Collection, ws string) (map[string]string, error) {
+// profile defaults, which layers maps to ws, take the refs of to's own
+// profile defaults. It returns, by the ID of each global secret, the ID of
+// the secret of its ref in to.
+func moveSecrets(ctx context.Context, from, to persis.Collection, ws string, layers map[string]string) (map[string]string, error) {
 	records, err := listRecords(ctx, from)
 	if err != nil {
 		return nil, err
@@ -185,11 +220,11 @@ func moveSecrets(ctx context.Context, from, to persis.Collection, ws string) (ma
 		if err != nil {
 			continue
 		}
-		if own, ok := ownSecret(s, ws); ok {
+		if own, ok := ownSecret(s, ws, layers); ok {
 			if err := put(rec, own); err != nil {
 				return nil, err
 			}
-		} else if s.Secret.Workspace == secret.GlobalWorkspace && !isWorkspaceDefaultsRef(s.Secret.Ref) {
+		} else if _, layer := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && !layer {
 			global = append(global, rec)
 		}
 	}
@@ -205,13 +240,15 @@ func moveSecrets(ctx context.Context, from, to persis.Collection, ws string) (ma
 }
 
 // ownSecret returns s as a project's own secret when it is a secret of
-// workspace ws or of ws's profile defaults.
-func ownSecret(s storedSecret, ws string) (storedSecret, bool) {
+// workspace ws, or one that ws's profile defaults point at by layers.
+func ownSecret(s storedSecret, ws string, layers map[string]string) (storedSecret, bool) {
 	own := *s.Secret
 	switch {
 	case own.Workspace == ws:
-	case own.Workspace == secret.GlobalWorkspace && strings.HasPrefix(own.Ref, workspaceDefaultsRefPrefix(ws)):
-		own.Ref = profileDefaultsRefPrefix + "global/" + strings.TrimPrefix(own.Ref, workspaceDefaultsRefPrefix(ws))
+	case own.Workspace == secret.GlobalWorkspace && layers[own.ID] == ws:
+		if rest, ok := strings.CutPrefix(own.Ref, workspaceDefaultsRefPrefix(ws)); ok {
+			own.Ref = profileDefaultsRefPrefix + "global/" + rest
+		}
 	default:
 		return storedSecret{}, false
 	}
@@ -221,10 +258,6 @@ func ownSecret(s storedSecret, ws string) (storedSecret, bool) {
 
 func workspaceDefaultsRefPrefix(ws string) string {
 	return profileDefaultsRefPrefix + "workspaces/" + hex.EncodeToString([]byte(ws)) + "/"
-}
-
-func isWorkspaceDefaultsRef(ref string) bool {
-	return strings.HasPrefix(ref, profileDefaultsRefPrefix+"workspaces/")
 }
 
 func decodeSecret(rec *persis.Record) (storedSecret, error) {
@@ -349,8 +382,14 @@ func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dag
 		if err != nil {
 			return err
 		}
-		if err := to.Save(ctx, settings); err != nil {
-			return fmt.Errorf("write the routes of DAG %s: %w", dag, err)
+		// Routes the project has for the DAG already are newer than v2's.
+		switch _, err := to.GetByDAGName(ctx, dag); {
+		case errors.Is(err, notification.ErrSettingsNotFound):
+			if err := to.Save(ctx, settings); err != nil {
+				return fmt.Errorf("write the routes of DAG %s: %w", dag, err)
+			}
+		case err != nil:
+			return err
 		}
 		if err := from.DeleteByDAGName(ctx, dag); err != nil {
 			return err
@@ -428,8 +467,15 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		if set == nil {
 			continue
 		}
-		if err := to.SavePolicySet(ctx, set); err != nil {
-			return fmt.Errorf("write the policies of DAG %s: %w", dag, err)
+		// Policies the project has for the DAG already are newer than v2's.
+		present, err := policySet(ctx, to, incident.PolicyScopeDAG, "", dag)
+		if err != nil {
+			return err
+		}
+		if present == nil {
+			if err := to.SavePolicySet(ctx, set); err != nil {
+				return fmt.Errorf("write the policies of DAG %s: %w", dag, err)
+			}
 		}
 		if err := from.DeletePolicySet(ctx, incident.PolicyScopeDAG, "", dag); err != nil {
 			return err
@@ -443,8 +489,15 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		if state.Workspace != ws {
 			continue
 		}
-		if err := to.SaveState(ctx, state); err != nil {
-			return fmt.Errorf("write an open incident of DAG %s: %w", state.DAGName, err)
+		switch _, err := to.GetState(ctx, state.ProviderID, state.DedupKey); {
+		case err == nil:
+			// The project's incident of the key is newer than v2's.
+		case errors.Is(err, fs.ErrNotExist):
+			if err := to.SaveState(ctx, state); err != nil {
+				return fmt.Errorf("write an open incident of DAG %s: %w", state.DAGName, err)
+			}
+		default:
+			return err
 		}
 		if err := from.DeleteState(ctx, state.ProviderID, state.DedupKey); err != nil {
 			return err
@@ -497,7 +550,7 @@ func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 
 // removeWorkspaceSettings removes workspace ws's secrets, profile defaults,
 // route set, and policy set from the default project's stores.
-func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string) error {
+func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string, layers map[string]string) error {
 	records, err := listRecords(ctx, from.secrets)
 	if err != nil {
 		return err
@@ -507,7 +560,7 @@ func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws stri
 		if err != nil {
 			continue
 		}
-		if _, own := ownSecret(s, ws); own {
+		if _, own := ownSecret(s, ws, layers); own {
 			if err := from.secrets.Delete(ctx, rec.ID); err != nil {
 				return err
 			}

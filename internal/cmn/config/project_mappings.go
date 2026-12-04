@@ -132,18 +132,21 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 }
 
 // projectMappingsFrom reads workspace mappings as project mappings, taking
-// each workspace name as a project name.
+// each workspace name as a project name. Each group also gets viewer on the
+// default project, since v2 showed the DAGs without a workspace to a user
+// limited to workspaces.
 func projectMappingsFrom[G any](mappings map[string][]G, nameAndRole func(G) (string, string)) map[string][]ProjectMappingGrant {
 	if mappings == nil {
 		return nil
 	}
 	converted := make(map[string][]ProjectMappingGrant, len(mappings))
 	for group, grants := range mappings {
-		projectGrants := make([]ProjectMappingGrant, 0, len(grants))
+		projectGrants := make([]ProjectMappingGrant, 0, len(grants)+1)
 		for _, grant := range grants {
 			name, role := nameAndRole(grant)
 			projectGrants = append(projectGrants, ProjectMappingGrant{Project: name, Role: role})
 		}
+		projectGrants = append(projectGrants, ProjectMappingGrant{Project: project.DefaultName, Role: string(auth.RoleViewer)})
 		converted[group] = projectGrants
 	}
 	return converted
@@ -195,8 +198,9 @@ func validateTrustedProxyProjectMappings(mapping TrustedProxyRoleMapping) error 
 }
 
 // validateProjectMappings checks the grants of each group, and each group
-// name with checkGroup. Project names repeat without regard to case, as
-// project names do.
+// name with checkGroup. A group names a project once, by its exact
+// spelling: v2 workspace names that differ in case only name two projects,
+// and spellings of one project resolve to its strongest role.
 func validateProjectMappings(path string, mappings map[string][]ProjectMappingGrant, checkGroup func(groupPath, group string) error) error {
 	for _, group := range slices.Sorted(maps.Keys(mappings)) {
 		groupPath := fmt.Sprintf("%s[%q]", path, group)
@@ -213,7 +217,7 @@ func validateProjectMappings(path string, mappings map[string][]ProjectMappingGr
 			if !isProjectMappingName(grant.Project) {
 				return fmt.Errorf("%s.project %q is not a project name", grantPath, grant.Project)
 			}
-			key := strings.ToLower(grant.Project)
+			key := grant.Project
 			if _, ok := seen[key]; ok {
 				return fmt.Errorf("%s contains duplicate project %q", groupPath, grant.Project)
 			}
