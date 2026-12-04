@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -123,23 +124,7 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 // the dispatcher took the item and the run moved on. The late item is
 // dropped, and the run is not dispatched again.
 func TestLateAdmissionItemOfMovedOnRunIsDropped(t *testing.T) {
-	f := newQueueFixture(t).withDAG("late-admission", 1).
-		withProcessor(config.Queues{}).simulateQueue(1, false)
-	dispatcher := &mockDispatcher{}
-	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
-	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
-	dispatchStore := store.NewDispatchTaskStore(file.NewCollection(f.distributedDir), store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore))
-	f.processor.dispatchTaskStore, f.processor.dispatchAdmissionStore = dispatchStore, dispatchStore
-
-	now := time.Now()
-	attempt, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, now, "run", persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	status := ir.InitialStatus(f.dag)
-	status.DAGRunID, status.AttemptID, status.Status = "run", attempt.ID(), ir.Queued
-	admission := queuedomain.NewAdmission(f.dag.Name, &status, now)
-	require.NoError(t, attempt.Open(f.ctx))
-	require.NoError(t, attempt.Write(f.ctx, status))
-	require.NoError(t, attempt.Close(f.ctx))
+	f, dispatcher, status, admission := newAdmittedRunFixture(t, "late-admission")
 	require.NoError(t, queuedomain.PublishAdmission(f.ctx, f.dagRunRepository, f.queueStore, admission))
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
@@ -161,6 +146,54 @@ func TestLateAdmissionItemOfMovedOnRunIsDropped(t *testing.T) {
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
 	assert.Empty(t, items)
+}
+
+// A publisher holds the DAG's lock until its last write to the run, the
+// compaction of the status file included. The dispatcher does not dispatch
+// the run before then, though the admission already reads as published:
+// the run's own writes would land in a file the compaction then replaces.
+func TestPublishedRunWaitsForItsPublisher(t *testing.T) {
+	// No fallback wait, so the scan after the lock's release runs at once.
+	f, dispatcher, _, admission := newAdmittedRunFixture(t, "held-admission", WithQueueFallbackIntervalForTest(0))
+	require.NoError(t, queuedomain.PublishAdmission(f.ctx, f.dagRunRepository, f.queueStore, admission))
+
+	// The test holds the lock as a publisher does through its last write.
+	root := filedagrun.NewDataRoot(filepath.Join(filepath.Dir(f.distributedDir), "dag-runs"), f.dag.Name)
+	require.NoError(t, root.Lock(f.ctx))
+	held, cancel := context.WithTimeout(f.ctx, 500*time.Millisecond)
+	f.processor.ProcessQueueItems(held, f.dag.Name)
+	cancel()
+	assert.Zero(t, dispatcher.callCount.Load(), "the run was dispatched while its publisher held it")
+
+	require.NoError(t, root.Unlock())
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	assert.EqualValues(t, 1, dispatcher.callCount.Load())
+}
+
+// newAdmittedRunFixture returns a queue fixture of a DAG called name, whose
+// processor, built with opts, dispatches to the returned counting
+// distributed dispatcher, and a queued run of the DAG with its admission,
+// not yet published.
+func newAdmittedRunFixture(t *testing.T, name string, opts ...QueueProcessorOption) (*queueFixture, *mockDispatcher, ir.DAGRunStatus, queuedomain.Admission) {
+	t.Helper()
+	f := newQueueFixture(t).withDAG(name, 1).
+		withProcessor(config.Queues{}, opts...).simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	dispatchStore := store.NewDispatchTaskStore(file.NewCollection(f.distributedDir), store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore))
+	f.processor.dispatchTaskStore, f.processor.dispatchAdmissionStore = dispatchStore, dispatchStore
+
+	now := time.Now()
+	attempt, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, now, "run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	status := ir.InitialStatus(f.dag)
+	status.DAGRunID, status.AttemptID, status.Status = "run", attempt.ID(), ir.Queued
+	admission := queuedomain.NewAdmission(f.dag.Name, &status, now)
+	require.NoError(t, attempt.Open(f.ctx))
+	require.NoError(t, attempt.Write(f.ctx, status))
+	require.NoError(t, attempt.Close(f.ctx))
+	return f, dispatcher, status, admission
 }
 
 type failedAdmissionAck struct{ testutil.DAGRunStoreStub }
