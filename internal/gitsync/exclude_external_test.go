@@ -29,19 +29,19 @@ func TestExcludedPaths(t *testing.T) {
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 	projects := []*gitsync.Config{
-		{Enabled: true, Repository: "github.com:443/acme/dags.git", Path: "/ops/"},
+		{Enabled: true, Repository: "github.com:443/acme/dags.git", Path: "/ops/", InventoryPath: "shared/nodes.json"},
 		{Enabled: false, Repository: "github.com/acme/dags", Path: "billing"},
 		{Enabled: true, Repository: "github.com/acme/other", Path: "sales"},
 		nil,
 	}
-	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+	assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 
 	// The paths are relative to the repository's root, whatever path
 	// git_sync syncs, and a project syncing the whole repository leaves
 	// none of it to git_sync.
 	teams := &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git", Path: "teams"}
 	whole := slices.Concat(projects, []*gitsync.Config{{Enabled: true, Repository: "github.com/acme/dags"}})
-	assert.Equal(t, []string{"teams/projects", "ops", "."}, gitsync.ExcludedPaths(cfg, teams, whole))
+	assert.Equal(t, []string{"teams/projects", "ops", "shared/nodes.json", "."}, gitsync.ExcludedPaths(cfg, teams, whole))
 
 	// A DAG directory reached through a link still holds the projects.
 	if runtime.GOOS != "windows" {
@@ -50,11 +50,11 @@ func TestExcludedPaths(t *testing.T) {
 		require.NoError(t, os.Symlink(realDir, filepath.Join(root, "link")))
 		cfg.Paths.DAGsDir = filepath.Join(root, "link")
 		cfg.Paths.ProjectsDir = filepath.Join(realDir, "projects")
-		assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+		assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 	}
 
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
-	assert.Equal(t, []string{"ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+	assert.Equal(t, []string{"ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 
 	cfg.ProjectsEnabled = false
 	assert.Empty(t, gitsync.ExcludedPaths(cfg, global, projects))
@@ -162,4 +162,32 @@ func TestPullRefusesCloneOfOtherRepository(t *testing.T) {
 	_, err := svc.Pull(ctx)
 	require.ErrorContains(t, err, "remove the clone")
 	assert.NoFileExists(t, filepath.Join(dagsDir, "old.yaml"))
+}
+
+// A legacy docs/ directory that a project owns does not stand beside wiki/
+// as a second wiki of git_sync.
+func TestPullIgnoresExcludedWikiDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "wiki/runbook.md", "# Runbook\n", "wiki")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "docs/guide.md", "# Guide\n", "docs")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) {
+		return []string{"docs"}, nil
+	}))
+
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dagsDir, "wiki", "runbook.md"))
 }

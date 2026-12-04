@@ -3659,8 +3659,9 @@ func (s *serviceImpl) selectRepoWikiDir() (string, error) {
 	if s.cfg != nil && s.cfg.Path != "" {
 		root = filepath.Join(root, s.cfg.Path)
 	}
-	wikiExists := pathExists(filepath.Join(root, wikiDir))
-	docsExists := pathExists(filepath.Join(root, legacyDocsDir))
+	// A directory that another sync owns is not this sync's wiki.
+	wikiExists := pathExists(filepath.Join(root, wikiDir)) && !s.isExcluded(wikiDir)
+	docsExists := pathExists(filepath.Join(root, legacyDocsDir)) && !s.isExcluded(legacyDocsDir)
 	if wikiExists && docsExists {
 		return "", fmt.Errorf("git sync repository contains both %q and legacy %q Wiki directories", wikiDir, legacyDocsDir)
 	}

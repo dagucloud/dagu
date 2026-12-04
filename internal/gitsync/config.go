@@ -119,8 +119,9 @@ func (c *Config) GetAuthorEmail() string {
 // ExcludedPaths returns the paths, relative to the repository's root, that
 // global, the git sync of paths.dags_dir, leaves out while projects are on:
 // paths.projects_dir when it lies inside paths.dags_dir, and the path that
-// each enabled sync of projects syncs of global's repository. Repository
-// URLs are compared after normalization; branches are not compared.
+// each enabled sync of projects syncs of global's repository, with its
+// inventory file. Repository URLs are compared after normalization;
+// branches are not compared.
 func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
 	if !cfg.ProjectsEnabled {
 		return nil
@@ -140,6 +141,10 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		}
 		if repositoryKey(global.Repository) == repositoryKey(project.Repository) {
 			excluded = append(excluded, cleanRepoPath(project.Path))
+			// The project's inventory file may lie outside its path.
+			if project.InventoryPath != "" {
+				excluded = append(excluded, cleanRepoPath(project.InventoryPath))
+			}
 		}
 	}
 	return excluded
