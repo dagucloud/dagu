@@ -28,11 +28,7 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 		return nil, fmt.Errorf("provider_order is only supported by the openrouter provider, not %q", cfg.Provider)
 	}
 
-	apiKeyEnvVar := cfg.APIKeyName
-	if apiKeyEnvVar == "" {
-		apiKeyEnvVar = llmpkg.DefaultAPIKeyEnvVar(providerType)
-	}
-
+	apiKeyEnvVar := apiKeyName(cfg, providerType)
 	var apiKey string
 	if apiKeyEnvVar != "" {
 		apiKey, err = ResolveString(ctx, NormalizeEnvVarExpr(apiKeyEnvVar), cmnvalue.WorkflowField("api_key"))
@@ -67,6 +63,15 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 	}
 
 	return provider, nil
+}
+
+// apiKeyName returns the variable that holds the API key of cfg: api_key_name,
+// or else the default variable of the provider.
+func apiKeyName(cfg *ir.LLMConfig, providerType llmpkg.ProviderType) string {
+	if cfg.APIKeyName != "" {
+		return cfg.APIKeyName
+	}
+	return llmpkg.DefaultAPIKeyEnvVar(providerType)
 }
 
 // ResolveModels evaluates variable substitution in the provider and model name of

@@ -92,7 +92,7 @@ func (r *Runner) runAgentActionBatch(
 
 	for i := range executions {
 		execution := &executions[i]
-		recordActionEvent(state, execution.decision.ToolCallID,
+		recordActionEvent(ctx, state, execution.decision.ToolCallID,
 			execution.decision.Step, execution.attempt, execution.node)
 		if execution.node.State().Status == ir.NodeWaiting {
 			suspended = true

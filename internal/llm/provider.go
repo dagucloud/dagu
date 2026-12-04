@@ -42,6 +42,14 @@ const (
 	ProviderOpenCode ProviderType = "opencode"
 )
 
+// ProviderTypes returns every provider type.
+func ProviderTypes() []ProviderType {
+	return []ProviderType{
+		ProviderOpenAI, ProviderAnthropic, ProviderGemini, ProviderOpenRouter,
+		ProviderLocal, ProviderZAI, ProviderOpenCode,
+	}
+}
+
 // ParseProviderType converts a string to a ProviderType.
 func ParseProviderType(s string) (ProviderType, error) {
 	switch s {

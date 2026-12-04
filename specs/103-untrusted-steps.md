@@ -7,10 +7,9 @@ Partially implemented.
 Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key, and
 the two phases of [Resolution](#resolution) on a worker. A registry secret that a DAG-level field
 that only Dagu reads refers to, such as the SSH login or `smtp`, resolves when the run starts, also
-on a worker. For a step of a child DAG that runs in the process of its parent, the coordinator
-checks that the attempt has no final status, but not the status of the step. In a DAG of `type:
-agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such a DAG has
-no step scope and each of its steps gets every secret of the run.
+on a worker, and so does the model key of a DAG of `type: agent`. For a step of a child DAG that
+runs in the process of its parent, the coordinator checks that the attempt has no final status, but
+not the status of the step.
 
 Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
@@ -132,6 +131,8 @@ steps:
 - in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
   secret with provider `env` reads, in a DAG-level field that reaches every step. See [Step
   scope](#step-scope). The error names the field and the secret.
+- in a DAG of `type: agent` with step scope, such a reference in `llm` or in the `description` of a
+  task. See [Spec 032](032-agent-dag.md#secrets). The error names the field and the secret.
 
 ### Step scope
 
@@ -165,6 +166,11 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
   in with them
 - `registry_auths`, `s3` and `otel`
+
+In a DAG of `type: agent`, the agent that picks the actions gets no secret in a DAG with step
+scope. Only the code of Dagu that calls the model reads the model key, so a secret that holds it
+resolves when the run starts, as a secret that the fields above refer to. Each action gets the
+secrets that its list names. See [Spec 032](032-agent-dag.md#secrets).
 
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
 `kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step
@@ -213,7 +219,10 @@ The coordinator gives the value only when all these conditions are true:
 
 - the lease of the attempt is valid, as for any secret
 - the step is a step of the DAG of the attempt, and its `secrets` list names the secret
-- the attempt has no final status, and the step has no final status in the reports of the worker
+- the attempt has no final status, and the step has no final status in the reports of the worker.
+  The agent of a DAG of `type: agent` can run an action, a step of `steps`, again, so an action
+  has no final status while its attempt runs. A handler of such a DAG runs once, so its status
+  counts
 
 Otherwise the request fails with `PermissionDenied`, and the step fails. The error names the step
 and the secret, and holds no value.
@@ -602,6 +611,8 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - `secrets` on an untrusted step, including `untrusted: true` with `secrets`
 - `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
+- a reference to a secret in `llm` or in a task `description` of a DAG of `type: agent` with step
+  scope
 - `untrusted` on a step that does not run a process on the Dagu host, or in `defaults`
 - `secrets` in `defaults`
 - `untrusted` or `secrets` on a step in the body of a `foreach` step, and `secrets` on a `foreach`
