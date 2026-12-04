@@ -403,13 +403,15 @@ token to a server it has not identified through the OS.
   checks. The app therefore starts WebView2 with a host resolver rule
   that maps `dagu.localhost` to no address; with it, each of these failed
   before any connection, even with a trusted certificate for that name,
-  and intercepted requests still worked. The app clears
-  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in its own process and offers
-  only the browser when a WebView2 policy sets browser arguments for it,
-  since either could replace the rule. The UI uses no nested worker or
-  service worker, and its streams use the adapter. The app's core
-  forwards each request over the verified socket; nothing listens on the
-  network for the window, so no other process can take its origin.
+  and intercepted requests still worked. The window needs no network, so
+  WebView2 also runs without a proxy, which could otherwise take the name
+  unresolved. The app clears `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in
+  its own process and offers only the browser when a WebView2 policy sets
+  browser arguments for it, since either could replace these settings.
+  The UI uses no nested worker or service worker, and its streams use the
+  adapter. The app's core forwards each request over the verified socket;
+  nothing listens on the network for the window, so no other process can
+  take its origin.
 - **Streams:** server-sent events, the terminal and any other response the
   page reads as a stream, such as node test results, go through an adapter
   over Tauri IPC that relays the socket stream. Downloads, such as the
