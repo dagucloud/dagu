@@ -478,8 +478,20 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 		}
 
 		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
-			resp, err := client.client.Poll(ctx, req)
+			pollCtx := ctx
+			if req.Projects {
+				// A heartbeat that finds the coordinator older ends the
+				// poll waiting on it.
+				var cancel context.CancelFunc
+				pollCtx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				defer cli.older.track(member, cancel)()
+			}
+			resp, err := client.client.Poll(pollCtx, req)
 			if err != nil {
+				if ctx.Err() == nil && pollCtx.Err() != nil {
+					return fmt.Errorf("coordinator %s does not serve projects", member.ID)
+				}
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
 			}
 			if req.Projects && !resp.Projects {
@@ -860,7 +872,9 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err == nil {
-		for _, member := range members {
+		// A coordinator a worker with projects on refused would answer
+		// for its project runs as for default-project ones.
+		for _, member := range cli.older.serving(members, time.Now()) {
 			add(member)
 		}
 	}

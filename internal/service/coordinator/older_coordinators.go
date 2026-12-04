@@ -30,6 +30,32 @@ var errNoCoordinatorServesProjects = errors.New("no coordinator serves projects:
 type olderCoordinators struct {
 	mu    sync.Mutex
 	until map[string]time.Time
+	// polls cancels, by coordinator, the polls waiting on it, so a refusal
+	// that a heartbeat learns ends them.
+	polls map[string]map[*context.CancelFunc]struct{}
+}
+
+// track records the poll that cancel ends as waiting on the coordinator
+// member, and returns what forgets it.
+func (o *olderCoordinators) track(member serviceregistry.HostInfo, cancel context.CancelFunc) func() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	key := coordinatorMemberKey(member)
+	if o.polls == nil {
+		o.polls = make(map[string]map[*context.CancelFunc]struct{})
+	}
+	if o.polls[key] == nil {
+		o.polls[key] = make(map[*context.CancelFunc]struct{})
+	}
+	o.polls[key][&cancel] = struct{}{}
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.polls[key], &cancel)
+		if len(o.polls[key]) == 0 {
+			delete(o.polls, key)
+		}
+	}
 }
 
 // refuse records that the coordinator member answered without projects at
@@ -44,6 +70,9 @@ func (o *olderCoordinators) refuse(member serviceregistry.HostInfo, now time.Tim
 		o.until = make(map[string]time.Time)
 	}
 	o.until[key] = now.Add(olderCoordinatorRecheck)
+	for cancel := range o.polls[key] {
+		(*cancel)()
+	}
 	return first
 }
 
