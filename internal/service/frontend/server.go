@@ -178,6 +178,8 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
+	// projectSyncs runs the projects' git syncs while projects are on.
+	projectSyncs         *projectSyncs
 	listener             net.Listener
 	onReady              func(url string)
 	onStopped            func()
@@ -518,7 +520,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	syncSvc := initSyncService(ctx, cfg, stores.Inventory)
+	// While projects are on, git_sync leaves out what the projects sync,
+	// and starts once the projects are known.
+	var projectGitSyncs *projectSyncs
+	if setup.ProjectStores != nil {
+		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
+	}
+	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
 	if syncSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
@@ -816,6 +824,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		notificationState:    stores.NotificationState,
 		newNotificationLease: stores.NewNotificationLease,
 		syncService:          syncSvc,
+		projectSyncs:         projectGitSyncs,
 		metricsRegistry:      mr,
 		dagRepository:        dr,
 		dagRunRepository:     dagRunRepository,
@@ -1049,8 +1058,10 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService creates and returns a Git sync service if enabled.
-// inventories are the default project's node inventories, or nil.
-func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore) gitsync.Service {
+// inventories are the default project's node inventories, or nil. While
+// projects are on, projects is not nil: the service leaves out what they
+// sync, and they start it.
+func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
 	}
@@ -1060,9 +1071,12 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
+	if projects != nil {
+		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
+	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
-	if syncCfg.AutoSync.Enabled {
+	if syncCfg.AutoSync.Enabled && projects == nil {
 		if err := svc.Start(ctx); err != nil {
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {
@@ -1282,6 +1296,16 @@ func (srv *Server) Serve(ctx context.Context) error {
 			_ = srv.listener.Close()
 			return err
 		}
+	}
+
+	if srv.projectSyncs != nil {
+		// The syncs start once the server listens, so a server that fails
+		// to start leaves no pull running after it unregisters.
+		var global gitsync.Service
+		if srv.syncService != nil && srv.config.GitSync.AutoSync.Enabled {
+			global = srv.syncService
+		}
+		srv.projectSyncs.follow(global)
 	}
 
 	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
@@ -2107,8 +2131,13 @@ func newShutdownPhaseContext(parent context.Context, budget time.Duration) (cont
 func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	actions := shutdownActions{}
 
-	if srv.syncService != nil {
+	if srv.syncService != nil || srv.projectSyncs != nil {
 		actions.stopSync = func() error {
+			// The projects' syncs start and stop git_sync.
+			if srv.projectSyncs != nil {
+				srv.projectSyncs.stop()
+				return nil
+			}
 			if err := srv.syncService.Stop(); err != nil {
 				logger.Warn(ctx, "Failed to stop git sync service", tag.Error(err))
 				return err

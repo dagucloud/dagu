@@ -976,6 +976,10 @@ Rules:
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
 - A project's auto sync fetches its repository once per interval.
+- The server runs each project's git sync. It stops a project's git sync
+  before it releases the project for a delete. A project's own git sync
+  does not refuse its delete: its clone is in the state directory, which
+  the delete removes.
 
 ### User Interface
 

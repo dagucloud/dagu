@@ -67,6 +67,13 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 		}, nil
 
 	case AuthTypeSSH:
+		if c.cfg.Auth.SSHKey != "" {
+			auth, err := newPublicKeys("git", []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load SSH key: %w", err)
+			}
+			return auth, nil
+		}
 		if c.cfg.Auth.SSHKeyPath == "" {
 			return nil, &ValidationError{Field: "auth.sshKeyPath", Message: "SSH key path is required for SSH auth"}
 		}
@@ -90,8 +97,15 @@ func newPublicKeysFromFile(user, keyPath, passphrase string) (*ssh.PublicKeys, e
 	if err != nil {
 		return nil, err
 	}
+	return newPublicKeys(user, key, passphrase)
+}
 
-	var signer cryptossh.Signer
+// newPublicKeys parses key, a PEM private key, as the SSH key of user.
+func newPublicKeys(user string, key []byte, passphrase string) (*ssh.PublicKeys, error) {
+	var (
+		signer cryptossh.Signer
+		err    error
+	)
 	if passphrase == "" {
 		signer, err = cryptossh.ParsePrivateKey(key)
 	} else {
@@ -173,6 +187,41 @@ func (c *GitClient) Open() error {
 	return nil
 }
 
+// remoteAuth returns the authentication for a fetch or push from the
+// clone. It refuses when the clone's origin is not the configured
+// repository, so no credential goes to a repository the configuration no
+// longer names.
+func (c *GitClient) remoteAuth() (transport.AuthMethod, error) {
+	if c.repo != nil {
+		if err := c.checkOrigin(); err != nil {
+			return nil, err
+		}
+	}
+	return c.getAuth()
+}
+
+// checkOrigin returns an error when the clone has an origin that is not the
+// configured repository.
+func (c *GitClient) checkOrigin() error {
+	remote, err := c.repo.Remote("origin")
+	if errors.Is(err, git.ErrRemoteNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read the clone's origin: %w", err)
+	}
+	// A fetch uses the first URL and a push the last, so each must be the
+	// configured repository as a clone would spell it.
+	for _, url := range remote.Config().URLs {
+		if url != c.cfg.Repository && url != c.normalizeRepoURL() {
+			// The URLs are left out, as either may carry credentials.
+			return fmt.Errorf("the clone at %s uses another repository than the configured one; remove the clone to sync the configured repository",
+				c.repoPath)
+		}
+	}
+	return nil
+}
+
 // IsCloned checks if the repository has been cloned.
 func (c *GitClient) IsCloned() bool {
 	_, err := os.Stat(filepath.Join(c.repoPath, ".git"))
@@ -185,7 +234,7 @@ func (c *GitClient) Fetch(ctx context.Context) error {
 		return err
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return err
 	}
@@ -214,7 +263,7 @@ func (c *GitClient) Pull(ctx context.Context) (*PullResult, error) {
 		return nil, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return nil, err
 	}
@@ -618,7 +667,7 @@ func (c *GitClient) Push(ctx context.Context) error {
 		return ErrPushDisabled
 	}
 
-	auth, err := c.getAuth()
+	auth, err := c.remoteAuth()
 	if err != nil {
 		return err
 	}
