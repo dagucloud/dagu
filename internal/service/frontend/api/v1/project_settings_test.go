@@ -211,6 +211,8 @@ func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
 		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
 	assert.Contains(t, listed.Body, channel.Id)
 	assert.NotContains(t, listed.Body, "hooks.example.com")
+	server.Client().Get("/api/v1/notification-settings?project=infra").
+		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
 
 	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())

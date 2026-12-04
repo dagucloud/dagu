@@ -7265,6 +7265,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Workspace notification settings"
