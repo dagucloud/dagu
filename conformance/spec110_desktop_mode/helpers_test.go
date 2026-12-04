@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,15 +99,14 @@ func newDesktopInstall(t *testing.T) *desktopInstall {
 			shared.failure = err.Error()
 			return
 		}
-		binary := filepath.Join(installDir, filepath.Base(harness.Binary(t)))
-		if err := errors.Join(
-			copyExecutable(harness.Binary(t), binary),
-			os.WriteFile(filepath.Join(installDir, markerName), nil, 0o600),
-		); err != nil {
+		// CopyBinary ends this test on failure; the others then stop here.
+		shared.failure = "making the desktop binary failed"
+		binary := harness.CopyBinary(t, installDir)
+		if err := os.WriteFile(filepath.Join(installDir, markerName), nil, 0o600); err != nil {
 			shared.failure = "making the desktop binary: " + err.Error()
 			return
 		}
-		shared.binary = binary
+		shared.binary, shared.failure = binary, ""
 	})
 	if shared.failure != "" {
 		t.Fatal(shared.failure)
@@ -178,25 +175,6 @@ func (d *desktopInstall) settingsFile() string {
 func (d *desktopInstall) run(t *testing.T, env []string, args ...string) *harness.Result {
 	t.Helper()
 	return d.dagu.RunWithEnv(append(append([]string{}, env...), d.env...), args...)
-}
-
-// copyExecutable links src at dst, or copies it when src is on another
-// volume. A symbolic link would leave the binary in the folder of src.
-func copyExecutable(src, dst string) error {
-	if err := os.Link(src, dst); err == nil {
-		return nil
-	}
-	in, err := fileutil.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, in)
-	return errors.Join(copyErr, out.Close())
 }
 
 func writeFile(t *testing.T, path, content string) {
