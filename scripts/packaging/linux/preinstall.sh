@@ -4,8 +4,8 @@
 
 # Creates the system account that dagu.service runs as. It runs before the
 # files are unpacked, so the package can give /var/lib/dagu to that account.
-# It stops instead of adopting a login account, or of taking over the files of
-# another Dagu installation, such as the system service of the install script.
+# It stops instead of adopting a login account, or of taking over the system
+# service or the data of another Dagu install, such as the install script's.
 set -e
 
 say() {
@@ -39,40 +39,21 @@ if [ -z "$uid" ]; then
 		--shell /usr/sbin/nologin --comment "Dagu workflow engine" dagu
 fi
 
-# dpkg passes "install" and rpm passes 1 while the package is not installed,
-# so nothing at these paths is the package's own. Once it is installed, the
-# install script leaves them alone.
+# dpkg passes "install" and rpm passes 1 while the package is not installed.
+# It then takes over the system service and its data only when they are free.
 case "$1" in
 install | 1)
-	found=""
-	# A dagu command in any directory of the system PATH, which would run in
-	# place of the package's or be replaced by it. /bin and /sbin link to /usr
-	# on the supported distributions. Then the other paths the package installs,
-	# apart from its config file, which dpkg keeps after a remove, and its data
-	# directory, which is checked below.
-	for path in /usr/local/sbin/dagu /usr/local/bin/dagu /usr/sbin/dagu /usr/bin/dagu \
-		/usr/lib/dagu /usr/lib/systemd/system/dagu.service; do
-		if [ -e "$path" ] || [ -L "$path" ]; then
-			found="$found $path"
-		fi
-	done
 	# A unit masked with systemctl mask links to /dev/null and is no install.
 	if [ -f /etc/systemd/system/dagu.service ]; then
-		found="$found /etc/systemd/system/dagu.service"
+		say "/etc/systemd/system/dagu.service would override the unit of this package."
+		say "If the install script set it up, remove it with the script's --uninstall option, which keeps the data."
+		say "Then install again."
+		exit 1
 	fi
 	data_owner=$(stat -L -c %U /var/lib/dagu 2>/dev/null || true)
 	if [ -n "$data_owner" ] && [ "$data_owner" != dagu ]; then
-		found="$found /var/lib/dagu"
-	fi
-	if [ -n "$found" ]; then
-		say "Another Dagu installation already uses:"
-		for path in $found; do
-			say "  $path"
-		done
-		say "If the install script set it up, remove it with the script's --uninstall option, which keeps the data."
-		if [ -n "$data_owner" ] && [ "$data_owner" != dagu ]; then
-			say "To keep the data, give it to the dagu account: chown -R dagu:dagu /var/lib/dagu"
-		fi
+		say "/var/lib/dagu belongs to $data_owner, and the service runs as dagu."
+		say "To keep the data, give it to the dagu account: chown -R dagu:dagu /var/lib/dagu"
 		say "Then install again."
 		exit 1
 	fi
