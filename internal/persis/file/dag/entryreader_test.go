@@ -620,6 +620,38 @@ func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	assert.Equal(t, 1, watcher.count("remove", dir), "the failed watch is let go")
 }
 
+// A refresh watches a DAG directory symlink afresh, so a link pointed
+// elsewhere is watched where it points now, also by a polling watcher.
+func TestEntryReaderFollowsRepointedDirectory(t *testing.T) {
+	root := t.TempDir()
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+	require.NoError(t, os.Mkdir(first, 0o750))
+	require.NoError(t, os.Mkdir(second, 0o750))
+	dir := filepath.Join(root, "weather")
+	require.NoError(t, os.Symlink(first, dir))
+	shared := filenotify.NewShared(func() filenotify.FileWatcher { return filenotify.NewPollingWatcher(20 * time.Millisecond) })
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "", WithWatcher(shared.Watcher))
+	er.events = make(chan persis.DAGChangeEvent, 10)
+	require.NoError(t, er.Init(context.Background()))
+	t.Cleanup(func() { _ = er.watcher.Close() })
+
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Symlink(second, dir))
+	require.NoError(t, er.refreshRegistry(context.Background()))
+	writeDAGFile(t, second, "forecast.yaml", "forecast")
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case event := <-er.watcher.Events():
+			if filepath.Base(event.Name) == "forecast.yaml" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("the new target of the link is not watched")
+		}
+	}
+}
+
 // recordingWatcher records the watches added and removed; its events and
 // errors are what the test sends.
 type recordingWatcher struct {

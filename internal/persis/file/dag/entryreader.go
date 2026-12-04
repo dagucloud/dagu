@@ -687,6 +687,12 @@ func (er *entryReaderImpl) reportIssues(ctx context.Context, issues []string) {
 	er.reportedIssues = reported
 }
 
+// isSymlink reports whether path is a symlink.
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
 func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	dirs, err := er.withBaseWatchDirs(dirs)
 	if err != nil {
@@ -699,7 +705,13 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	for _, dir := range dirs {
 		next[dir] = struct{}{}
 		if _, exists := er.watchedDirs[dir]; exists && !rewatch {
-			continue
+			if !isSymlink(dir) {
+				continue
+			}
+			// A symlink may point elsewhere now, and a watch stays on the
+			// directory it pointed to, so it is watched afresh.
+			_ = er.watcher.Remove(dir)
+			delete(er.watchedDirs, dir)
 		}
 		if err := er.watcher.Add(dir); err != nil {
 			logger.Error(ctx, "Failed to watch DAG directory", tag.Dir(dir), tag.Error(err))
