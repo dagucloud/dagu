@@ -50,8 +50,10 @@ const (
 	// that plans moves an earlier one did not make raises it, so the
 	// migration runs again where the earlier one finished. Version 1 planned
 	// no moves; version 2 moves the default project's state; version 3
-	// makes each workspace a project and moves its DAGs' state on into it.
-	planVersion = 3
+	// makes each workspace a project and moves its DAGs' state on into it;
+	// version 4 gives each such project its workspace's settings and grants
+	// and puts the logs of sub-DAG runs beside their records.
+	planVersion = 4
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.

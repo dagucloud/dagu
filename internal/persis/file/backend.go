@@ -86,9 +86,9 @@ func newServerBackend(paths config.PathsConfig) *Backend {
 	return &Backend{dataDir: paths.DataDir, specs: serverCollectionSpecs(paths)}
 }
 
-// newProjectBackend creates a file backend for the collections of the
-// project whose directories are p.
-func newProjectBackend(p config.ProjectPaths) *Backend {
+// NewProjectBackend creates a file backend for the collections of the
+// project whose directories are p. It does not access the filesystem.
+func NewProjectBackend(p config.ProjectPaths) *Backend {
 	return &Backend{dataDir: p.OtherStateDir, specs: projectCollectionSpecs(p)}
 }
 

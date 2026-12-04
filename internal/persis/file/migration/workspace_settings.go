@@ -1,0 +1,549 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package migration
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/notification"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/secret"
+)
+
+// profileDefaultsRefPrefix starts the refs of the secrets of every
+// inherited profile layer. v2 keeps a workspace's layer under
+// profileDefaultsRefPrefix + "workspaces/<hex name>/", and the global one,
+// which a project's own layer is, under profileDefaultsRefPrefix + "global/".
+const profileDefaultsRefPrefix = "runtime-profile-defaults/"
+
+// workspaceSettingsPlanner returns the planner that gives each project made
+// from a v2 workspace the workspace's settings and the global ones it
+// inherited, gives users and API keys limited to workspaces grants on those
+// projects, and returns the moves that put the logs and artifacts of sub-DAG
+// runs beside their records. The settings and grants are written while
+// planning. Each write skips what an earlier attempt wrote, and the v2
+// entries it reads are removed only after the project has its own, so a
+// killed attempt resumes with the same result.
+func workspaceSettingsPlanner(cfg *config.Config) func(context.Context) ([]move, error) {
+	return func(ctx context.Context) ([]move, error) {
+		registry := projectregistry.New(cfg.Paths.DataDir)
+		projects, err := registry.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		migrated := slices.DeleteFunc(projects, func(p project.Project) bool { return p.MigratedFrom == "" })
+		if len(migrated) == 0 {
+			return nil, nil
+		}
+		def, err := registry.EnsureDefault(ctx)
+		if err != nil {
+			return nil, err
+		}
+		server := persisfile.NewServerStores(cfg)
+		if err := grantWorkspaceRoles(ctx, server, def.ID, migrated); err != nil {
+			return nil, err
+		}
+		from, err := openSettings(cfg, server, project.DefaultName)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range migrated {
+			to, err := openSettings(cfg, server, p.Name)
+			if err != nil {
+				return nil, err
+			}
+			if err := moveWorkspaceSettings(ctx, from, to, p); err != nil {
+				return nil, fmt.Errorf("give project %s the settings of workspace %s: %w", p.Name, p.MigratedFrom, err)
+			}
+		}
+		return subRunMovePlanner(cfg)(ctx)
+	}
+}
+
+// projectSettings holds the stores of one project's settings.
+type projectSettings struct {
+	// secrets is the raw collection, so a secret moves with every
+	// encrypted version and its ID.
+	secrets persis.Collection
+	// profiles is the raw collection, which removes a workspace's layer
+	// that the typed store refuses to delete.
+	profiles      persis.Collection
+	profileStore  profile.Store
+	notifications notification.Store
+	incidents     incident.Store
+}
+
+func openSettings(cfg *config.Config, server *persisfile.ServerStores, name string) (*projectSettings, error) {
+	settings, err := persisfile.NewProjectSettings(cfg, server, name)
+	if err != nil {
+		return nil, err
+	}
+	backend := persisfile.NewProjectBackend(settings.Paths)
+	profiles := backend.Collection(persis.CollectionProfiles)
+	notifications, err := settings.NotificationStore()
+	if err != nil {
+		return nil, fmt.Errorf("open the notification routes of project %s: %w", name, err)
+	}
+	incidents, err := settings.IncidentStore()
+	if err != nil {
+		return nil, fmt.Errorf("open the incident policies of project %s: %w", name, err)
+	}
+	profileStore := settings.ProfileStore(context.Background())
+	if profileStore == nil {
+		return nil, fmt.Errorf("open the profiles of project %s", name)
+	}
+	return &projectSettings{
+		secrets:       backend.Collection(persis.CollectionSecrets),
+		profiles:      profiles,
+		profileStore:  profileStore,
+		notifications: notifications,
+		incidents:     incidents,
+	}, nil
+}
+
+// moveWorkspaceSettings gives project p the settings of its workspace and
+// a copy of each global setting the workspace inherited, without replacing
+// an entry p has, and removes the workspace's settings from the default
+// project's stores.
+func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project) error {
+	ws := p.MigratedFrom
+	secretIDs, err := moveSecrets(ctx, from.secrets, to.secrets, ws)
+	if err != nil {
+		return err
+	}
+	if err := copyProfiles(ctx, from.profileStore, to.profileStore, ws, secretIDs); err != nil {
+		return err
+	}
+	if err := moveRoutes(ctx, from.notifications, to.notifications, ws, p.MigratedDAGs); err != nil {
+		return err
+	}
+	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs); err != nil {
+		return err
+	}
+	return removeWorkspaceSettings(ctx, from, ws)
+}
+
+// storedSecret is a secret's record as the secret store keeps it. Only the
+// secret's scope and ref change as it moves; its versions stay as they are.
+type storedSecret struct {
+	Secret   *secret.Secret  `json:"secret"`
+	Versions json.RawMessage `json:"versions,omitempty"`
+}
+
+// moveSecrets writes the secrets of workspace ws, and every global secret
+// whose ref ws has no secret of, into to as to's own. The secrets of ws's
+// profile defaults take the refs of to's own profile defaults. It returns,
+// by the ID of each global secret, the ID of the secret of its ref in to.
+func moveSecrets(ctx context.Context, from, to persis.Collection, ws string) (map[string]string, error) {
+	records, err := listRecords(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	present, err := listRecords(ctx, to)
+	if err != nil {
+		return nil, err
+	}
+	refs := make(map[string]string, len(present))
+	for _, rec := range present {
+		if s, err := decodeSecret(rec); err == nil {
+			refs[s.Secret.Ref] = s.Secret.ID
+		}
+	}
+	put := func(rec *persis.Record, s storedSecret) error {
+		if _, taken := refs[s.Secret.Ref]; taken {
+			return nil
+		}
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		copied := *rec
+		copied.Data = data
+		if err := to.Create(ctx, &copied); err != nil && !errors.Is(err, persis.ErrConflict) {
+			return fmt.Errorf("write secret %s: %w", s.Secret.Ref, err)
+		}
+		refs[s.Secret.Ref] = s.Secret.ID
+		return nil
+	}
+
+	var global []*persis.Record
+	for _, rec := range records {
+		s, err := decodeSecret(rec)
+		if err != nil {
+			continue
+		}
+		if own, ok := ownSecret(s, ws); ok {
+			if err := put(rec, own); err != nil {
+				return nil, err
+			}
+		} else if s.Secret.Workspace == secret.GlobalWorkspace && !isWorkspaceDefaultsRef(s.Secret.Ref) {
+			global = append(global, rec)
+		}
+	}
+	ids := make(map[string]string, len(global))
+	for _, rec := range global {
+		s, _ := decodeSecret(rec)
+		if err := put(rec, s); err != nil {
+			return nil, err
+		}
+		ids[s.Secret.ID] = refs[s.Secret.Ref]
+	}
+	return ids, nil
+}
+
+// ownSecret returns s as a project's own secret when it is a secret of
+// workspace ws or of ws's profile defaults.
+func ownSecret(s storedSecret, ws string) (storedSecret, bool) {
+	own := *s.Secret
+	switch {
+	case own.Workspace == ws:
+	case own.Workspace == secret.GlobalWorkspace && strings.HasPrefix(own.Ref, workspaceDefaultsRefPrefix(ws)):
+		own.Ref = profileDefaultsRefPrefix + "global/" + strings.TrimPrefix(own.Ref, workspaceDefaultsRefPrefix(ws))
+	default:
+		return storedSecret{}, false
+	}
+	own.Workspace = secret.GlobalWorkspace
+	return storedSecret{Secret: &own, Versions: s.Versions}, true
+}
+
+func workspaceDefaultsRefPrefix(ws string) string {
+	return profileDefaultsRefPrefix + "workspaces/" + hex.EncodeToString([]byte(ws)) + "/"
+}
+
+func isWorkspaceDefaultsRef(ref string) bool {
+	return strings.HasPrefix(ref, profileDefaultsRefPrefix+"workspaces/")
+}
+
+func decodeSecret(rec *persis.Record) (storedSecret, error) {
+	var s storedSecret
+	if err := persis.Decode(rec, &s); err != nil {
+		return storedSecret{}, err
+	}
+	if s.Secret == nil {
+		return storedSecret{}, errors.New("no secret in record")
+	}
+	return s, nil
+}
+
+// copyProfiles gives to a copy of each global profile it has none of the
+// name of, and profile defaults made of the global ones with workspace ws's
+// over them, key by key, as v2 layered them, when to has none yet. Secret
+// entries of global layers point at the secrets secretIDs maps them to.
+func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secretIDs map[string]string) error {
+	named, err := from.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range named {
+		if err := createProfile(ctx, to, withSecretIDs(p, secretIDs)); err != nil {
+			return err
+		}
+	}
+
+	if _, err := to.GetInherited(ctx, profile.GlobalInheritedRef()); !errors.Is(err, profile.ErrNotFound) {
+		return err
+	}
+	global, err := inheritedProfile(ctx, from, profile.GlobalInheritedRef())
+	if err != nil {
+		return err
+	}
+	ref, err := profile.WorkspaceInheritedRef(ws)
+	if err != nil {
+		return err
+	}
+	own, err := inheritedProfile(ctx, from, ref)
+	if err != nil {
+		return err
+	}
+	if global == nil && own == nil {
+		return nil
+	}
+	defaults := global
+	if defaults == nil {
+		defaults = own
+	}
+	defaults = withSecretIDs(defaults, secretIDs)
+	defaults.Name = profile.GlobalInheritedRef().StorageName()
+	defaults.DefaultProfile = ""
+	if own != nil && global != nil {
+		for _, entry := range own.Entries {
+			if i := slices.IndexFunc(defaults.Entries, func(e profile.Entry) bool { return e.Key == entry.Key }); i >= 0 {
+				defaults.Entries[i] = entry
+			} else {
+				defaults.Entries = append(defaults.Entries, entry)
+			}
+		}
+	}
+	return createProfile(ctx, to, defaults)
+}
+
+func inheritedProfile(ctx context.Context, store profile.Store, ref profile.InheritedRef) (*profile.Profile, error) {
+	p, err := store.GetInherited(ctx, ref)
+	if errors.Is(err, profile.ErrNotFound) {
+		return nil, nil
+	}
+	return p, err
+}
+
+func createProfile(ctx context.Context, store profile.Store, p *profile.Profile) error {
+	if err := store.Create(ctx, p); err != nil && !errors.Is(err, profile.ErrAlreadyExists) {
+		return fmt.Errorf("write profile %s: %w", p.Name, err)
+	}
+	return nil
+}
+
+// withSecretIDs returns a copy of p whose secret entries point at the
+// secrets that ids maps theirs to.
+func withSecretIDs(p *profile.Profile, ids map[string]string) *profile.Profile {
+	p = p.Clone()
+	for i, entry := range p.Entries {
+		if id, ok := ids[entry.SecretID]; ok && entry.Kind == profile.EntryKindSecret {
+			p.Entries[i].SecretID = id
+		}
+	}
+	return p
+}
+
+// moveRoutes gives to the routes v2 sent workspace ws's events by, as to's
+// own, when to has none yet, and the DAG routes of the DAGs in dags. A
+// workspace route set that did not inherit the global one gives its own
+// routes. One that did, or none at all, gives a copy of the global routes,
+// and the workspace's own routes to other channels, which v2 did not send
+// by, stay disabled.
+func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dags []string) error {
+	if _, err := to.GetRouteSet(ctx, notification.RouteScopeGlobal, ""); errors.Is(err, notification.ErrRouteSetNotFound) {
+		global, err := routeSet(ctx, from, notification.RouteScopeGlobal, "")
+		if err != nil {
+			return err
+		}
+		own, err := routeSet(ctx, from, notification.RouteScopeWorkspace, ws)
+		if err != nil {
+			return err
+		}
+		if set := projectRouteSet(global, own); set != nil {
+			if err := to.SaveRouteSet(ctx, set); err != nil {
+				return fmt.Errorf("write the route set: %w", err)
+			}
+		}
+	} else if err != nil {
+		return err
+	}
+	for _, dag := range dags {
+		settings, err := from.GetByDAGName(ctx, dag)
+		if errors.Is(err, notification.ErrSettingsNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := to.Save(ctx, settings); err != nil {
+			return fmt.Errorf("write the routes of DAG %s: %w", dag, err)
+		}
+		if err := from.DeleteByDAGName(ctx, dag); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func routeSet(ctx context.Context, store notification.Store, scope notification.RouteScope, ws string) (*notification.RouteSet, error) {
+	set, err := store.GetRouteSet(ctx, scope, ws)
+	if errors.Is(err, notification.ErrRouteSetNotFound) {
+		return nil, nil
+	}
+	return set, err
+}
+
+// projectRouteSet returns the route set of a project made from a workspace
+// whose route set was own, or nil when v2 sent its events by none.
+func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet {
+	var set notification.RouteSet
+	switch {
+	case own != nil && !own.InheritGlobal:
+		set = *own
+	case global != nil:
+		set = *global
+		set.Routes = slices.Clone(global.Routes)
+		if own != nil {
+			for _, route := range own.Routes {
+				if !slices.ContainsFunc(set.Routes, func(r notification.Route) bool { return r.ChannelID == route.ChannelID }) {
+					route.Enabled = false
+					set.Routes = append(set.Routes, route)
+				}
+			}
+		}
+	case own != nil:
+		set = *own
+		set.Routes = slices.Clone(own.Routes)
+		for i := range set.Routes {
+			set.Routes[i].Enabled = false
+		}
+	default:
+		return nil
+	}
+	set.Scope, set.Workspace, set.InheritGlobal = notification.RouteScopeGlobal, "", true
+	return &set
+}
+
+// movePolicies gives to the incident policies v2 applied to workspace ws's
+// events, as to's own, when to has none yet, the policies of the DAGs in
+// dags, and the open incidents of ws. The policies follow the rule of
+// moveRoutes.
+func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags []string) error {
+	if _, err := to.GetPolicySet(ctx, incident.PolicyScopeGlobal, "", ""); errors.Is(err, incident.ErrPolicySetNotFound) {
+		global, err := policySet(ctx, from, incident.PolicyScopeGlobal, "", "")
+		if err != nil {
+			return err
+		}
+		own, err := policySet(ctx, from, incident.PolicyScopeWorkspace, ws, "")
+		if err != nil {
+			return err
+		}
+		if set := projectPolicySet(global, own); set != nil {
+			if err := to.SavePolicySet(ctx, set); err != nil {
+				return fmt.Errorf("write the policy set: %w", err)
+			}
+		}
+	} else if err != nil {
+		return err
+	}
+	for _, dag := range dags {
+		set, err := policySet(ctx, from, incident.PolicyScopeDAG, "", dag)
+		if err != nil {
+			return err
+		}
+		if set == nil {
+			continue
+		}
+		if err := to.SavePolicySet(ctx, set); err != nil {
+			return fmt.Errorf("write the policies of DAG %s: %w", dag, err)
+		}
+		if err := from.DeletePolicySet(ctx, incident.PolicyScopeDAG, "", dag); err != nil {
+			return err
+		}
+	}
+	states, err := from.ListOpenStates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		if state.Workspace != ws {
+			continue
+		}
+		if err := to.SaveState(ctx, state); err != nil {
+			return fmt.Errorf("write an open incident of DAG %s: %w", state.DAGName, err)
+		}
+		if err := from.DeleteState(ctx, state.ProviderID, state.DedupKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func policySet(ctx context.Context, store incident.Store, scope incident.PolicyScope, ws, dag string) (*incident.PolicySet, error) {
+	set, err := store.GetPolicySet(ctx, scope, ws, dag)
+	if errors.Is(err, incident.ErrPolicySetNotFound) {
+		return nil, nil
+	}
+	return set, err
+}
+
+// projectPolicySet returns the policy set of a project made from a
+// workspace whose policy set was own, or nil when v2 applied the global
+// set's default.
+func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
+	var set incident.PolicySet
+	switch {
+	case own != nil && !own.InheritParent:
+		set = *own
+	case global != nil:
+		set = *global
+		set.Policies = slices.Clone(global.Policies)
+		if own != nil {
+			for _, policy := range own.Policies {
+				if !slices.ContainsFunc(set.Policies, func(p incident.Policy) bool { return p.ID == policy.ID }) {
+					policy.Enabled = false
+					set.Policies = append(set.Policies, policy)
+				}
+			}
+		}
+	case own != nil:
+		set = *own
+		set.Policies = slices.Clone(own.Policies)
+		for i := range set.Policies {
+			set.Policies[i].Enabled = false
+		}
+		// The default global set v2 applied delivers nothing.
+		set.Enabled = true
+	default:
+		return nil
+	}
+	set.Scope, set.Workspace, set.DAGName, set.InheritParent = incident.PolicyScopeGlobal, "", "", false
+	return &set
+}
+
+// removeWorkspaceSettings removes workspace ws's secrets, profile defaults,
+// route set, and policy set from the default project's stores.
+func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string) error {
+	records, err := listRecords(ctx, from.secrets)
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		s, err := decodeSecret(rec)
+		if err != nil {
+			continue
+		}
+		if _, own := ownSecret(s, ws); own {
+			if err := from.secrets.Delete(ctx, rec.ID); err != nil {
+				return err
+			}
+		}
+	}
+	ref, err := profile.WorkspaceInheritedRef(ws)
+	if err != nil {
+		return err
+	}
+	if err := from.profiles.Delete(ctx, ref.StorageName()); err != nil {
+		return err
+	}
+	if err := from.notifications.DeleteRouteSet(ctx, notification.RouteScopeWorkspace, ws); err != nil &&
+		!errors.Is(err, notification.ErrRouteSetNotFound) {
+		return err
+	}
+	if err := from.incidents.DeletePolicySet(ctx, incident.PolicyScopeWorkspace, ws, ""); err != nil &&
+		!errors.Is(err, incident.ErrPolicySetNotFound) {
+		return err
+	}
+	return nil
+}
+
+// listRecords returns every record of col.
+func listRecords(ctx context.Context, col persis.Collection) ([]*persis.Record, error) {
+	var all []*persis.Record
+	q := persis.ListQuery{}
+	for {
+		page, err := col.List(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Records...)
+		if page.NextCursor == "" {
+			return all, nil
+		}
+		q.Cursor = page.NextCursor
+	}
+}
