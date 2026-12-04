@@ -269,11 +269,17 @@ func appendStray(moves []move, seen map[string]struct{}, holderDir, rel string, 
 			continue
 		}
 		from := filepath.Join(dir, rel)
+		// Records of two projects may name one path, as when two root runs
+		// share a run ID; the path moves once, for the first record.
+		if _, ok := seen[planKey(from)]; ok {
+			return moves, "", nil
+		}
 		found, err := exists(from)
 		if err != nil {
 			return moves, "", err
 		}
 		if found {
+			seen[planKey(from)] = struct{}{}
 			return append(moves, move{From: from, To: to}), dir, nil
 		}
 	}
