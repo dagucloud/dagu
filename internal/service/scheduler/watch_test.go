@@ -197,6 +197,35 @@ func TestWatchRemembersFilesAcrossRestarts(t *testing.T) {
 	assert.Equal(t, []string{WatchRuntimeParams(arrived)}, again.runs())
 }
 
+// A scheduler with no DAG that watches a folder reads no saved ledger; it
+// reads them once a DAG starts watching one.
+func TestWatchLoadsLedgersOnceADAGWatches(t *testing.T) {
+	t.Parallel()
+
+	watchStore := &countingWatchStore{WatchStore: store.NewWatchStateStore(testutil.NewMemoryBackend().Collection("watch"))}
+	f := newWatchFixture(t, "", watchStore)
+	watch := f.entry.DAG.Watch
+	f.entry.DAG.Watch = nil
+	f.watcher.Start(contextDone())
+	f.read()
+	assert.Zero(t, watchStore.loads)
+
+	f.entry.DAG.Watch = watch
+	f.read()
+	f.read()
+	assert.Equal(t, 1, watchStore.loads)
+}
+
+type countingWatchStore struct {
+	schedulerstate.WatchStore
+	loads int
+}
+
+func (s *countingWatchStore) LoadWatch(ctx context.Context) (map[string]schedulerstate.WatchLedger, error) {
+	s.loads++
+	return s.WatchStore.LoadWatch(ctx)
+}
+
 // A run is named after the file's version, so a file queued again after the
 // ledger was lost, as when the process stopped before saving it, is the same
 // run to the queue.

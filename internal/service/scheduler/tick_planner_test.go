@@ -1016,6 +1016,28 @@ func TestUpdatePreservesPending(t *testing.T) {
 	}
 }
 
+// A flush writes the state only once a watermark or the last tick changed.
+func TestTickPlanner_FlushSkipsUnchangedState(t *testing.T) {
+	t.Parallel()
+
+	store := &mockStateStore{}
+	tp, _ := newTestTickPlanner(store)
+	require.NoError(t, tp.Init(t.Context(), nil))
+	saves := func() int {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.saved)
+	}
+	tp.Flush(t.Context())
+	flushed := saves()
+	tp.Flush(t.Context())
+	assert.Equal(t, flushed, saves())
+
+	tp.Advance(time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC))
+	tp.Flush(t.Context())
+	assert.Equal(t, flushed+1, saves())
+}
+
 // A change sent as several events, such as one refresh, is saved once after
 // its last event, even when the queue empties between its events.
 func TestTickPlanner_DrainSavesAChangeAfterItsLastEvent(t *testing.T) {

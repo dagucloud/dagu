@@ -69,7 +69,9 @@ type folderWatcherConfig struct {
 type folderWatcher struct {
 	cfg folderWatcherConfig
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// loaded reports that the saved ledgers were read.
+	loaded  bool
 	ledgers map[string]schedulerstate.WatchLedger
 	// pending are the files seen once, by DAG, waiting to hold still.
 	pending map[string]map[string]schedulerstate.FileMark
@@ -98,14 +100,6 @@ func (w *folderWatcher) Start(ctx context.Context) {
 	if w == nil {
 		return
 	}
-	if w.cfg.Store != nil {
-		ledgers, err := w.cfg.Store.LoadWatch(ctx)
-		if err != nil {
-			logger.Error(ctx, "Failed to load watched folders; watching them as new", tag.Error(err))
-		} else {
-			w.ledgers = ledgers
-		}
-	}
 	ticker := time.NewTicker(watchTick)
 	defer ticker.Stop()
 	for {
@@ -118,6 +112,24 @@ func (w *folderWatcher) Start(ctx context.Context) {
 	}
 }
 
+// load reads the saved ledgers, once a DAG first watches a folder, so a
+// scheduler with no such DAG reads nothing.
+func (w *folderWatcher) load(ctx context.Context) {
+	if w.loaded {
+		return
+	}
+	w.loaded = true
+	if w.cfg.Store == nil {
+		return
+	}
+	ledgers, err := w.cfg.Store.LoadWatch(ctx)
+	if err != nil {
+		logger.Error(ctx, "Failed to load watched folders; watching them as new", tag.Error(err))
+		return
+	}
+	w.ledgers = ledgers
+}
+
 // tick reads every watched folder that is due.
 func (w *folderWatcher) tick(ctx context.Context) {
 	now := w.cfg.Clock()
@@ -126,6 +138,7 @@ func (w *folderWatcher) tick(ctx context.Context) {
 		if entry.DAG == nil || entry.DAG.Watch == nil {
 			continue
 		}
+		w.load(ctx)
 		if last, ok := w.readAt[entry.DAG.Name]; ok && now.Sub(last) < entry.DAG.Watch.Interval {
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -175,6 +176,9 @@ type RestartScanner struct {
 	// onRunEnd, when set, learns the DAG of each run end the scanner reads,
 	// so another loop can follow run ends without reading the events again.
 	onRunEnd func(dagName string)
+	// followsRunEnds, when set, reports whether that loop needs the run
+	// ends now.
+	followsRunEnds func() bool
 
 	lastErrorLog      map[string]time.Time
 	lastEventErrorLog time.Time
@@ -262,16 +266,22 @@ func (s *RestartScanner) Start(ctx context.Context) {
 
 func (s *RestartScanner) scan(ctx context.Context) {
 	now := s.cfg.Clock()
-	// The events are read on every scan, with or without a DAG that has a
-	// restart policy: the backfill dispatcher follows run ends through
-	// onRunEnd.
-	s.readEvents(ctx, now)
+	entries := s.cfg.Entries()
+	// The events are read while a DAG has a restart policy, or while the
+	// backfill dispatcher follows run ends through onRunEnd. Otherwise none
+	// are read, and the next scan that reads them starts at the head of the
+	// event store and checks every DAG, as the first scan does.
+	if slices.ContainsFunc(entries, isService) || (s.followsRunEnds != nil && s.followsRunEnds()) {
+		s.readEvents(ctx, now)
+	} else {
+		s.tailing = false
+	}
 	services := make(map[string]struct{})
-	for _, entry := range s.cfg.Entries() {
+	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return
 		}
-		if entry.DAG == nil || !entry.DAG.RestartPolicy.Enabled() {
+		if !isService(entry) {
 			continue
 		}
 		services[entry.DAG.Name] = struct{}{}
@@ -281,6 +291,11 @@ func (s *RestartScanner) scan(ctx context.Context) {
 	}
 	s.forgetOthers(ctx, services)
 	s.shareBackoff(ctx, now)
+}
+
+// isService reports whether entry is a DAG with a restart policy.
+func isService(entry DAGEntry) bool {
+	return entry.DAG != nil && entry.DAG.RestartPolicy.Enabled()
 }
 
 // shareBackoff saves the backoff of the DAGs whose runs fail, when it changed.

@@ -150,8 +150,9 @@ func withMarkerRefreshGap(gap time.Duration) EntryReaderOption {
 	}
 }
 
-// withWatcherFactory replaces the file watcher implementation.
-func withWatcherFactory(factory func() filenotify.FileWatcher) EntryReaderOption {
+// WithWatcher makes the reader take its file watcher from factory. The
+// reader closes the watcher it takes when it stops.
+func WithWatcher(factory func() filenotify.FileWatcher) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.newWatcher = factory
 	}

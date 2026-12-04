@@ -270,17 +270,26 @@ func (h *restartHarness) withHistory() *fakeHistoryStore {
 type fakeRunEvents struct {
 	pending []*eventstore.Event
 	headErr error
+	// reads counts the reads of the store, heads included.
+	reads int
 }
 
 func (f *fakeRunEvents) add(dagName string, status ir.Status) {
 	f.pending = append(f.pending, &eventstore.Event{DAGName: dagName, Status: status.String()})
 }
 
+// DAGRunHeadCursor skips the events added before it, as the head of the
+// store does.
 func (f *fakeRunEvents) DAGRunHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
+	f.reads++
+	if f.headErr == nil {
+		f.pending = nil
+	}
 	return eventstore.DAGRunCursor{}, f.headErr
 }
 
 func (f *fakeRunEvents) ReadDAGRunEvents(context.Context, eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
+	f.reads++
 	events := f.pending
 	f.pending = nil
 	return events, eventstore.DAGRunCursor{}, nil
@@ -903,6 +912,7 @@ func TestRestartScannerReportsRunEnds(t *testing.T) {
 	events := h.withEvents()
 	var ended []string
 	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
+	h.scanner.followsRunEnds = func() bool { return true }
 	h.scan()
 
 	events.add("etl", ir.Running)
@@ -911,6 +921,41 @@ func TestRestartScannerReportsRunEnds(t *testing.T) {
 	events.add("etl", ir.Queued)
 	h.scan()
 	assert.Equal(t, []string{"etl", "report"}, ended)
+}
+
+// The scanner reads no event while no DAG has a restart policy and no
+// backfill follows run ends. Once one does, it starts at the head of the
+// event store, so the run ends of the idle time are not reported.
+func TestRestartScannerIdlesWithoutWork(t *testing.T) {
+	t.Parallel()
+	h := newRestartHarness(t)
+	events := h.withEvents()
+	var ended []string
+	follows := false
+	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
+	h.scanner.followsRunEnds = func() bool { return follows }
+	h.scan()
+	h.scan()
+	assert.Zero(t, events.reads)
+
+	events.add("etl", ir.Succeeded)
+	follows = true
+	h.scan()
+	assert.Empty(t, ended, "an end from the idle time is not reported")
+
+	events.add("etl", ir.Failed)
+	h.scan()
+	assert.Equal(t, []string{"etl"}, ended)
+
+	follows = false
+	reads := events.reads
+	h.scan()
+	assert.Equal(t, reads, events.reads)
+
+	// A DAG with a restart policy needs the events without a backfill.
+	h.entries = append(h.entries, DAGEntry{DefinitionID: "svc", DAG: serviceDAG("svc", ir.RestartPolicyAlways)})
+	h.scan()
+	assert.Greater(t, events.reads, reads)
 }
 
 func TestRestartIsSchedulerManaged(t *testing.T) {
