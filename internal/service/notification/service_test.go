@@ -633,13 +633,9 @@ func TestService_WebhookBodyTemplateRetryDoesNotResendDeliveredEvents(t *testing
 	}))
 	defer server.Close()
 
-	// A client of its own: closing a parallel test's server closes the idle
-	// connections of the shared default transport, which can fail a request
-	// whose response already arrived and so trigger a resend.
 	svc := New(
 		newMemoryStore(),
 		nil,
-		WithHTTPClient(server.Client()),
 		WithDeliveryRetry(DeliveryRetryConfig{MaxAttempts: 3}),
 	)
 	target := notificationmodel.Target{
