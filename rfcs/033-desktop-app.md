@@ -230,9 +230,9 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   starting the previous service until the new app hands over, even if the
   new app cannot open. The handoff is recorded in phases in
   `settings.json`; a host that starts mid-handoff waits and starts
-  `start-all` only once the new registration is recorded. Phase 0 verifies
-  that an agent registered from that folder survives an app update and a
-  new login.
+  `start-all` only once the new registration is recorded. The host starts
+  `start-all` in its own process group, as runs are, so only the lifeline
+  stops it. The macOS service check below records what was verified.
 - **Linux:** `KillMode=process` limits a stop to the host, which closes the
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
@@ -243,6 +243,43 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   isolation unavailable". Phase 0 tests the exact non-admin task on every
   supported Windows version; where the task's job refuses breakaway, the
   host relaunches itself through Explorer, outside any job.
+
+#### macOS service check
+
+A prototype service bundle, signed ad hoc and with the Developer ID
+certificate, was checked on GitHub-hosted macOS 15.8 (arm64 and x86_64)
+and 26.7 (arm64). Hosted macOS 13 and 14 runners are retired, and a runner
+can neither log in again nor approve a privacy prompt, so grants were
+written to the privacy database as an approval stores them, and the signed
+alpha repeats those parts by hand.
+
+- **Registration:** the agent of the copy in `versions/<version>/` is
+  enabled without approval and starts at once. launchd restarts it about
+  10 seconds after a non-zero exit or a kill, and leaves it stopped after
+  exit 0 until the next login or `launchctl kickstart`.
+- **App update:** Background Task Management keeps one item per service
+  bundle ID, pointing at the registered copy, so replacing or deleting the
+  app bundle does not affect the service.
+- **Handoff:** unregistering sends the running host SIGTERM, and launchd
+  gives the job 5 seconds to exit; registering the new copy starts it at
+  once. Registering a second copy while one is registered reports success
+  and changes nothing, and the registration status does not name the copy,
+  so the handoff unregisters first and `settings.json` stays the record of
+  the active version.
+- **Process groups:** when the host exits, launchd kills the rest of its
+  process group; processes in their own group keep running.
+- **New login:** not observed, since a hosted runner does not return from
+  a reboot. launchd accepts the job only from the Service Management
+  daemon, which loads it at login from the item above; that item stays
+  enabled and on the copy after the app changes, and registering again
+  restarts a job that was removed.
+- **Privacy grants:** macOS attributes every process the host starts,
+  `dagu` copies in `run-binaries/` included, to the service bundle, so the
+  prompt and System Settings name it, and a grant to the app or to `dagu`
+  has no effect. A grant is kept by bundle ID and designated requirement:
+  with the Developer ID signature it applied to the next version's copy in
+  a new folder, and with ad hoc signing it did not. A service that keeps
+  its bundle ID and team needs no separate signed helper.
 
 ### Admission and stop
 
@@ -515,9 +552,10 @@ instruction.
   stays for the machine-wide service.
 - **Linux:** an x86_64 AppImage built on Ubuntu 22.04, and `.deb` and
   `.rpm` built with nfpm. arm64 follows.
-- **macOS privacy grants:** the signed alpha checks which executable macOS
-  names for `dagu computer` grants and that a grant survives an update; if
-  not, computer steps run through a stable signed helper.
+- **macOS privacy grants:** `dagu computer` grants belong to the service
+  bundle (macOS service check). The signed alpha confirms with grants given
+  in System Settings that they survive an update; if not, computer steps
+  run through a stable signed helper.
 - A `desktop` job in `release.yaml` runs after `goreleaser`, wraps the
   published binaries, signs with the existing secrets plus the Tauri
   updater key, and moves each channel head only after every payload is
