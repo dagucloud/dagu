@@ -82,7 +82,6 @@ func newWorkspaceInstall(t *testing.T) *workspaceInstall {
 		"logs/invoices/dag-run_1/run.log",
 		"data/artifacts/invoices/dag-run_0/old.md",
 		"data/artifacts/2026/01/02/" + invoicesArtifactDir + "/report.md",
-		"data/queue/invoices/item_low_20260102_000000_000000000Z_run_9.json",
 		"data/suspend/invoices.suspend",
 		"data/dag-settings/invoices.json",
 		"data/scheduler/dags/invoices.json",
@@ -95,6 +94,7 @@ func newWorkspaceInstall(t *testing.T) *workspaceInstall {
 	require.NoError(t, fileartifact.WriteRecord(
 		filepath.Join(in.root, "data/artifacts/2026/01/02", invoicesArtifactDir+artifactpath.MetaSuffix),
 		fileartifact.Record{Version: fileartifact.RecordVersion, Name: "invoices", DAGRunID: "run_1"}))
+	in.writeQueueItem(t, "invoices", "run_9")
 	put := func(dir, id, data string) {
 		now := time.Now()
 		require.NoError(t, persisfile.NewCollection(filepath.Join(in.root, "data", dir)).Create(ctx,

@@ -93,6 +93,10 @@ func planWorkspaceMoves(
 		}
 		return names[ws]
 	}
+	queued, err := persisfile.ReadQueueRecords(from)
+	if err != nil {
+		return nil, err
+	}
 	allNames := make([]string, 0, len(dags))
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
@@ -119,7 +123,7 @@ func planWorkspaceMoves(
 		if owners := nameOwners[key]; len(owners) > 1 {
 			attention = append(attention, sharedItem(attentionSharedName, dag.name, owners, projectOf))
 			for _, spelling := range spellings(dags, key) {
-				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, byRunLabels)
+				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, queued, byRunLabels)
 				if err != nil {
 					return nil, err
 				}
@@ -127,10 +131,9 @@ func planWorkspaceMoves(
 			}
 		} else {
 			found, err = persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
-				Name:     dag.name,
-				OwnQueue: ownsQueue(cfg, dags, dag),
-				Others:   slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
-			})
+				Name:   dag.name,
+				Others: slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
+			}, queued)
 			if err != nil {
 				return nil, err
 			}
@@ -269,20 +272,6 @@ func spellings(dags []scannedDAG, key string) []string {
 		}
 	}
 	return names
-}
-
-// ownsQueue reports whether dag's runs wait in the queue of its own name,
-// which no queue of config.yaml and no other DAG uses.
-func ownsQueue(cfg *config.Config, dags []scannedDAG, dag scannedDAG) bool {
-	if dag.queue != "" && dag.queue != dag.name {
-		return false
-	}
-	if slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == dag.name }) {
-		return false
-	}
-	return !slices.ContainsFunc(dags, func(other scannedDAG) bool {
-		return other.name != dag.name && other.queue == dag.name
-	})
 }
 
 // uniqueMoves drops each move of a path that an earlier move moves, as when

@@ -26,12 +26,16 @@ const (
 	queueDateTimeUTC         = "20060102_150405"
 	queueItemIDMaxCollisions = 1000
 	queuePollInterval        = 2 * time.Second
+	// queueAdmissionPrefix starts the IDs of admission records, which a queue
+	// holds apart from its items.
+	queueAdmissionPrefix = "admission_"
 )
 
 var (
 	_ queue.QueueStore          = (*QueueStore)(nil)
 	_ queue.Summarizer          = (*QueueStore)(nil)
 	_ queue.RetryAdmissionStore = (*QueueStore)(nil)
+	_ queue.AdmissionStore      = (*QueueStore)(nil)
 )
 
 // QueueStore implements [queue.QueueStore] on top of a [persis.Collection].
@@ -81,15 +85,36 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 	if name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
 		return false, errors.New("queue store: incomplete retry admission identity")
 	}
-	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
-		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
-	}
 	queuedAt, err := time.Parse(time.RFC3339Nano, identity.QueuedAt)
 	if err != nil {
 		return false, fmt.Errorf("queue store: invalid admission time: %w", err)
 	}
-	itemID := newQueueItemID(priority, fmt.Sprintf("%x", sha256.Sum256([]byte(identity.ID))), queuedAt)
-	payload := queueItemPayload{FileName: itemID + ".json", DAGRun: dagRun, QueuedAt: queuedAt, Admission: &identity}
+	return s.ensureAdmittedItem(ctx, name, priority, identity.ID, queueItemPayload{DAGRun: dagRun, QueuedAt: queuedAt, Admission: &identity})
+}
+
+// EnsureAdmissionItem creates the item of a new run's admission unless it
+// exists, ordered by the admission's EnqueuedAt.
+func (s *QueueStore) EnsureAdmissionItem(ctx context.Context, admission queue.Admission) error {
+	identity := admission.Identity
+	if admission.Queue == "" || admission.DAGRun.Name == "" || admission.DAGRun.ID == "" ||
+		identity.ID == "" || identity.AttemptID == "" || admission.EnqueuedAt.IsZero() {
+		return errors.New("queue store: incomplete admission")
+	}
+	_, err := s.ensureAdmittedItem(ctx, admission.Queue, admission.Priority, identity.ID,
+		queueItemPayload{DAGRun: admission.DAGRun, QueuedAt: admission.EnqueuedAt.UTC(), RunAdmission: &identity})
+	return err
+}
+
+// ensureAdmittedItem creates payload as the item that admissionID names, or
+// confirms that item exists with the same payload. Reopening the store or
+// racing another publisher cannot create a second item.
+func (s *QueueStore) ensureAdmittedItem(ctx context.Context, name string, priority queue.QueuePriority, admissionID string, payload queueItemPayload) (bool, error) {
+	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
+		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
+	}
+	queuedAt := payload.QueuedAt
+	itemID := newQueueItemID(priority, fmt.Sprintf("%x", sha256.Sum256([]byte(admissionID))), queuedAt)
+	payload.FileName = itemID + ".json"
 	data, err := persis.Encode(payload)
 	if err != nil {
 		return false, err
@@ -108,9 +133,9 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 		if err := persis.Decode(record, &existing); err != nil {
 			return false, err
 		}
-		if existing.FileName != payload.FileName || existing.DAGRun != dagRun ||
-			!existing.QueuedAt.Equal(queuedAt) || existing.Admission == nil || *existing.Admission != identity {
-			return false, errors.New("queue store: retry admission identity conflicts with existing item")
+		if existing.FileName != payload.FileName || existing.DAGRun != payload.DAGRun || !existing.QueuedAt.Equal(queuedAt) ||
+			!sameIdentity(existing.Admission, payload.Admission) || !sameIdentity(existing.RunAdmission, payload.RunAdmission) {
+			return false, errors.New("queue store: admission conflicts with existing item")
 		}
 	} else if err != nil {
 		return false, err
@@ -119,9 +144,76 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 		return idx.append(priority, itemID)
 	}); err != nil {
-		return false, fmt.Errorf("queue store: index retry admission: %w", err)
+		return false, fmt.Errorf("queue store: index admitted item: %w", err)
 	}
 	return created, nil
+}
+
+func sameIdentity(a, b *queue.RetryAdmissionIdentity) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// RecordAdmission records a new run's admission in its queue, apart from the
+// queue's items.
+func (s *QueueStore) RecordAdmission(ctx context.Context, admission queue.Admission) error {
+	if admission.Queue == "" || admission.DAGRun.Name == "" || admission.DAGRun.ID == "" || admission.Identity.ID == "" {
+		return errors.New("queue store: incomplete admission")
+	}
+	data, err := persis.Encode(admission)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	return s.col.Put(ctx, &persis.Record{ID: admissionRecordID(admission), Data: data, CreatedAt: now, UpdatedAt: now})
+}
+
+// Admissions returns the admissions recorded in every queue that it can read.
+// A record that fails to read is retried on the next call. A record that is
+// not valid JSON, or not an admission, stays that way, since records are
+// written whole, so it is discarded. Either is named in the returned error.
+func (s *QueueStore) Admissions(ctx context.Context) ([]queue.Admission, error) {
+	ids, err := s.queueRecordIDs(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var (
+		admissions []queue.Admission
+		errs       []error
+	)
+	for _, id := range ids {
+		if _, name, ok := splitQueueRecordID(id); !ok || !strings.HasPrefix(name, queueAdmissionPrefix) {
+			continue
+		}
+		rec, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			continue
+		}
+		var admission queue.Admission
+		if err == nil {
+			err = persis.Decode(rec, &admission)
+			if err != nil {
+				err = fmt.Errorf("%w: %v", persis.ErrCorrupt, err)
+			}
+		}
+		switch {
+		case err == nil:
+			admissions = append(admissions, admission)
+		case errors.Is(err, persis.ErrCorrupt):
+			errs = append(errs, errors.Join(fmt.Errorf("queue store: discarded unreadable admission %q: %w", id, err), s.col.Delete(ctx, id)))
+		default:
+			errs = append(errs, fmt.Errorf("queue store: read admission %q: %w", id, err))
+		}
+	}
+	return admissions, errors.Join(errs...)
+}
+
+// ForgetAdmission removes a recorded admission.
+func (s *QueueStore) ForgetAdmission(ctx context.Context, admission queue.Admission) error {
+	return s.col.Delete(ctx, admissionRecordID(admission))
+}
+
+func admissionRecordID(admission queue.Admission) string {
+	return queueRecordID(admission.Queue, fmt.Sprintf("%s%x", queueAdmissionPrefix, sha256.Sum256([]byte(admission.Identity.ID))))
 }
 
 func (s *QueueStore) createQueueItem(

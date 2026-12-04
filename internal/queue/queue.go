@@ -95,8 +95,9 @@ type QueuedItemData interface {
 	Data() (*ir.DAGRunRef, error)
 }
 
-// RetryAdmissionIdentity binds a queue item to one persisted checkpoint and
-// retry generation. Legacy items do not carry this identity.
+// RetryAdmissionIdentity binds a queue item to one queued attempt: a new
+// run's, or a checkpoint's retry generation. Legacy items do not carry this
+// identity.
 type RetryAdmissionIdentity struct {
 	ID         string       `json:"id"`
 	AttemptID  string       `json:"attemptId"`
@@ -117,4 +118,41 @@ type RetryAdmissionStore interface {
 // RetryAdmissionItem exposes the checkpoint identity on a recoverable item.
 type RetryAdmissionItem interface {
 	RetryAdmission() *RetryAdmissionIdentity
+}
+
+// RunAdmissionItem exposes the identity of a new run's item: the attempt
+// it admits.
+type RunAdmissionItem interface {
+	RunAdmission() *RetryAdmissionIdentity
+}
+
+// Admission is the queue item a new run is owed, recorded before the run
+// becomes visible and kept until the item is published.
+type Admission struct {
+	Queue    string                 `json:"queue"`
+	Priority QueuePriority          `json:"priority"`
+	DAGRun   ir.DAGRunRef           `json:"dagRun"`
+	Identity RetryAdmissionIdentity `json:"identity"`
+	// EnqueuedAt is when the run was created. It orders the item among the
+	// items of its queue, and locates the run without a search of its DAG's
+	// run history.
+	EnqueuedAt time.Time `json:"enqueuedAt"`
+}
+
+// AdmissionStore keeps the admissions of new runs, so that a run recorded as
+// queued reaches its queue even when its publisher stops first.
+type AdmissionStore interface {
+	// RecordAdmission durably records an admission.
+	RecordAdmission(ctx context.Context, admission Admission) error
+	// Admissions returns the recorded admissions it can read. Its error names
+	// those it cannot, which do not keep the others from being returned. One
+	// that can never be read is discarded.
+	Admissions(ctx context.Context) ([]Admission, error)
+	// ForgetAdmission removes a recorded admission. Removing one that is not
+	// recorded succeeds.
+	ForgetAdmission(ctx context.Context, admission Admission) error
+	// EnsureAdmissionItem durably creates the item of an admission unless it
+	// exists, and never a second one beside it. The item carries the
+	// admission's identity, which RunAdmissionItem exposes.
+	EnsureAdmissionItem(ctx context.Context, admission Admission) error
 }

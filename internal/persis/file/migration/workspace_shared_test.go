@@ -12,10 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,12 +49,12 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 		"data/suspend/report-default.suspend",
 		"data/suspend/dup-a.suspend",
 		"data/suspend/dup-b.suspend",
-		"data/queue/report/item_low_20260102_000000_000000000Z_run_b.json",
-		"data/queue/report/item_low_20260102_000000_000000000Z_run_d.json",
-		"data/queue/report/item_low_20260102_000000_000000000Z_x_run_b.json",
 		"data/slot-index/7265706f7274/2026-01-02.jsonl",
 	} {
 		writeFile(t, filepath.Join(in.root, rel))
+	}
+	for _, runID := range []string{"run_b", "run_d", "x_run_b"} {
+		in.writeQueueItem(t, "report", runID)
 	}
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
@@ -80,6 +84,160 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 
 	assert.Equal(t, []attentionItem{{Kind: attentionSharedName, DAG: "report", Projects: []string{"billing", "default"}}},
 		readAttention(t, in))
+}
+
+// The queue records of a run that a scheduler admitted move with the run:
+// its item, which its admission names, and an admission not yet published
+// as an item, in whichever queue holds them, the DAG's own or one set by
+// its queue field. The scheduler of the run's project can then dispatch it.
+func TestRunMovesQueueRecordsOfAdmittedRuns(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/report.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
+	in.writeFile(t, "dags/report-default.yaml", "name: report\nsteps:\n  - run: echo default\n")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	in.writeRun(t, runs, "report", "run_published", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_pending", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_shared", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_shared_pending", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_default", nil, 1)
+	in.writeAdmissions(t,
+		[]queue.Admission{
+			admissionOf("report", "report", "run_published"),
+			admissionOf("shared", "report", "run_shared"),
+			admissionOf("report", "report", "run_default"),
+		},
+		[]queue.Admission{
+			admissionOf("report", "report", "run_pending"),
+			admissionOf("shared", "report", "run_shared_pending"),
+		})
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "report", "shared")
+	assert.Equal(t, []string{"report/run_published", "shared/run_shared"}, items)
+	assert.ElementsMatch(t, []string{"report/run_pending", "shared/run_shared_pending"}, admissions)
+	items, admissions = in.queuedRuns(t, "default", "report", "shared")
+	assert.Equal(t, []string{"report/run_default"}, items)
+	assert.Empty(t, admissions)
+}
+
+// A DAG that only one project's DAGs name takes along the queue records of
+// its runs in a queue that its queue field shares with another project's
+// DAG, whose records stay.
+func TestRunMovesQueueRecordsFromSharedQueue(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/ledger.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo billing\n")
+	in.writeFile(t, "dags/audit.yaml", "queue: shared\nsteps:\n  - run: echo default\n")
+	in.writeAdmissions(t,
+		[]queue.Admission{admissionOf("shared", "ledger", "run_published"), admissionOf("shared", "audit", "run_audit")},
+		[]queue.Admission{admissionOf("shared", "ledger", "run_pending")})
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "shared")
+	assert.Equal(t, []string{"shared/run_published"}, items)
+	assert.Equal(t, []string{"shared/run_pending"}, admissions)
+	items, admissions = in.queuedRuns(t, "default", "shared")
+	assert.Equal(t, []string{"shared/run_audit"}, items)
+	assert.Empty(t, admissions)
+}
+
+// Queue records that v2 kept on another disk through a link move with their
+// runs, and the project's stores find them there, its pending admissions
+// too.
+func TestRunMovesQueueRecordsOnLinkedDisk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symbolic links needs a privilege on Windows")
+	}
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/ledger.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo billing\n")
+	in.writeAdmissions(t,
+		[]queue.Admission{admissionOf("shared", "ledger", "run_published")},
+		[]queue.Admission{admissionOf("shared", "ledger", "run_pending")})
+	queueDir := filepath.Join(in.root, "data", "queue")
+	disk := filepath.Join(in.root, "disk", "queue")
+	require.NoError(t, os.MkdirAll(filepath.Dir(disk), 0o750))
+	require.NoError(t, os.Rename(queueDir, disk))
+	require.NoError(t, os.Symlink(disk, queueDir))
+	m := newStateMigrator(t, in.cfg)
+	m.mover.sameFileSystem = otherFileSystem
+
+	require.NoError(t, m.Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "shared")
+	assert.Equal(t, []string{"shared/run_published"}, items)
+	assert.Equal(t, []string{"shared/run_pending"}, admissions)
+}
+
+// A DAG renamed only in case keeps its runs, on a file system that ignores
+// case, in the directory of its former name. The queue records of those runs
+// name the former name and move with them.
+func TestRunMovesQueueRecordsOfDAGRenamedInCase(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(in.root, "data")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	in.writeFile(t, "dags/Report.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	in.writeRun(t, runs, "report", "run_published", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_pending", []string{"workspace=billing"}, 1)
+	in.writeAdmissions(t,
+		[]queue.Admission{admissionOf("report", "report", "run_published")},
+		[]queue.Admission{admissionOf("report", "report", "run_pending")})
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "report")
+	assert.Equal(t, []string{"report/run_published"}, items)
+	assert.Equal(t, []string{"report/run_pending"}, admissions)
+}
+
+// admissionOf returns an admission of the run runID of the DAG name to the
+// queue queueName.
+func admissionOf(queueName, name, runID string) queue.Admission {
+	status := &ir.DAGRunStatus{Name: name, DAGRunID: runID, AttemptID: "a1"}
+	return queue.NewAdmission(queueName, status, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+}
+
+// writeAdmissions writes to v2's queues the item of each of published and
+// each of pending, an admission not yet published as an item.
+func (in *workspaceInstall) writeAdmissions(t *testing.T, published, pending []queue.Admission) {
+	t.Helper()
+	ctx := context.Background()
+	v2Queue := store.NewQueueStore(persisfile.NewCollection(filepath.Join(in.root, "data", "queue")))
+	for _, admission := range published {
+		require.NoError(t, v2Queue.EnsureAdmissionItem(ctx, admission))
+	}
+	for _, admission := range pending {
+		require.NoError(t, v2Queue.RecordAdmission(ctx, admission))
+	}
+}
+
+// queuedRuns returns the runs of the items in the queues named queues of
+// project, and of the admissions of all its queues, each as queue/run.
+func (in *workspaceInstall) queuedRuns(t *testing.T, project string, queues ...string) (items, admissions []string) {
+	t.Helper()
+	ctx := context.Background()
+	q := store.NewQueueStore(persisfile.NewCollection(filepath.Join(in.cfg.Paths.DataDir, "projects", project, "state", "queue")))
+	for _, name := range queues {
+		listed, err := q.List(ctx, name)
+		require.NoError(t, err)
+		for _, item := range listed {
+			ref, err := item.Data()
+			require.NoError(t, err)
+			items = append(items, name+"/"+ref.ID)
+		}
+	}
+	recorded, err := q.Admissions(ctx)
+	require.NoError(t, err)
+	for _, admission := range recorded {
+		admissions = append(admissions, admission.Queue+"/"+admission.DAGRun.ID)
+	}
+	return items, admissions
 }
 
 // Files of one name in two projects, which recursive discovery finds, keep
@@ -190,6 +348,22 @@ func (in *workspaceInstall) writeFile(t *testing.T, rel, content string) {
 	path := filepath.Join(in.root, filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// writeQueueItem writes the item of the run runID of the DAG name to the
+// queue of that name, in the file that v2 named by the run.
+func (in *workspaceInstall) writeQueueItem(t *testing.T, name, runID string) {
+	t.Helper()
+	file := "item_low_20260102_000000_000000000Z_" + runID + ".json"
+	data, err := json.Marshal(map[string]any{
+		"fileName": file,
+		"dagRun":   ir.NewDAGRunRef(name, runID),
+		"queuedAt": "2026-01-02T00:00:00Z",
+	})
+	require.NoError(t, err)
+	path := filepath.Join(in.root, "data", "queue", name, file)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
 // writeRun records a finished run of the DAG called name, with attempts

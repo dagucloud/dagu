@@ -67,6 +67,8 @@ type QueueRequest struct {
 
 	// ProceedOnStatusCloseErr preserves legacy CLI enqueue behavior: publish
 	// the queue item after best-effort close so readers can see the queued status.
+	// It applies only to a queue store that does not record admissions; with
+	// one, a close error leaves nothing created.
 	ProceedOnStatusCloseErr bool
 
 	Now func() time.Time
@@ -85,18 +87,22 @@ type QueuedRun struct {
 	StatusCloseErr error
 }
 
-// EnqueueRun creates a queued DAG-run attempt, writes the queued status, closes
-// the attempt, then publishes the queue item. If any post-create step fails, the
-// created attempt is rolled back.
+// EnqueueRun creates a queued DAG-run attempt and publishes its queue item.
+//
+// When the queue store records admissions, the run becomes visible only
+// together with its queued status and a recorded admission, so a failure
+// before that leaves nothing created. A visible run is kept even if its
+// publication fails, since a request for the same run ID may already have been
+// refused; queue.RepairAdmissions publishes it.
+//
+// With any other queue store, EnqueueRun writes the queued status after
+// creating the attempt, and rolls the run back if a later step fails.
 func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
 
 	now := req.now()
-	dagRun := ir.NewDAGRunRef(req.DAG.Name, req.DAGRunID)
-	queueName := req.queueName()
-
 	logFile, err := logpath.Generate(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate log file name: %w", err)
@@ -106,6 +112,64 @@ func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	if admissions, ok := req.QueueStore.(queue.AdmissionStore); ok {
+		return enqueueAdmittedRun(ctx, req, admissions, now, logFile, artifactDir)
+	}
+	return enqueueRun(ctx, req, now, logFile, artifactDir)
+}
+
+// enqueueAdmittedRun records the run's admission while the store creates the
+// run, under the lock that also serializes duplicate checks for the run ID.
+// A request refused as a duplicate therefore always finds a run that has a
+// queued status and an admission.
+func enqueueAdmittedRun(ctx context.Context, req QueueRequest, admissions queue.AdmissionStore, now time.Time, logFile, artifactDir string) (*QueuedRun, error) {
+	dagRun := ir.NewDAGRunRef(req.DAG.Name, req.DAGRunID)
+	queueName := req.queueName()
+
+	var (
+		status    ir.DAGRunStatus
+		admission queue.Admission
+	)
+	opts := req.AttemptOptions
+	opts.QueuedStatus = func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error) {
+		status = queuedStatus(req, dagRun, attemptID, logFile, artifactDir, now)
+		admission = queue.NewAdmission(queueName, &status, now)
+		if err := admissions.RecordAdmission(ctx, admission); err != nil {
+			return status, fmt.Errorf("failed to record queue admission: %w", err)
+		}
+		return status, nil
+	}
+	attempt, err := req.DAGRunRepository.CreateAttempt(ctx, req.DAG, now, req.DAGRunID, opts)
+	if err != nil {
+		// The run never became visible, and queue.RepairAdmissions forgets
+		// an admission recorded for it.
+		return nil, fmt.Errorf("failed to create queued DAG run: %w", err)
+	}
+
+	if err := queue.PublishAdmission(ctx, admissions, admission); err != nil {
+		logger.Warn(ctx, "Failed to publish queued DAG run; the scheduler will publish it",
+			tag.DAG(req.DAG.Name),
+			tag.RunID(req.DAGRunID),
+			tag.Error(err),
+		)
+	}
+
+	return &QueuedRun{
+		DAGRun:      dagRun,
+		Attempt:     attempt,
+		Status:      status,
+		QueueName:   queueName,
+		LogFile:     logFile,
+		ArtifactDir: artifactDir,
+	}, nil
+}
+
+// enqueueRun writes the queued status after creating the attempt and
+// publishes the queue item, rolling the run back if any step fails.
+func enqueueRun(ctx context.Context, req QueueRequest, now time.Time, logFile, artifactDir string) (*QueuedRun, error) {
+	dagRun := ir.NewDAGRunRef(req.DAG.Name, req.DAGRunID)
+	queueName := req.queueName()
 
 	attempt, err := req.DAGRunRepository.CreateAttempt(ctx, req.DAG, now, req.DAGRunID, req.AttemptOptions)
 	if err != nil {
