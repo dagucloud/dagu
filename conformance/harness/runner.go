@@ -155,7 +155,11 @@ func (r *Runner) WithBinary(path string) *Runner {
 func CopyBinary(t *testing.T, dir string) string {
 	t.Helper()
 
-	src := daguBinary(t)
+	// A link to a symlink would still run the binary from its own folder.
+	src, err := filepath.EvalSymlinks(daguBinary(t))
+	if err != nil {
+		t.Fatalf("resolving DAGU_BIN: %v", err)
+	}
 	dst := filepath.Join(dir, filepath.Base(src))
 	if err := os.Link(src, dst); err == nil {
 		return dst
