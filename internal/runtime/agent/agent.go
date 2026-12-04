@@ -940,7 +940,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	payload, err := webhookPayload(a.dag.Params)
+	payload, err := webhookPayload(a.dag.Params, a.dag.WebhookPayloadWithheld)
 	if err != nil {
 		return err
 	}

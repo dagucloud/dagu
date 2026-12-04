@@ -174,15 +174,24 @@ steps:
 		require.ErrorIs(t, err, os.ErrNotExist, "the payload file outlives the run")
 	})
 
-	// A body is measured as the params JSON spells it, where each "<" takes
-	// six bytes. One that fits as itself but not so reaches steps only as a
-	// file.
-	t.Run("EscapedLargeOnlyAsFile", func(t *testing.T) {
+	// A body is withheld when an environment entry that would carry it would
+	// not fit, measured with everything else in it: here the params JSON
+	// entry, though the body would fit in an entry of its own.
+	t.Run("WithheldWhenParamsJSONWouldNotFit", func(t *testing.T) {
 		t.Parallel()
-		th := test.Setup(t)
 
-		dag := th.DAG(t, `
-name: webhook-escaped-large-payload
+		for name, body := range map[string]string{
+			// The params JSON spells each "<" in six bytes.
+			"EscapedBody": strings.Repeat("<", 25_000),
+			// The headers take the params JSON entry 10 bytes past 128 KiB.
+			"BodyWithHeaders": strings.Repeat("a", 131_020),
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				th := test.Setup(t)
+
+				dag := th.DAG(t, `
+name: webhook-params-json-too-long
 
 steps:
   - name: payload-sizes
@@ -197,15 +206,17 @@ steps:
       shell: bash
     output: ENV_ENTRIES
 `)
-		params := intake.WebhookRuntimeParams(strings.Repeat("<", 25_000), "{}")
-		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
-		require.NoError(t, err)
-		dag.DAG = loaded
-		dag.Agent().RunSuccess(t)
-		dag.AssertOutputs(t, map[string]any{
-			"PAYLOAD_SIZES": `0 25000 {"WEBHOOK_HEADERS":"{}"}`,
-			"ENV_ENTRIES":   "fits",
-		})
+				params := intake.WebhookRuntimeParams(body, "{}")
+				loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+				require.NoError(t, err)
+				dag.DAG = loaded
+				dag.Agent().RunSuccess(t)
+				dag.AssertOutputs(t, map[string]any{
+					"PAYLOAD_SIZES": fmt.Sprintf(`0 %d {"WEBHOOK_HEADERS":"{}"}`, len(body)),
+					"ENV_ENTRIES":   "fits",
+				})
+			})
+		}
 	})
 
 	// Withholding a body from params given as JSON leaves every other param

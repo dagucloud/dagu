@@ -578,6 +578,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_defs", buildParamDefs, func(out *ir.DAG, v []ir.ParamDef) { out.ParamDefs = v }),
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
+	dagField("webhook_payload_withheld", buildWebhookPayloadWithheld, func(out *ir.DAG, v bool) { out.WebhookPayloadWithheld = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
@@ -869,7 +870,7 @@ func (s *dagBuildState) validateScheduleParams() {
 			if plan.schema == nil {
 				_, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, input, nil)
 			} else {
-				_, err = resolveLegacyEntries(ctx, plan, input, nil, true)
+				_, _, err = resolveLegacyEntries(ctx, plan, input, nil, true)
 			}
 		case dagParamKindExternalSchema:
 			_, err = resolveExternalSchemaEntries(plan, input, nil)
@@ -933,9 +934,9 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
 	}
-	for _, p := range s.result.Params {
+	for _, p := range ir.ReferencedParams(s.result.Params, s.result.WebhookPayloadWithheld) {
 		if k, v, ok := strings.Cut(p, "="); ok {
-			scope = scope.WithEntry(k, ir.ReferencedParamValue(k, v), cmnvalue.EnvSourceParam)
+			scope = scope.WithEntry(k, v, cmnvalue.EnvSourceParam)
 		}
 	}
 	// Merged env is ordered base-config entries first, DAG's own entries after,
@@ -2367,6 +2368,9 @@ type paramsResult struct {
 	ParamDefs     []ir.ParamDef
 	ParamSchema   json.RawMessage
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
+	// WebhookPayloadWithheld reports that the webhook body is withheld from
+	// the params: ParamsJSON leaves it out, and references see it empty.
+	WebhookPayloadWithheld bool
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
 }
@@ -2383,9 +2387,9 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.paramsJSON = result.ParamsJSON
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
-			for _, p := range result.Params {
+			for _, p := range ir.ReferencedParams(result.Params, result.WebhookPayloadWithheld) {
 				if k, v, ok := strings.Cut(p, "="); ok {
-					paramVars[k] = ir.ReferencedParamValue(k, v)
+					paramVars[k] = v
 				}
 			}
 			ctx.envScope.scope = ctx.envScope.scope.WithEntries(paramVars, cmnvalue.EnvSourceParam)
@@ -2415,10 +2419,10 @@ func paramValuesFromResult(result *paramsResult) cmnvalue.Values {
 		return nil
 	}
 	params := make(cmnvalue.Values)
-	for _, param := range result.Params {
+	for _, param := range ir.ReferencedParams(result.Params, result.WebhookPayloadWithheld) {
 		name, value, ok := strings.Cut(param, "=")
 		if ok && isParamReferenceName(name) {
-			params[name] = ir.ReferencedParamValue(name, value)
+			params[name] = value
 		}
 	}
 	if len(params) == 0 {
@@ -2451,6 +2455,14 @@ func buildParamsJSON(ctx buildContext, d *dag) (string, error) {
 	return result.ParamsJSON, nil
 }
 
+func buildWebhookPayloadWithheld(ctx buildContext, d *dag) (bool, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return false, err
+	}
+	return result.WebhookPayloadWithheld, nil
+}
+
 func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
 	result, err := parseParamsInternal(ctx, d)
 	if err != nil {
@@ -2481,94 +2493,71 @@ func detectJSONParams(input string) string {
 	return ""
 }
 
-// buildResolvedParamsJSON returns the params as JSON: the input itself when
-// it is JSON, which keeps its structure, without the members that name a
-// withheld param; else the resolved params without the withheld ones.
+// buildResolvedParamsJSON returns a JSON representation of the resolved params.
+// If the raw input was JSON, the original payload is returned to preserve structure.
 func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, error) {
-	if paramsJSON := detectJSONParams(rawInput); paramsJSON != "" {
-		if kept, ok := withoutWithheldParams(paramsJSON); ok {
-			return kept, nil
-		}
+	if rawJSON := detectJSONParams(rawInput); rawJSON != "" {
+		return rawJSON, nil
 	}
 	return marshalParamPairs(paramPairs)
 }
 
-// withoutWithheldParams returns JSON params input without each member that
-// names a withheld param, in each shape that params are read from: an object,
-// or an array of objects and positional values. Every other value keeps its
-// JSON as written, and so its type. Input that withholds nothing is returned
-// as is. It reports false for input that is not such JSON.
-func withoutWithheldParams(input string) (string, bool) {
-	if strings.HasPrefix(input, "{") {
-		return withoutWithheldMembers(input)
+// withoutParam returns params JSON without the member name, in each shape
+// that params JSON takes: an object, or an array of objects and positional
+// values. Every other value keeps its JSON, and so its type.
+func withoutParam(paramsJSON, name string) (string, error) {
+	kept, err := withoutMembers(paramsJSON, name)
+	if err != nil {
+		return "", fmt.Errorf("failed to remove %s from params JSON: %w", name, err)
 	}
-	var items []json.RawMessage
-	if json.Unmarshal([]byte(input), &items) != nil {
-		return "", false
-	}
-	kept := make([]string, len(items))
-	withheld := false
-	for i, item := range items {
-		kept[i] = string(item)
-		if len(item) == 0 || item[0] != '{' {
-			continue
-		}
-		object, ok := withoutWithheldMembers(kept[i])
-		if !ok {
-			return "", false
-		}
-		withheld = withheld || object != kept[i]
-		kept[i] = object
-	}
-	if !withheld {
-		return input, true
-	}
-	return "[" + strings.Join(kept, ",") + "]", true
+	return kept, nil
 }
 
-// withoutWithheldMembers returns the JSON object without each member that
-// names a withheld param, or the object as is when none does.
-func withoutWithheldMembers(object string) (string, bool) {
-	decoder := json.NewDecoder(strings.NewReader(object))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return "", false
+// withoutMembers returns the JSON object without the member name, or the JSON
+// array with each object in it without that member.
+func withoutMembers(value, name string) (string, error) {
+	if strings.HasPrefix(value, "[") {
+		var items []json.RawMessage
+		if err := json.Unmarshal([]byte(value), &items); err != nil {
+			return "", err
+		}
+		kept := make([]string, len(items))
+		for i, item := range items {
+			kept[i] = string(item)
+			if strings.HasPrefix(kept[i], "{") {
+				object, err := withoutMembers(kept[i], name)
+				if err != nil {
+					return "", err
+				}
+				kept[i] = object
+			}
+		}
+		return "[" + strings.Join(kept, ",") + "]", nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(value))
+	if _, err := decoder.Token(); err != nil {
+		return "", err
 	}
 	var members []string
-	withheld := false
 	for decoder.More() {
-		token, err := decoder.Token()
-		name, ok := token.(string)
-		if err != nil || !ok {
-			return "", false
+		key, err := decoder.Token()
+		if err != nil {
+			return "", err
 		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return "", false
+		var member json.RawMessage
+		if err := decoder.Decode(&member); err != nil {
+			return "", err
 		}
-		if ir.WithheldParam(name, jsonParamValueText(value)) {
-			withheld = true
+		if key == name {
 			continue
 		}
-		key, err := json.Marshal(name)
+		quotedKey, err := json.Marshal(key)
 		if err != nil {
-			return "", false
+			return "", err
 		}
-		members = append(members, string(key)+":"+string(value))
+		members = append(members, string(quotedKey)+":"+string(member))
 	}
-	if !withheld {
-		return object, true
-	}
-	return "{" + strings.Join(members, ",") + "}", true
-}
-
-// jsonParamValueText returns the param text of a JSON value, as params read
-// from JSON give it.
-func jsonParamValueText(value json.RawMessage) string {
-	decoded, ok := decodeJSONNumbers(string(value))
-	if !ok {
-		return string(value)
-	}
-	return jsonParamText(decoded)
+	return "{" + strings.Join(members, ",") + "}", nil
 }
 
 func parseDAGRetryInterval(v any) (time.Duration, string, error) {
@@ -2664,23 +2653,22 @@ func retryFieldLabel(fieldName string) string {
 	return fieldName
 }
 
-// marshalParamPairs converts the final param pairs into a JSON object string,
-// leaving out each withheld param. Returns an empty string when there are no
-// named params.
+// marshalParamPairs converts the final param pairs into a JSON object string.
+// Returns an empty string when there are no params to serialize.
 func marshalParamPairs(paramPairs []paramPair) (string, error) {
+	if len(paramPairs) == 0 {
+		return "", nil
+	}
+
 	payload := make(map[string]string, len(paramPairs))
-	named := false
 	for _, pair := range paramPairs {
 		if pair.Name == "" {
 			continue
 		}
-		named = true
-		if !ir.WithheldParam(pair.Name, pair.Value) {
-			payload[pair.Name] = pair.Value
-		}
+		payload[pair.Name] = pair.Value
 	}
 
-	if !named {
+	if len(payload) == 0 {
 		return "", nil
 	}
 

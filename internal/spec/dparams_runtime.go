@@ -236,16 +236,20 @@ func parseRuntimeLegacyOverrideInput(value any) ([]paramPair, error) {
 	return pairs, nil
 }
 
-func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string, paramsList []string, metadataMode bool) ([]dagParamEntry, error) {
+// resolveLegacyEntries resolves the plan's entries with the given params. A
+// webhook body that enters the scope of the params' evals is decided there,
+// before an eval after it can read it, and the decision is returned.
+func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string, paramsList []string, metadataMode bool) ([]dagParamEntry, payloadDecision, error) {
+	var payload payloadDecision
 	overridePairs, err := parseOverridePairs(rawParams, paramsList)
 	if err != nil {
-		return nil, err
+		return nil, payload, err
 	}
 	overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredRuntimeParamNamesForPlan(plan), plan.inheritedNames)
 
 	entries, overridden, err := applyOverridePairsTracked(plan.entries, overridePairs)
 	if err != nil {
-		return nil, err
+		return nil, payload, err
 	}
 
 	scope := buildParamEvalScope(ctx)
@@ -259,17 +263,28 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 				entries[i].Value, entries[i].HasValue, entries[i].Deferred = "", false, true
 				continue
 			}
-			if err := resolveLegacyEntry(ctx, &entries[i], plan.entries[i], overridden[i], &scope, params, paramDeclarations, i); err != nil {
-				return nil, err
+			if err := resolveLegacyEntry(ctx, &entries[i], plan.entries[i], overridden[i], scope, params, paramDeclarations, i); err != nil {
+				return nil, payload, err
 			}
-			continue
 		}
-		addEntryToParamScope(&scope, entries[i], i)
-		addEntryToParamValues(params, entries[i])
+		referenced := entries[i]
+		if referenced.HasValue && referenced.Name == ir.WebhookPayloadParam {
+			pairs := appendPassThroughPairs(runtimePairsFromEntries(entries), passThroughPairs)
+			paramsJSON, err := buildResolvedParamsJSON(pairs, paramsInput(rawParams, paramsList))
+			if err != nil {
+				return nil, payload, err
+			}
+			payload.decide(pairs, paramsJSON)
+			if payload.withheld {
+				referenced.Value = ""
+			}
+		}
+		addEntryToParamScope(&scope, referenced, i)
+		addEntryToParamValues(params, referenced)
 	}
 
 	if plan.schema == nil {
-		return appendPassThroughEntries(entries, passThroughPairs), nil
+		return appendPassThroughEntries(entries, passThroughPairs), payload, nil
 	}
 
 	// A param that waits for the run is neither required nor defaulted now:
@@ -278,12 +293,12 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 	if waiting {
 		schema, err = withoutRequired(plan.schema, deferredParamNames(entries))
 		if err != nil {
-			return nil, err
+			return nil, payload, err
 		}
 	}
 	entries, err = validateSchemaBackedEntries(entries, schema, plan.schemaProperties, plan.schemaOrder, metadataMode, false)
 	if err != nil {
-		return nil, err
+		return nil, payload, err
 	}
 	for i := range entries {
 		if entries[i].Deferred {
@@ -291,7 +306,7 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 		}
 	}
 
-	return appendPassThroughEntries(entries, passThroughPairs), nil
+	return appendPassThroughEntries(entries, passThroughPairs), payload, nil
 }
 
 // withoutRequired returns schema with names left out of its required list.
@@ -578,14 +593,12 @@ func resolveLegacyEntry(
 	entry *dagParamEntry,
 	base dagParamEntry,
 	overridden bool,
-	scope **cmnvalue.EnvScope,
+	scope *cmnvalue.EnvScope,
 	params cmnvalue.Values,
 	paramDeclarations cmnvalue.Values,
 	index int,
 ) error {
 	if overridden || strings.TrimSpace(base.Eval) == "" || ctx.opts.Has(buildFlagNoEval) {
-		addEntryToParamScope(scope, *entry, index)
-		addEntryToParamValues(params, *entry)
 		return nil
 	}
 
@@ -595,8 +608,8 @@ func resolveLegacyEntry(
 	}
 	consts := cmnvalue.Values(inheritedConsts(ctx))
 	var runtimeScope cmnvalue.RuntimeScope
-	if *scope != nil {
-		runtimeScope.Env = *scope
+	if scope != nil {
+		runtimeScope.Env = scope
 	}
 	runtimeScope.Consts = consts
 	runtimeScope.Params = params
@@ -618,8 +631,6 @@ func resolveLegacyEntry(
 		if base.HasValue {
 			entry.Value = base.Value
 			entry.HasValue = true
-			addEntryToParamScope(scope, *entry, index)
-			addEntryToParamValues(params, *entry)
 			return nil
 		}
 		return ir.NewValidationError(
@@ -631,8 +642,6 @@ func resolveLegacyEntry(
 
 	entry.Value = value
 	entry.HasValue = true
-	addEntryToParamScope(scope, *entry, index)
-	addEntryToParamValues(params, *entry)
 	return nil
 }
 
@@ -644,7 +653,7 @@ func addEntryToParamScope(scope **cmnvalue.EnvScope, entry dagParamEntry, index 
 	if name == "" {
 		return
 	}
-	*scope = (*scope).WithEntry(name, ir.ReferencedParamValue(name, entry.Value), cmnvalue.EnvSourceParam)
+	*scope = (*scope).WithEntry(name, entry.Value, cmnvalue.EnvSourceParam)
 }
 
 func addEntryToParamValues(params cmnvalue.Values, entry dagParamEntry) {
@@ -655,7 +664,7 @@ func addEntryToParamValues(params cmnvalue.Values, entry dagParamEntry) {
 	if !isParamReferenceName(name) {
 		return
 	}
-	params[name] = ir.ReferencedParamValue(name, entry.Value)
+	params[name] = entry.Value
 }
 
 func paramScopeName(entry dagParamEntry, index int) string {

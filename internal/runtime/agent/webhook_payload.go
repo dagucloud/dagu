@@ -26,11 +26,10 @@ type stepPayload struct {
 	cleanup func()
 }
 
-// webhookPayload gives a webhook run's steps the body as a file. A body that
-// ir.WithheldParam withholds is left out of the steps' params too, so it
-// reaches them only as the file. A run without a webhook body gets its params
-// as they are.
-func webhookPayload(params []string) (stepPayload, error) {
+// webhookPayload gives a webhook run's steps the body as a file. A withheld
+// body is left out of the steps' params too, so it reaches them only as the
+// file. A run without a webhook body gets its params as they are.
+func webhookPayload(params []string, withheld bool) (stepPayload, error) {
 	prefix := ir.WebhookPayloadParam + "="
 	i := slices.IndexFunc(params, func(p string) bool { return strings.HasPrefix(p, prefix) })
 	if i < 0 {
@@ -48,7 +47,7 @@ func webhookPayload(params []string) (stepPayload, error) {
 		return stepPayload{}, fmt.Errorf("failed to write webhook payload file: %w", err)
 	}
 	result := stepPayload{params: params, fileEnv: webhookPayloadFile + "=" + path, cleanup: cleanup}
-	if ir.WithheldParam(ir.WebhookPayloadParam, payload) {
+	if withheld {
 		result.params = slices.Delete(slices.Clone(params), i, i+1)
 	}
 	return result, nil
