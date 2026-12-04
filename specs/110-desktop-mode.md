@@ -222,12 +222,14 @@ The runtime folder is `run/` in the Desktop folder.
 - It is private: the user owns it, and on macOS and Linux group and others
   have no permission on it; on Windows its DACL is protected from
   inheritance and grants access only to the user.
+- The Desktop folder that holds it is owned by the user, and no other
+  account can write it.
 - It is on a file system that the OS reports as local. A network-mounted
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
   folder, private when they are missing.
-- A process that finds the runtime folder not private, or not on a local
-  file system, does not use it:
+- A process that finds the runtime folder or the Desktop folder breaking a
+  rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
     the message of [Messages](#messages), before they open a listener or a
     connection.
@@ -241,22 +243,22 @@ It holds, per profile:
 | `<key>.sock` | The local socket | [Local Socket](#local-socket) |
 | `<key>.lock` | The profile lock | [Profile Locks](#profile-locks) |
 | `<key>.start.lock` | The start lock | [Profile Locks](#profile-locks) |
-| `<key>.launch.json` | The launch record | [Lifeline](#lifeline) |
+| `<key>.<launch ID>.launch.json` | A launch record | [Lifeline](#lifeline) |
 | `web-servers/<instance ID>.json` | Private discovery records | [Discovery Records](#discovery-records) |
 
 `<key>` is the profile key that [Profile ID](#profile-id) defines.
 
 ### Profile ID
 
-The profile ID is the lowercase hexadecimal SHA-256 of this text, each line
-ended by a line feed:
+The profile ID is the lowercase hexadecimal SHA-256 of these five UTF-8
+fields, each followed by a NUL byte, which no path can hold:
 
 ```text
 dagu-profile-v1
-data=<data folder>
-dags=<DAGs folder>
-users=<users folder>
-config=<config file>
+<data folder>
+<DAGs folder>
+<users folder>
+<config file>
 ```
 
 Rules:
@@ -276,15 +278,17 @@ Rules:
 
 #### Profile Lock
 
-- A socket server takes the profile lock of its profile before it opens any
-  listener or takes the scheduler lock, and holds it until it exits.
+- A `start-all` in desktop mode, and every socket server, takes the
+  profile lock of its profile before it opens any listener or takes the
+  scheduler lock, and holds it until it exits. So a `start-all` that a
+  person runs through the desktop CLI cannot serve the profile of a running
+  desktop service.
 - When another process holds the lock, the server exits with code 1 and
   `Another Dagu serves this profile (process <pid>)`, where `<pid>` is the
   holder's process ID. It opens nothing.
 - A lock ends when its holder exits, however it exits. A server that is
   killed frees the lock.
-- A server that is not a socket server takes no profile lock, as before
-  this spec.
+- Other servers take no profile lock, as before this spec.
 
 #### Start Lock
 
@@ -309,7 +313,7 @@ The start lock orders the starts, stops, and discovery of one profile.
 | Flag | Value |
 | --- | --- |
 | `--lifeline` | `stdin`, the only value |
-| `--launch-id` | An ID the host chose for this launch |
+| `--launch-id` | An ID the host chose for this launch: 1 to 64 letters, digits, and `-` |
 | `--report-pipe` | The number of an inherited pipe: a file descriptor on macOS and Linux, a handle on Windows |
 
 `--launch-id` and `--report-pipe` need `--lifeline=stdin`.
@@ -359,26 +363,30 @@ Rules:
 
 #### Launch Record
 
-With `--launch-id`, the desktop service writes `<key>.launch.json` in the
-runtime folder before it takes the profile lock, replacing any earlier
-record:
+With `--launch-id`, the desktop service writes
+`<key>.<launch ID>.launch.json` in the runtime folder before it takes the
+profile lock:
 
 ```json
 {"launchId": "<the --launch-id value>", "pid": 4242}
 ```
 
-A host that finds a record with the launch ID it recorded knows the
-process ID of the service it started, and can wait for that process before
-it starts another. The service leaves the record when it exits.
+- Each launch has its own record, so a launch that fails on the profile
+  lock leaves the record of the service that holds it in place.
+- A host that finds the record of the launch ID it recorded knows the
+  process ID of the service it started, and can wait for that process
+  before it starts another.
+- The service removes its record when it exits. A host may remove a
+  record whose process no longer runs.
 
 #### Report Pipe
 
-With `--report-pipe=<n>`, once the service listens on its local socket, and
-its TCP listener listens or has failed, it writes one line of JSON to the
-pipe and closes it:
+With `--report-pipe=<n>`, once its local socket and its TCP listener each
+listen or have failed, the service writes one line of JSON to the pipe and
+closes it:
 
 ```json
-{"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": "http://127.0.0.1:8080"}
+{"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": "http://127.0.0.1:8080", "storeKeyFingerprint": "<fingerprint>"}
 ```
 
 | Field | Value |
@@ -387,16 +395,17 @@ pipe and closes it:
 | `url` | The address a browser opens, with the base path, or `null` when TCP failed |
 | `tcpError` | Why the TCP listener failed. Absent when it listens |
 | `socketError` | Why the local socket does not listen. Absent when it listens |
+| `storeKeyFingerprint` | The fingerprint of the [store key](#store-key) the service uses. The host records it in `storeKeys` when no fingerprint is recorded for the data folder |
 
 Rules:
 
 - The service writes the line also while a
   [migration waits](#migration-wait). A service that exits before it
   writes the line closes the pipe empty.
-- When the desktop service cannot listen on its TCP port, it keeps running
-  on the local socket alone, with scheduling, and reports `url: null` and
-  the `tcpError`. With port `0`, it listens on a port the OS picks and
-  reports it in `url`.
+- When one listener fails, the desktop service keeps running on the other,
+  with scheduling. When both fail, it keeps scheduling, and the line
+  carries both errors. With port `0`, it listens on a port the OS picks
+  and reports it in `url`.
 
 ### Local Socket
 
@@ -426,8 +435,9 @@ server-sent events, the terminal, and the MCP endpoint.
 - A client of this spec, such as the [MCP bridge](#mcp-bridge), connects
   only when the runtime folder is private, and on macOS and Linux only to a
   server whose effective user ID equals its own. It reads
-  `GET <api>/health` and checks that `profileId` is its own profile ID
-  before it sends anything else.
+  `GET <api>/health`, with the `apiPath` of the
+  [profile report](#profile-report), and checks that `profileId` is its own
+  profile ID before it sends anything else.
 
 #### Server Checks
 
@@ -525,6 +535,12 @@ Rules:
   completed with a bind of the same username and password.
 - In the desktop service, `POST <api>/auth/setup` answers `403` with
   `Set up Dagu in Dagu Desktop`, on TCP and on the socket.
+- Setup never runs over TCP. While the users folder holds no user and the
+  socket does not listen, the profile has no sign-in: the browser shows
+  `Set up Dagu in Dagu Desktop`, and the app shows the `socketError`. The
+  [runtime-folder](#eligibility) verdict rules out a socket path that the
+  OS cannot take, so this happens only while the socket cannot listen for
+  another reason, and ends when it can.
 
 ### Profile Report
 
@@ -550,6 +566,7 @@ login shell on first start and records what it needs.
     "paths.users_dir": "/Users/alice/.local/share/dagu/data/users"
   },
   "basePath": "",
+  "apiPath": "/api/v1",
   "kept": {"DAGU_TZ": "Asia/Tokyo"},
   "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
   "unsupported": ["DAGU_EXPERIMENT"],
@@ -564,11 +581,17 @@ login shell on first start and records what it needs.
 | `configFile` | The absolute config file |
 | `paths` | Every `paths.*` setting except `paths.executable`, with the absolute value it resolves to |
 | `basePath` | `base_path` as the server resolves it |
-| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that `dagu config --values` does not mask, other than `DAGU_ENCRYPTION_KEY`, with its value. A path is absolute. |
-| `credentials` | The names of the `DAGU_*` variables set whose settings `dagu config --values` masks, and `DAGU_ENCRYPTION_KEY` when it is set |
+| `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
+| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
+| `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
+
+A credential is a variable whose setting `dagu config --values` masks,
+`DAGU_ENCRYPTION_KEY`, and any variable whose value holds a URL with a
+password in its user information, such as
+`https://user:token@example.com/repo.git`.
 
 ### Eligibility
 
@@ -577,7 +600,7 @@ The verdict comes from the first row that matches. `message` is empty for
 
 | Condition | `verdict` | `reason` | `message` |
 | --- | --- | --- | --- |
-| The runtime folder, or the nearest folder above it that exists, is not private or not on a local file system | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk: <path>` |
+| The runtime folder or the Desktop folder exists and breaks a rule of [Runtime Folder](#runtime-folder); the nearest existing folder at or above the runtime folder is not on a local file system; or the socket path is longer than the OS allows | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk with a short path: <path>` |
 | `headless: true` | `none` | `headless` | `This profile runs without the web UI (headless: true)` |
 | `default_execution_mode: distributed` | `none` | `distributed` | `This profile runs workflows on workers (default_execution_mode: distributed)` |
 | `public_url` is set | `none` | `fixed-address` | `This profile is served at a fixed address (public_url)` |
@@ -691,6 +714,7 @@ records, once it listens:
   "pid": 4242,
   "startedAt": "2026-12-04T09:00:00Z",
   "url": "http://127.0.0.1:8080",
+  "apiPath": "/api/v1",
   "localSocket": true,
   "coordinator": "127.0.0.1:50055"
 }
@@ -701,6 +725,7 @@ records, once it listens:
 | `host` | The host name |
 | `pid`, `startedAt` | The process ID and the time the process started, so a reader can tell a reused process ID apart |
 | `url` | As on the [report pipe](#report-pipe), or `null` without a TCP listener |
+| `apiPath` | `<api>` of the server, on TCP and on the socket |
 | `localSocket` | Whether it serves the local socket |
 | `coordinator` | The address of the coordinator the process runs. Absent when it runs none |
 
@@ -784,6 +809,10 @@ cannot be recovered. One key always gives one fingerprint.
     `Store key for <data folder> differs from the one Dagu Desktop recorded`
 - Without a fingerprint for its data folder, it resolves the key as before
   this spec, and generates one when there is none.
+- The desktop service reports the fingerprint of the key it uses, also one
+  it generated, on the [report pipe](#report-pipe), so the host records it
+  at the first start of the data folder, and from then on a lost key stops
+  Dagu instead of being replaced.
 - `storeKeys` is keyed by the absolute data folder.
 - Other processes resolve the key as before this spec.
 
@@ -830,6 +859,10 @@ A page that the Dagu Desktop window loads is in a desktop session.
 
 - The page loads the user from `GET <api>/auth/me` and opens streams
   without a token. It stores no token and sets no cookie.
+- Every request of the page after its first, stream and terminal opens
+  included, carries `Dagu-Desktop-Generation` with the value of the first
+  response it got, until it reloads. So a page open across a restart or a
+  new binding gets the `401` of [Generation](#generation).
 - The page shows no Sign out, no password change, and no remote-node
   selection. Password changes and remote nodes are available in the
   browser.
@@ -860,6 +893,11 @@ endpoint of the server that serves the local socket of its profile.
 - It keeps the `Mcp-Session-Id` the server assigns and sends it on later
   requests, as [Spec 020](020-mcp-server.md) states. On a protocol revision
   with sessions, it also relays the standalone event stream.
+- When the server answers `404` for its session, as after a restart, the
+  bridge opens a new session: it sends the client's `initialize` request
+  and `notifications/initialized` again, reopens the event stream, and
+  sends the failed request once more. It writes no reply to the replayed
+  `initialize`. Subscriptions of the old session end.
 - It writes nothing else to standard output. Diagnostics go to standard
   error.
 - A request it cannot deliver gets a JSON-RPC error response with code
@@ -885,6 +923,9 @@ In the desktop service:
   scheduler and the server of the service, and the runs it launches, reach
   it at its address. The desktop CLI reaches it at the `coordinator`
   address of the private discovery record of a server of its profile.
+- These clients use built-in TLS verified against the published CA
+  certificate, as a client with `peer.ca_cert_file` set to it does, and
+  send the peer token. They need no registry entry to select it.
 - Its address is in the discovery records. Workers on the same machine
   join with that address, the published CA certificate, and the peer
   token of [Spec 108](108-peer-transport.md).
@@ -1056,7 +1097,7 @@ with `Set up Dagu in Dagu Desktop`.
 Another process holds port 8080. The report pipe receives:
 
 ```json
-{"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": null, "tcpError": "listen tcp 127.0.0.1:8080: bind: address already in use"}
+{"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": null, "tcpError": "listen tcp 127.0.0.1:8080: bind: address already in use", "storeKeyFingerprint": "<fingerprint>"}
 ```
 
 Schedules keep firing, and the window works over the socket.
