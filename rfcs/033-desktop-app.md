@@ -346,7 +346,7 @@ token to a server it has not identified through the OS.
   hands a redirect to the page unfollowed. The core closes a stream when
   the page closes or aborts it, when the page starts loading, and when its
   window closes; Tauri reports no error for messages to a closed page, so
-  nothing else ends an idle stream.
+  a page that goes away does not end its streams by itself.
 - **Request bodies:** the custom protocol carries string, `ArrayBuffer`
   and form-encoded bodies on every platform, but not `Blob`, `File` or
   `FormData` bodies: on macOS they arrive empty, and on Linux a `Blob`
