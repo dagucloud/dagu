@@ -375,3 +375,26 @@ func TestSharedClosesWhileAnAddWaits(t *testing.T) {
 	require.NoError(t, receive(t, added))
 	assert.Eventually(t, func() bool { return slices.Contains(backend.removed(), "dags") }, 5*time.Second, time.Millisecond)
 }
+
+// An Add that waits too long for another watcher's call to the underlying
+// watcher gives up, so its caller is not held by another project's stalled
+// file system.
+func TestSharedAddGivesUpWhileAnotherWaits(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	shared.addWait = 10 * time.Millisecond
+	stalled, other := shared.Watcher(), shared.Watcher()
+	t.Cleanup(func() { _ = stalled.Close(); _ = other.Close() })
+	backend := backends.opened[0]
+
+	release := make(chan struct{})
+	backend.blockAdd(release)
+	added := make(chan error, 1)
+	go func() { added <- stalled.Add("mount") }()
+	backend.waitBlocked(t)
+
+	assert.ErrorIs(t, other.Add("dags"), errSharedWatcherBusy)
+	close(release)
+	require.NoError(t, receive(t, added))
+}

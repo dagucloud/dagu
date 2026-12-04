@@ -70,11 +70,11 @@ type folderWatcher struct {
 	cfg folderWatcherConfig
 
 	mu sync.Mutex
-	// loaded reports that the saved ledgers were read, and loadFailed that
-	// a failure to read them was logged.
-	loaded     bool
-	loadFailed bool
-	ledgers    map[string]schedulerstate.WatchLedger
+	// loaded reports that the saved ledgers were read, or given up on, and
+	// loadFailedAt when reading them first failed.
+	loaded       bool
+	loadFailedAt time.Time
+	ledgers      map[string]schedulerstate.WatchLedger
 	// pending are the files seen once, by DAG, waiting to hold still.
 	pending map[string]map[string]schedulerstate.FileMark
 	// readAt is when each DAG's folder was last read.
@@ -114,25 +114,35 @@ func (w *folderWatcher) Start(ctx context.Context) {
 	}
 }
 
+// watchLoadRetry is how long the watcher tries again to load its ledgers
+// before it watches the folders as new.
+const watchLoadRetry = time.Minute
+
 // load reads the saved ledgers, once a DAG first watches a folder, so a
-// scheduler with no such DAG reads nothing. It reports whether they are
-// read. A read that fails is tried again at the next tick, since a folder
-// read without its ledger would take the files that arrived for files
-// already there.
+// scheduler with no such DAG reads nothing. It reports whether the folders
+// may be read. A read that fails is tried again at each tick for
+// watchLoadRetry, since a folder read without its ledger takes the files
+// that arrived for files already there; after that the folders are
+// watched as new, as a ledger that cannot be read never would let them be.
 func (w *folderWatcher) load(ctx context.Context) bool {
 	if w.loaded {
 		return true
 	}
 	if w.cfg.Store != nil {
 		ledgers, err := w.cfg.Store.LoadWatch(ctx)
-		if err != nil {
-			if !w.loadFailed {
-				w.loadFailed = true
-				logger.Error(ctx, "Failed to load watched folders; trying again", tag.Error(err))
-			}
+		now := w.cfg.Clock()
+		switch {
+		case err == nil:
+			w.ledgers = ledgers
+		case w.loadFailedAt.IsZero():
+			w.loadFailedAt = now
+			logger.Error(ctx, "Failed to load watched folders; trying again", tag.Error(err))
 			return false
+		case now.Sub(w.loadFailedAt) < watchLoadRetry:
+			return false
+		default:
+			logger.Error(ctx, "Failed to load watched folders; watching them as new", tag.Error(err))
 		}
-		w.ledgers = ledgers
 	}
 	w.loaded = true
 	return true

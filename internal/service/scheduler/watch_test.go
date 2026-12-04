@@ -224,6 +224,20 @@ func TestWatchLoadsLedgersOnceADAGWatches(t *testing.T) {
 	assert.Contains(t, f.watcher.readAt, "inbox")
 }
 
+// A ledger that cannot be read for watchLoadRetry leaves the folders
+// watched as new, so the watch still takes the files that arrive.
+func TestWatchGivesUpOnAnUnreadableLedger(t *testing.T) {
+	t.Parallel()
+
+	watchStore := &countingWatchStore{WatchStore: store.NewWatchStateStore(testutil.NewMemoryBackend().Collection("watch")), fail: true}
+	f := newWatchFixture(t, "", watchStore)
+	f.read()
+	assert.NotContains(t, f.watcher.readAt, "inbox")
+	f.now = f.now.Add(watchLoadRetry)
+	f.read()
+	assert.Contains(t, f.watcher.readAt, "inbox")
+}
+
 type countingWatchStore struct {
 	schedulerstate.WatchStore
 	loads int

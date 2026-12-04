@@ -9,11 +9,19 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
 
-var errSharedWatcherClosed = errors.New("file watcher is closed")
+var (
+	errSharedWatcherClosed = errors.New("file watcher is closed")
+	errSharedWatcherBusy   = errors.New("file watcher is busy adding another watch")
+)
+
+// sharedAddWait bounds how long an Add waits for another watcher's call
+// to the underlying watcher.
+const sharedAddWait = 5 * time.Second
 
 // Shared lends one file watcher to several users, so they hold one
 // inotify instance between them rather than one each.
@@ -32,12 +40,14 @@ var errSharedWatcherClosed = errors.New("file watcher is closed")
 type Shared struct {
 	newWatcher func() FileWatcher
 
-	// opMu serializes the calls to the underlying watcher, which may wait
-	// on a slow file system; mu guards the rest, and is never held during
-	// such a call, so routing and closing never wait on one. A caller that
-	// takes both takes opMu first.
-	opMu sync.Mutex
-	mu   sync.Mutex
+	// op, a lock of one slot, serializes the calls to the underlying
+	// watcher, which may wait on a slow file system; mu guards the rest,
+	// and is never held during such a call, so routing and closing never
+	// wait on one. A caller that takes both takes op first.
+	op chan struct{}
+	mu sync.Mutex
+	// addWait is how long an Add waits for op.
+	addWait time.Duration
 	// base is the underlying watcher, nil while no watcher is open; stop
 	// ends the loop that reads it.
 	base FileWatcher
@@ -55,7 +65,12 @@ type sharedHold struct {
 
 // NewShared returns a Shared whose underlying watcher newWatcher opens.
 func NewShared(newWatcher func() FileWatcher) *Shared {
-	return &Shared{newWatcher: newWatcher, holds: make(map[string][]sharedHold)}
+	return &Shared{
+		newWatcher: newWatcher,
+		op:         make(chan struct{}, 1),
+		addWait:    sharedAddWait,
+		holds:      make(map[string][]sharedHold),
+	}
 }
 
 // Watcher returns a new watcher that shares the underlying one.
@@ -154,8 +169,14 @@ type sharedWatcher struct {
 func (w *sharedWatcher) Add(name string) error {
 	s := w.shared
 	real := resolve(name)
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	// Another watcher's Add may wait on a stalled file system; this one
+	// gives up after a while, so its caller can stop or try again later.
+	select {
+	case s.op <- struct{}{}:
+	case <-time.After(s.addWait):
+		return errSharedWatcherBusy
+	}
+	defer func() { <-s.op }()
 	s.mu.Lock()
 	if w.closed {
 		s.mu.Unlock()
@@ -235,8 +256,8 @@ func (w *sharedWatcher) Close() error {
 // unwatch removes from base the paths no watcher held, unless one holds
 // them again by now, or closes base once its last watcher closed.
 func (s *Shared) unwatch(base FileWatcher, paths []string, closeBase bool) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.op <- struct{}{}
+	defer func() { <-s.op }()
 	if closeBase {
 		_ = base.Close()
 		return

@@ -687,13 +687,27 @@ func (er *entryReaderImpl) reportIssues(ctx context.Context, issues []string) {
 	er.reportedIssues = reported
 }
 
-// resolveDir returns the path dir resolves to, or dir when it cannot be
-// resolved.
-func resolveDir(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
+// resolveDirs returns, by directory, the path each of dirs resolves to,
+// or the directory itself when it cannot be resolved. A directory that is
+// not a symlink, below one of dirs, resolves below what that one resolves
+// to, which costs one lstat rather than one per path element.
+func resolveDirs(dirs []string) map[string]string {
+	sorted := slices.Clone(dirs)
+	slices.Sort(sorted) // a parent sorts before what is below it
+	resolved := make(map[string]string, len(sorted))
+	for _, dir := range sorted {
+		if parent, ok := resolved[filepath.Dir(dir)]; ok {
+			if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink == 0 {
+				resolved[dir] = filepath.Join(parent, filepath.Base(dir))
+				continue
+			}
+		}
+		resolved[dir] = dir
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			resolved[dir] = real
+		}
 	}
-	return dir
+	return resolved
 }
 
 func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
@@ -705,11 +719,11 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	next := make(map[string]struct{}, len(dirs))
 	rewatch := er.rewatch
 	er.rewatch = false
+	resolved := resolveDirs(dirs)
 	for _, dir := range dirs {
 		next[dir] = struct{}{}
-		resolved := resolveDir(dir)
 		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
-			if was == resolved {
+			if was == resolved[dir] {
 				continue
 			}
 			// The path resolves elsewhere now, through a symlink on it,
@@ -728,7 +742,7 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 			}
 			continue
 		}
-		er.watchedDirs[dir] = resolved
+		er.watchedDirs[dir] = resolved[dir]
 	}
 
 	for dir := range er.watchedDirs {
