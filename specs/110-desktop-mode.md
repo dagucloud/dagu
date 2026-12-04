@@ -121,8 +121,8 @@ accepted. A queued run is not admitted.
   `XDG_DATA_HOME` has no effect; on Windows, `%LOCALAPPDATA%` is the Local
   AppData known folder of the user, not the variable.
 - The binary creates the files and folders it writes there owner-only:
-  `0600` and `0700` on macOS and Linux, and a DACL that grants access only
-  to the user on Windows.
+  `0600` for files, `0700` for folders and executables on macOS and Linux,
+  and a DACL that grants access only to the user on Windows.
 
 The parts of the Desktop folder that this spec defines:
 
@@ -467,7 +467,11 @@ A request on the socket is authenticated from the first row that matches:
 | Carries none, and a binding applies ([Desktop User](#desktop-user), [Socket Opt-In](#socket-opt-in)) | The bound user |
 | Carries none | A request without a credential over TCP: a public route such as health answers, and others get `401` |
 
-A request that carries a credential never acts as the bound user.
+A request that carries a credential never acts as the bound user. Public
+routes, such as health, and the [setup and bind](#setup-and-bind) routes
+answer a request without a credential whatever the state of the bound
+user, so a gone or disabled user blocks neither the client check nor a new
+bind.
 
 ### Desktop User
 
@@ -592,7 +596,7 @@ login shell on first start and records what it needs.
 | `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
-| `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key |
+| `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
@@ -760,7 +764,8 @@ Windows), where `<sha256>` is the lowercase hexadecimal SHA-256 of the
 executable's content.
 
 - The process makes the copy once per build and reuses a complete copy. A
-  copy appears whole or not at all, and is owner-only.
+  copy appears whole or not at all, and is owner-only and executable:
+  `0700` on macOS and Linux.
 - Sub-runs launch from the same copy.
 - Each run holds a lease on its copy until it exits, and passes it to its
   sub-runs: a shared lock on the file on macOS and Linux, an open handle on
@@ -821,10 +826,12 @@ cannot be recovered. One key always gives one fingerprint.
   there is none and no store of the data folder holds a value encrypted
   with a store key. With encrypted values and no key, it exits with code 1
   and the `Store key missing` message above, before it opens any store.
-- The desktop service reports the fingerprint of the key it uses, also one
-  it generated, on the [report pipe](#report-pipe), so the host records it
-  at the first start of the data folder, and from then on a lost key stops
-  Dagu instead of being replaced.
+- Dagu Desktop records the fingerprint of the
+  [profile report](#profile-report) before the first start. When the
+  report had no key, the desktop service reports the fingerprint of the
+  key it generated on the [report pipe](#report-pipe), and the host
+  records that one. From then on a lost key stops Dagu instead of being
+  replaced.
 - `storeKeys` is keyed by the absolute data folder.
 - Other processes resolve the key as before this spec.
 
