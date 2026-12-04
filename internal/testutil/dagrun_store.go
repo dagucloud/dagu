@@ -6,6 +6,7 @@ package testutil
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -35,6 +36,10 @@ func (DAGRunStoreStub) LatestStatuses(context.Context, persis.DAGRunLatestStatus
 
 func (DAGRunStoreStub) QueryStatuses(context.Context, persis.DAGRunStatusQuery) (persis.DAGRunStatusPage, error) {
 	panic("unexpected DAG-run store call: QueryStatuses")
+}
+
+func (DAGRunStoreStub) CreatedRunVisible(context.Context, ir.DAGRunRef, time.Time) (bool, error) {
+	panic("unexpected DAG-run store call: CreatedRunVisible")
 }
 
 func (DAGRunStoreStub) CompareAndSwapLatestAttemptStatus(

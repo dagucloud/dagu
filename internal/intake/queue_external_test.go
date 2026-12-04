@@ -100,8 +100,118 @@ func (s *unpublishableQueueStore) Enqueue(context.Context, string, queue.QueuePr
 	return errQueueOffline
 }
 
-func (s *unpublishableQueueStore) EnsureAdmissionItem(context.Context, queue.QueuePriority, queue.Admission) (bool, error) {
-	return false, errQueueOffline
+func (s *unpublishableQueueStore) EnsureAdmissionItem(context.Context, queue.Admission) error {
+	return errQueueOffline
+}
+
+// A run may be dispatched and finish as soon as its queue item exists, while
+// its publisher has yet to return. The publisher must leave the finished
+// status as it is.
+func TestEnqueueRunKeepsStatusOfRunFinishedBeforePublishReturns(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dag := &ir.DAG{Name: "finished-run"}
+	ir.InitializeDefaults(dag)
+	dagRunRepository := testutil.NewFileDAGRunRepository(filepath.Join(tmp, "dag-runs"), persis.DAGRunRepositoryOptions{})
+	queueStore := &finishingQueueStore{
+		QueueStore: store.NewQueueStore(file.NewCollection(filepath.Join(tmp, "queue"))),
+		repository: dagRunRepository,
+	}
+
+	queued, err := intake.EnqueueRun(ctx, intake.QueueRequest{
+		DAGRunRepository: dagRunRepository,
+		QueueStore:       queueStore,
+		DAG:              dag,
+		DAGRunID:         "run-1",
+		LogBaseDir:       filepath.Join(tmp, "logs"),
+	})
+	require.NoError(t, err)
+	require.NoError(t, queueStore.finishErr)
+
+	attempt, err := dagRunRepository.FindAttempt(ctx, queued.DAGRun)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, status.Status)
+}
+
+// finishingQueueStore runs each admitted run to success as soon as its item
+// exists, as a dispatcher that takes the item at once would.
+type finishingQueueStore struct {
+	*store.QueueStore
+	repository *persis.DAGRunRepository
+	finishErr  error
+}
+
+func (s *finishingQueueStore) EnsureAdmissionItem(ctx context.Context, admission queue.Admission) error {
+	if err := s.QueueStore.EnsureAdmissionItem(ctx, admission); err != nil {
+		return err
+	}
+	s.finishErr = finishRun(ctx, s.repository, admission.DAGRun)
+	return nil
+}
+
+func finishRun(ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef) error {
+	attempt, err := repository.FindAttempt(ctx, ref)
+	if err != nil {
+		return err
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return err
+	}
+	status.Status = ir.Succeeded
+	if err := attempt.Open(ctx); err != nil {
+		return err
+	}
+	if err := attempt.Write(ctx, *status); err != nil {
+		_ = attempt.Close(ctx)
+		return err
+	}
+	return attempt.Close(ctx)
+}
+
+// A backfill run that the repair puts on its queue still waits behind the
+// other runs of the queue, even those enqueued after it.
+func TestEnqueueRunRepairsBackfillRunBehindOthers(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dag := &ir.DAG{Name: "backfill-run"}
+	ir.InitializeDefaults(dag)
+	dagRunRepository := testutil.NewFileDAGRunRepository(filepath.Join(tmp, "dag-runs"), persis.DAGRunRepositoryOptions{})
+	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(tmp, "queue")))
+	base := time.Date(2026, 5, 19, 1, 2, 3, 0, time.UTC)
+	request := func(queueStore queue.QueueStore, runID, backfillID string, at time.Time) intake.QueueRequest {
+		return intake.QueueRequest{
+			DAGRunRepository: dagRunRepository,
+			QueueStore:       queueStore,
+			DAG:              dag,
+			DAGRunID:         runID,
+			BackfillID:       backfillID,
+			LogBaseDir:       filepath.Join(tmp, "logs"),
+			Now:              func() time.Time { return at },
+		}
+	}
+
+	_, err := intake.EnqueueRun(ctx, request(&unpublishableQueueStore{QueueStore: queueStore}, "backfill", "bf123456", base))
+	require.NoError(t, err)
+	_, err = intake.EnqueueRun(ctx, request(queueStore, "manual", "", base.Add(time.Second)))
+	require.NoError(t, err)
+	require.NoError(t, queue.RepairAdmissions(ctx, dagRunRepository, queueStore))
+
+	items, err := queueStore.List(ctx, dag.ProcGroup())
+	require.NoError(t, err)
+	got := make([]string, 0, len(items))
+	for _, item := range items {
+		ref, err := item.Data()
+		require.NoError(t, err)
+		got = append(got, ref.ID)
+	}
+	require.Equal(t, []string{"manual", "backfill"}, got)
 }
 
 // An enqueue of the same run ID may overlap one whose admission cannot be

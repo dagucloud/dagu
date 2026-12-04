@@ -80,8 +80,8 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
-	if options.QueuedStatus != nil && (options.Retry || !options.RootDAGRun.Zero()) {
-		return nil, errors.New("a queued status applies only to a new top-level run")
+	if options.QueuedStatus != nil && (options.Retry || options.Ephemeral || !options.RootDAGRun.Zero()) {
+		return nil, errors.New("a queued status applies only to a new top-level run kept in the history")
 	}
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
@@ -105,7 +105,6 @@ func (r *DAGRunRepository) CreateAttempt(
 		}
 		req.QueuedStatus = func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error) {
 			status, err := options.QueuedStatus(ctx, attemptID)
-			status.Ephemeral = status.Ephemeral || ephemeral
 			queued = &status
 			return status, err
 		}
@@ -312,7 +311,6 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		ExpectedAttemptID:  expectedAttemptID,
 		ExpectedAttemptKey: options.ExpectedAttemptKey,
 		ExpectedStatus:     expectedStatus,
-		CreatedAt:          options.CreatedAt,
 		Mutate: func(status *ir.DAGRunStatus) error {
 			if err := mutate(status); err != nil {
 				return err
@@ -353,6 +351,17 @@ func (r *DAGRunRepository) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (d
 		return nil, err
 	}
 	return newEventingAttempt(attempt, nil, false), nil
+}
+
+// CreatedRunVisible reports whether the root run ref created at createdAt is
+// visible, as DAGRunStore.CreatedRunVisible does. Only a run kept in the
+// history is created with a queued status, so the ephemeral store is not
+// searched.
+func (r *DAGRunRepository) CreatedRunVisible(ctx context.Context, ref ir.DAGRunRef, createdAt time.Time) (bool, error) {
+	if ref.ID == "" {
+		return false, dagrun.ErrDAGRunIDEmpty
+	}
+	return r.store.CreatedRunVisible(ctx, ref, createdAt)
 }
 
 // ListAttempts returns the visible attempts of a root DAG run, newest first

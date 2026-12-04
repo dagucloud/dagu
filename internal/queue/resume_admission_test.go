@@ -134,6 +134,29 @@ func TestResumeAdmissionAcknowledgedBeforeDelete(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
+// The dispatcher acknowledges an item on every pass until its launch
+// succeeds. Once acknowledged, that must not wait on the dag-run lock that
+// status writes of every run of the DAG share.
+func TestResumeAdmissionAcknowledgedWithoutLock(t *testing.T) {
+	fixture := pendingResumeAdmission(t)
+	repository, queueStore, status := fixture.repository, fixture.queueStore, fixture.status
+	created, err := queue.EnqueueRetry(t.Context(), repository, queueStore, nil, status, queue.EnqueueRetryOptions{Resume: true})
+	require.NoError(t, err)
+	require.True(t, created)
+	items, err := queueStore.List(t.Context(), status.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	runsDirs, err := filepath.Glob(filepath.Join(fixture.history, "*", "dag-runs"))
+	require.NoError(t, err)
+	require.Len(t, runsDirs, 1)
+	held := dirlock.New(runsDirs[0], nil)
+	require.NoError(t, held.Lock(t.Context()))
+	t.Cleanup(func() { _ = held.Unlock() })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.NoError(t, queue.AcknowledgeRetryAdmission(ctx, repository, items[0]))
+}
+
 func TestResumeAdmissionSuperseded(t *testing.T) {
 	for _, change := range []string{"attempt", "generation", "aborted", "legacy"} {
 		t.Run(change, func(t *testing.T) {

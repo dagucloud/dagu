@@ -4,7 +4,6 @@
 package store
 
 import (
-	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -26,10 +25,8 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
-	// RunAdmission binds a new run's item as Admission binds a checkpoint
-	// retry's. It has a field of its own because a binary that predates it
-	// discards an item whose Admission names a run that is not resuming,
-	// while it dispatches this item as an ordinary one.
+	// RunAdmission binds a new run's item to the attempt it admits, as
+	// Admission binds a checkpoint retry's item to its retry generation.
 	RunAdmission *queue.RetryAdmissionIdentity `json:"runAdmission,omitempty"`
 }
 
@@ -42,6 +39,9 @@ type queueItem struct {
 	recordID  string
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
+	// runAdmission binds a new run's item; admission binds a checkpoint
+	// retry's.
+	runAdmission *queue.RetryAdmissionIdentity
 }
 
 var _ queue.QueuedItemData = (*queueItem)(nil)
@@ -58,6 +58,14 @@ func (i *queueItem) RetryAdmission() *queue.RetryAdmissionIdentity {
 		return nil
 	}
 	identity := *i.admission
+	return &identity
+}
+
+func (i *queueItem) RunAdmission() *queue.RetryAdmissionIdentity {
+	if i == nil || i.runAdmission == nil {
+		return nil
+	}
+	identity := *i.runAdmission
 	return &identity
 }
 
@@ -106,13 +114,14 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 	}
 
 	return &queueItem{
-		id:        itemID,
-		queue:     queueName,
-		priority:  priority,
-		queuedAt:  queuedAt,
-		dagRun:    payload.DAGRun,
-		recordID:  rec.ID,
-		admission: cmp.Or(payload.Admission, payload.RunAdmission),
+		id:           itemID,
+		queue:        queueName,
+		priority:     priority,
+		queuedAt:     queuedAt,
+		dagRun:       payload.DAGRun,
+		recordID:     rec.ID,
+		admission:    payload.Admission,
+		runAdmission: payload.RunAdmission,
 	}, nil
 }
 

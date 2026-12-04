@@ -21,11 +21,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A queued run's creation may stall after it last renewed the DAG's lock and
-// before its run moves into place. Once another process has taken the lock
-// over and the repair has found the run absent, the creation must not make
-// the run visible: if it then stopped, a later enqueue would be refused as a
-// duplicate of a run that never reaches its queue.
+// A queued run's creation may stall before its run moves into place, long
+// enough for its lock on the DAG to go stale. Once another process has taken
+// the lock over and the repair has found the run absent, the creation must
+// not make the run visible: if it then stopped, a later enqueue would be
+// refused as a duplicate of a run that never reaches its queue.
 func TestQueuedRunStalledPastItsLockNeverAppears(t *testing.T) {
 	t.Parallel()
 
@@ -52,8 +52,7 @@ func TestQueuedRunStalledPastItsLockNeverAppears(t *testing.T) {
 
 	stalled := filedagrun.NewStore(history)
 	filedagrun.SetBeforeQueuedRunVisibleForTest(stalled, func() {
-		// Another process takes the lock over, as it may once the creation
-		// stops renewing it, and runs the repair.
+		// Another process takes the stale lock over and runs the repair.
 		require.NoError(t, dirlock.ForceUnlock(filepath.Join(history, filedagrun.DAGDirName(history, dag.Name), "dag-runs")))
 		require.NoError(t, queue.RepairAdmissions(ctx, repository, queueStore))
 	})

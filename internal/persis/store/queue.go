@@ -92,16 +92,17 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 	return s.ensureAdmittedItem(ctx, name, priority, identity.ID, queueItemPayload{DAGRun: dagRun, QueuedAt: queuedAt, Admission: &identity})
 }
 
-// EnsureAdmissionItem creates the item of a new run's admission at most once,
-// ordered by the admission's EnqueuedAt.
-func (s *QueueStore) EnsureAdmissionItem(ctx context.Context, priority queue.QueuePriority, admission queue.Admission) (bool, error) {
+// EnsureAdmissionItem creates the item of a new run's admission unless it
+// exists, ordered by the admission's EnqueuedAt.
+func (s *QueueStore) EnsureAdmissionItem(ctx context.Context, admission queue.Admission) error {
 	identity := admission.Identity
 	if admission.Queue == "" || admission.DAGRun.Name == "" || admission.DAGRun.ID == "" ||
 		identity.ID == "" || identity.AttemptID == "" || admission.EnqueuedAt.IsZero() {
-		return false, errors.New("queue store: incomplete admission")
+		return errors.New("queue store: incomplete admission")
 	}
-	return s.ensureAdmittedItem(ctx, admission.Queue, priority, identity.ID,
+	_, err := s.ensureAdmittedItem(ctx, admission.Queue, admission.Priority, identity.ID,
 		queueItemPayload{DAGRun: admission.DAGRun, QueuedAt: admission.EnqueuedAt.UTC(), RunAdmission: &identity})
+	return err
 }
 
 // ensureAdmittedItem creates payload as the item that admissionID names, or

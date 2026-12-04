@@ -38,8 +38,8 @@ type Store struct {
 	retryCandidates retryCandidateCache
 	listTuning      statusListTuning
 
-	// beforeQueuedRunVisible, when set by tests, runs after a queued run's
-	// creation renewed the lock and before the run moves into place.
+	// beforeQueuedRunVisible, when set by tests, runs before a queued run
+	// moves into place.
 	beforeQueuedRunVisible func()
 }
 
@@ -261,13 +261,7 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		}
 	}()
 
-	var run *DAGRun
-	var err error
-	if req.CreatedAt.IsZero() {
-		run, err = root.FindByDAGRunID(ctx, rootRef.ID)
-	} else {
-		run, err = root.findCreatedDAGRun(persis.NewUTC(req.CreatedAt), rootRef.ID)
-	}
+	run, err := root.FindByDAGRunID(ctx, rootRef.ID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -302,6 +296,11 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, false, nil
 	}
 
+	if err := attempt.Open(ctx); err != nil {
+		return nil, false, fmt.Errorf("open attempt: %w", err)
+	}
+	defer func() { _ = attempt.Close(ctx) }()
+
 	if err := req.Mutate(status); err != nil {
 		return nil, false, err
 	}
@@ -312,14 +311,6 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err := root.Heartbeat(ctx); err != nil {
 		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
 	}
-	// The file is opened only to write, so a swap that changes nothing, or
-	// whose lock was lost, never rewrites, by compaction on close, a status
-	// that another process may own by then. Closing compacts the file before
-	// the lock is released.
-	if err := attempt.Open(ctx); err != nil {
-		return nil, false, fmt.Errorf("open attempt: %w", err)
-	}
-	defer func() { _ = attempt.Close(ctx) }()
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
 	}
@@ -440,21 +431,16 @@ func (store *Store) createQueuedRun(ctx context.Context, dataRoot *DataRoot, ts 
 	if err != nil {
 		return nil, err
 	}
-	// Nothing renews the lock while the status is written. Past its stale
-	// threshold another process may hold it; renewing first fails once
-	// ownership is lost. A duplicate check, or a lookup by creation time,
-	// that takes the lock over after this renewal abandons the staged runs
-	// before it can find this run absent, so the rename below either precedes
-	// that check or fails.
-	if err := dataRoot.Heartbeat(ctx); err != nil {
-		return nil, fmt.Errorf("lock for dag-run %s was lost before the run became visible: %w", req.DAGRunID, err)
-	}
 	if store.beforeQueuedRunVisible != nil {
 		store.beforeQueuedRunVisible()
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", filepath.Dir(dir), err)
 	}
+	// The lock may have gone stale by now. A process that took it over moves
+	// the staged runs away before its duplicate check or its lookup by
+	// creation time can find this run absent, so this rename either precedes
+	// that check or fails.
 	if err := fileutil.Rename(staged.baseDir, dir); err != nil {
 		return nil, fmt.Errorf("failed to move run into place: %w", err)
 	}
@@ -605,6 +591,24 @@ func (store *Store) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.A
 	}
 
 	return run.LatestAttempt(ctx, store.cache)
+}
+
+// CreatedRunVisible reports whether the root run ref created at createdAt is
+// visible, without a search of the DAG's run history. Once it reports false,
+// no creation of the run that began earlier can make it visible.
+func (store *Store) CreatedRunVisible(ctx context.Context, ref ir.DAGRunRef, createdAt time.Time) (bool, error) {
+	root := store.dataRoot(ref.Name)
+	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := root.Lock(lockCtx); err != nil {
+		return false, fmt.Errorf("failed to acquire lock for dag-run %s: %w", ref.ID, err)
+	}
+	defer func() {
+		if err := root.Unlock(); err != nil {
+			logger.Error(ctx, "Failed to unlock dag-run", tag.RunID(ref.ID), tag.Error(err))
+		}
+	}()
+	return root.createdDAGRunVisible(persis.NewUTC(createdAt), ref.ID)
 }
 
 // ListAttempts returns the visible attempts of a DAG run, newest first,

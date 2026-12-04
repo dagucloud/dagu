@@ -321,9 +321,9 @@ func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, 
 
 // abandonStagedRuns puts every staged run out of reach of the creation that
 // staged it, then deletes it. A creation makes its run visible with one rename
-// out of the staging directory after it last confirms that it holds the lock,
-// so once that directory has moved, a creation that has lost the lock to the
-// caller can no longer make its run visible. The caller must hold the lock.
+// out of the staging directory, so once that directory has moved, a creation
+// that lost the lock to the caller can no longer make its run visible. The
+// caller must hold the lock.
 func (dr *DataRoot) abandonStagedRuns() error {
 	staging := filepath.Join(dr.dagRunsDir, stagingDirName)
 	if _, err := os.Lstat(staging); errors.Is(err, os.ErrNotExist) {
@@ -343,37 +343,25 @@ func (dr *DataRoot) abandonStagedRuns() error {
 	return nil
 }
 
-// findCreatedDAGRun returns the run with dagRunID created at ts, without a
-// search of the run history. Before it reports the run absent, it abandons
-// the staged runs, so a creation that lost the lock cannot make the run
-// visible afterwards. The caller must hold the lock.
-func (dr *DataRoot) findCreatedDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
+// createdDAGRunVisible reports whether the run with dagRunID created at ts
+// is visible, without a search of the run history. It abandons the staged
+// runs first, so a creation that lost the lock cannot make the run visible
+// after it reports false. The caller must hold the lock.
+func (dr *DataRoot) createdDAGRunVisible(ts persis.TimeInUTC, dagRunID string) (bool, error) {
 	dir, err := dr.dagRunDir(ts, dagRunID)
 	if err != nil {
-		return nil, err
-	}
-	if run, err := dr.dagRunAt(dir); run != nil || err != nil {
-		return run, err
+		return false, err
 	}
 	if err := dr.abandonStagedRuns(); err != nil {
-		return nil, err
+		return false, err
 	}
-	// A creation may have moved the run into place before its staging moved.
-	if run, err := dr.dagRunAt(dir); run != nil || err != nil {
-		return run, err
-	}
-	return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunIDNotFound, dagRunID)
-}
-
-// dagRunAt returns the run in dir, or nil when dir does not exist.
-func (dr *DataRoot) dagRunAt(dir string) (*DAGRun, error) {
 	if _, err := os.Stat(dir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return false, nil
 		}
-		return nil, err
+		return false, err
 	}
-	return newDAGRun(dir, dr.artifactDir, dr.paths)
+	return true, nil
 }
 
 func (dr *DataRoot) dagRunDir(ts persis.TimeInUTC, dagRunID string) (string, error) {

@@ -43,28 +43,7 @@ func TestRepairAdmissions(t *testing.T) {
 
 		items := fixture.items(t, admission.Queue)
 		require.Len(t, items, 1)
-		assert.True(t, queue.MatchesRetryAdmission(items[0], fixture.status(t, admission.DAGRun)))
-		assert.Empty(t, fixture.admissions(t))
-	})
-
-	// A publisher may stop after creating the item and before recording it as
-	// published. The dispatcher acknowledges the item before removing it, and
-	// a run handed to another node stays queued after its item is gone.
-	t.Run("SkipsDispatchedRun", func(t *testing.T) {
-		fixture := newAdmissionFixture(t)
-		admission := fixture.recordQueued(t, "run")
-		_, err := fixture.queueStore.EnsureAdmissionItem(t.Context(), queue.QueuePriorityHigh, admission)
-		require.NoError(t, err)
-		items := fixture.items(t, admission.Queue)
-		require.Len(t, items, 1)
-		require.NoError(t, queue.AcknowledgeRetryAdmission(t.Context(), fixture.repository, items[0]))
-		_, err = fixture.queueStore.DeleteByItemIDs(t.Context(), admission.Queue, []string{items[0].ID()})
-		require.NoError(t, err)
-
-		require.NoError(t, queue.RepairAdmissions(t.Context(), fixture.repository, fixture.queueStore))
-
-		assert.Empty(t, fixture.items(t, admission.Queue))
-		assert.Equal(t, ir.Queued, fixture.status(t, admission.DAGRun).Status)
+		assert.True(t, queue.MatchesRunAdmission(items[0], fixture.status(t, admission.DAGRun)))
 		assert.Empty(t, fixture.admissions(t))
 	})
 

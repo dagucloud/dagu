@@ -369,11 +369,10 @@ type ReusedInput struct {
 	Changes []StepChange `json:"changes,omitempty"`
 }
 
-// ResumeAdmission identifies one queue publication: a new run's, or a
-// checkpoint's. Admitted means its item was durably published, not that
-// execution has started or succeeded. It is retained after dequeue so a
-// repeated completion cannot recreate an item already accepted by a
-// dispatcher.
+// ResumeAdmission identifies one checkpoint's queue publication. Admitted
+// means its item was durably published, not that execution has started or
+// succeeded. It is retained after dequeue so a repeated completion cannot
+// recreate an item already accepted by a dispatcher.
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`

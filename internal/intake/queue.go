@@ -142,22 +142,17 @@ func enqueueAdmittedRun(ctx context.Context, req QueueRequest, admissions queue.
 	}
 	attempt, err := req.DAGRunRepository.CreateAttempt(ctx, req.DAG, now, req.DAGRunID, opts)
 	if err != nil {
-		if admission.Identity.ID != "" {
-			// The run never became visible. An admission left behind is
-			// forgotten by the scheduler's repair.
-			forgetAdmission(ctx, req, admissions, admission)
-		}
+		// The run never became visible, and queue.RepairAdmissions forgets
+		// an admission recorded for it.
 		return nil, fmt.Errorf("failed to create queued DAG run: %w", err)
 	}
 
-	if err := queue.PublishAdmission(ctx, req.DAGRunRepository, admissions, admission); err != nil {
+	if err := queue.PublishAdmission(ctx, admissions, admission); err != nil {
 		logger.Warn(ctx, "Failed to publish queued DAG run; the scheduler will publish it",
 			tag.DAG(req.DAG.Name),
 			tag.RunID(req.DAGRunID),
 			tag.Error(err),
 		)
-	} else {
-		forgetAdmission(ctx, req, admissions, admission)
 	}
 
 	return &QueuedRun{
@@ -168,16 +163,6 @@ func enqueueAdmittedRun(ctx context.Context, req QueueRequest, admissions queue.
 		LogFile:     logFile,
 		ArtifactDir: artifactDir,
 	}, nil
-}
-
-func forgetAdmission(ctx context.Context, req QueueRequest, store queue.AdmissionStore, admission queue.Admission) {
-	if err := store.ForgetAdmission(context.WithoutCancel(ctx), admission); err != nil {
-		logger.Warn(ctx, "Failed to forget queue admission",
-			tag.DAG(req.DAG.Name),
-			tag.RunID(req.DAGRunID),
-			tag.Error(err),
-		)
-	}
 }
 
 // enqueueRun writes the queued status after creating the attempt and

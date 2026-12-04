@@ -185,8 +185,7 @@ func (in *workspaceInstall) writeAdmissions(t *testing.T, published, pending []q
 	ctx := context.Background()
 	v2Queue := store.NewQueueStore(persisfile.NewCollection(filepath.Join(in.root, "data", "queue")))
 	for _, admission := range published {
-		_, err := v2Queue.EnsureAdmissionItem(ctx, queue.QueuePriorityLow, admission)
-		require.NoError(t, err)
+		require.NoError(t, v2Queue.EnsureAdmissionItem(ctx, admission))
 	}
 	for _, admission := range pending {
 		require.NoError(t, v2Queue.RecordAdmission(ctx, admission))
