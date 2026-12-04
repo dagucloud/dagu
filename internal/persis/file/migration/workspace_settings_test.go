@@ -293,8 +293,8 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	require.NoError(t, err)
 	routes, err := billingRoutes.GetRouteSet(ctx, notification.RouteScopeGlobal, "")
 	require.NoError(t, err)
-	assert.Equal(t, []notification.Route{route("slack"), {ID: "r-email", ChannelID: "email"}}, routes.Routes,
-		"billing inherited the global routes; its own, which v2 did not send by, stay disabled")
+	assert.Equal(t, []notification.Route{route("slack")}, routes.Routes,
+		"billing inherited the global routes; its own, which v2 did not send by, are dropped")
 	_, err = billingRoutes.GetByDAGName(ctx, "invoices")
 	require.NoError(t, err)
 	billingPolicies, err := billingSettings.IncidentStore()

@@ -1183,9 +1183,8 @@ Rules:
   key.
 - v2 chose a whole route set and a whole policy set. When `X`'s set
   inherited the global one, or `X` had none, `X` gets the global routes or
-  policies, and `X`'s own routes to other channels, and own policies with
-  other IDs, are kept disabled, since v2 did not apply them. When `X`'s set
-  did not inherit, `X` gets its own set alone.
+  policies; `X`'s own routes and policies, which v2 never applied, are
+  dropped. When `X`'s set did not inherit, `X` gets its own set alone.
 - Both inheritance flags are then dropped.
 - The routes and incident policies of a single DAG move with its DAG
   settings, as [What Moves](#what-moves) says.
