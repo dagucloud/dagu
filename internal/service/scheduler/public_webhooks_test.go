@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/stretchr/testify/assert"
@@ -122,6 +123,13 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	queued, err = every.Queued(context.Background(), forecast, dag)
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued)
+
+	// A DAG the name finds outside the project's DAG directory, as a
+	// library DAG is, is not found.
+	elsewhere := unit.scheduler.webhookRuns()
+	elsewhere.scope.dagsDir = t.TempDir()
+	_, err = elsewhere.DAG(context.Background(), forecast)
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 
 	unit.scheduler.endRelay()
 	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, dag, "delivery-2", ""), publicwebhook.ErrUnavailable,

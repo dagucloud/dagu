@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -190,6 +191,9 @@ type projectUnits struct {
 	// running and each unit's ticked.
 	tickMu  sync.Mutex
 	running map[string]*unit
+	// view is a copy of running, replaced with each change, which readers
+	// that must not wait for a tick take without a lock.
+	view atomic.Pointer[map[string]*unit]
 	// missing holds the projects last found missing, so each change is
 	// logged once. Only run changes it, under mu.
 	missing map[string]bool
@@ -563,6 +567,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 		u.tickMu.Lock()
 		u.firstTick(r)
 		u.running[p.ID] = r
+		u.publish()
 		u.tickMu.Unlock()
 	}
 	u.mu.Unlock()
@@ -600,6 +605,7 @@ func (u *projectUnits) stopUnit(id string) {
 	u.tickMu.Lock()
 	r := u.running[id]
 	delete(u.running, id)
+	u.publish()
 	u.tickMu.Unlock()
 	if r == nil {
 		busy := u.busy[id]
@@ -642,6 +648,22 @@ func (u *projectUnits) stopAll() {
 	ids := slices.Concat(slices.Collect(maps.Keys(u.snapshot())), slices.Collect(maps.Keys(u.busy)))
 	u.mu.Unlock()
 	u.stopUnits(ids)
+}
+
+// publish replaces the view of the running units. The caller holds
+// tickMu.
+func (u *projectUnits) publish() {
+	view := maps.Clone(u.running)
+	u.view.Store(&view)
+}
+
+// current returns the running units, read-only, without waiting for a
+// tick.
+func (u *projectUnits) current() map[string]*unit {
+	if view := u.view.Load(); view != nil {
+		return *view
+	}
+	return nil
 }
 
 func (u *projectUnits) snapshot() map[string]*unit {
