@@ -4,6 +4,8 @@ PackageVersion: $VERSION
 InstallerLocale: en-US
 InstallerType: inno
 Scope: machine
+# The setup writes to Program Files and installs a Windows service.
+ElevationRequirement: elevationRequired
 UpgradeBehavior: install
 # The Apps & features entry of the installer's AppId, so WinGet also manages
 # an install made by running the installer itself.
