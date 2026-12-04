@@ -1243,9 +1243,9 @@ Rules:
   `viewer` grant on the default project. It keeps no server-wide role.
 - A workspace name that migration changed reads, in `workspace_mappings`,
   as its project's name. A name in `workspace_mappings` or
-  `project_mappings` names the project of exactly that name, else the
-  project made from the v2 workspace of exactly that name, else the project
-  of that name without regard to case.
+  `project_mappings` names the project made from the v2 workspace of
+  exactly that name, else the project of exactly that name, else the
+  project of that name without regard to case.
 - Each group in `workspace_mappings` also gives `viewer` on the default
   project, as v2 showed DAGs without a workspace to its users.
 

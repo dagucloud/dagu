@@ -35,10 +35,11 @@ const profileDefaultsRefPrefix = "runtime-profile-defaults/"
 // inherited, gives users and API keys limited to workspaces grants on those
 // projects, and returns the moves that put the logs and artifacts of sub-DAG
 // runs beside their records. The settings and grants are written while
-// planning. Each write skips what an earlier attempt wrote, and the v2
+// planning, each step after held confirms this process still holds the
+// migration lock. Each write skips what an earlier attempt wrote, and the v2
 // entries it reads are removed only after the project has its own, so a
 // killed attempt resumes with the same result.
-func workspaceSettingsPlanner(cfg *config.Config) func(context.Context) ([]move, error) {
+func workspaceSettingsPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
 		registry := projectregistry.New(cfg.Paths.DataDir)
 		projects, err := registry.List(ctx)
@@ -46,16 +47,14 @@ func workspaceSettingsPlanner(cfg *config.Config) func(context.Context) ([]move,
 			return nil, err
 		}
 		migrated := slices.DeleteFunc(projects, func(p project.Project) bool { return p.MigratedFrom == "" })
+		server := persisfile.NewServerStores(cfg)
+		// A v2 account limited to workspaces gets viewer on the default
+		// project also when none of its workspaces is left.
+		if err := grantWorkspaceRoles(ctx, cfg, server, registry, migrated, held); err != nil {
+			return nil, err
+		}
 		if len(migrated) == 0 {
 			return nil, nil
-		}
-		def, err := registry.EnsureDefault(ctx)
-		if err != nil {
-			return nil, err
-		}
-		server := persisfile.NewServerStores(cfg)
-		if err := grantWorkspaceRoles(ctx, server, def.ID, migrated); err != nil {
-			return nil, err
 		}
 		from, err := openSettings(cfg, server, project.DefaultName)
 		if err != nil {
@@ -66,7 +65,7 @@ func workspaceSettingsPlanner(cfg *config.Config) func(context.Context) ([]move,
 			if err != nil {
 				return nil, err
 			}
-			if err := moveWorkspaceSettings(ctx, from, to, p); err != nil {
+			if err := moveWorkspaceSettings(ctx, from, to, p, held); err != nil {
 				return nil, fmt.Errorf("give project %s the settings of workspace %s: %w", p.Name, p.MigratedFrom, err)
 			}
 		}
@@ -119,8 +118,11 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 // a copy of each global setting the workspace inherited, without replacing
 // an entry p has, and removes the workspace's settings from the default
 // project's stores.
-func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project) error {
+func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project, held func() error) error {
 	ws := p.MigratedFrom
+	if err := held(); err != nil {
+		return err
+	}
 	layers, err := defaultsSecrets(ctx, from.profiles)
 	if err != nil {
 		return err
@@ -136,6 +138,9 @@ func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p pro
 		return err
 	}
 	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs); err != nil {
+		return err
+	}
+	if err := held(); err != nil {
 		return err
 	}
 	return removeWorkspaceSettings(ctx, from, ws, layers)
@@ -272,8 +277,8 @@ func decodeSecret(rec *persis.Record) (storedSecret, error) {
 }
 
 // copyProfiles gives to a copy of each global profile it has none of the
-// name of, and profile defaults made of the global ones with workspace ws's
-// over them, key by key, as v2 layered them, when to has none yet. Secret
+// name of, and each profile default it has no key of, made of the global
+// ones with workspace ws's over them, key by key, as v2 layered them. Secret
 // entries of global layers point at the secrets secretIDs maps them to.
 func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secretIDs map[string]string) error {
 	named, err := from.List(ctx)
@@ -286,9 +291,6 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 		}
 	}
 
-	if _, err := to.GetInherited(ctx, profile.GlobalInheritedRef()); !errors.Is(err, profile.ErrNotFound) {
-		return err
-	}
 	global, err := inheritedProfile(ctx, from, profile.GlobalInheritedRef())
 	if err != nil {
 		return err
@@ -320,7 +322,28 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 			}
 		}
 	}
-	return createProfile(ctx, to, defaults)
+	present, err := inheritedProfile(ctx, to, profile.GlobalInheritedRef())
+	if err != nil {
+		return err
+	}
+	if present == nil {
+		return createProfile(ctx, to, defaults)
+	}
+	// A key the project set after an earlier release stays as it is.
+	added := false
+	for _, entry := range defaults.Entries {
+		if !slices.ContainsFunc(present.Entries, func(e profile.Entry) bool { return e.Key == entry.Key }) {
+			present.Entries = append(present.Entries, entry)
+			added = true
+		}
+	}
+	if !added {
+		return nil
+	}
+	if err := to.Update(ctx, present); err != nil {
+		return fmt.Errorf("write the profile defaults: %w", err)
+	}
+	return nil
 }
 
 func inheritedProfile(ctx context.Context, store profile.Store, ref profile.InheritedRef) (*profile.Profile, error) {

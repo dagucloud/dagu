@@ -62,6 +62,14 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	})
 	writeFile(t, filepath.Join(logs, "shared", "team", "sub_s.log"))
 	writeFile(t, filepath.Join(logs, "shared", "team", "other.log"))
+	// A sub-DAG run that logs in a DAG's own directory inside a log
+	// directory the DAG set moves that directory alone.
+	in.writeSubRun(t, runs, "invoices", "root_n", ir.DAGRunStatus{
+		Name: "cleanup", DAGRunID: "sub_n", Status: ir.Succeeded,
+		Log: filepath.Join(logs, "team", "cleanup", "dag-run_sub_n", "run.log"),
+	})
+	writeFile(t, filepath.Join(logs, "team", "cleanup", "dag-run_sub_n", "run.log"))
+	writeFile(t, filepath.Join(logs, "team", "cleanup", "dag-run_other", "run.log"))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
@@ -75,6 +83,8 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	assert.FileExists(t, filepath.Join(state, "billing/logs/invoices/dag-run_1/run.log"))
 	assert.FileExists(t, filepath.Join(state, "default/logs/shared/team/other.log"))
 	assert.NoDirExists(t, filepath.Join(state, "billing/logs/shared"))
+	assert.FileExists(t, filepath.Join(state, "billing/logs/team/cleanup/dag-run_sub_n/run.log"))
+	assert.FileExists(t, filepath.Join(state, "default/logs/team/cleanup/dag-run_other/run.log"))
 }
 
 // writeSubRun records a run of the DAG called root in the v2 run directory
@@ -328,6 +338,13 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	require.NoError(t, err)
 	key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "con", Role: auth.RoleDeveloper}}}
 	require.NoError(t, keys.Create(ctx, key))
+	// A key made with projects on holds project grants, and keeps them as
+	// they are.
+	projectKey, err := auth.NewAPIKey("deploy", "", auth.RoleViewer, "deploy-hash", "dagu_deploy", "admin")
+	require.NoError(t, err)
+	projectKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+	projectKey.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
+	require.NoError(t, keys.Create(ctx, projectKey))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
@@ -359,6 +376,9 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 		{ProjectID: id("con-2"), Role: auth.RoleDeveloper},
 		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer},
 	}, gotKey.ProjectGrants)
+	gotKey, err = keys.GetByID(ctx, projectKey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, projectKey.ProjectGrants, gotKey.ProjectGrants)
 }
 
 // Settings a project saved after an earlier release migrated it stay: the
@@ -374,6 +394,13 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
 		ID: "v2", Scope: incident.PolicyScopeDAG, DAGName: "invoices", Enabled: true,
 	}))
+	billingRef, err := profile.WorkspaceInheritedRef("billing")
+	require.NoError(t, err)
+	v2Defaults, err := profile.NewInherited(billingRef, profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, v2Defaults.SetVariable("TIER", "billing", "", time.Time{}))
+	require.NoError(t, v2Defaults.SetVariable("REGION", "v2", "", time.Time{}))
+	require.NoError(t, v2.profiles.Create(ctx, v2Defaults))
 
 	errStop := errors.New("stopped after the earlier release's moves")
 	earlier := newStateMigrator(t, in.cfg)
@@ -398,6 +425,10 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, policies.SavePolicySet(ctx, &incident.PolicySet{
 		ID: "live", Scope: incident.PolicyScopeDAG, DAGName: "invoices", Enabled: true,
 	}))
+	liveDefaults, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, liveDefaults.SetVariable("REGION", "live", "", time.Time{}))
+	require.NoError(t, settings.ProfileStore(ctx).Create(ctx, liveDefaults))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
@@ -407,4 +438,12 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	set, err := policies.GetPolicySet(ctx, incident.PolicyScopeDAG, "", "invoices")
 	require.NoError(t, err)
 	assert.Equal(t, "live", set.ID)
+	defaults, err := settings.ProfileStore(ctx).GetInherited(ctx, profile.GlobalInheritedRef())
+	require.NoError(t, err)
+	values := make(map[string]string)
+	for _, entry := range defaults.Entries {
+		values[entry.Key] = entry.Value
+	}
+	assert.Equal(t, map[string]string{"REGION": "live", "TIER": "billing"}, values,
+		"the project's own key stays and the workspace's other keys join it")
 }

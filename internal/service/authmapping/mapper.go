@@ -292,9 +292,10 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 
 // resolveProjects returns the grants of named on registered projects, ordered
 // by project ID, and the sorted names of the projects the registry lacks. A
-// name is first a project's exact name, then the exact name of the v2
-// workspace a project was migrated from, as workspace_mappings names it,
-// and last a project's name without regard to case.
+// name is first the exact name of the v2 workspace a project was migrated
+// from, as workspace_mappings names it, so a renamed workspace keeps its
+// groups, then a project's exact name, and last a project's name without
+// regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
@@ -316,9 +317,9 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	roles := make(map[string]auth.Role, len(named))
 	var unknown []string
 	for name, grant := range named {
-		id, ok := exact[name]
+		id, ok := migrated[name]
 		if !ok {
-			id, ok = migrated[name]
+			id, ok = exact[name]
 		}
 		if !ok {
 			id, ok = folded[strings.ToLower(name)]
