@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
@@ -159,9 +160,15 @@ func (p *projectWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, er
 	for _, owner := range p.owners()[1:] {
 		webhooks, err := owner.webhooks.ListComplete(ctx)
 		if err != nil {
+			last, read := p.known[owner]
+			if !read {
+				// A set without the project's URLs would drop what waits
+				// for them, so the relay keeps its set.
+				return nil, fmt.Errorf("project %s: %w", owner.projectName(), err)
+			}
 			logger.Warn(ctx, "Public webhooks: a project's webhooks could not be read; the relay keeps its URLs as last read",
 				slog.String("project", owner.projectName()), tag.Error(err))
-			webhooks = p.known[owner]
+			webhooks = last
 		}
 		known[owner] = webhooks
 		all = append(all, webhooks...)
@@ -176,16 +183,22 @@ func (p *projectWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook
 }
 
 // find returns the webhook with the given ID and the scheduler of its
-// project.
+// project. A project whose webhooks cannot be read keeps no other
+// project's webhook from being found; its error is returned only when no
+// project has the webhook.
 func (p *projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *Scheduler, error) {
+	var errs []error
 	for _, owner := range p.owners() {
 		wh, err := owner.webhooks.GetByID(ctx, id)
 		switch {
 		case err == nil:
 			return wh, owner, nil
 		case !errors.Is(err, auth.ErrWebhookNotFound):
-			return nil, nil, err
+			errs = append(errs, fmt.Errorf("project %s: %w", owner.projectName(), err))
 		}
+	}
+	if len(errs) > 0 {
+		return nil, nil, errors.Join(errs...)
 	}
 	return nil, nil, auth.ErrWebhookNotFound
 }
@@ -193,21 +206,36 @@ func (p *projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *
 // inProject runs fn with what queues the runs of wh's project, while that
 // project's scheduler serves deliveries: a unit that stops waits for fn,
 // so its project is released only once no delivery writes to it.
-func (p *projectWebhooks) inProject(ctx context.Context, wh *auth.Webhook, fn func(*webhookRuns) error) error {
+func (p *projectWebhooks) inProject(ctx context.Context, wh *auth.Webhook, fn func(context.Context, *webhookRuns) error) error {
 	_, owner, err := p.find(ctx, wh.ID)
 	if err != nil {
 		return fmt.Errorf("find the project of the webhook: %w", err)
 	}
+	ctx = inProjectEvents(ctx, owner)
 	owner.relayMu.RLock()
 	defer owner.relayMu.RUnlock()
 	if owner.relayDone {
 		return fmt.Errorf("find the project of the webhook: %w", auth.ErrWebhookNotFound)
 	}
-	return fn(owner.webhookRuns())
+	return fn(ctx, owner.webhookRuns())
+}
+
+// inProjectEvents returns ctx recording run events in owner's project,
+// or none when owner keeps none.
+func inProjectEvents(ctx context.Context, owner *Scheduler) context.Context {
+	source, ok := eventstore.SourceFromContext(ctx)
+	switch {
+	case !ok:
+		return ctx
+	case owner.events == nil:
+		return eventstore.WithoutService(ctx)
+	default:
+		return eventstore.WithContext(ctx, owner.events, source)
+	}
 }
 
 func (p *projectWebhooks) DAG(ctx context.Context, wh *auth.Webhook) (dag *ir.DAG, err error) {
-	err = p.inProject(ctx, wh, func(runs *webhookRuns) error {
+	err = p.inProject(ctx, wh, func(ctx context.Context, runs *webhookRuns) error {
 		dag, err = runs.DAG(ctx, wh)
 		return err
 	})
@@ -215,7 +243,7 @@ func (p *projectWebhooks) DAG(ctx context.Context, wh *auth.Webhook) (dag *ir.DA
 }
 
 func (p *projectWebhooks) Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (queued int, err error) {
-	err = p.inProject(ctx, wh, func(runs *webhookRuns) error {
+	err = p.inProject(ctx, wh, func(ctx context.Context, runs *webhookRuns) error {
 		queued, err = runs.Queued(ctx, wh, dag)
 		return err
 	})
@@ -223,7 +251,7 @@ func (p *projectWebhooks) Queued(ctx context.Context, wh *auth.Webhook, dag *ir.
 }
 
 func (p *projectWebhooks) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error {
-	return p.inProject(ctx, wh, func(runs *webhookRuns) error {
+	return p.inProject(ctx, wh, func(ctx context.Context, runs *webhookRuns) error {
 		return runs.Enqueue(ctx, wh, dag, runID, params)
 	})
 }

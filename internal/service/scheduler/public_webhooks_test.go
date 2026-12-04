@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
@@ -85,6 +86,12 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	}
 	every := newProjectWebhooks(f.process)
 
+	// Until a project's webhooks were read once, the relay keeps its set.
+	weatherHooks.fail(errors.New("unreadable record"))
+	_, err := every.ListComplete(context.Background())
+	require.Error(t, err)
+	weatherHooks.fail(nil)
+
 	all, err := every.ListComplete(context.Background())
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all)
@@ -96,6 +103,9 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	all, err = every.ListComplete(context.Background())
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all, "an unreadable project keeps its URLs")
+	found, err = every.GetByID(context.Background(), "d1")
+	require.NoError(t, err, "an unreadable project hides no other project's webhook")
+	assert.Same(t, report, found)
 	weatherHooks.fail(nil)
 
 	dag, err := every.DAG(context.Background(), forecast)
@@ -147,10 +157,30 @@ func (w *fakeWebhooks) ListComplete(context.Context) ([]*auth.Webhook, error) {
 }
 
 func (w *fakeWebhooks) GetByID(_ context.Context, id string) (*auth.Webhook, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return nil, w.err
+	}
 	for _, wh := range w.list {
 		if wh.ID == id {
 			return wh, nil
 		}
 	}
 	return nil, auth.ErrWebhookNotFound
+}
+
+// A delivery records its run's events in the project of the webhook.
+func TestPublicWebhookEventsInTheWebhooksProject(t *testing.T) {
+	t.Parallel()
+	root, unit := eventstore.New(nil), eventstore.New(nil)
+	source := eventstore.Source{Service: "scheduler"}
+	ctx := eventstore.WithContext(context.Background(), root, source)
+
+	service, got, ok := eventstore.FromContext(inProjectEvents(ctx, &Scheduler{events: unit}))
+	require.True(t, ok)
+	assert.Same(t, unit, service)
+	assert.Equal(t, source.Service, got.Service)
+	_, _, ok = eventstore.FromContext(inProjectEvents(ctx, &Scheduler{}))
+	assert.False(t, ok, "a project without an event store records none in another")
 }
