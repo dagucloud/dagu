@@ -154,6 +154,13 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.DAGRunLeaseStore = ownLeases(leases, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	deps.WorkerHeartbeatStore = projectWorkers(server.WorkerHeartbeatStore)
+	// A queued run bound to a worker node is checked against the project's
+	// nodes when it is dispatched (Spec 089).
+	if inventories, err := stores.CachedInventoryStore(); err != nil {
+		logger.Warn(ctx, "Node inventory is unavailable", tag.Error(err))
+	} else {
+		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+	}
 	return deps, nil
 }
 
