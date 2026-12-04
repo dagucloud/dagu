@@ -54,9 +54,9 @@ func QuoteRuntimeParams(params []string, paramDefs []ir.ParamDef) []string {
 	return quoted
 }
 
-// quoteParamValue quotes a value for the param parser. The parser reads a
-// backslash before a quote as an escaped quote, so a trailing backslash is
-// spelled as a hex escape, which strconv.Unquote reads back.
+// quoteParamValue quotes a value for the param parser. A trailing backslash
+// is spelled as a hex escape, which strconv.Unquote reads back, so that a
+// parser reading every \" as an escaped quote still finds the value's end.
 func quoteParamValue(value string) string {
 	quoted := strconv.Quote(value)
 	if strings.HasSuffix(value, `\`) {

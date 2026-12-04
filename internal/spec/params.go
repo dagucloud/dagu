@@ -230,9 +230,10 @@ func parseMapParams(ctx buildContext, input []any) ([]paramPair, error) {
 
 // scanParamTokens splits params text into its tokens: each a value, after a
 // name and "=" when one is given. A value is a double-quoted string, in which
-// \" does not end it, a backquoted string, or the text up to the next space
-// or double quote; quotes stay on the value. A double quote that no other
-// ends is skipped. It reads the text once, so a large value costs one pass.
+// a backslash escapes the byte after it, a backquoted string, or the text up
+// to the next space or double quote; quotes stay on the value. A double quote
+// that no other ends is skipped. It reads the text once, so a large value
+// costs one pass.
 func scanParamTokens(input string) []paramToken {
 	var tokens []paramToken
 	for i := 0; i < len(input); {
@@ -285,15 +286,19 @@ func paramValueEnd(s string, p int) (int, bool) {
 	return end, end > p
 }
 
-// quotedParamEnd returns the end of the double-quoted value at p. A \" does
-// not end it; when no other double quote does, it ends at the last \".
+// quotedParamEnd returns the end of the double-quoted value at p. A backslash
+// escapes the byte after it, so \" does not end the value and \\ is one
+// backslash, as strconv.Quote writes them; when no unescaped double quote
+// ends it, it ends at the last \".
 func quotedParamEnd(s string, p int) (int, bool) {
 	lastEscaped := -1
 	for q := p + 1; q < len(s); q++ {
 		switch {
-		case s[q] == '\\' && q+1 < len(s) && s[q+1] == '"':
+		case s[q] == '\\' && q+1 < len(s):
 			q++
-			lastEscaped = q
+			if s[q] == '"' {
+				lastEscaped = q
+			}
 		case s[q] == '"':
 			return q + 1, true
 		}
