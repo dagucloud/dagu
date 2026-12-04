@@ -34,6 +34,12 @@ if [ -z "$DAGU_HOME" ]; then
   export DAGU_HOME=/var/lib/dagu
 fi
 
+# Docker creates a missing bind-mount source as an empty directory owned by
+# root, which the dagu user cannot write to. Hand only such a directory over.
+if [ "$(stat -c %u "$DAGU_HOME")" = "0" ] && [ -z "$(ls -A "$DAGU_HOME")" ]; then
+  chown "${PUID}:${PGID}" "$DAGU_HOME"
+fi
+
 # Run all scripts in /etc/custom-init.d. It assumes that all scripts are
 # executable
 if [ -d /etc/custom-init.d ]; then
