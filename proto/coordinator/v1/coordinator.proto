@@ -409,6 +409,7 @@ message HeartbeatResponse {
   // List of DAG runs that should be cancelled by the worker.
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 message AckTaskClaimRequest {

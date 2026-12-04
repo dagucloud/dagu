@@ -3191,6 +3191,7 @@ type HeartbeatResponse struct {
 	// List of DAG runs that should be cancelled by the worker.
 	// Workers check this on each heartbeat and cancel matching running tasks.
 	CancelledRuns []*CancelledRun `protobuf:"bytes,1,rep,name=cancelled_runs,json=cancelledRuns,proto3" json:"cancelled_runs,omitempty"`
+	Projects      bool            `protobuf:"varint,2,opt,name=projects,proto3" json:"projects,omitempty"` // As PollResponse.projects
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3227,8 +3228,19 @@ func (x *HeartbeatResponse) GetCancelledRuns() []*CancelledRun {
 	return nil
 }
 
+func (x *HeartbeatResponse) GetProjects() bool {
+	if x != nil {
+		return x.Projects
+	}
+	return false
+}
+
 func (x *HeartbeatResponse) SetCancelledRuns(v []*CancelledRun) {
 	x.CancelledRuns = v
+}
+
+func (x *HeartbeatResponse) SetProjects(v bool) {
+	x.Projects = v
 }
 
 type HeartbeatResponse_builder struct {
@@ -3237,6 +3249,7 @@ type HeartbeatResponse_builder struct {
 	// List of DAG runs that should be cancelled by the worker.
 	// Workers check this on each heartbeat and cancel matching running tasks.
 	CancelledRuns []*CancelledRun
+	Projects      bool
 }
 
 func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
@@ -3244,6 +3257,7 @@ func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.CancelledRuns = b.CancelledRuns
+	x.Projects = b.Projects
 	return m0
 }
 
@@ -10926,9 +10940,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vMachineLoad\x12\x14\n" +
 	"\x05load1\x18\x01 \x01(\x01R\x05load1\x12\x14\n" +
 	"\x05load5\x18\x02 \x01(\x01R\x05load5\x12\x16\n" +
-	"\x06load15\x18\x03 \x01(\x01R\x06load15\"X\n" +
+	"\x06load15\x18\x03 \x01(\x01R\x06load15\"t\n" +
 	"\x11HeartbeatResponse\x12C\n" +
-	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\"t\n" +
+	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x12\x1a\n" +
+	"\bprojects\x18\x02 \x01(\bR\bprojects\"t\n" +
 	"\x13AckTaskClaimRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vclaim_token\x18\x02 \x01(\tR\n" +

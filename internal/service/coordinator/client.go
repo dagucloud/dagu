@@ -288,6 +288,9 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 		if err != nil {
 			return err
 		}
+		if members, err = cli.projectMembers(members, task.Project); err != nil {
+			return err
+		}
 
 		return cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 			// Create request
@@ -472,8 +475,8 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 			return err
 		}
 		if req.Projects {
-			if members = cli.older.serving(members, time.Now()); len(members) == 0 {
-				return errNoCoordinatorServesProjects
+			if members, err = cli.servingMembers(members); err != nil {
+				return err
 			}
 		}
 
@@ -1360,12 +1363,21 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 	if err != nil {
 		return nil, heartbeatContextError(ctx, err)
 	}
+	if req.Projects {
+		if members, err = cli.servingMembers(members); err != nil {
+			return nil, err
+		}
+	}
 
 	var resp *coordinatorv1.HeartbeatResponse
-	call := func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
+	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		callResp, callErr := client.client.Heartbeat(ctx, req)
 		if callErr != nil {
 			return fmt.Errorf("heartbeat failed: %w", callErr)
+		}
+		if req.Projects && !callResp.Projects {
+			// Its cancellations address the default project's runs.
+			return cli.refuseOlderCoordinator(ctx, member)
 		}
 		resp = callResp
 		return nil
@@ -1617,6 +1629,9 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	if err != nil {
 		return nil, err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return nil, err
+	}
 
 	req := &coordinatorv1.GetDAGRunStatusRequest{
 		DagName:  dagName,
@@ -1672,6 +1687,9 @@ func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, 
 	if err != nil {
 		return "", err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return "", err
+	}
 
 	req := &coordinatorv1.GetDAGRequest{
 		Name:    name,
@@ -1710,6 +1728,9 @@ func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID stri
 func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return err
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return err
 	}
 

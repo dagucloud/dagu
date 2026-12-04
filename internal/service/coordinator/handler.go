@@ -2427,6 +2427,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
+		Projects:      h.servesProjects(),
 	}, nil
 }
 

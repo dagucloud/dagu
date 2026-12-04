@@ -105,6 +105,10 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 			dir:        distributedDir,
 			idPrefixes: []string{"pending/", "claims/", "admissions/"},
 		},
+		collectionProjectDispatchTasks: {
+			dir:        filepath.Join(distributedDir, "projects"),
+			idPrefixes: []string{"pending/", "claims/", "admissions/"},
+		},
 		persis.CollectionIncidentProviders: {
 			dir:        filepath.Join(paths.DataDir, incidentsDirName),
 			idPrefixes: incidentProviderIDPrefixes,

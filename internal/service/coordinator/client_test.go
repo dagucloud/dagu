@@ -687,9 +687,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, and polls it no more; a poll without projects, as with
-// projects off, takes its task as before.
+// A worker with projects on, given a fixed list of coordinators, takes no
+// task from one that answers without projects, and polls it no more; a poll
+// without projects, as with projects off, takes its task as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 
@@ -705,17 +705,16 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Projects: true}, nil
 		},
 	}
-	var members []serviceregistry.HostInfo
-	for i, service := range []*mockCoordinatorService{older, current} {
-		server, addr := startMockServer(t, service)
-		t.Cleanup(server.Stop)
-		host, port := parseHostPort(addr)
-		members = append(members, serviceregistry.HostInfo{ID: fmt.Sprintf("coordinator-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive})
+	addresses := startMockServers(t, older, current)
+	fixed := func(addresses ...string) coordinator.Client {
+		registry, err := coordinator.NewStaticRegistry(addresses)
+		require.NoError(t, err)
+		return coordinator.New(registry, coordinator.DefaultConfig())
 	}
-	client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
 	policy.MaxRetries = 3
 
+	client := fixed(addresses...)
 	for range 5 {
 		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
 		require.NoError(t, err)
@@ -723,12 +722,66 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	}
 	assert.LessOrEqual(t, olderPolls.Load(), int32(1))
 
-	olderOnly := coordinator.New(&mockServiceMonitor{members: members[:1]}, coordinator.DefaultConfig())
+	olderOnly := fixed(addresses[0])
 	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
 	require.Error(t, err)
 	task, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker"})
 	require.NoError(t, err)
 	assert.Equal(t, "from-older", task.GetDagRunId())
+}
+
+// A coordinator whose registry entry does not say it serves projects would
+// look another project's run up among the default project's, so no call
+// for another project goes to it, while default-project calls still do.
+func TestClientSendsProjectCallsToProjectCoordinators(t *testing.T) {
+	t.Parallel()
+
+	var olderCalls atomic.Int32
+	older := &mockCoordinatorService{
+		dispatchFunc: func(context.Context, *coordinatorv1.DispatchRequest) (*coordinatorv1.DispatchResponse, error) {
+			olderCalls.Add(1)
+			return &coordinatorv1.DispatchResponse{}, nil
+		},
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			olderCalls.Add(1)
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-older"}}, nil
+		},
+	}
+	host, port := parseHostPort(startMockServers(t, older)[0])
+	member := serviceregistry.HostInfo{ID: "older", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}
+	config := coordinator.DefaultConfig()
+	config.MaxRetries = 1
+	config.RetryInterval = time.Millisecond
+	client := coordinator.New(&mockServiceMonitor{members: []serviceregistry.HostInfo{member}}, config)
+	task := func(scope dispatch.ProjectScope) dispatch.DispatchRequest {
+		return dispatch.DispatchRequest{Task: &dispatch.DispatchTask{
+			Operation: dispatch.DispatchOperationStart, DAGRunID: "run-1", Target: "forecast",
+			Definition: "steps:\n  - run: \"true\"\n", Project: scope,
+		}}
+	}
+
+	err := client.Dispatch(guardedContext(t), task(dispatch.ProjectScope{ID: "weather"}))
+	require.Equal(t, codes.Unavailable, status.Code(err), err)
+	policy := backoff.NewConstantBackoffPolicy(time.Millisecond)
+	policy.MaxRetries = 1
+	_, err = client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+	require.Error(t, err)
+	assert.Zero(t, olderCalls.Load())
+
+	require.NoError(t, client.Dispatch(guardedContext(t), task(dispatch.ProjectScope{})))
+	assert.Equal(t, int32(1), olderCalls.Load())
+}
+
+// startMockServers serves each of services and returns their addresses.
+func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
+	t.Helper()
+	addresses := make([]string, 0, len(services))
+	for _, service := range services {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		addresses = append(addresses, addr)
+	}
+	return addresses
 }
 
 func TestClientGetWorkers(t *testing.T) {

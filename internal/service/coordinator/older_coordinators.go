@@ -10,8 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -22,7 +26,7 @@ const olderCoordinatorRecheck = 5 * time.Minute
 
 // errNoCoordinatorServesProjects fails a poll of a worker with projects on
 // while every coordinator it knows answered without projects.
-var errNoCoordinatorServesProjects = errors.New("no coordinator serves projects: every coordinator runs a Dagu version without projects, or has projects off")
+var errNoCoordinatorServesProjects = status.Error(codes.Unavailable, "no coordinator serves projects: every coordinator runs a Dagu version without projects, or has projects off")
 
 // olderCoordinators holds the coordinators a worker with projects on takes
 // no task from, each until its recheck. They are as many as the
@@ -63,6 +67,37 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 		serving = append(serving, member)
 	}
 	return serving
+}
+
+// servingMembers returns the members that serve every project: those whose
+// registry entry says so, or, from a fixed list of addresses that says
+// nothing, those not refused. It fails when none is left.
+func (cli *clientImpl) servingMembers(members []serviceregistry.HostInfo) ([]serviceregistry.HostInfo, error) {
+	var serving []serviceregistry.HostInfo
+	if _, fixed := cli.registry.(*StaticRegistry); fixed {
+		serving = cli.older.serving(members, time.Now())
+	} else {
+		for _, member := range members {
+			if member.Projects {
+				serving = append(serving, member)
+			}
+		}
+	}
+	if len(serving) == 0 {
+		return nil, errNoCoordinatorServesProjects
+	}
+	return serving, nil
+}
+
+// projectMembers returns the members that may take a call addressing
+// scope. A coordinator without projects would look the run up among the
+// default project's, so another project's call goes only to members that
+// serve every project.
+func (cli *clientImpl) projectMembers(members []serviceregistry.HostInfo, scope dispatch.ProjectScope) ([]serviceregistry.HostInfo, error) {
+	if scope == (dispatch.ProjectScope{}) {
+		return members, nil
+	}
+	return cli.servingMembers(members)
 }
 
 // refuseOlderCoordinator records and logs that the coordinator member

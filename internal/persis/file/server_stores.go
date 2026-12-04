@@ -77,13 +77,9 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	projects := projectregistry.New(cfg.Paths.DataDir)
 	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
 	return &ServerStores{
-		ServiceRegistry: registry,
-		ProjectReleases: registry,
-		DispatchTaskStore: store.NewDispatchTaskStore(
-			backend.Collection(persis.CollectionDispatchTasks),
-			store.WithDispatchAdmissionLiveness(leases, activeRuns),
-			store.WithDispatchTransitionLock(bundles.WithLock),
-		),
+		ServiceRegistry:           registry,
+		ProjectReleases:           registry,
+		DispatchTaskStore:         newDispatchTaskStore(cfg, backend, leases, activeRuns, bundles),
 		WorkerHeartbeatStore:      store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats)),
 		DAGRunLeaseStore:          leases,
 		ActiveDistributedRunStore: activeRuns,
