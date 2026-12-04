@@ -99,11 +99,6 @@ type DispatchAdmissionStore interface {
 	ReleaseAdmissionToken(ctx context.Context, reservationToken string) error
 	FinalizeAdmissionAttempt(ctx context.Context, attemptKey string) error
 	CleanupAdmissions(ctx context.Context, staleThreshold time.Duration) error
-	// AdmissionOccupancy counts the dispatched runs of scope's queue
-	// queueName: its admission slots, plus pending and claimed tasks and
-	// fresh leases admitted without a reservation. It first drops
-	// reservations stale past staleThreshold, as ReserveAdmission does.
-	AdmissionOccupancy(ctx context.Context, scope ProjectScope, queueName string, staleThreshold time.Duration) (int, error)
 }
 
 // DispatchTaskStore manages the shared distributed dispatch queue.
