@@ -77,6 +77,15 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 		Nodes: []*ir.Node{{Stdout: filepath.Join(logs, "run_20260102_030405Z_att_p", "step.out")}},
 	})
 	writeFile(t, filepath.Join(logs, "run_20260102_030405Z_att_p", "step.out"))
+	// A sub-DAG run in its own process keeps its runner directory inside
+	// its run's directory, which moves as one.
+	in.writeSubRun(t, runs, "invoices", "root_o", ir.DAGRunStatus{
+		Name: "cleanup", DAGRunID: "sub_o", AttemptID: "att_o", Status: ir.Succeeded,
+		Log:   filepath.Join(logs, "cleanup", "dag-run_sub_o", "run.log"),
+		Nodes: []*ir.Node{{Stdout: filepath.Join(logs, "cleanup", "dag-run_sub_o", "run_20260102_030405Z_att_o", "step.out")}},
+	})
+	writeFile(t, filepath.Join(logs, "cleanup", "dag-run_sub_o", "run.log"))
+	writeFile(t, filepath.Join(logs, "cleanup", "dag-run_sub_o", "run_20260102_030405Z_att_o", "step.out"))
 	// So do artifacts kept by date inside an artifact directory the DAG set.
 	nestedArtifacts := filepath.Join(artifacts, "custom", "2026", "01", "02", "120000_cleanup_"+artifactpath.RunSuffix("sub_n"))
 	writeFile(t, filepath.Join(nestedArtifacts, "out.md"))
@@ -99,6 +108,7 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	assert.FileExists(t, filepath.Join(state, "billing/logs/team/cleanup/dag-run_sub_n/run.log"))
 	assert.FileExists(t, filepath.Join(state, "default/logs/team/cleanup/dag-run_other/run.log"))
 	assert.FileExists(t, filepath.Join(state, "billing/logs/run_20260102_030405Z_att_p/step.out"))
+	assert.FileExists(t, filepath.Join(state, "billing/logs/cleanup/dag-run_sub_o/run_20260102_030405Z_att_o/step.out"))
 	assert.FileExists(t, filepath.Join(state, "billing/artifacts/custom/2026/01/02", filepath.Base(nestedArtifacts), "out.md"))
 }
 
