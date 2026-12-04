@@ -120,36 +120,34 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 // project's stores.
 func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project, held func() error) error {
 	ws := p.MigratedFrom
-	if err := held(); err != nil {
-		return err
-	}
-	layers, err := defaultsSecrets(ctx, from.profiles)
+	layers, err := profileSecrets(ctx, from.profiles)
 	if err != nil {
 		return err
 	}
-	secretIDs, err := moveSecrets(ctx, from.secrets, to.secrets, ws, layers)
+	inUse, err := profileSecrets(ctx, to.profiles)
 	if err != nil {
 		return err
 	}
-	if err := copyProfiles(ctx, from.profileStore, to.profileStore, ws, secretIDs); err != nil {
+	secretIDs, err := moveSecrets(ctx, from.secrets, to.secrets, ws, layers, inUse, held)
+	if err != nil {
 		return err
 	}
-	if err := moveRoutes(ctx, from.notifications, to.notifications, ws, p.MigratedDAGs); err != nil {
+	if err := copyProfiles(ctx, from.profileStore, to.profileStore, ws, secretIDs, held); err != nil {
 		return err
 	}
-	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs); err != nil {
+	if err := moveRoutes(ctx, from.notifications, to.notifications, ws, p.MigratedDAGs, held); err != nil {
 		return err
 	}
-	if err := held(); err != nil {
+	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, held); err != nil {
 		return err
 	}
-	return removeWorkspaceSettings(ctx, from, ws, layers)
+	return removeWorkspaceSettings(ctx, from, ws, layers, held)
 }
 
-// defaultsSecrets returns, by the ID of each secret that a workspace's
-// profile defaults in the profiles collection col point at, the name of
-// that workspace.
-func defaultsSecrets(ctx context.Context, col persis.Collection) (map[string]string, error) {
+// profileSecrets returns, by the ID of each secret that a profile in the
+// profiles collection col points at, the name of the workspace whose profile
+// defaults point at it, or "" when another profile does.
+func profileSecrets(ctx context.Context, col persis.Collection) (map[string]string, error) {
 	records, err := listRecords(ctx, col)
 	if err != nil {
 		return nil, err
@@ -162,10 +160,7 @@ func defaultsSecrets(ctx context.Context, col persis.Collection) (map[string]str
 		if err := persis.Decode(rec, &stored); err != nil || stored.Profile == nil {
 			continue
 		}
-		ws, ok := profile.InheritedWorkspaceName(stored.Profile.Name)
-		if !ok {
-			continue
-		}
+		ws, _ := profile.InheritedWorkspaceName(stored.Profile.Name)
 		for _, entry := range stored.Profile.Entries {
 			if entry.Kind == profile.EntryKindSecret && entry.SecretID != "" {
 				owners[entry.SecretID] = ws
@@ -185,9 +180,13 @@ type storedSecret struct {
 // moveSecrets writes the secrets of workspace ws, and every global secret
 // whose ref ws has no secret of, into to as to's own. The secrets of ws's
 // profile defaults, which layers maps to ws, take the refs of to's own
-// profile defaults. It returns, by the ID of each global secret, the ID of
-// the secret of its ref in to.
-func moveSecrets(ctx context.Context, from, to persis.Collection, ws string, layers map[string]string) (map[string]string, error) {
+// profile defaults. A profile's secret in to that no profile of to points
+// at, by inUse, is left from a deleted entry and gives its ref up. It
+// returns, by the ID of each secret it read, the ID of the secret of its
+// ref in to.
+func moveSecrets(
+	ctx context.Context, from, to persis.Collection, ws string, layers, inUse map[string]string, held func() error,
+) (map[string]string, error) {
 	records, err := listRecords(ctx, from)
 	if err != nil {
 		return nil, err
@@ -202,9 +201,20 @@ func moveSecrets(ctx context.Context, from, to persis.Collection, ws string, lay
 			refs[s.Secret.Ref] = s.Secret.ID
 		}
 	}
+	ids := make(map[string]string)
 	put := func(rec *persis.Record, s storedSecret) error {
-		if _, taken := refs[s.Secret.Ref]; taken {
-			return nil
+		if err := held(); err != nil {
+			return err
+		}
+		if taken, ok := refs[s.Secret.Ref]; ok {
+			_, used := inUse[taken]
+			if used || ids[taken] == taken || !isProfileSecretRef(s.Secret.Ref) || taken == s.Secret.ID {
+				ids[s.Secret.ID] = taken
+				return nil
+			}
+			if err := to.Delete(ctx, taken); err != nil {
+				return fmt.Errorf("remove the unused secret %s: %w", s.Secret.Ref, err)
+			}
 		}
 		data, err := json.Marshal(s)
 		if err != nil {
@@ -216,6 +226,7 @@ func moveSecrets(ctx context.Context, from, to persis.Collection, ws string, lay
 			return fmt.Errorf("write secret %s: %w", s.Secret.Ref, err)
 		}
 		refs[s.Secret.Ref] = s.Secret.ID
+		ids[s.Secret.ID] = s.Secret.ID
 		return nil
 	}
 
@@ -229,19 +240,23 @@ func moveSecrets(ctx context.Context, from, to persis.Collection, ws string, lay
 			if err := put(rec, own); err != nil {
 				return nil, err
 			}
-		} else if _, layer := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && !layer {
+		} else if layer, ok := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "") {
 			global = append(global, rec)
 		}
 	}
-	ids := make(map[string]string, len(global))
 	for _, rec := range global {
 		s, _ := decodeSecret(rec)
 		if err := put(rec, s); err != nil {
 			return nil, err
 		}
-		ids[s.Secret.ID] = refs[s.Secret.Ref]
 	}
 	return ids, nil
+}
+
+// isProfileSecretRef reports whether ref is the ref a profile entry's secret
+// takes, which only that entry uses.
+func isProfileSecretRef(ref string) bool {
+	return strings.HasPrefix(ref, profileDefaultsRefPrefix) || strings.HasPrefix(ref, "runtime-profiles/")
 }
 
 // ownSecret returns s as a project's own secret when it is a secret of
@@ -280,12 +295,15 @@ func decodeSecret(rec *persis.Record) (storedSecret, error) {
 // name of, and each profile default it has no key of, made of the global
 // ones with workspace ws's over them, key by key, as v2 layered them. Secret
 // entries of global layers point at the secrets secretIDs maps them to.
-func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secretIDs map[string]string) error {
+func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secretIDs map[string]string, held func() error) error {
 	named, err := from.List(ctx)
 	if err != nil {
 		return err
 	}
 	for _, p := range named {
+		if err := held(); err != nil {
+			return err
+		}
 		if err := createProfile(ctx, to, withSecretIDs(p, secretIDs)); err != nil {
 			return err
 		}
@@ -310,7 +328,7 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 	if defaults == nil {
 		defaults = own
 	}
-	defaults = withSecretIDs(defaults, secretIDs)
+	defaults = defaults.Clone()
 	defaults.Name = profile.GlobalInheritedRef().StorageName()
 	defaults.DefaultProfile = ""
 	if own != nil && global != nil {
@@ -322,8 +340,12 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 			}
 		}
 	}
+	defaults = withSecretIDs(defaults, secretIDs)
 	present, err := inheritedProfile(ctx, to, profile.GlobalInheritedRef())
 	if err != nil {
+		return err
+	}
+	if err := held(); err != nil {
 		return err
 	}
 	if present == nil {
@@ -379,7 +401,7 @@ func withSecretIDs(p *profile.Profile, ids map[string]string) *profile.Profile {
 // routes. One that did, or none at all, gives a copy of the global routes,
 // and the workspace's own routes to other channels, which v2 did not send
 // by, stay disabled.
-func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dags []string) error {
+func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dags []string, held func() error) error {
 	if _, err := to.GetRouteSet(ctx, notification.RouteScopeGlobal, ""); errors.Is(err, notification.ErrRouteSetNotFound) {
 		global, err := routeSet(ctx, from, notification.RouteScopeGlobal, "")
 		if err != nil {
@@ -390,6 +412,9 @@ func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dag
 			return err
 		}
 		if set := projectRouteSet(global, own); set != nil {
+			if err := held(); err != nil {
+				return err
+			}
 			if err := to.SaveRouteSet(ctx, set); err != nil {
 				return fmt.Errorf("write the route set: %w", err)
 			}
@@ -403,6 +428,9 @@ func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dag
 			continue
 		}
 		if err != nil {
+			return err
+		}
+		if err := held(); err != nil {
 			return err
 		}
 		// Routes the project has for the DAG already are newer than v2's.
@@ -464,7 +492,7 @@ func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet 
 // events, as to's own, when to has none yet, the policies of the DAGs in
 // dags, and the open incidents of ws. The policies follow the rule of
 // moveRoutes.
-func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags []string) error {
+func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags []string, held func() error) error {
 	if _, err := to.GetPolicySet(ctx, incident.PolicyScopeGlobal, "", ""); errors.Is(err, incident.ErrPolicySetNotFound) {
 		global, err := policySet(ctx, from, incident.PolicyScopeGlobal, "", "")
 		if err != nil {
@@ -475,6 +503,9 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 			return err
 		}
 		if set := projectPolicySet(global, own); set != nil {
+			if err := held(); err != nil {
+				return err
+			}
 			if err := to.SavePolicySet(ctx, set); err != nil {
 				return fmt.Errorf("write the policy set: %w", err)
 			}
@@ -489,6 +520,9 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		}
 		if set == nil {
 			continue
+		}
+		if err := held(); err != nil {
+			return err
 		}
 		// Policies the project has for the DAG already are newer than v2's.
 		present, err := policySet(ctx, to, incident.PolicyScopeDAG, "", dag)
@@ -511,6 +545,9 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 	for _, state := range states {
 		if state.Workspace != ws {
 			continue
+		}
+		if err := held(); err != nil {
+			return err
 		}
 		switch _, err := to.GetState(ctx, state.ProviderID, state.DedupKey); {
 		case err == nil:
@@ -573,7 +610,10 @@ func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 
 // removeWorkspaceSettings removes workspace ws's secrets, profile defaults,
 // route set, and policy set from the default project's stores.
-func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string, layers map[string]string) error {
+func removeWorkspaceSettings(ctx context.Context, from *projectSettings, ws string, layers map[string]string, held func() error) error {
+	if err := held(); err != nil {
+		return err
+	}
 	records, err := listRecords(ctx, from.secrets)
 	if err != nil {
 		return err
