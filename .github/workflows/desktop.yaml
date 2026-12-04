@@ -52,32 +52,28 @@ jobs:
             runner: macos-latest
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
-            checks: true
           - name: Windows x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
-            checks: true
-          # Cross-compiled: the x64 runner cannot run arm64 tests, and the
-          # x64 job covers the same Windows code.
           - name: Windows arm64
-            runner: windows-latest
+            runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             rust-targets: aarch64-pc-windows-msvc
-            checks: false
           # Built on the oldest supported Ubuntu, so the AppImage needs no
           # newer glibc than Ubuntu 22.04's.
           - name: Linux x86_64
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             rust-targets: x86_64-unknown-linux-gnu
-            checks: true
     defaults:
       run:
         shell: bash
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
 
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
@@ -115,12 +111,10 @@ jobs:
         run: cargo fmt --check
 
       - name: Lint
-        if: matrix.checks
         working-directory: desktop/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
-        if: matrix.checks
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
