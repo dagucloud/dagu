@@ -93,6 +93,10 @@ func planWorkspaceMoves(
 		}
 		return names[ws]
 	}
+	queued, err := persisfile.ReadQueueRecords(from)
+	if err != nil {
+		return nil, err
+	}
 	allNames := make([]string, 0, len(dags))
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
@@ -119,7 +123,7 @@ func planWorkspaceMoves(
 		if owners := nameOwners[key]; len(owners) > 1 {
 			attention = append(attention, sharedItem(attentionSharedName, dag.name, owners, projectOf))
 			for _, spelling := range spellings(dags, key) {
-				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, byRunLabels)
+				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, queued, byRunLabels)
 				if err != nil {
 					return nil, err
 				}
@@ -129,7 +133,7 @@ func planWorkspaceMoves(
 			found, err = persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
 				Name:   dag.name,
 				Others: slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
-			})
+			}, queued)
 			if err != nil {
 				return nil, err
 			}

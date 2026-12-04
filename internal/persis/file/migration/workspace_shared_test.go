@@ -143,6 +143,34 @@ func TestRunMovesQueueRecordsFromSharedQueue(t *testing.T) {
 	assert.Empty(t, admissions)
 }
 
+// Queue records that v2 kept on another disk through a link move with their
+// runs, and the project's stores find them there, its pending admissions
+// too.
+func TestRunMovesQueueRecordsOnLinkedDisk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symbolic links needs a privilege on Windows")
+	}
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/ledger.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo billing\n")
+	in.writeAdmissions(t,
+		[]queue.Admission{admissionOf("shared", "ledger", "run_published")},
+		[]queue.Admission{admissionOf("shared", "ledger", "run_pending")})
+	queueDir := filepath.Join(in.root, "data", "queue")
+	disk := filepath.Join(in.root, "disk", "queue")
+	require.NoError(t, os.MkdirAll(filepath.Dir(disk), 0o750))
+	require.NoError(t, os.Rename(queueDir, disk))
+	require.NoError(t, os.Symlink(disk, queueDir))
+	m := newStateMigrator(t, in.cfg)
+	m.mover.sameFileSystem = otherFileSystem
+
+	require.NoError(t, m.Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "shared")
+	assert.Equal(t, []string{"shared/run_published"}, items)
+	assert.Equal(t, []string{"shared/run_pending"}, admissions)
+}
+
 // admissionOf returns an admission of the run runID of the DAG name to the
 // queue queueName.
 func admissionOf(queueName, name, runID string) queue.Admission {
