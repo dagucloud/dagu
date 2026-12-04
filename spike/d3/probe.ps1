@@ -69,7 +69,11 @@ function Show-Roles([string]$Dir) {
     $role = $_.BaseName
     Get-Content $_.FullName | ForEach-Object { "  [$role] $_" }
     $first = Get-Content $_.FullName | Select-Object -First 1
-    if ($first -match 'pid=(\d+)') {
+    if ($first -match 'job_pids=([\d,]+)') {
+      $names = $Matches[1].Split(',') | ForEach-Object { $p = Get-Process -Id $_ -ErrorAction SilentlyContinue; if ($p) { "$($p.Name)($_)" } else { "gone($_)" } }
+      "  [$role] job members: $($names -join ' ')"
+    }
+    if ($first -match '^pid=(\d+)') {
       $alive = [bool](Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue)
       "  [$role] alive=$alive"
     }
@@ -130,6 +134,52 @@ switch ($Section) {
       if ($v) { "webview2 runtime (registry)=$v" }
     }
     "step job: " + (& "$Bin\d3probe.exe" job)
+    "parent chains:"
+    foreach ($name in 'Runner.Listener.exe', 'explorer.exe') {
+      $p = Get-CimInstance Win32_Process -Filter "Name='$name'" | Select-Object -First 1
+      $chain = @()
+      while ($p) { $chain += "$($p.Name)($($p.ProcessId))"; $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)" -ErrorAction SilentlyContinue }
+      "  " + ($chain -join ' <- ')
+    }
+    $sched = (Get-CimInstance Win32_Service -Filter "Name='Schedule'").ProcessId
+    "job membership:"
+    $targets = @{ 'Schedule svchost' = $sched }
+    foreach ($n in 'explorer', 'Runner.Listener', 'Runner.Worker', 'sihost', 'taskhostw', 'winlogon', 'userinit') {
+      Get-Process $n -ErrorAction SilentlyContinue | ForEach-Object { $targets["$n($($_.Id))"] = $_.Id }
+    }
+    foreach ($k in $targets.Keys) { "  $k " + (& "$Bin\d3probe.exe" injob $targets[$k]) }
+  }
+  'relaunch' {
+    # The relaunch paths from the step itself, outside any task.
+    $dir = "$Logs\step"
+    & "$Bin\d3probe.exe" relaunch $dir
+    Start-Sleep -Seconds 5
+    Show-Roles $dir
+    Show-Probes
+    Get-CimInstance Win32_Process -Filter "Name='d3probe.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  }
+  't1p' {
+    # As T1 with task priority 5 instead of the default 7.
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    $dir = "$Logs\t1p"
+    (Get-TaskXml $user 'InteractiveToken' "host $dir") -replace '<Enabled>true</Enabled>\s*<ExecutionTimeLimit>', '<Enabled>true</Enabled><Priority>5</Priority><ExecutionTimeLimit>' | Set-Content "$Root\t1p.xml" -Encoding Unicode
+    schtasks /Create /TN D3-T1P /XML "$Root\t1p.xml" /F
+    schtasks /Run /TN D3-T1P
+    Start-Sleep -Seconds 8
+    Get-Content "$dir\*.log" | Select-String 'priority_class' | ForEach-Object { "  $_" }
+    schtasks /End /TN D3-T1P
+    Get-CimInstance Win32_Process -Filter "Name='d3probe.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  }
+  'webview' {
+    $esc = Start-Process "$Bin\gosock.exe" -ArgumentList "tlsescape $Root\escape-ca.cer" -RedirectStandardOutput "$Root\out\escape.out" -RedirectStandardError "$Root\out\escape.err" -PassThru
+    Start-Sleep -Seconds 2
+    certutil -addstore Root "$Root\escape-ca.cer" | Select-Object -Last 1
+    & "$Bin\d3webview.exe"
+    "d3webview exit=$LASTEXITCODE"
+    Start-Sleep -Seconds 1
+    "--- requests that reached the network (trusted certificate for dagu.localhost):"
+    Get-Content "$Root\out\escape.out", "$Root\out\escape.err"
+    Stop-Process -Id $esc.Id -Force
   }
   't1' {
     # The exact task shape, for the logged-on runner account with a limited token.
@@ -152,12 +202,13 @@ switch ($Section) {
     }
   }
   't2' {
-    # A standard user registers and runs its own task (S4U: it has no logon session here).
+    # A task whose principal is a standard user (S4U: it has no logon session
+    # here). A standard user may not register S4U, so the admin registers it.
     $user = "$env:COMPUTERNAME\d3owner"
     $dir = "$Logs\t2"
     Get-TaskXml $user 'S4U' "host $dir" | Set-Content "$Root\t2.xml" -Encoding Unicode
-    "register as d3owner:"; Invoke-As d3owner 'schtasks.exe' "/Create /TN D3-T2 /XML $Root\t2.xml /F"
-    Test-Task 'T2' $dir { Invoke-As d3owner 'schtasks.exe' '/Run /TN D3-T2' } { Invoke-As d3owner 'schtasks.exe' '/End /TN D3-T2' } {
+    schtasks /Create /TN D3-T2 /XML "$Root\t2.xml" /F
+    Test-Task 'T2' $dir { schtasks /Run /TN D3-T2 } { schtasks /End /TN D3-T2 } {
       schtasks /Query /TN D3-T2 /V /FO LIST | Select-String 'Status:|Last Result|Logon Mode|Run As User'
     }
   }
@@ -179,7 +230,7 @@ switch ($Section) {
       (Invoke-As d3owner "$Bin\gosock.exe" "serve $inherit inherit" -NoWait)
     )
     Start-Sleep -Seconds 4
-    Get-Content "$Root\out\d3owner-*.out", "$Root\out\d3owner-*.err" -ErrorAction SilentlyContinue
+    Get-Content "$Root\out\d3owner-*.out", "$Root\out\d3owner-*.err" -ErrorAction SilentlyContinue | Select-String 'GO_'
     "--- DACLs (read as d3owner)"
     Invoke-As d3owner 'icacls.exe' "$private"
     Invoke-As d3owner 'icacls.exe' "$private\dagu.sock"

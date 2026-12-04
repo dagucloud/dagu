@@ -61,6 +61,10 @@ jobs:
       - name: Environment
         run: ./spike/d3/probe.ps1 -Section env
 
+      - name: Relaunch through Explorer from the step
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section relaunch
+
       - name: "T1: interactive task, limited token"
         if: always()
         run: ./spike/d3/probe.ps1 -Section t1
@@ -69,7 +73,11 @@ jobs:
         if: always()
         run: ./spike/d3/probe.ps1 -Section t1s
 
-      - name: "T2: standard user's own S4U task"
+      - name: "T1P: as T1 with task priority 5"
+        if: always()
+        run: ./spike/d3/probe.ps1 -Section t1p
+
+      - name: "T2: standard user's S4U task"
         if: always()
         run: ./spike/d3/probe.ps1 -Section t2
 
@@ -84,6 +92,4 @@ jobs:
       - name: WebView2 interception
         if: always()
         timeout-minutes: 5
-        run: |
-          & C:\d3\bin\d3webview.exe
-          "exit=$LASTEXITCODE"
+        run: ./spike/d3/probe.ps1 -Section webview

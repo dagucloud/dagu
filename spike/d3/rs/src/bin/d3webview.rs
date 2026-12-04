@@ -44,16 +44,17 @@ fetch('/probe?src=iframe').then(r => r.text()).then(t => parent.postMessage(['if
 const MAIN: &str = r#"
 const report = (k, v) => fetch('/result?k=' + encodeURIComponent(k) + '&v=' + encodeURIComponent(v)).catch(() => {});
 const get = async (src) => { try { const r = await fetch('/probe?src=' + src); return await r.text(); } catch (e) { return 'ERR ' + e; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 window.addEventListener('message', e => report(e.data[0], e.data[1]));
 (async () => {
+  report('phase', 'A');
   report('page-fetch', await get('page-fetch'));
   const x = new XMLHttpRequest(); x.open('GET', '/probe?src=xhr');
   x.onload = () => report('xhr', x.responseText); x.onerror = () => report('xhr', 'ERR'); x.send();
   const img = new Image(); img.onload = () => report('img', 'ok:img'); img.onerror = () => report('img', 'ERR'); img.src = '/probe.svg?src=img';
-  try { const w = new Worker('/dedicated.js'); w.onmessage = e => report(e.data[0], e.data[1]); w.onerror = e => report('dedicated-worker', 'ERR ' + e.message); } catch (e) { report('dedicated-worker', 'ERR ' + e); }
+  const w = new Worker('/dedicated.js'); w.onmessage = e => report(e.data[0], e.data[1]); w.onerror = e => report('dedicated-worker', 'ERR ' + e.message);
   try { const s = new SharedWorker('/shared.js'); s.port.onmessage = e => report('shared-worker', e.data); s.onerror = e => report('shared-worker', 'ERR ' + e.message); s.port.start(); } catch (e) { report('shared-worker', 'ERR ' + e); }
   navigator.sendBeacon('/probe?src=beacon', 'x');
-  try { const ws = new WebSocket('wss://dagu.localhost/ws'); ws.onopen = () => report('websocket', 'open'); ws.onerror = () => report('websocket', 'error'); } catch (e) { report('websocket', 'ERR ' + e); }
   try {
     await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
@@ -65,7 +66,14 @@ window.addEventListener('message', e => report(e.data[0], e.data[1]));
     navigator.serviceWorker.onmessage = e => report('service-worker', e.data);
     navigator.serviceWorker.controller.postMessage('go');
   } catch (e) { report('sw-registered', 'ERR ' + e); }
-  setTimeout(() => report('done', '1'), 6000);
+  await sleep(2000);
+  report('phase', 'B nested worker');
+  w.postMessage('nested');
+  await sleep(2500);
+  report('phase', 'C websocket');
+  try { const ws = new WebSocket('wss://dagu.localhost/ws'); ws.onopen = () => report('websocket', 'open'); ws.onerror = () => report('websocket', 'error'); } catch (e) { report('websocket', 'ERR ' + e); }
+  await sleep(2500);
+  report('done', '1');
 })();
 "#;
 
@@ -73,7 +81,15 @@ const DEDICATED: &str = r#"
 const get = async (src) => { try { const r = await fetch('/probe?src=' + src); return await r.text(); } catch (e) { return 'ERR ' + e; } };
 try { importScripts('/imported.js'); } catch (e) { postMessage(['dedicated-import', 'ERR ' + e]); }
 get('dedicated-worker').then(t => postMessage(['dedicated-worker', t]));
-try { const n = new Worker('/nested.js'); n.onmessage = e => postMessage(['nested-worker', e.data]); } catch (e) { postMessage(['nested-worker', 'ERR ' + e]); }
+onmessage = e => {
+  if (e.data !== 'nested') return;
+  postMessage(['nested-worker-supported', typeof Worker]);
+  try {
+    const n = new Worker('/nested.js');
+    n.onmessage = ev => postMessage(['nested-worker', ev.data]);
+    n.onerror = ev => { postMessage(['nested-worker', 'ERR onerror ' + (ev.message || '')]); ev.preventDefault(); };
+  } catch (err) { postMessage(['nested-worker', 'ERR ' + err]); }
+};
 "#;
 
 const IMPORTED: &str = "postMessage(['dedicated-import', 'ok:dedicated-import']);";
@@ -96,6 +112,14 @@ self.addEventListener('message', async e => {
 "#;
 
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#;
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        % 100_000_000
+}
 
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -150,7 +174,8 @@ fn escape_listeners() {
                         let mut buf = [0u8; 512];
                         let n = (&conn).read(&mut buf).unwrap_or(0);
                         println!(
-                            "ESCAPE {addr} from {:?}: {n} bytes, tls_handshake={}",
+                            "{} ESCAPE {addr} from {:?}: {n} bytes, tls_handshake={}",
+                            now_ms(),
                             conn.peer_addr(),
                             n > 0 && buf[0] == 0x16
                         );
@@ -184,13 +209,13 @@ fn main() -> wry::Result<()> {
         .with_https_scheme(true)
         .with_custom_protocol("dagu".into(), move |_id, req| {
             let uri = req.uri().clone();
-            println!("INTERCEPTED {} {}", req.method(), uri);
+            println!("{} INTERCEPTED {} {}", now_ms(), req.method(), uri);
             let path = uri.path().to_string();
             let query = uri.query().unwrap_or("").to_string();
             if path == "/result" {
                 let k = decode(param(&query, "k"));
                 let v = decode(param(&query, "v"));
-                println!("RESULT {k} = {v}");
+                println!("{} RESULT {k} = {v}", now_ms());
                 handler_results.lock().unwrap().insert(k.clone(), v);
                 if k == "done" {
                     let _ = proxy.lock().unwrap().send_event(UserEvent::Done);
