@@ -197,19 +197,33 @@ func moveSecrets(
 		return nil, err
 	}
 	refs := make(map[string]string, len(present))
+	// written holds the IDs to has, which an earlier attempt may have
+	// written under any ref.
+	written := make(map[string]bool, len(present))
 	for _, rec := range present {
 		if s, err := decodeSecret(rec); err == nil {
 			refs[s.Secret.Ref] = s.Secret.ID
+			written[s.Secret.ID] = true
 		}
 	}
 	ids := make(map[string]string)
-	put := func(rec *persis.Record, s storedSecret) error {
+	// ownWritten holds the IDs of the workspace's own secrets written so far.
+	ownWritten := make(map[string]bool)
+	put := func(rec *persis.Record, s storedSecret, own bool) error {
 		if err := held(); err != nil {
 			return err
 		}
+		if written[s.Secret.ID] {
+			ids[s.Secret.ID] = s.Secret.ID
+			ownWritten[s.Secret.ID] = own
+			return nil
+		}
 		if taken, ok := refs[s.Secret.Ref]; ok {
 			_, used := inUse[taken]
-			if used || ids[taken] == taken || !isProfileSecretRef(s.Secret.Ref) || taken == s.Secret.ID {
+			// Two of the workspace's own secrets meet on one ref when an
+			// ordinary secret holds the ref its profile default takes.
+			kept := used || (ids[taken] == taken && !(own && ownWritten[taken]))
+			if kept || !isProfileSecretRef(s.Secret.Ref) || taken == s.Secret.ID {
 				ids[s.Secret.ID] = taken
 				return nil
 			}
@@ -236,6 +250,7 @@ func moveSecrets(
 		}
 		refs[s.Secret.Ref] = s.Secret.ID
 		ids[s.Secret.ID] = s.Secret.ID
+		ownWritten[s.Secret.ID] = own
 		return nil
 	}
 
@@ -246,7 +261,7 @@ func moveSecrets(
 			continue
 		}
 		if own, ok := ownSecret(s, ws, layers); ok {
-			if err := put(rec, own); err != nil {
+			if err := put(rec, own, true); err != nil {
 				return nil, err
 			}
 		} else if layer, ok := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "") {
@@ -255,7 +270,7 @@ func moveSecrets(
 	}
 	for _, rec := range global {
 		s, _ := decodeSecret(rec)
-		if err := put(rec, s); err != nil {
+		if err := put(rec, s, false); err != nil {
 			return nil, err
 		}
 	}
@@ -559,7 +574,9 @@ func movePolicies(ctx context.Context, from, to incident.Store, ws string, dags 
 		return err
 	}
 	for _, state := range states {
-		if state.Workspace != ws {
+		// After version 3 a workspace label is an ordinary label, so the
+		// state follows its DAG's file to the project.
+		if state.Workspace != ws || !slices.Contains(dags, state.DAGName) {
 			continue
 		}
 		if err := held(); err != nil {
