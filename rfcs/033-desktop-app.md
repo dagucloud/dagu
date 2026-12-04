@@ -247,12 +247,12 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 #### macOS service check
 
 A prototype service bundle, signed ad hoc and with the Developer ID
-certificate, was checked on GitHub-hosted macOS 15.8 (arm64 and x86_64)
-and 26.7 (arm64). Hosted macOS 13 and 14 runners are retired, and a runner
-can neither log in again nor approve a privacy prompt, so grants were
-written to the privacy database as an approval stores them. A real login on
-macOS 13, 14 and 15 is checked by hand before the service registration
-lands, and real approvals on the signed alpha.
+certificate, was checked on GitHub-hosted macOS 15.8 (arm64), 15.7
+(x86_64) and 26.7 (arm64). Hosted macOS 13 and 14 runners are retired,
+and a runner can neither log in again nor approve a privacy prompt, so
+grants were written to the privacy database as an approval stores them.
+A real login on macOS 13, 14 and 15 is checked by hand before the service
+registration lands, and real approvals on the signed alpha.
 
 - **Registration:** the agent of the copy in `versions/<version>/` is
   enabled without approval and starts at once. launchd restarts it about
@@ -556,8 +556,9 @@ instruction.
   `.rpm` built with nfpm. arm64 follows.
 - **macOS privacy grants:** `dagu computer` grants belong to the service
   bundle (macOS service check). The signed alpha confirms with grants given
-  in System Settings that they survive an update; if not, computer steps
-  run through a stable signed helper.
+  in System Settings that the prompts name the service and that the grants
+  survive an update; if not, computer steps run through a stable signed
+  helper.
 - A `desktop` job in `release.yaml` runs after `goreleaser`, wraps the
   published binaries, signs with the existing secrets plus the Tauri
   updater key, and moves each channel head only after every payload is
