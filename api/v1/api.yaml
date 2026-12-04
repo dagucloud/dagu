@@ -26180,7 +26180,7 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         callbackUri:
           type: string
-          description: "A web client's localhost callback, which the server recorded when the client was registered on a server without a public URL from a request of this host: one from a loopback address to a localhost origin. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not."
+          description: "A web client's localhost callback over plain HTTP. On a server without a public URL, the server records it from a request of this host, one from a loopback address to a localhost origin, when the client is registered or its client type changes to web. Other changes keep it. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not."
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."

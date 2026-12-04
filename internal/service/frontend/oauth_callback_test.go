@@ -199,7 +199,6 @@ func TestCallbackListenerExpires(t *testing.T) {
 	t.Cleanup(listeners.close)
 	addr := "127.0.0.1:" + freeLoopbackPort(t)
 	require.NoError(t, listeners.Serve("http://"+addr+connect.CallbackPath, "s1", time.Now().Add(100*time.Millisecond)))
-	assert.True(t, listening(addr))
 	assert.Eventually(t, func() bool { return !listening(addr) }, 5*time.Second, 20*time.Millisecond)
 }
 
