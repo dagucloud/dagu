@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	neturl "net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -215,22 +214,12 @@ func (c *GitClient) checkOrigin() error {
 	// configured repository as a clone would spell it.
 	for _, url := range remote.Config().URLs {
 		if url != c.cfg.Repository && url != c.normalizeRepoURL() {
-			return fmt.Errorf("the clone at %s uses %s, not %s; remove the clone to sync the configured repository",
-				c.repoPath, redactURL(url), redactURL(c.cfg.Repository))
+			// The URLs are left out, as either may carry credentials.
+			return fmt.Errorf("the clone at %s uses another repository than the configured one; remove the clone to sync the configured repository",
+				c.repoPath)
 		}
 	}
 	return nil
-}
-
-// redactURL returns repo without the user name and password in it, either
-// of which may be a token, so an error can name it.
-func redactURL(repo string) string {
-	u, err := neturl.Parse(repo)
-	if err != nil || u.User == nil {
-		return repo
-	}
-	u.User = nil
-	return u.String()
 }
 
 // IsCloned checks if the repository has been cloned.

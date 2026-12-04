@@ -171,6 +171,7 @@ func (p *projectSyncs) heard(projects []project.Project) {
 	// settings were never read, as after a restart, is unknown until it
 	// leaves the registry or its delete is refused.
 	unknown := len(projects) == 0
+	retry := false
 	p.mu.Lock()
 	for _, proj := range projects {
 		if _, read := p.settings[proj.ID]; proj.Deleting && !read {
@@ -209,10 +210,11 @@ func (p *projectSyncs) heard(projects []project.Project) {
 			return
 		}
 		if settings == nil && err != nil {
-			// The settings are read again on the next change or retry;
-			// until then, the ones read last still apply.
+			// The settings are read again on the next retry; until then,
+			// the ones read last still apply.
 			_, read := p.settings[id]
 			unknown = unknown || !read
+			retry = true
 			p.mu.Unlock()
 			continue
 		}
@@ -230,8 +232,10 @@ func (p *projectSyncs) heard(projects []project.Project) {
 	p.mu.Lock()
 	p.known = !unknown
 	p.mu.Unlock()
-	if unknown {
+	if unknown || retry {
 		p.retryLater()
+	}
+	if unknown {
 		return
 	}
 	p.startGlobal()

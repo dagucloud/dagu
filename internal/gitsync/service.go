@@ -2468,7 +2468,10 @@ func (s *serviceImpl) TestConnection(ctx context.Context) (*ConnectionResult, er
 
 // Start starts the auto-sync background worker.
 func (s *serviceImpl) Start(ctx context.Context) error {
-	if !s.cfg.Enabled {
+	s.mu.Lock()
+	cfg := s.cfg
+	s.mu.Unlock()
+	if !cfg.Enabled {
 		return nil
 	}
 
@@ -2483,13 +2486,13 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	s.loopMu.Unlock()
 
 	// Initial sync on startup
-	if s.cfg.AutoSync.OnStartup {
+	if cfg.AutoSync.OnStartup {
 		_, _ = s.Pull(ctx)
 	}
 
 	// Start periodic sync if interval > 0, unless Stop came during the
 	// initial sync.
-	if interval := s.cfg.AutoSync.Interval; s.cfg.AutoSync.Enabled && interval > 0 {
+	if interval := cfg.AutoSync.Interval; cfg.AutoSync.Enabled && interval > 0 {
 		s.loopMu.Lock()
 		if s.stopCh == stop && s.running {
 			s.loops.Go(func() { s.runAutoSync(ctx, stop, time.Duration(interval)*time.Second) })
