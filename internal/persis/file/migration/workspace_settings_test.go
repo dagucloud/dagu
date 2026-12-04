@@ -5,11 +5,15 @@ package migration
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
+	"strings"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -37,7 +41,7 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	runs := filepath.Join(in.root, "data", "dag-runs")
 	logs := in.cfg.Paths.LogDir
 	artifacts := in.cfg.Paths.ArtifactDir
-	cleanupArtifacts := filepath.Join(artifacts, "2026", "01", "02", "120000_cleanup_"+"0123456789abcdef")
+	cleanupArtifacts := filepath.Join(artifacts, "2026", "01", "02", "120000_cleanup_"+artifactpath.RunSuffix("sub_c"))
 	writeFile(t, filepath.Join(cleanupArtifacts, "out.md"))
 	in.writeSubRun(t, runs, "invoices", "root_b", ir.DAGRunStatus{
 		Name: "cleanup", DAGRunID: "sub_c", Status: ir.Succeeded,
@@ -50,17 +54,27 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	})
 	writeFile(t, filepath.Join(logs, "cleanup", "dag-run_sub_c", "run.log"))
 	writeFile(t, filepath.Join(logs, "invoices", "dag-run_sub_i", "run.log"))
+	// A sub-DAG run that logs in a directory a DAG set, which other runs
+	// share, leaves that directory where it is.
+	in.writeSubRun(t, runs, "invoices", "root_s", ir.DAGRunStatus{
+		Name: "cleanup", DAGRunID: "sub_s", Status: ir.Succeeded,
+		Log: filepath.Join(logs, "shared", "team", "sub_s.log"),
+	})
+	writeFile(t, filepath.Join(logs, "shared", "team", "sub_s.log"))
+	writeFile(t, filepath.Join(logs, "shared", "team", "other.log"))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
 	assert.FileExists(t, filepath.Join(state, "billing/logs/cleanup/dag-run_sub_c/run.log"))
 	assert.NoDirExists(t, filepath.Join(state, "default/logs/cleanup/dag-run_sub_c"))
-	assert.FileExists(t, filepath.Join(state, "billing/artifacts/2026/01/02/120000_cleanup_0123456789abcdef/out.md"))
+	assert.FileExists(t, filepath.Join(state, "billing/artifacts/2026/01/02", filepath.Base(cleanupArtifacts), "out.md"))
 	assert.FileExists(t, filepath.Join(state, "default/logs/invoices/dag-run_sub_i/run.log"))
 	assert.NoDirExists(t, filepath.Join(state, "billing/logs/invoices/dag-run_sub_i"))
 	// The rest of each DAG's logs stays with the DAG.
 	assert.FileExists(t, filepath.Join(state, "billing/logs/invoices/dag-run_1/run.log"))
+	assert.FileExists(t, filepath.Join(state, "default/logs/shared/team/other.log"))
+	assert.NoDirExists(t, filepath.Join(state, "billing/logs/shared"))
 }
 
 // writeSubRun records a run of the DAG called root in the v2 run directory
@@ -136,6 +150,10 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	v2.putSecret(t, "", "api/token", "global-token")
 	v2.putSecret(t, "billing", "db/pass", "billing-pass")
 	v2.putSecret(t, "con", "con/only", "con-value")
+	// A global secret whose ref looks like billing's profile defaults, but
+	// which no profile default points at, stays global.
+	lookalike := "runtime-profile-defaults/workspaces/" + hex.EncodeToString([]byte("billing")) + "/key-00"
+	v2.putSecret(t, "", lookalike, "lookalike")
 
 	// Named profile, global defaults, and billing's defaults, each with a
 	// secret entry.
@@ -255,11 +273,13 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 
 	defaultSettings, defaultSecrets := open(project.DefaultName)
 	assert.Equal(t, "global-pass", resolve(defaultSecrets, "db/pass"))
+	assert.Equal(t, "lookalike", resolve(defaultSecrets, lookalike))
+	assert.Equal(t, "lookalike", resolve(billingSecrets, lookalike))
 	left, err := defaultSecrets.List(ctx, secret.ListOptions{})
 	require.NoError(t, err)
 	for _, sec := range left {
 		assert.Equal(t, secret.GlobalWorkspace, sec.Workspace, sec.Ref)
-		assert.False(t, isWorkspaceDefaultsRef(sec.Ref), sec.Ref)
+		assert.True(t, sec.Ref == lookalike || !strings.HasPrefix(sec.Ref, "runtime-profile-defaults/workspaces/"), sec.Ref)
 	}
 	_, err = defaultSettings.ProfileStore(ctx).GetInherited(ctx, billingRef)
 	assert.ErrorIs(t, err, profile.ErrNotFound)
@@ -339,4 +359,52 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 		{ProjectID: id("con-2"), Role: auth.RoleDeveloper},
 		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer},
 	}, gotKey.ProjectGrants)
+}
+
+// Settings a project saved after an earlier release migrated it stay: the
+// routes, policies, and open incident of a DAG are not replaced by v2's.
+func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2 := newV2Settings(t, in.cfg)
+	stale, err := notification.NewSettings("invoices", "v2")
+	require.NoError(t, err)
+	require.NoError(t, v2.notifications.Save(ctx, stale))
+	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "v2", Scope: incident.PolicyScopeDAG, DAGName: "invoices", Enabled: true,
+	}))
+
+	errStop := errors.New("stopped after the earlier release's moves")
+	earlier := newStateMigrator(t, in.cfg)
+	planned := earlier.planMoves
+	earlier.planMoves = func(ctx context.Context, version int) ([]move, error) {
+		if version > 3 {
+			return nil, errStop
+		}
+		return planned(ctx, version)
+	}
+	require.ErrorIs(t, earlier.Run(ctx), errStop)
+
+	settings, err := persisfile.NewProjectSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
+	require.NoError(t, err)
+	routes, err := settings.NotificationStore()
+	require.NoError(t, err)
+	live, err := notification.NewSettings("invoices", "billing-admin")
+	require.NoError(t, err)
+	require.NoError(t, routes.Save(ctx, live))
+	policies, err := settings.IncidentStore()
+	require.NoError(t, err)
+	require.NoError(t, policies.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "live", Scope: incident.PolicyScopeDAG, DAGName: "invoices", Enabled: true,
+	}))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	got, err := routes.GetByDAGName(ctx, "invoices")
+	require.NoError(t, err)
+	assert.Equal(t, "billing-admin", got.UpdatedBy)
+	set, err := policies.GetPolicySet(ctx, incident.PolicyScopeDAG, "", "invoices")
+	require.NoError(t, err)
+	assert.Equal(t, "live", set.ID)
 }

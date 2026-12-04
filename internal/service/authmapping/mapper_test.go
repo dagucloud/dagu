@@ -253,7 +253,7 @@ func TestMapperRejectsInvalidProjectMapping(t *testing.T) {
 	assert.ErrorContains(t, err, "not a role below admin")
 
 	_, err = New(Config{DefaultRole: auth.RoleViewer, Projects: registry, ProjectMappings: map[string][]ProjectGrantConfig{
-		"team": {{Project: "payments", Role: auth.RoleViewer}, {Project: "PAYMENTS", Role: auth.RoleOperator}},
+		"team": {{Project: "payments", Role: auth.RoleViewer}, {Project: "payments", Role: auth.RoleOperator}},
 	}})
 	assert.ErrorContains(t, err, "duplicate project")
 

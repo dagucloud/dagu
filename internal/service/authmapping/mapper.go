@@ -178,7 +178,7 @@ func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][
 			if strings.TrimSpace(grant.Project) == "" {
 				return nil, fmt.Errorf("project mapping for group %q names no project", group)
 			}
-			key := strings.ToLower(grant.Project)
+			key := grant.Project
 			if _, ok := seen[key]; ok {
 				return nil, fmt.Errorf("duplicate project %q in mapping for group %q", grant.Project, group)
 			}
@@ -292,9 +292,9 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 
 // resolveProjects returns the grants of named on registered projects, ordered
 // by project ID, and the sorted names of the projects the registry lacks. A
-// name is first the exact name of the v2 workspace a project was migrated
-// from, as workspace_mappings names it, and else a project's name without
-// regard to case.
+// name is first a project's exact name, then the exact name of the v2
+// workspace a project was migrated from, as workspace_mappings names it,
+// and last a project's name without regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
@@ -303,10 +303,12 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	if err != nil {
 		return nil, nil, fmt.Errorf("list projects for group mappings: %w", err)
 	}
-	ids := make(map[string]string, len(projects))
+	exact := make(map[string]string, len(projects))
 	migrated := make(map[string]string, len(projects))
+	folded := make(map[string]string, len(projects))
 	for _, p := range projects {
-		ids[strings.ToLower(p.Name)] = p.ID
+		exact[p.Name] = p.ID
+		folded[strings.ToLower(p.Name)] = p.ID
 		if p.MigratedFrom != "" {
 			migrated[p.MigratedFrom] = p.ID
 		}
@@ -314,9 +316,12 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	roles := make(map[string]auth.Role, len(named))
 	var unknown []string
 	for name, grant := range named {
-		id, ok := migrated[name]
+		id, ok := exact[name]
 		if !ok {
-			id, ok = ids[strings.ToLower(name)]
+			id, ok = migrated[name]
+		}
+		if !ok {
+			id, ok = folded[strings.ToLower(name)]
 		}
 		if !ok {
 			unknown = append(unknown, grant.Project)

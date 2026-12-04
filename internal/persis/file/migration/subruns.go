@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -47,10 +49,10 @@ func subRunMovePlanner(cfg *config.Config) func(context.Context) ([]move, error)
 				for _, status := range attemptStatuses(ctx, dir) {
 					for _, log := range statusLogs(status) {
 						moves, _ = appendStray(moves, seen, holder.LogDir,
-							logUnit(holder.LogDir, mapper.ResolveLog(log)), logDirs(others))
+							logUnit(holder.LogDir, mapper.ResolveLog(log), status), logDirs(others))
 					}
 					if status.ArchiveDir != "" {
-						moves = appendStrayArtifact(moves, seen, holder, mapper.ResolveArtifact(status.ArchiveDir), others)
+						moves = appendStrayArtifact(moves, seen, holder, mapper.ResolveArtifact(status.ArchiveDir), status, others)
 					}
 				}
 			}
@@ -140,28 +142,65 @@ func statusLogs(status *ir.DAGRunStatus) []string {
 	return slices.DeleteFunc(logs, func(log string) bool { return log == "" })
 }
 
-// logUnit returns, relative to logDir, the directory of one run's logs that
-// holds the log at path, <DAG>/<run>, or the log itself when it lies
-// directly in a DAG's directory. It returns "" for a path outside logDir,
-// which a DAG set and which stays.
-func logUnit(logDir, path string) string {
+// logUnit returns, relative to logDir, the directory of the logs of the run
+// of status that holds the log at path, <DAG>/<run>, or the log itself when
+// it lies directly in the DAG's directory. It returns "" for a path whose
+// first directory is not the DAG's, or whose run directory or file does not
+// name the run, such as one under a log directory a DAG set, which holds
+// other runs' logs and stays.
+func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 	rel, ok := within(logDir, path)
 	if !ok {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) > 2 {
-		return filepath.Join(parts[0], parts[1])
+	if len(parts) < 2 || !isDAGDir(parts[0], status.Name) || !strings.Contains(parts[1], status.DAGRunID) {
+		return ""
 	}
-	return rel
+	return filepath.Join(parts[0], parts[1])
 }
 
-// appendStrayArtifact adds the moves of the artifact directory at path, and
-// of its sidecar, when they lie in another project's artifact directory
-// instead of holder's.
-func appendStrayArtifact(moves []move, seen map[string]struct{}, holder config.ProjectPaths, path string, others []config.ProjectPaths) []move {
-	rel, ok := within(holder.ArtifactDir, path)
+// isDAGDir reports whether dir is a name under which a released version
+// kept the logs or artifacts of the DAG called name.
+func isDAGDir(dir, name string) bool {
+	legacy, _ := fileutil.LegacySafeName(name, nil)
+	return dir == fileutil.SafeKey(name) || dir == legacy
+}
+
+// artifactUnit returns, relative to artifactDir, the artifact directory of
+// the run of status at path: YYYY/MM/DD/<run> as artifacts are kept by date,
+// or <DAG>/<run> as before. It returns "" for any other path, which a DAG
+// set and which stays.
+func artifactUnit(artifactDir, path string, status *ir.DAGRunStatus) string {
+	rel, ok := within(artifactDir, path)
 	if !ok {
+		return ""
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	switch {
+	case len(parts) == 4 && legacyArtifactYear.MatchString(parts[0]):
+		if strings.HasSuffix(parts[3], artifactpath.RunSuffix(status.DAGRunID)) {
+			return rel
+		}
+	case len(parts) == 2 && isDAGDir(parts[0], status.Name) && strings.Contains(parts[1], status.DAGRunID):
+		return rel
+	}
+	return ""
+}
+
+// legacyArtifactYear matches the year directory of the artifacts kept by
+// date.
+var legacyArtifactYear = regexp.MustCompile(`^[0-9]{4}$`)
+
+// appendStrayArtifact adds the moves of the artifact directory of the run of
+// status at path, and of its sidecar, when they lie in another project's
+// artifact directory instead of holder's.
+func appendStrayArtifact(
+	moves []move, seen map[string]struct{}, holder config.ProjectPaths, path string,
+	status *ir.DAGRunStatus, others []config.ProjectPaths,
+) []move {
+	rel := artifactUnit(holder.ArtifactDir, path, status)
+	if rel == "" {
 		return moves
 	}
 	moves, src := appendStray(moves, seen, holder.ArtifactDir, rel, artifactDirs(others))
