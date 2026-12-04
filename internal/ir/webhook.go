@@ -6,6 +6,9 @@ package ir
 import (
 	"runtime"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
 const (
@@ -19,11 +22,48 @@ const WebhookPayloadParam = "WEBHOOK_PAYLOAD"
 // WithheldParam reports whether the param name with value is withheld from
 // the run's steps: no reference to the params sees it, and it is not in the
 // steps' environment. It holds for a webhook body that holds a NUL byte,
-// which no environment value can, or that would not fit in one environment
-// entry where the run executes. Such a body reaches the steps only as a file.
+// which no environment value can, or that would not fit, in the longest form
+// the environment gives it, in one entry where the run executes. Such a body
+// reaches the steps only as a file.
 func WithheldParam(name, value string) bool {
 	return name == WebhookPayloadParam &&
-		(len(name)+1+len(value) >= maxEnvEntry() || strings.ContainsRune(value, '\x00'))
+		(strings.ContainsRune(value, '\x00') || paramsJSONEntryLen(name, value) >= maxEnvEntry())
+}
+
+// paramsJSONEntryLen returns the length of the params JSON entry that holds
+// only the param name with value. Of the entries that carry the value, it is
+// the longest, as JSON escaping can make a byte six bytes long.
+func paramsJSONEntryLen(name, value string) int {
+	// DAGU_PARAMS_JSON={"name":value}
+	return len(runenv.EnvKeyDAGParamsJSONCompat) + len(`={"`) + len(name) + len(`":`) + jsonStringLen(value) + len(`}`)
+}
+
+// jsonStringLen returns the length of s as a JSON string, quotes included,
+// escaped as encoding/json escapes it, HTML characters too.
+func jsonStringLen(s string) int {
+	n := len(`""`)
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			switch {
+			case c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t':
+				n += len(`\n`)
+			case c < 0x20 || c == '<' || c == '>' || c == '&':
+				n += len(`\u003c`)
+			default:
+				n++
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 || r == '\u2028' || r == '\u2029' {
+			n += len(`\ufffd`)
+		} else {
+			n += size
+		}
+		i += size
+	}
+	return n
 }
 
 // ReferencedParamValue returns the value a reference to the param name sees:

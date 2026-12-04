@@ -17,6 +17,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -171,6 +172,40 @@ steps:
 		require.NotEmpty(t, path)
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, "the payload file outlives the run")
+	})
+
+	// A body is measured as the params JSON spells it, where each "<" takes
+	// six bytes. One that fits as itself but not so reaches steps only as a
+	// file.
+	t.Run("EscapedLargeOnlyAsFile", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-escaped-large-payload
+
+steps:
+  - name: payload-sizes
+    run: echo "${#WEBHOOK_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ') $DAG_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PAYLOAD_SIZES
+  - name: longest-env-entry
+    run: |
+      env | awk '{ if (length($0) > max) max = length($0) } END { print (max < 131072 ? "fits" : "too long") }'
+    with:
+      shell: bash
+    output: ENV_ENTRIES
+`)
+		params := intake.WebhookRuntimeParams(strings.Repeat("<", 25_000), "{}")
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD_SIZES": `0 25000 {"WEBHOOK_HEADERS":"{}"}`,
+			"ENV_ENTRIES":   "fits",
+		})
 	})
 
 	// No environment value can hold a NUL byte, so a body holding one reaches
