@@ -84,6 +84,27 @@ func TestProjectStoreCacheFollowsRegistry(t *testing.T) {
 	assert.Equal(t, []string{"weather", "weather"}, opened)
 }
 
+// A subscriber added while the cache runs hears the content the cache
+// followed last at once, then each later change.
+func TestProjectStoreCacheLateSubscriber(t *testing.T) {
+	registry := newFakeRegistry()
+	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
+		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
+			return &persisfile.ProjectStores{}, nil
+		}, &releaseLog{})
+	runCache(t, cache)
+	registry.show(defaultProject, weatherProject)
+
+	var heard [][]project.Project
+	cache.OnChange(func(projects []project.Project) { heard = append(heard, projects) })
+	require.Len(t, heard, 1)
+	assert.Equal(t, []project.Project{defaultProject, weatherProject}, heard[0])
+
+	registry.show(defaultProject)
+	require.Len(t, heard, 2)
+	assert.Equal(t, []project.Project{defaultProject}, heard[1])
+}
+
 // Stores that fail to open stay closed until the registry changes again.
 func TestProjectStoreCacheRetriesFailedOpen(t *testing.T) {
 	fail := true

@@ -197,9 +197,40 @@ type serviceImpl struct {
 	stopCh       chan struct{}
 	running      bool
 
+	// loops runs the auto-sync loop, so Stop can wait for it to end.
+	loops sync.WaitGroup
+
 	// inventories are the node inventories a pull keeps in step with the
 	// inventory file, or nil.
 	inventories InventoryStore
+
+	// excluded returns the paths the service leaves out, or is nil.
+	excluded func() []string
+}
+
+// WithExcludedPaths makes the service leave out the paths that excluded
+// returns: slash-separated paths relative to Config.Path, "." for all of
+// them. A pull writes and deletes nothing under them, and their items leave
+// the sync state while their local files stay. excluded is called on each
+// pull and status check.
+func WithExcludedPaths(excluded func() []string) ServiceOption {
+	return func(s *serviceImpl) {
+		s.excluded = excluded
+	}
+}
+
+// isExcluded reports whether relPath, an item ID or a path relative to
+// Config.Path, lies under a path that the service leaves out.
+func (s *serviceImpl) isExcluded(relPath string) bool {
+	if s.excluded == nil {
+		return false
+	}
+	for _, dir := range s.excluded() {
+		if dir == "." || strings.HasPrefix(relPath, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // NewService creates a new Git sync service. Empty Wiki and calendar paths
@@ -574,7 +605,7 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 		prefix := strings.TrimSuffix(filepath.ToSlash(path.Clean(s.cfg.Path)), "/") + "/"
 		relPath = strings.TrimPrefix(repoPath, prefix)
 	}
-	if relPath == "" || relPath == "." || s.isInventoryFile(repoPath) {
+	if relPath == "" || relPath == "." || s.isInventoryFile(repoPath) || s.isExcluded(relPath) {
 		return repoSyncItem{}, false
 	}
 
@@ -1056,6 +1087,12 @@ func (s *serviceImpl) reconcile(state *State) bool {
 	var toDelete []string
 
 	for dagID, dagState := range state.Items {
+		if s.isExcluded(dagID) {
+			// Another sync owns the item now; its file stays as it is.
+			toDelete = append(toDelete, dagID)
+			changed = true
+			continue
+		}
 		fileExtension := s.syncItemFileExtension(dagID, dagState)
 		filePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
 		if err != nil {
@@ -2351,7 +2388,8 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 		return nil
 	}
 	s.running = true
-	s.stopCh = make(chan struct{})
+	stop := make(chan struct{})
+	s.stopCh = stop
 	s.mu.Unlock()
 
 	// Initial sync on startup
@@ -2359,41 +2397,52 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 		_, _ = s.Pull(ctx)
 	}
 
-	// Start periodic sync if interval > 0
+	// Start periodic sync if interval > 0, unless Stop came during the
+	// initial sync.
 	if s.cfg.AutoSync.Enabled && s.cfg.AutoSync.Interval > 0 {
-		go s.runAutoSync(ctx)
+		s.mu.Lock()
+		if s.stopCh == stop && s.running {
+			s.loops.Go(func() { s.runAutoSync(ctx, stop) })
+		}
+		s.mu.Unlock()
 	}
 
 	return nil
 }
 
-// Stop stops the auto-sync background worker.
+// Stop stops the auto-sync background worker and waits until it has ended.
 func (s *serviceImpl) Stop() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if !s.running {
+		s.mu.Unlock()
 		return nil
 	}
-
 	close(s.stopCh)
 	s.running = false
+	s.mu.Unlock()
 
+	s.loops.Wait()
 	return nil
 }
 
 // runAutoSync runs the auto-sync loop.
-func (s *serviceImpl) runAutoSync(ctx context.Context) {
+func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}) {
 	ticker := time.NewTicker(time.Duration(s.cfg.AutoSync.Interval) * time.Second)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-s.stopCh:
+		case <-stop:
 			return
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// A tick that races Stop must not start a pull after it.
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			if _, err := s.Pull(ctx); err != nil {
 				// We don't return error here to keep the loop running,
 				// but the error is already updated in s.updateLastSyncError via s.Pull

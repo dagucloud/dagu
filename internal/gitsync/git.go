@@ -67,6 +67,13 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 		}, nil
 
 	case AuthTypeSSH:
+		if c.cfg.Auth.SSHKey != "" {
+			auth, err := newPublicKeys("git", []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load SSH key: %w", err)
+			}
+			return auth, nil
+		}
 		if c.cfg.Auth.SSHKeyPath == "" {
 			return nil, &ValidationError{Field: "auth.sshKeyPath", Message: "SSH key path is required for SSH auth"}
 		}
@@ -90,8 +97,15 @@ func newPublicKeysFromFile(user, keyPath, passphrase string) (*ssh.PublicKeys, e
 	if err != nil {
 		return nil, err
 	}
+	return newPublicKeys(user, key, passphrase)
+}
 
-	var signer cryptossh.Signer
+// newPublicKeys parses key, a PEM private key, as the SSH key of user.
+func newPublicKeys(user string, key []byte, passphrase string) (*ssh.PublicKeys, error) {
+	var (
+		signer cryptossh.Signer
+		err    error
+	)
 	if passphrase == "" {
 		signer, err = cryptossh.ParsePrivateKey(key)
 	} else {

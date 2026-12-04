@@ -3,7 +3,13 @@
 
 package gitsync
 
-import "github.com/dagucloud/dagu/v2/internal/cmn/config"
+import (
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+)
 
 // Config holds the configuration for Git sync functionality.
 type Config struct {
@@ -49,6 +55,10 @@ type AuthConfig struct {
 
 	// SSHKeyPath is the path to the SSH private key file.
 	SSHKeyPath string
+
+	// SSHKey is the SSH private key in PEM form. It takes precedence over
+	// SSHKeyPath.
+	SSHKey string
 
 	// SSHPassphrase is the passphrase for the SSH key (optional).
 	SSHPassphrase string
@@ -103,6 +113,77 @@ func (c *Config) GetAuthorEmail() string {
 		return c.Commit.AuthorEmail
 	}
 	return "dagu@localhost"
+}
+
+// SharedPath returns the path, relative to c.Path, of the files of c's
+// repository that other syncs too: "." when other syncs all of them. It
+// reports false when other syncs another repository or none of c's files.
+// Branches are not compared.
+func (c *Config) SharedPath(other *Config) (string, bool) {
+	if c.Repository == "" || repositoryKey(c.Repository) != repositoryKey(other.Repository) {
+		return "", false
+	}
+	mine, theirs := cleanRepoPath(c.Path), cleanRepoPath(other.Path)
+	switch {
+	case mine == theirs, theirs == ".", strings.HasPrefix(mine, theirs+"/"):
+		return ".", true
+	case mine == ".":
+		return theirs, true
+	case strings.HasPrefix(theirs, mine+"/"):
+		return strings.TrimPrefix(theirs, mine+"/"), true
+	}
+	return "", false
+}
+
+// ExcludedPaths returns the paths, relative to global.Path, that global,
+// the git sync of paths.dags_dir, leaves out while projects are on:
+// paths.projects_dir when it lies inside paths.dags_dir, and each path of
+// global's repository that an enabled sync of projects syncs too.
+func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
+	if !cfg.ProjectsEnabled {
+		return nil
+	}
+	var excluded []string
+	if cfg.Paths.ProjectsDir != "" && cfg.Paths.DAGsDir != "" {
+		rel, err := filepath.Rel(cfg.Paths.DAGsDir, cfg.Paths.ProjectsDir)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			excluded = append(excluded, filepath.ToSlash(rel))
+		}
+	}
+	for _, project := range projects {
+		if project == nil || !project.Enabled {
+			continue
+		}
+		if shared, ok := global.SharedPath(project); ok {
+			excluded = append(excluded, shared)
+		}
+	}
+	return excluded
+}
+
+// repositoryKey returns repo spelled so that the spellings of one
+// repository's URL compare equal.
+func repositoryKey(repo string) string {
+	repo = strings.ToLower(strings.TrimSpace(repo))
+	repo = strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
+	for _, scheme := range []string{"https://", "http://", "ssh://"} {
+		repo = strings.TrimPrefix(repo, scheme)
+	}
+	// git@host:org/repo and ssh://git@host/org/repo name host/org/repo.
+	if rest, ok := strings.CutPrefix(repo, "git@"); ok {
+		repo = strings.Replace(rest, ":", "/", 1)
+	}
+	return repo
+}
+
+// cleanRepoPath returns p, a path in a repository, cleaned and relative to
+// the repository's root, which it spells ".".
+func cleanRepoPath(p string) string {
+	cleaned := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(p, `\`, "/")), "/")
+	if cleaned == "" {
+		return "."
+	}
+	return cleaned
 }
 
 // NewConfigFromGlobal creates a gitsync.Config from the global configuration.

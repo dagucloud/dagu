@@ -1,0 +1,246 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package frontend
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
+)
+
+// projectSyncs runs the git sync of each project other than the default
+// one, and git_sync, while projects are on. It follows the store cache:
+//
+//	project's stores open    -> read its git sync settings; when enabled,
+//	                            start its service in the background
+//	project's stores go      -> stop its service and wait for its pull,
+//	  (dropped, deleting)       before the cache records the release
+//
+// git_sync leaves out what the projects sync, so it starts only once the
+// cache has first reported the projects.
+type projectSyncs struct {
+	ctx context.Context
+	cfg *config.Config
+	// stores is the cache whose changes projectSyncs follows.
+	stores *persisfile.ProjectStoreCache
+	// global is git_sync's service and globalCfg its settings, or nil.
+	global    gitsync.Service
+	globalCfg *gitsync.Config
+
+	mu sync.Mutex
+	// running holds the sync of each project whose stores are open, by
+	// project ID, also when it has no git sync. mu guards it.
+	running map[string]*projectSync
+	// settings holds the git sync settings last read of each registered
+	// project not marked deleting, by project ID, kept while its stores
+	// are not open, so git_sync keeps leaving its path out. mu guards it.
+	settings map[string]*gitsync.Config
+	// globalStarted reports that git_sync has started. mu guards it.
+	globalStarted bool
+	// stopped reports that stop was called. mu guards it.
+	stopped bool
+	// starts runs git_sync's start.
+	starts sync.WaitGroup
+}
+
+// projectSync is the git sync of one project.
+type projectSync struct {
+	stores *persisfile.ProjectStores
+	// svc is nil when the project has no enabled git sync.
+	svc    gitsync.Service
+	cancel context.CancelFunc
+	// start runs the service's start, whose first pull may take long.
+	start sync.WaitGroup
+}
+
+// newProjectSyncs returns the git syncs of the projects that stores
+// holds. globalCfg is git_sync's settings, or nil. follow starts them.
+func newProjectSyncs(
+	ctx context.Context,
+	cfg *config.Config,
+	stores *persisfile.ProjectStoreCache,
+	globalCfg *gitsync.Config,
+) *projectSyncs {
+	return &projectSyncs{
+		ctx:       ctx,
+		cfg:       cfg,
+		stores:    stores,
+		globalCfg: globalCfg,
+		running:   make(map[string]*projectSync),
+		settings:  make(map[string]*gitsync.Config),
+	}
+}
+
+// follow starts following the store cache. global is git_sync's service,
+// or nil, which it starts once the projects are known.
+func (p *projectSyncs) follow(global gitsync.Service) {
+	p.global = global
+	p.stores.OnChange(p.heard)
+}
+
+// excluded returns the paths that git_sync leaves out.
+func (p *projectSyncs) excluded() []string {
+	if p.globalCfg == nil {
+		return nil
+	}
+	p.mu.Lock()
+	projects := make([]*gitsync.Config, 0, len(p.settings))
+	for _, settings := range p.settings {
+		projects = append(projects, settings)
+	}
+	p.mu.Unlock()
+	return gitsync.ExcludedPaths(p.cfg, p.globalCfg, projects)
+}
+
+// heard follows projects, the registry's content. It returns once the
+// syncs of the projects whose stores the cache no longer holds have
+// stopped.
+func (p *projectSyncs) heard(projects []project.Project) {
+	live := make(map[string]project.Project, len(projects))
+	for _, proj := range projects {
+		if !proj.Deleting && !strings.EqualFold(proj.Name, project.DefaultName) {
+			live[proj.ID] = proj
+		}
+	}
+
+	p.mu.Lock()
+	if p.stopped {
+		p.mu.Unlock()
+		return
+	}
+	var gone []*projectSync
+	for id, running := range p.running {
+		stores, ok := p.stores.Get(id)
+		if _, wanted := live[id]; !wanted || !ok || stores != running.stores {
+			gone = append(gone, running)
+			delete(p.running, id)
+		}
+	}
+	for id := range p.settings {
+		if _, wanted := live[id]; !wanted {
+			delete(p.settings, id)
+		}
+	}
+	p.mu.Unlock()
+	for _, running := range gone {
+		running.stop()
+	}
+
+	for id, proj := range live {
+		stores, ok := p.stores.Get(id)
+		if !ok {
+			continue
+		}
+		p.mu.Lock()
+		_, known := p.running[id]
+		p.mu.Unlock()
+		if known {
+			continue
+		}
+		settings, err := p.read(stores)
+		if err != nil {
+			logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
+				slog.String("project", proj.Name), tag.Error(err))
+			continue
+		}
+		p.mu.Lock()
+		if p.stopped {
+			p.mu.Unlock()
+			return
+		}
+		p.settings[id] = settings
+		running := &projectSync{stores: stores, cancel: func() {}}
+		p.running[id] = running
+		if settings != nil && settings.Enabled {
+			p.startLocked(proj, running, settings)
+		}
+		p.mu.Unlock()
+	}
+
+	p.startGlobal()
+}
+
+// read returns the git sync settings of the project whose stores are
+// stores, or nil when it has none.
+func (p *projectSyncs) read(stores *persisfile.ProjectStores) (*gitsync.Config, error) {
+	store, err := stores.GitSyncStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.Get(p.ctx)
+}
+
+// startLocked starts the sync of proj in the background. The caller holds
+// mu.
+func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config) {
+	var opts []gitsync.ServiceOption
+	if inventories, err := running.stores.InventoryStore(); err == nil {
+		opts = append(opts, gitsync.WithInventories(inventories))
+	} else {
+		logger.Warn(p.ctx, "Failed to open the node inventories of a project for git sync",
+			slog.String("project", proj.Name), tag.Error(err))
+	}
+	// The clone and sync state live in the project's state directory, and
+	// the files go to its DAG directory, whose wiki is its wiki/ folder.
+	paths := running.stores.Paths
+	running.svc = gitsync.NewService(settings, paths.DAGsDir, "", "", paths.StateDir, opts...)
+	ctx, cancel := context.WithCancel(p.ctx)
+	running.cancel = cancel
+	svc := running.svc
+	running.start.Go(func() {
+		if err := svc.Start(ctx); err != nil {
+			logger.Error(ctx, "Failed to start the git sync of a project",
+				slog.String("project", proj.Name), tag.Error(err))
+		}
+	})
+}
+
+// startGlobal starts git_sync once.
+func (p *projectSyncs) startGlobal() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.global == nil || p.globalStarted || p.stopped {
+		return
+	}
+	p.globalStarted = true
+	p.starts.Go(func() {
+		if err := p.global.Start(p.ctx); err != nil {
+			logger.Error(p.ctx, "Failed to start git sync auto-sync", tag.Error(err))
+		}
+	})
+}
+
+// stop stops every sync, git_sync's start included, and waits until they
+// have stopped.
+func (p *projectSyncs) stop() {
+	p.mu.Lock()
+	p.stopped = true
+	running := make([]*projectSync, 0, len(p.running))
+	for _, r := range p.running {
+		running = append(running, r)
+	}
+	clear(p.running)
+	p.mu.Unlock()
+	for _, r := range running {
+		r.stop()
+	}
+	p.starts.Wait()
+}
+
+// stop stops the sync and waits for its start and auto-sync loop to end.
+func (s *projectSync) stop() {
+	s.cancel()
+	s.start.Wait()
+	if s.svc != nil {
+		_ = s.svc.Stop()
+	}
+}

@@ -471,6 +471,16 @@ func (s *ProjectSettings) WebhookStore(enc *crypto.Encryptor) (*store.WebhookSto
 	)
 }
 
+// GitSyncStore opens the project's git sync settings, whose credentials the
+// server's key encrypts.
+func (s *ProjectSettings) GitSyncStore() (*store.GitSyncStore, error) {
+	enc, err := s.server.Encryptor()
+	if err != nil {
+		return nil, err
+	}
+	return store.NewGitSyncStore(s.backend.Collection(persis.CollectionGitSync), enc), nil
+}
+
 // DAGPinStore opens the project's pinned DAGs.
 func (s *ProjectSettings) DAGPinStore() (*store.DAGPinStore, error) {
 	return store.NewDAGPinStore(s.backend.Collection(persis.CollectionDAGPins))

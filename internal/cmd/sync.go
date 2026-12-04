@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
@@ -667,6 +668,35 @@ func runSyncMove(ctx *Context, args []string) error {
 	return nil
 }
 
+// projectSyncExclusions returns the paths that git_sync, whose settings are
+// global, leaves out by the git sync settings each project has stored.
+func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, error) {
+	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	var syncs []*gitsync.Config
+	for _, p := range projects {
+		if p.Deleting || strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, p.Name)
+		if err != nil {
+			return nil, err
+		}
+		store, err := settings.GitSyncStore()
+		if err != nil {
+			return nil, err
+		}
+		projectSync, err := store.Get(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("project %q: %w", p.Name, err)
+		}
+		syncs = append(syncs, projectSync)
+	}
+	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
@@ -686,6 +716,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	if ctx.Config.ProjectsEnabled {
+		excluded, err := projectSyncExclusions(ctx, syncCfg)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithExcludedPaths(func() []string { return excluded }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

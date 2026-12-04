@@ -220,9 +220,15 @@ func (c *ProjectStoreCache) retryFailed(ctx context.Context, wait time.Duration)
 // made one at a time. The cache records a project marked deleting as
 // released only after fn returns, so fn returns once it has stopped using
 // the stores of the projects the registry drops or marks deleting.
-// OnChange must be called before Run.
+// Called while the cache runs, OnChange first calls fn with the content
+// the cache followed last, if any.
 func (c *ProjectStoreCache) OnChange(fn func([]project.Project)) {
+	c.changeMu.Lock()
+	defer c.changeMu.Unlock()
 	c.onChange = append(c.onChange, fn)
+	if c.projects != nil {
+		fn(c.projects)
+	}
 }
 
 // Default returns the default project's stores.
