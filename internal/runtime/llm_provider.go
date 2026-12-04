@@ -171,14 +171,14 @@ func MaskSecretsForProvider(ctx context.Context, msgs []ir.LLMMessage) []ir.LLMM
 	if rCtx.EnvScope == nil {
 		return msgs
 	}
-	secrets := rCtx.EnvScope.AllSecrets()
-	if len(secrets) == 0 {
-		return msgs
-	}
-
-	envPairs := make([]string, 0, len(secrets))
-	for key, value := range secrets {
+	// A registry secret that a step fetched when it started is not in the
+	// scope of the run (Spec 103), but its value can reach a tool result.
+	envPairs := rCtx.RunSecrets.Pairs()
+	for key, value := range rCtx.EnvScope.AllSecrets() {
 		envPairs = append(envPairs, key+"="+value)
+	}
+	if len(envPairs) == 0 {
+		return msgs
 	}
 	masker := masking.NewMasker(masking.SourcedEnvVars{Secrets: envPairs})
 

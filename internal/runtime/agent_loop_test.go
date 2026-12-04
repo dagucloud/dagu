@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -269,6 +270,9 @@ type agentHelper struct {
 	model  *fakeModel
 	// secrets are the NAME=value secrets of the run.
 	secrets []string
+	// runSecrets are the registry secrets that a step fetches when it
+	// starts, as on a worker.
+	runSecrets *runctx.RunSecrets
 	// runErr is what Run returned, which determines the process exit code.
 	runErr error
 }
@@ -331,7 +335,7 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 	ch.dag.WorkingDir = t.TempDir()
 	logPath := path.Join(ch.cfg.LogDir, fmt.Sprintf("%s_%s.log", ch.dag.Name, ch.cfg.DAGRunID))
 	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath,
-		runtime.WithSecrets(ch.secrets))
+		runtime.WithSecrets(ch.secrets), runtime.WithRunSecrets(ch.runSecrets))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -1522,8 +1526,7 @@ secrets:
     provider: env
     key: AGENT_TEST_MODEL_KEY
   - name: DEPLOY_TOKEN
-    provider: env
-    key: AGENT_TEST_DEPLOY_TOKEN
+    ref: prod/deploy
 llm:
   provider: local
   model: test-model
@@ -1533,6 +1536,7 @@ steps:
   - name: deploy
     secrets: [DEPLOY_TOKEN]
     run: %s
+    output: RESULT
 tasks:
   - name: deployed
     description: done when deploy ran
@@ -1540,31 +1544,52 @@ tasks:
 
 // Spec 032, "Secrets": in a DAG with step scope, an action gets the secrets
 // of its list and not the model key, the model call gets the key, and a
-// question that the model writes resolves no secret.
+// question that the model writes resolves no secret. The value of a secret
+// that the action prints is masked in what the model receives, also when the
+// action fetches it when it starts, as on a worker.
 func TestAgentLoop_StepSecrets(t *testing.T) {
 	t.Parallel()
 
-	run := test.ForOS(
-		`if [ "$DEPLOY_TOKEN" = deploy-secret ]; then echo deploy-ok; fi; printenv MODEL_KEY || echo no-model-key`,
-		`if ($env:DEPLOY_TOKEN -eq 'deploy-secret') { 'deploy-ok' }; if ($null -eq $env:MODEL_KEY) { 'no-model-key' }`)
-	ch := setupAgent(t, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)),
-		turn{tool: "deploy"},
-		turn{tool: agentloop.AskUserTool, args: map[string]any{"question": "Is ${DEPLOY_TOKEN} right?"}},
-	)
-	ch.secrets = []string{"MODEL_KEY=model-secret", "DEPLOY_TOKEN=deploy-secret"}
+	for _, worker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worker=%t", worker), func(t *testing.T) {
+			t.Parallel()
 
-	require.Equal(t, ir.Waiting, ch.run(t))
-	assert.Equal(t, "Bearer model-secret", ch.model.lastAuthorization())
+			run := test.ForOS(
+				`if [ "$DEPLOY_TOKEN" = deploy-secret ]; then echo deploy-ok; fi; echo "$DEPLOY_TOKEN"; printenv MODEL_KEY || echo no-model-key`,
+				`if ($env:DEPLOY_TOKEN -eq 'deploy-secret') { 'deploy-ok' }; $env:DEPLOY_TOKEN; if ($null -eq $env:MODEL_KEY) { 'no-model-key' }`)
+			ch := setupAgent(t, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)),
+				turn{tool: "deploy"},
+				turn{tool: agentloop.AskUserTool, args: map[string]any{"question": "Is ${DEPLOY_TOKEN} right?"}},
+			)
+			ch.secrets = []string{"MODEL_KEY=model-secret", "DEPLOY_TOKEN=deploy-secret"}
+			if worker {
+				ch.secrets = ch.secrets[:1]
+				ch.runSecrets = runctx.NewRunSecrets(
+					[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+			}
 
-	observations := ch.model.observations()
-	require.Len(t, observations, 1)
-	assert.Contains(t, observations[0], "deploy-ok")
-	assert.Contains(t, observations[0], "no-model-key")
+			require.Equal(t, ir.Waiting, ch.run(t))
+			assert.Equal(t, "Bearer model-secret", ch.model.lastAuthorization())
 
-	events := agentloop.EventsFromState(ch.node(t, ir.AgentStepName).State().AgentState)
-	last := events[len(events)-1]
-	assert.Equal(t, agentloop.EventAskUser, last.Kind)
-	assert.NotContains(t, last.Reason, "deploy-secret")
+			observations := ch.model.observations()
+			require.Len(t, observations, 1)
+			assert.Contains(t, observations[0], "deploy-ok")
+			assert.Contains(t, observations[0], "no-model-key")
+			assert.NotContains(t, observations[0], "deploy-secret")
+
+			events := agentloop.EventsFromState(ch.node(t, ir.AgentStepName).State().AgentState)
+			last := events[len(events)-1]
+			assert.Equal(t, agentloop.EventAskUser, last.Kind)
+			assert.NotContains(t, last.Reason, "deploy-secret")
+		})
+	}
+}
+
+// fixedStepSecret gives its value to each step that fetches a secret.
+type fixedStepSecret string
+
+func (v fixedStepSecret) ResolveStepReference(context.Context, string, secretref.Ref) (string, error) {
+	return string(v), nil
 }
 
 // TestAgentLoop_AsksTheUserAndResumesWithTheAnswer covers a question the
