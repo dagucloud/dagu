@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 func defaultFolder() (string, error) {
@@ -36,8 +38,13 @@ func accountHome() (string, error) {
 		return account.HomeDir, nil
 	}
 	// A build without cgo reads only /etc/passwd. getent asks every account
-	// source the system uses, such as LDAP.
-	out, err := exec.Command("getent", "passwd", uid).Output() //nolint:gosec // the ID of the running user
+	// source the system uses, such as LDAP. Its path is fixed, so the PATH
+	// of the caller does not decide whether the account is found.
+	getent := "/usr/bin/getent"
+	if !fileutil.IsFile(getent) {
+		getent = "/bin/getent"
+	}
+	out, err := exec.Command(getent, "passwd", uid).Output() //nolint:gosec // a system tool and the ID of the running user
 	if err != nil {
 		return "", fmt.Errorf("find the home folder of user %s: %w", uid, err)
 	}

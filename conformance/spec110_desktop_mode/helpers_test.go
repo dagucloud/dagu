@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,17 @@ const (
 	ignoredVariableLine  = " is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile."
 	cannotReadSettingsAt = "Cannot read Dagu Desktop settings "
 )
+
+// dataHomeSettings are the paths.* settings whose default derives from the
+// data home.
+var dataHomeSettings = []string{
+	"paths.data_dir",
+	"paths.log_dir",
+	"paths.artifact_dir",
+	"paths.dag_state_dir",
+	"paths.admin_logs_dir",
+	"paths.event_store_dir",
+}
 
 // desktopInstall is a desktop binary with a Desktop folder of its own.
 type desktopInstall struct {
@@ -132,8 +144,22 @@ func newInstall(t *testing.T, binary string) *desktopInstall {
 }
 
 // writeProfile writes a settings file that records p.
+// The settings that p leaves out among those that default from the data home
+// go under the Desktop folder, as Dagu Desktop records every setting. On
+// Windows that default is the user's Local AppData, which tests must not
+// write.
 func (d *desktopInstall) writeProfile(t *testing.T, p profile) {
 	t.Helper()
+	paths := maps.Clone(p.Paths)
+	if paths == nil {
+		paths = make(map[string]string)
+	}
+	for _, setting := range dataHomeSettings {
+		if _, ok := paths[setting]; !ok {
+			paths[setting] = filepath.Join(d.folder, "store", strings.TrimPrefix(setting, "paths."))
+		}
+	}
+	p.Paths = paths
 	data, err := json.Marshal(map[string]any{"profile": p})
 	require.NoError(t, err)
 	d.writeSettings(t, string(data))

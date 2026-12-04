@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
@@ -51,7 +52,10 @@ type pathVariable struct {
 }
 
 const (
-	homeVariable        = "DAGU_HOME"
+	homeVariable = "DAGU_HOME"
+	// pathsVariable is what Viper's automatic environment reads for the
+	// paths block; when set, it hides every paths.* setting.
+	pathsVariable       = "DAGU_PATHS"
 	xdgDataHomeVariable = "XDG_DATA_HOME"
 	ignoredVariableLine = "%s is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.\n"
 )
@@ -163,7 +167,7 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 			profile.paths[setting] = filepath.Clean(path)
 		}
 	}
-	names := []string{homeVariable}
+	names := []string{homeVariable, pathsVariable}
 	for _, variable := range pathVariables() {
 		names = append(names, variable.name)
 	}
@@ -226,6 +230,9 @@ func (l *ConfigLoader) warnIgnoredVariables(cfg *Config) {
 }
 
 func (l *ConfigLoader) disagreesWithDesktop(name, value string, cfg *Config) bool {
+	if name == pathsVariable {
+		return true
+	}
 	resolved := pathSettingValues(cfg.Paths)
 	setByVariable := make(map[string]bool)
 	for _, variable := range pathVariables() {
@@ -247,10 +254,12 @@ func (l *ConfigLoader) disagreesWithDesktop(name, value string, cfg *Config) boo
 	if ambientConfig != "" && ambientConfig != configFile {
 		return true
 	}
-	// The variable gives only the settings that neither the config file nor
-	// a path variable sets.
+	// The variable gives only the settings that neither the config file,
+	// under the setting's name or its deprecated top-level one, nor a path
+	// variable sets.
 	for setting, path := range defaults {
-		if !l.v.InConfig(setting) && !setByVariable[setting] && path != resolved[setting] {
+		inConfig := l.v.InConfig(setting) || l.v.InConfig(strings.TrimPrefix(setting, "paths."))
+		if !inConfig && !setByVariable[setting] && path != resolved[setting] {
 			return true
 		}
 	}

@@ -22,7 +22,7 @@ func TestDesktopProfileSelectsFolders(t *testing.T) {
 	install := newDesktopInstall(t)
 	root := t.TempDir()
 	configFile := filepath.Join(root, "config", "config.yaml")
-	writeFile(t, configFile, "paths:\n  log_dir: "+filepath.ToSlash(filepath.Join(root, "file-logs"))+"\n")
+	writeFile(t, configFile, "paths:\n  base_config: "+filepath.ToSlash(filepath.Join(root, "file-base.yaml"))+"\n")
 	install.writeProfile(t, profile{
 		ConfigFile: configFile,
 		Paths: map[string]string{
@@ -41,7 +41,7 @@ func TestDesktopProfileSelectsFolders(t *testing.T) {
 	requireLine(t, result.Stdout(), "Config file:", configFile)
 	requireLine(t, result.Stdout(), "Data directory:", filepath.Join(root, "data"))
 	requireLine(t, result.Stdout(), "DAGs directory:", filepath.Join(root, "dags"))
-	requireLine(t, result.Stdout(), "Log directory:", filepath.Join(root, "file-logs"))
+	requireLine(t, result.Stdout(), "Base config:", filepath.Join(root, "file-base.yaml"))
 	for _, name := range []string{"DAGU_HOME", "DAGU_DATA_DIR"} {
 		require.Equal(t, 1, strings.Count(result.Stderr(), name+ignoredVariableLine+"\n"), result.Stderr())
 	}

@@ -33,6 +33,7 @@ paths:
 	t.Setenv("DAGU_DATA_DIR", filepath.Join(home, "env-data"))
 	t.Setenv("DAGU__ADMIN_LOGS_DIR", filepath.Join(home, "env-admin"))
 	t.Setenv("DAGU_PATHS.LOG_DIR", filepath.Join(home, "env-logs"))
+	t.Setenv("DAGU_PATHS", "set")
 	useDesktopProfile(t, &desktop.Profile{
 		ConfigFile: configFile,
 		Paths: map[string]string{
@@ -49,11 +50,11 @@ paths:
 	assert.Equal(t, filepath.Join(profileDir, "dags"), cfg.Paths.DAGsDir)
 	assert.Equal(t, filepath.Join(profileDir, "users"), cfg.Paths.UsersDir)
 	assert.Equal(t, filepath.Join(home, "file-logs"), cfg.Paths.LogDir)
-	assert.Equal(t, ignoredLines("DAGU_DATA_DIR", "DAGU_HOME", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"), stderr)
+	assert.Equal(t, ignoredLines("DAGU_DATA_DIR", "DAGU_HOME", "DAGU_PATHS", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"), stderr)
 	assert.Contains(t, loader.Settings(cfg), Setting{Key: "paths.data_dir", Value: filepath.Join(profileDir, "data"), Source: SourceFile})
 	// Runs and steps that the process starts do not inherit the variables.
 	baseEnv := cfg.Core.BaseEnv.AsSlice()
-	for _, name := range []string{"DAGU_HOME", "DAGU_DATA_DIR", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"} {
+	for _, name := range []string{"DAGU_HOME", "DAGU_DATA_DIR", "DAGU_PATHS", "DAGU_PATHS.LOG_DIR", "DAGU__ADMIN_LOGS_DIR"} {
 		_, ok := envValue(baseEnv, name)
 		assert.False(t, ok, name)
 	}
@@ -64,7 +65,8 @@ paths:
 func TestLoad_DesktopProfileImported(t *testing.T) {
 	home := isolateHome(t)
 	daguHome := filepath.Join(home, "dagu")
-	writeConfig(t, filepath.Join(daguHome, "config.yaml"), fmt.Sprintf("paths:\n  dags_dir: %s\n", filepath.Join(home, "workflows")))
+	writeConfig(t, filepath.Join(daguHome, "config.yaml"), fmt.Sprintf("log_dir: %s\npaths:\n  dags_dir: %s\n",
+		filepath.Join(home, "logs"), filepath.Join(home, "workflows")))
 	t.Setenv("DAGU_HOME", daguHome)
 	t.Setenv("DAGU_DATA_DIR", filepath.Join(home, "data"))
 	useDesktopSettings(t, nil, nil)
@@ -201,6 +203,7 @@ func isolateHome(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("DAGU_HOME", "")
+	t.Setenv("DAGU_PATHS", "")
 	for _, variable := range pathVariables() {
 		t.Setenv(variable.name, "")
 	}
