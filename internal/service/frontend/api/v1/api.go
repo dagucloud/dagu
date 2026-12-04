@@ -141,6 +141,7 @@ type API struct {
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
 	projectAPIs          func(project.Project) (*API, bool)
+	libraryAPIs          func(project.Project) (*API, bool)
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
 	routes               http.Handler

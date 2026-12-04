@@ -1,0 +1,106 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const libraryTestDAG = "steps:\n  - id: from-library\n    run: echo library\n"
+
+// setupLibraryServer is setupProjectDAGsServer with a library that holds
+// etl, the name of a DAG of infra and of payments.
+func setupLibraryServer(t *testing.T) (test.Server, string) {
+	t.Helper()
+	return setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
+		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "etl.yaml"), []byte(libraryTestDAG), 0o600))
+	})
+}
+
+// writeLibraryRun records a succeeded run of the library DAG etl in the
+// library runs of the project called name.
+func writeLibraryRun(t *testing.T, server test.Server, name, runID string) {
+	t.Helper()
+	ctx := context.Background()
+	p, err := projectregistry.New(server.Config.Paths.DataDir).Get(ctx, name)
+	require.NoError(t, err)
+	stores, err := file.NewProjectStores(ctx, server.Config, file.NewServerStores(server.Config), p, file.ProjectStoreOptions{})
+	require.NoError(t, err)
+	attempt, err := stores.Library().DAGRunRepository.CreateAttempt(ctx, &ir.DAG{Name: "etl"}, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: "etl", DAGRunID: runID, Status: ir.Succeeded}))
+	require.NoError(t, attempt.Close(ctx))
+}
+
+// library=true addresses the library DAG and its runs in the project, apart
+// from the project's DAG of the same name (Spec 102 "Runs of Library
+// DAGs").
+func TestProjectParam_LibraryRuns(t *testing.T) {
+	t.Parallel()
+	server, token := setupLibraryServer(t)
+	writeLibraryRun(t, server, "infra", "lib-1")
+
+	spec := func(path string) string {
+		var body api.GetDAGSpec200JSONResponse
+		projectGet(t, server, token, path).Unmarshal(t, &body)
+		return body.Spec
+	}
+	assert.Contains(t, spec("/api/v1/dags/etl/spec?project=infra&library=true"), "from-library")
+	assert.NotContains(t, spec("/api/v1/dags/etl/spec?project=infra"), "from-library")
+	assert.Equal(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?project=payments&library=true"))
+
+	server.Client().Get("/api/v1/dag-runs/etl/lib-1?project=infra&library=true").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t)
+	for _, path := range []string{
+		"/api/v1/dag-runs/etl/lib-1?project=infra",
+		"/api/v1/dag-runs/etl/lib-1?project=payments&library=true",
+	} {
+		assert.Equal(t, http.StatusNotFound, projectGet(t, server, token, path).Response.StatusCode(), path)
+	}
+	var history api.GetDAGDAGRunHistory200JSONResponse
+	server.Client().Get("/api/v1/dags/etl/dag-runs?project=infra&library=true").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &history)
+	require.Len(t, history.DagRuns, 1)
+	assert.Equal(t, "lib-1", history.DagRuns[0].DagRunId)
+}
+
+// library is refused where it is not taken, and a caller with no role in
+// the project gets 404 for its library runs.
+func TestProjectParam_LibraryRefusals(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupLibraryServer(t)
+	writeLibraryRun(t, server, "infra", "lib-1")
+
+	resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "does not take the library parameter")
+
+	resp = projectGet(t, server, adminToken, "/api/v1/dags/etl?project=infra&library=maybe")
+	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+
+	viewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	resp = projectGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+}
