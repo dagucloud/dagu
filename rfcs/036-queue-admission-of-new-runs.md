@@ -2,403 +2,581 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-04
-- **Affected areas:** `intake` (enqueue), `persis` and `persis/file/dagrun`
-  (creating a queued run), `persis/store` (queue items), `queue` (item
-  ownership, abort), `service/scheduler` (dispatch), `cmd` (`dagu
-  dequeue`), `persis/file` and `persis/file/migration` (project
-  migration), and `docs`
+- **Affected areas:** `persis/file/dagrun` (creating a new run, guarded
+  status changes), `intake` (enqueue, seeded runs), `persis/store` (queue
+  items and their index), `queue` (abort), `service/scheduler`
+  (dispatch), `service/coordinator` (queued dispatch), `cmd` (`dagu
+  retry` for a queue dispatch, `dagu dequeue`), `persis/file/migration`
+  (project migration), and `docs`
 
 ## Summary
 
 An enqueue writes two records: a run and its queue item. Today it writes
 the run first, so a process that stops in between leaves a run that stays
-queued forever (#4580). This RFC writes the item first, assembles the run
-where no reader looks, and makes it visible only after a decision that is
-taken once per enqueue, by whichever process takes it first. Every
-operation that acts on a run through an item checks that the item names
-the run's queued attempt. Correctness rests on exclusive create and atomic
-rename. The DAG lock only spares work.
+queued forever (#4580). This RFC builds every new run where no reader
+looks and announces it under its run ID and a generation. It then creates
+the item, and only after that publishes the run by one rename. Publication
+and cancellation rename the same directory, so whichever rename succeeds
+is the decision. The generation then travels with the item to every
+operation that launches the run, aborts it, or removes the item. The run
+store changes a queued run only while it is queued under that generation.
+The queue index becomes a cache that the scheduler reconciles with the
+items it lists.
 
 ## Problem statement
 
-`intake.EnqueueRun` creates the run's attempt, writes its queued status,
-and then creates the queue item. A process that stops between the two
-leaves a run that is queued and has no item. No dispatcher sees it, and an
-enqueue that repeats the run ID is refused as a duplicate (#4580).
+On `main`:
 
-PR #4586 recorded an admission before the run became visible, and a
-30-second repair published the item of a visible run and forgot the
-admission of an absent one. Review found faults that patching cannot
-close:
+1. **A run can stay queued without an item (#4580).** `intake.EnqueueRun`
+   creates the run's attempt and writes its queued status, then creates
+   the item. A process that stops in between leaves a queued run that no
+   dispatcher sees. An enqueue that repeats the run ID is refused as a
+   duplicate.
+2. **An item on disk can be invisible.** The scheduler and `dagu dequeue
+   <queue>` page through each queue's `.queue-index`. A writer creates the
+   item and then updates the index. If it stops in between, or the index
+   write fails, the index stays valid without the item. Nothing rebuilds
+   it, because an index is rebuilt only when an entry has no item.
+3. **An item does not name one admission.** Its file name holds the run ID
+   and a timestamp, and a queued retry reuses the run's latest attempt, so
+   the attempt ID does not tell admissions apart either. Then:
+   - the dispatcher checks the run's status, but the `dagu retry` process
+     it launches looks the latest attempt up again;
+   - `dagu dequeue <queue>` aborts whatever attempt of the head's run is
+     queued;
+   - a named dequeue removes every item of the run;
+   - an abort hides the attempt, and may remove the run, after its status
+     change.
 
-1. **The staging fence can be bypassed (P1).** The creator records the
-   admission and then creates its staging directory. If its lock lease
-   expires in between, repair finds no run and forgets the admission. The
-   creator resumes, stages the run, and renames it into the history. The
-   run is queued with neither an item nor an admission. Moving staging
-   earlier does not help: `Attempt.Open` creates missing directories, so it
-   can recreate a staging path that repair moved away.
-2. **A replayed item can abort the current retry (P1).** Repair can hold an
-   admission in memory while the creator publishes the item, a dispatcher
-   runs and deletes it, and a retry queues the run again. Repair then
-   creates the old item again, at the head of the queue. The dispatcher
-   checks the item's attempt and discards it, but `dagu dequeue <queue>`
-   takes the head's run ID and aborts whatever attempt is queued: the
-   retry.
-3. **One broken file blocks migration (P2).** Project migration reads every
+   An item left behind, for example when its removal fails after a launch,
+   can therefore launch or abort a later queued retry.
+4. **One broken file blocks migration (P2).** Project migration reads every
    `.json` under the queue root. A dangling symlink or an unreadable file
    in an unrelated queue aborts the whole plan.
-4. **Migration repeats file system work (P2).** For each DAG it moves,
+5. **Migration repeats file system work (P2).** For each DAG it moves,
    migration sorts every queued DAG name and stats each one's run
    directory, to match names that differ only in case. 3,000 moving DAGs
    and 3,000 queued names make some 9 million stats.
 
-Both P1s have one cause. The item is created after the run, by a component
-that judges from a lease whether the creation is still running, from state
-it may have read long before.
+Two earlier designs failed review:
+
+- **PR #4586** recorded an admission before the run became visible, and a
+  repair loop published or forgot it. Repair judged from a lock lease
+  whether a creation was still running. A paused creator could bypass it,
+  and repair could create an item again after it was removed.
+- **This RFC's first draft** created the item first and decided each
+  admission by creating a `commit` file or an `abort` directory. It
+  reported success at `commit`, before the run was visible, so an older
+  scheduler could discard the item of an accepted run. Its `abort`
+  markers settled every open admission of the DAG, not only those of one
+  run ID.
 
 ## Goals
 
-1. A new run that becomes visible as queued has an item on its queue, and
-   keeps it until an operation that acts on the run removes it.
+1. A new run sent to a queue is reported accepted only once it is visible
+   and its item exists. This covers an enqueue and a seeded run sent to a
+   queue. A visible queued run keeps its item until an operation acting on
+   its admission removes it.
 2. An item whose run is not visible is removed only once the run can never
    become visible.
-3. A removed item is never created again.
-4. An item acts only on the attempt it was created for.
-5. Of concurrent enqueues of one run ID, at most one creates a run, without
-   relying on a lock lease.
-6. Migration moves a run's items from whichever queue holds them, reads
-   each item once, and skips what it cannot read.
+3. The dispatcher and `dagu dequeue <queue>` find every item on disk.
+4. An item acts only on its own admission. This covers the launch, the
+   abort, and a failure before startup, and the cleanup after each.
+5. Of concurrent creations of one run ID, enqueues and direct starts
+   alike, at most one creates a run. This does not rely on a lock lease.
+6. Migration reads each item once, skips what it cannot read, and moves a
+   run's items from whichever queue holds them.
+
+The guarantees hold when a process exits at any point, by a crash or a
+kill. They do not cover power loss or an operating system crash.
 
 ## Non-goals
 
-- **Runs created without a queue** (`dagu start`, scheduled starts,
-  retries). Their creation is unchanged, and their run ID uniqueness still
-  relies on the DAG lock.
-- **The checkpoint retry protocol** (resume admissions,
-  `internal/queue/resume_admission.go`). It keeps its identity and its
-  acknowledgement. Its items only go through the ownership rule below.
+- **Seeded runs launched without a queue.** The API and the CLI write
+  such a run as queued and launch it at once. Its creation uses the same
+  run ID arbitration, but it has no item. A process that stops before
+  the launch leaves it queued, as today.
+- **Retries queued without a resume admission.** They still write their
+  queued status before their item. They do gain a generation, so their
+  items obey Goal 4.
+- **Lock-free status changes.** The run store's compare-and-swap keeps its
+  DAG lock.
 - **Repairing runs that released versions already stranded.**
-- **Lock-free status updates.** Aborting a queued run still uses the run
-  store's compare-and-swap.
+- **Mixed versions against one store.** See Known limits.
 
 ## Design
 
+### Generations
+
+A generation G names one admission of a run to a queue:
+
+- a random UUID for a new run, and for a retry queued without a resume
+  admission;
+- the resume admission's ID for a checkpoint retry.
+
+The queued status records G as `queueGeneration`. The item records it in
+its payload and ends its ID with it: `item_<priority>_<time>_<G>`. A
+checkpoint retry's item ends with the hash of its admission ID, as today.
+Every admission draws a new G, so no two items share an ID, and an
+attempt that left the queue under G never returns to it.
+
 ### Invariants
 
-- **I1 Item first.** An enqueue creates its run's item before the run can
-  become visible.
-- **I2 One decision.** Each enqueue's admission is decided once, by the
-  first process to create its decision path: `commit` by the enqueue once
-  its run is completely written, or `abort` by any other process. A
-  decision never changes, and an `abort` stays until the enqueue it stops
-  has failed.
-- **I3 Visible only after `commit`.** A run becomes visible by one rename of
-  its staged directory into the history. Any process may perform that
-  rename, and only after it reads `commit`.
-- **I4 Decide before removing.** An operation that finds no run for an item
-  decides the item's admission before it treats the run as absent.
-- **I5 One owner.** An item owns only the queued attempt it names. One
-  predicate decides it, and every operation that acts on a run through an
-  item applies it.
-- **I6 Announce, then check.** An enqueue creates its staging directory and
-  decides every other open admission of the DAG before it checks the run
-  ID for duplicates.
+- **I1 Built, then announced.** A new run is built and closed in a private
+  scratch directory and read back. One rename then announces it as
+  `.staging/<run ID>.<G>`. Nothing writes into an announced run, and
+  nothing recreates it.
+- **I2 One rename decides.** An announced run leaves `.staging` by exactly
+  one rename. Its creator alone may rename it into the history. Any
+  process may cancel it by renaming it into `.staging/.discard`. Both
+  rename the same source, so the first wins and the other fails.
+  Nothing under `.staging` is deleted except inside `.discard`, which
+  entries reach only by rename.
+- **I3 Item, then publication.** An enqueue creates its item after it
+  announces and before it publishes. A creation reports success only
+  once its rename into the history has succeeded.
+- **I4 Announce, then arbitrate.** After announcing, a creation of run ID
+  R cancels every other announced run of R. It then looks R up in the
+  history, and a visible R refuses it.
+- **I5 Generation-bound transitions.** A queued attempt leaves the queue
+  only through the run store, which is given G. There are three such
+  transitions: a launch's claim, an abort, and a failure before startup.
+  The store applies one only while the run's latest attempt is queued
+  under G. The cleanup that follows acts only on G's attempt and G's
+  item.
+- **I6 A derived index.** A queue's index is a cache of its item IDs. The
+  enumeration that discovers queues also reconciles it.
 
-### Admission
+### Layout
 
-An enqueue draws an admission ID, a random UUID. Its staging directory is
-`<DAG runs>/.staging/<admission ID>`, with the run assembled in `run/`.
-History lookups read only the dated directories, so nothing under
-`.staging` is visible.
+```
+<DAG>/dag-runs/
+  .staging/
+    .scratch/<G>/                  written by its creator only
+    <run ID>.<G>/                  announced: complete, never written
+    .discard/                      cancelled, removed at leisure
+  2026/12/04/dag-run_<time>_<run ID>/    published
+```
 
-The decision is the path `decision` in the staging directory. `commit`
-creates it as an empty file, with an exclusive create; `abort` creates it as
-a directory, with `mkdir`. Each fails when the path exists in either form,
-so the first wins, and the type it was created with is the decision. No
-content is written, so no reader sees a decision half made. `abort` never
-creates the staging directory itself: when that is gone, its `mkdir`
-fails.
+History lookups list only the dated directories, so nothing under
+`.staging` is visible. A run ID holds only letters, digits, `-`, and `_`.
+So no announced name can be `.scratch` or `.discard`, and the last `.`
+separates R from G. A cancelled entry keeps its name inside `.discard`.
 
-A staging directory is removed in three cases only: by its enqueue when the
-run ID is a duplicate, by its enqueue when it fails before `commit`, and by
-any process once its run is in place. A staging directory that is gone
-therefore means that the run is in place or that it never committed, and a
-stat of the run's directory tells which.
+### Creating a new run
 
-The item's identity is the admission ID, the attempt ID, the attempt key,
-the queued-at time, and the run's creation time. The run ID and the
-creation time name the run's directory in the history, so a run can be
-found without a search.
+The run store's creation of a run (`CreateAttempt` without `Retry`)
+creates every new root run: enqueues, seeded runs, and direct starts.
+What each caller passes:
 
-### Enqueue
+- an enqueue: the queued status and a callback that creates the item
+  for G;
+- a seeded run: its queued status;
+- a direct start: neither.
 
-Under the DAG lock:
+The steps:
 
-1. Create the staging directory with an exclusive `mkdir`.
-2. Decide every other admission in `.staging` that has no decision, as
-   `abort` (I6). An admission decided `commit` whose run is still staged
-   has its rename completed. The `run/` of an admission decided `abort` is
-   deleted.
-3. Look the run ID up among visible runs. A visible run refuses the
-   enqueue as a duplicate; the staging directory is removed.
-4. Create the item with an exclusive create. It is named as on `main`,
-   `item_<priority>_<time>_<run ID>.json`, and carries the identity.
-5. Write the run into `run/`: the attempt, the DAG snapshot, and the queued
-   status, with every file closed.
-6. Decide `commit`. If `decision` exists, it is `abort`: the enqueue fails.
-7. Rename `run/` into the history, and point the DAG's latest attempt at
-   it. If another process completed the rename first, the run is in place,
-   and the enqueue goes on.
-8. Once the run is in place, remove the staging directory.
+1. Draw G, and record it in the queued status when one is given. Build
+   the run in `.staging/.scratch/<G>`: the run directory, its attempt, and,
+   when given, the DAG snapshot and the queued status. Close every file.
+   Writes here do not move the DAG's latest-attempt pointer.
+2. Read the snapshot and the status back. If either is missing or
+   differs from what was written, the creation fails here. A failed close
+   of the status file is accepted when the read-back matches.
+3. Take the DAG lock.
+4. Announce: rename the scratch directory to `.staging/<R>.<G>`.
+5. Cancel every other announced run of R. Look R up in the history,
+   uncached. A visible R refuses the creation as a duplicate, and a failed
+   lookup fails it.
+6. Enqueue only: create the item with an exclusive create, then add it to
+   the index.
+7. Publish: rename `.staging/<R>.<G>` into its dated directory with an
+   exclusive rename. Point the DAG's latest-attempt pointer at it, as the
+   first status write does today.
+8. Release the lock, and return the attempt at its published path.
 
-A failure before `commit`, including an `abort` found at step 6, removes
-the item and the staging directory and returns the error, and nothing is
-created. Once `commit` is written, the enqueue has succeeded: a failed
-rename at step 7 is logged and leaves the run staged under `commit`, and
-the next resolver or enqueue of the DAG completes it. If the process stops
-instead, the item stays, and I4 resolves it. The lock is released after
-step 8.
+Any failure before step 7 succeeds cancels the creation's own announced
+run, removes its item by exact ID, and returns the error. Step 7 can fail
+three ways:
 
-### Resolving an item
+- **Its source is gone.** Another process cancelled it, so the run can
+  never become visible.
+- **Its destination exists.** Another run holds that directory (see Known
+  limits). The creation cancels its own run.
+- **Any other error.** The rename is retried. If it still fails, the
+  creation cancels its own run. If that cancel finds no source, the
+  rename did happen. The creation then succeeds if the published run
+  holds its attempt ID, and fails otherwise.
 
-When an item's run is not found, `queue.ResolveItem` takes the DAG lock
-and decides the item's admission:
+The lock serves liveness only. A live creation holds it from announcing to
+publishing. So another creation of R, or a resolver, waits for it instead
+of cancelling it. A creation that pauses past the lock lease can be
+cancelled. Its publication then fails, and it reports an error, having
+made nothing visible.
 
-- deciding `abort` succeeds: the run can never become visible, so the item
-  is stale;
-- `decision` is `commit`: the rename is completed if the run is still
-  staged, and the run is visible;
-- the staging directory is gone: the run is in place, or it never
-  committed.
+The exclusive rename is the one the wiki store already uses, moved to
+`cmn/fileutil`:
 
-A stat of the run's directory then gives the outcome.
+- Linux: `renameat2` with `RENAME_NOREPLACE`;
+- macOS: `renamex_np` with `RENAME_EXCL`;
+- Windows: `MoveFileEx` without `MOVEFILE_REPLACE_EXISTING`.
 
-If the lock cannot be taken, nothing is decided and the item stays for the
-next pass. The lock only serves liveness: a live enqueue holds it until its
-commit, so a resolver waits for the commit instead of aborting an enqueue
-about to succeed.
+A file system that refuses the flag gets a check followed by a rename (see
+Known limits).
 
-### One ownership rule
+### Why one ID gets at most one run
 
-`queue.ItemOwns(item, status)`:
+Take two creations A and B of R, neither refused by a visible run. Each
+announces, then lists `.staging`, then publishes.
 
-- an item with a run identity owns the run's latest attempt when that
-  attempt is queued and has the identity's attempt ID, attempt key, and
-  queued-at time;
-- an item with a resume identity owns it under the rules of
-  `MatchesRetryAdmission`, unchanged;
-- an item without an identity, written by a released version, owns the
-  latest attempt whenever it is queued, as today.
+- If B lists after A announced, B either cancels A or finds A gone. A
+  is gone only once cancelled or visible, and a visible A makes B's
+  history lookup refuse B.
+- So both can publish only if each listed before the other announced.
+- Each announces before it lists, so that cannot happen.
 
-Every operation that acts on a run through an item resolves the item and
-applies the rule:
+Two creations that overlap past the lock lease can cancel each other. Both
+then fail, and neither run exists. Creations of other run IDs never touch
+each other.
 
-- the dispatcher, before it launches the run;
-- `dagu dequeue <queue>`, inside the compare-and-swap that aborts the
-  attempt, so a retry queued after the check is never aborted;
-- any API operation that dequeues by item.
+### Resolving an item whose run is not visible
 
-A stale item is removed and nothing else changes. `dagu dequeue <queue>`
-then takes the next head.
+When an item's run is not found, the dispatcher and both forms of `dagu
+dequeue` call the run store's resolution with R and G. It takes the DAG
+lock; if it cannot, the item stays for the next pass. It then renames
+`.staging/<R>.<G>` into `.discard`:
 
-Operations that name a run rather than an item (`dagu dequeue
---dag-run`, the API's dequeue and abort of a run) abort the run's queued
-attempt and remove the run's items, as today. When the run is not found,
-each of its items is resolved before it is removed (I4).
+- **The rename succeeds.** The run can never become visible, so the item
+  is stale.
+- **The source is gone.** It looks R up in the history, uncached:
+  - a visible R goes on to the generation check (I5);
+  - an R not found was cancelled, so the item is stale;
+  - a failed lookup decides nothing.
 
-### Why a removed item cannot return
+Only a successful cancel or a definite absence removes an item. An item
+without a generation, written by a released version, is discarded when
+its run is not found, as today.
 
-Only an enqueue creates a new run's item, once, before the run can be
-visible. No component creates an item from state it read earlier, so a
-removed item stays removed.
+### Generation-bound transitions
 
-### Why a visible run always has its item
+One predicate in the run store, `queuedUnder(status, G)`, holds when the
+latest attempt is queued and its `queueGeneration` is G. Two kinds of
+item carry no `queueGeneration` and keep their released behavior:
 
-The item exists before `commit` (steps 4 and 6). A run is visible only
-after `commit` (I3). The item leaves in three ways only: through an
-operation that owns the attempt and acts on it; through its enqueue's own
-failure before `commit`; and as stale through I4, which needs a run that
-can never become visible. A `commit` whose rename did not happen is
-completed by the next resolver or enqueue of the DAG, and the item is still
-there to lead a resolver to it.
+- a resume item written by a released version is matched by its
+  admission ID;
+- an item without a generation matches any queued latest attempt.
+
+The predicate guards two operations, each under the DAG lock:
+
+- the store's status compare-and-swap, through a new expected-generation
+  condition;
+- the store's creation of a retry's attempt.
+
+Every transition out of the queue goes through one of them:
+
+- **Local launch.** The dispatcher launches `dagu retry` with G in its
+  environment, beside `DAGU_QUEUE_DISPATCH_RETRY`. The retry process
+  claims the run with G:
+  - a new run's queued attempt leaves Queued through the guarded
+    compare-and-swap, into the status a launch writes first today;
+  - a queued retry gets its new attempt from the guarded creation.
+
+  Without a match the process exits and runs nothing. The API's launch of
+  a seeded run passes G the same way.
+- **Distributed launch.** The task already carries the queued status, so
+  it carries G. Today the coordinator compares attempt IDs. It now admits
+  the task only while the latest attempt is queued under G, and records
+  the worker's claim through the guarded compare-and-swap.
+- **Startup.** The dispatcher counts the run as started once its latest
+  attempt is no longer queued under G. It fails the run before startup,
+  or drops a suspended run, only through the guarded compare-and-swap.
+  So a retry queued meanwhile is neither taken for the start nor failed.
+- **Abort.** `queue.AbortQueuedDAGRun(run, G)` aborts through the guarded
+  compare-and-swap. In the same lock hold it hides G's attempt, and it
+  removes the run when no visible attempt is left. The forms pass G
+  as follows:
+  - `dagu dequeue <queue>` passes the head item's G;
+  - a named dequeue, and the API's dequeue and abort of a run, pass the G
+    of the run's queued attempt.
+- **Item removal.** The dispatcher removes an item it launched, or found
+  stale, by exact ID. A named dequeue removes the run's items of G, and
+  its items without a generation, as today. Nothing removes items by run
+  alone.
+
+A stale item stays stale, so removing it needs no lock. `dagu dequeue
+<queue>` removes a stale head, aborts nothing, and takes the next head.
+
+### Discovery
+
+Each pass, the scheduler lists the queues by enumerating every item ID
+(`QueueList`). From that enumeration, the queue store compares each
+queue's IDs with its index and rebuilds an index that differs. `dagu
+dequeue <queue>` reconciles its queue the same way before it takes the
+head. An index stays a cache. A failed index write leaves the item to the
+next reconciliation, and no index hides an item for longer than one pass.
 
 ### Where each rule lives
 
 | Rule | Its one place |
 | --- | --- |
-| Steps 1 to 8, I1, I3 for the creator | The run store's creation of a queued run (`persis/file/dagrun`). Between steps 3 and 5 it calls back into `intake`, which creates the item, so the run store does not depend on the queue store. |
-| I2 for others, I3 completion, I4 | The run store's decision of an admission, called only by step 2 and by `queue.ResolveItem`. |
-| I5 | `queue.ItemOwns`, applied by the dispatcher and by `queue.AbortItem`. |
-| Abort through an item | `queue.AbortItem`: `AbortQueuedDAGRun`'s compare-and-swap, with `ItemOwns` inside it. `dagu dequeue <queue>` and the API use it. |
-| Migration's view of the queues | One index of item records per plan, in `persis/file`. |
+| I1 to I4 | The run store's creation of a root run (`persis/file/dagrun`). An enqueue passes a callback that creates the item, so the run store does not depend on the queue store. |
+| Resolving an item | The run store's resolution, called by the dispatcher and by both dequeue forms |
+| I5 | `queuedUnder`, inside the run store's compare-and-swap and its creation of a retry's attempt |
+| Carrying G | The item, the retry process's environment, and the distributed task's queued status |
+| I6 | The queue store's reconciliation, run by `QueueList` and by `dagu dequeue <queue>` |
+| Migration's view of the queues | One index of item records per plan (`persis/file`) |
 
-The PR's `QueuedStatus` option, admission records (`RecordAdmission`,
-`Admissions`, `ForgetAdmission`, `EnsureAdmissionItem`), publication and
-repair (`PublishAdmission`, `RepairAdmissions`, the scheduler's repair
-loop), `CreatedRunVisible`, and `abandonStagedRuns` are removed.
+Removed:
+
+- from the PR:
+  - the `QueuedStatus` option;
+  - admission records (`RecordAdmission`, `Admissions`,
+    `ForgetAdmission`, `EnsureAdmissionItem`);
+  - publication and repair (`PublishAdmission`, `RepairAdmissions`, the
+    scheduler's repair loop);
+  - `CreatedRunVisible` and `abandonStagedRuns`;
+- from `main`: `ProceedOnStatusCloseErr`;
+- from the first draft:
+  - the decision path with its `commit` and `abort` states;
+  - the `runAdmission` identity and `queue.ItemOwns`;
+  - the settling of every open admission of a DAG.
 
 ### Migration
 
 - Records come from the queue store's own enumeration of record IDs. Only
-  item records are read; other files under the queue root are never
-  opened. An item that cannot be read stays in place and is named in the
-  plan's attention list; the plan goes on.
+  item records are read, and other files under the queue root are never
+  opened. An item that cannot be read stays in place, and the plan names
+  it in its attention list and goes on.
 - Each item is read once and indexed by its run reference.
 - Each distinct DAG name among the items is resolved once to the identity
   of its run directory: device and inode, or volume and file index on
-  Windows. A moving DAG resolves its own directory once and takes the items
-  whose names resolve to the same directory. On a file system that ignores
-  case, that includes names that differ only in case.
+  Windows. The same identity matches both a whole moving DAG and a single
+  moving run. On a file system that ignores case, this takes in names
+  that differ only in case.
 - A moving run takes the items of its run reference, in whichever queue
   they are.
+- Migration writes no index. The next discovery pass reconciles the
+  indexes of the source and destination queues.
+- `.staging` holds no accepted run. Migration moves it along with a whole
+  DAG and otherwise leaves it in place.
 
 3,000 moving DAGs with 10,000 items cost 10,000 reads and at most 3,000
 stats.
 
 ## Security
 
-The admission ID is a server-made UUID, so no staging path derives from a
-request. Every path the design adds is inside the run store's or the queue
-store's directory.
+G is a server-made UUID, and a run ID is validated before it names a
+path, so no request chooses a path. Every path the design adds is inside
+the run store's or the queue store's directory.
 
 ## Failure behavior
 
-- **The process stops before step 4.** No item exists. The DAG's next
-  enqueue decides the staging directory `abort`.
-- **It stops between steps 4 and 6.** The item is listed. The dispatcher or
-  `dagu dequeue` resolves it as `abort` and removes it. An enqueue that
-  repeats the run ID succeeds.
-- **It stops between steps 6 and 7.** The next resolver or enqueue of the
-  DAG completes the rename, and the run is dispatched.
+- **The process stops before step 4.** Its scratch directory is left.
+  Nothing is visible, and nothing was reported.
+- **It stops between steps 4 and 6.** The announced run has no item. The
+  next creation of R cancels it.
+- **It stops between steps 6 and 7.** The dispatcher, or `dagu dequeue`,
+  resolves the item: it cancels the run and removes the item. A later
+  creation of R succeeds.
 - **It stops after step 7.** The run and its item exist, and the run is
-  dispatched. The caller may see an error; a repeated enqueue is refused as
-  a duplicate of a run that will run.
-- **Its lock lease expires.** Another enqueue or a resolver may decide its
-  admission `abort`. Step 6 then fails, and the enqueue cleans up and
-  reports an error, having created nothing.
-- **The rename fails, as on a transient Windows sharing error.** The
-  enqueue still succeeds. The run stays staged under `commit`, and the
-  next resolver or enqueue of the DAG completes it.
+  dispatched. The caller may still see an error; a repeat is refused as a
+  duplicate of a run that will run.
+- **Its lock lease expires.** Another creation of R, or a resolver, may
+  cancel it. Its publication then fails, so it removes its item and
+  reports an error.
+- **The index write fails.** The item is found at the next discovery
+  pass.
+- **A launch stops before its claim.** The run is still queued under G
+  with its item, so a later pass launches it again.
+- **An abort stops after its status change.** The attempt is aborted but
+  still visible. Its item is stale and is removed.
+
+Run history retention renames `.scratch` entries and announced runs older
+than its cutoff into `.discard`, and empties `.discard`. A cancel is
+always safe, because nothing announced is accepted. A creator whose
+scratch directory was moved fails its read-back or its announce.
 
 ## Performance
 
-- An enqueue adds one `mkdir`, one `readdir` of `.staging`, one file
-  create, and one directory removal. `.staging` holds the open admissions
-  and the decisions of enqueues that stopped before finishing, one small
-  directory each.
-- The PR's 30-second repair loop, and its scan of admission records, go.
-- A dispatcher resolves an item only when its run is not found: one lock,
-  one file create, and one stat.
+- A creation adds two renames, a read-back of two small files, and one
+  listing of `.staging`. That directory holds only creations in flight
+  and the leftovers of stopped ones.
+- The DAG lock is held from announcing to publishing, a few file
+  operations.
+- Reconciliation reuses the IDs the scheduler already enumerates, and
+  writes an index only when one differs.
+- The PR's 30-second repair loop and its scans go.
 - Migration costs are stated above.
 
 ## Compatibility
 
-- **`dagu dequeue <queue>`.** It aborts the attempt that the head item
-  owns. A head item whose attempt is no longer queued is removed, nothing
-  is aborted, and the next head is tried. Today such an item aborts
-  whatever attempt of the run is queued. Items of released versions behave
-  as today.
-- **`dagu dequeue <queue> --dag-run=<name>:<id>` and the API.** Unchanged.
-- **Queue item format.** File names are as on `main`. A new run's item
-  gains `runAdmission`: `{id, attemptId, attemptKey, queuedAt,
-  createdAt}`. Older binaries ignore it and treat the item as one of
-  theirs. The field is not `admission`, which released versions read as a
-  checkpoint retry's identity and would discard.
-- **Run history layout.** A DAG's run directory may hold `.staging`.
-  Lookups of released versions read only the dated directories too.
-- **Enqueue errors.** An enqueue that cannot write its queued status fails
-  and creates nothing. The CLI used to keep such a run after a failed close
-  (`ProceedOnStatusCloseErr`); that option goes.
-- **Listings.** An item can be listed for the few milliseconds before its
-  run is visible. Listings already skip an item whose run they cannot read,
-  and the dispatcher waits on the lock for the commit.
+- **`dagu dequeue <queue>`.** A stale head is removed, nothing is aborted,
+  and the next head is tried. Items without a generation behave as today.
+- **`dagu dequeue --dag-run=<name>:<id>`, and the API's dequeue and
+  abort.** These remove the items of the aborted admission and the run's
+  items without a generation, rather than every item of the run.
+- **Queue items.** A new item's ID ends with G rather than the run ID, and
+  its payload gains `queueGeneration`. Released versions read the run
+  from the payload and ignore the field.
+- **Run status.** Gains `queueGeneration`.
+- **Run history.** A DAG's run directory may hold `.staging`, where
+  released versions do not look.
+- **Direct starts.** A start that races a creation of the same run ID can
+  now fail where both used to succeed.
+- **Enqueue errors.** A failed close of the queued status is accepted for
+  every caller when the status reads back intact, and fails the enqueue
+  otherwise.
+- **Listings.** An item can be listed for the milliseconds before its run
+  is visible. Listings already skip an item whose run they cannot read.
 
 ## Migration of existing on-disk state
 
-- **Items of released versions** carry no identity and keep today's
-  behavior until dispatched or dequeued. Nothing is rewritten.
-- **Records of the PR's earlier heads** (`admission_*` records, `.staging`
-  and `.abandoned` directories) exist only on installs that ran an
-  unmerged head. Listings ignore `admission_*` records, and they can be
+- **Items without a generation** keep today's behavior until dispatched
+  or dequeued. Nothing is rewritten.
+- **Records of the PR's earlier heads** exist only on installs that ran
+  an unmerged head: `admission_*` records, and `.staging` and
+  `.abandoned` directories. Listings ignore them, and they can be
   deleted.
 - **Runs that released versions stranded** stay queued without an item.
-  They can be aborted or retried as today. Finding them takes a scan of
-  every queued run, which this RFC does not add.
-- **Downgrade.** An older binary dispatches new items as its own. It
-  discards an item whose run is absent without deciding the admission,
-  which is safe once no newer enqueue is running. The operating rule that
-  every host runs one version, apart from the upgrade window, covers this.
+  They can be aborted or retried as today.
+
+## Known limits
+
+Each limit is a rare case or a mixed-version window. None is designed
+around.
+
+- **Mixed versions, and rollback while a newer process runs.** An older
+  scheduler discards an item whose run is still announced, and an older
+  start does not arbitrate run IDs. While a newer process creates runs, a
+  run can become visible without its item, and one ID can get two runs.
+  **Rule:** stop every process of the newer version before starting an
+  older one. After that no announced run can be published, so an older
+  scheduler's discards are correct, and it dispatches published items as
+  its own.
+- **Case-only run IDs on a case-insensitive volume.** `Build` and `build`
+  created in the same second need one directory, so the second creation
+  fails as a conflict. **Rule:** do not use run IDs that differ only in
+  case.
+- **Rename atomicity off Linux and macOS.** On Windows the design rests on
+  `MoveFileEx` of a directory within one volume, which Windows does not
+  document as atomic. Where a file system refuses the exclusive flag,
+  another process can claim the destination between the check and the
+  rename. **Rule:** keep the data directory on a local volume.
+- **Enabling projects while runs are being created.** A creation in
+  flight in a process with projects off can fail. It can also leave an
+  item in a queue that no project reads. No accepted run is lost.
+  **Rule:** enable projects with every Dagu process stopped.
+- **Power loss and operating system crashes.** The guarantees cover a
+  process that exits. Dagu does not flush directories between steps, so a
+  power loss can lose a rename or an item.
+- **A compare-and-swap that stalls past the lock lease.** Its write can
+  overwrite a newer status, as today.
+- **Linked or unreadable queue directories in migration.** A queue
+  directory that cannot be listed stops the plan, which names it. An item
+  that cannot be read is named and left in place. **Rule:** fix or remove
+  what the plan names, then run it again.
 
 ## Verification and acceptance criteria
 
-Each race test pauses one process at a named point, lets another take the
-expired lock, and resumes the first:
+Three terms are kept apart:
 
-- An enqueue paused after step 1, after step 3, after step 4, after step 5,
-  and after step 6, against a competing enqueue of the same run ID and a
-  dispatcher resolving the item, in each order: the end state is one
-  visible run with one item that owns its attempt, or no run and no item.
-  The paused enqueue reports success exactly when its run is visible.
-- An enqueue deciding `commit` and a resolver deciding `abort`, started
-  together many times: exactly one wins each time, and no reader sees
-  another outcome.
-- After an `abort`, the enqueue's step 6 fails whatever its writes did
-  under `run/`, including directories that `Attempt.Open` recreated.
-- An enqueue that stopped between steps 4 and 6 is resolved and its item
-  removed, by the dispatcher and by `dagu dequeue <queue>`. A later enqueue
-  of the run ID succeeds.
-- An enqueue that stopped between steps 6 and 7 is completed by the
-  dispatcher and by the DAG's next enqueue, and its run is dispatched.
-- A stale run item and a stale resume item at the head: the dispatcher
-  discards each; `dagu dequeue <queue>` removes each, aborts nothing, and
-  aborts the next head that owns its attempt. A retry queued between the
-  check and the abort is not aborted.
-- A released-format item is dispatched and dequeued as today. An older
-  binary dispatches a new item.
-- Migration: a dangling `.json` symlink and an unreadable item in an
-  unrelated queue leave the plan complete, with the item named for
-  attention. Items in a custom queue move with their run. A case-only
-  rename on a file system that ignores case moves the items. The plan reads
-  each item once and stats each distinct name once.
+- **Accepted:** the creation returned success.
+- **Visible:** an uncached history lookup finds the run.
+- **Handed off:** the item exists, and the scheduler's next discovery
+  pass finds it.
+
+For a process killed at any point, the following must hold:
+
+- accepted implies visible and handed off, at the moment of return;
+- a visible run queued under G has G's item handed off, until a
+  transition under G removes it;
+- an item whose run never became visible is removed by resolution, and
+  nothing else changes;
+- a failed creation leaves no visible run.
+
+Tests:
+
+- Kill a creation after each of: the scratch build, the announce, the
+  item create, the index update, the publication, and the pointer update.
+  Before each, the scheduler holds a warm, valid index. Check the terms
+  above after a restart.
+- Inject failures at each boundary:
+  - the item create;
+  - the index write;
+  - a publication whose destination is taken;
+  - a transient rename error, then success;
+  - a rename that succeeds but reports an error;
+  - a failed history lookup during resolution, after which the item
+    stays.
+- Arbitration, with paused processes and expired leases, in each order:
+  - enqueue against enqueue of one ID;
+  - enqueue against direct start of one ID;
+  - creations of different IDs.
+
+  The end state is at most one visible run per ID. A creation reports
+  success exactly when its run is visible, and different IDs never
+  interfere.
+- Generations:
+  - Pause the dispatcher after its check, queue a retry, and resume it.
+    The retry process exits without running, and the retry stays queued
+    with its item.
+  - Pause an abort after its compare-and-swap and before its cleanup,
+    with an expired lease. Then queue a retry, reuse the run ID, and force
+    equal item timestamps. No replacement is launched, hidden, or loses
+    its item.
+  - A retry queued during the startup wait is neither taken for the start
+    nor failed.
+  - The coordinator refuses a task whose G is no longer queued.
+  - A named dequeue removes only G's items and items without a
+    generation.
+- The status close fails:
+  - with a complete status, the enqueue is accepted;
+  - with a truncated status, it is refused before announcing.
+- Seeded runs sent to a queue meet the criteria above, as enqueues do.
+- With every newer process stopped, an older scheduler dispatches the
+  published items and discards the unpublished ones. No run is left
+  queued without an item.
+- Migration:
+  - a dangling `.json` symlink and an unreadable item in an unrelated
+    queue leave the plan complete, with the item named for attention;
+  - items in a custom queue move with their run;
+  - a case-only rename on a file system that ignores case moves the
+    items, matched the same way for a whole DAG and a single run;
+  - each item is read once, and each distinct name stat'ed once;
+  - both queues' indexes match their items after the next pass.
 
 ## Alternatives considered
 
-- **Admission records with a repair loop** (the PR's current head). Repair
-  must judge whether a creation is still running, and it publishes from
-  state it read earlier. A correct version needs a fence and a durable
-  consumed state on top of the records and the loop. Writing the item first
-  needs one decision path and no loop.
-- **Committing the status and the queue intent together, bound to a lease
-  generation whose staging path cannot be recreated, with a durable
-  consumed state** (the review's proposal). Adopted in substance: the run
-  and its item are bound by the admission ID, and its commit can be
-  forbidden for good. The binding is to an admission rather than a lease
-  generation, so no lease decides anything. A decision path replaces the
-  unrecreatable staging path: a creator that recreates directories under
-  `run/` still cannot commit, because only `decision` decides. A consumed
-  state is not needed, because nothing recreates an item.
-- **A fence that moves the staging directory away and leaves a file at its
-  path.** Between the move and the file, a creator's `MkdirAll` can
-  recreate the path and stage a partial run that its rename then makes
-  visible.
-- **The run's status records its pending publication, as checkpoint
-  retries do (`ResumeAdmission`).** Finding unpublished new runs then needs
-  a scan of queued runs or an index, and each publication needs a
+- **Admission records with a repair loop** (the PR's earlier head).
+  Repair had to judge whether a creation was still running, and it
+  published from state it read earlier.
+- **A decision path, with `commit` as a file and `abort` as a directory**
+  (this RFC's first draft). It reported success before the run was
+  visible, and needed every resolver to complete a rename it had not
+  started. Older schedulers disagree with it about when an item is stale,
+  and its `abort` markers spanned the DAG. Renaming one immutable
+  directory decides the same race without a third state. No defect was
+  found in that design for a store that only upgraded binaries use, and
+  it is adopted here.
+- **The run's status records a pending publication, as checkpoint retries
+  do (`ResumeAdmission`).** Finding unpublished new runs then needs a scan
+  of queued runs or an index, and each publication needs a
   compare-and-swap on the status.
 - **One item record with a pending state.** Released versions list every
-  `item_` record and would dispatch or discard a pending one. The queue
-  collection has no multi-record transaction to turn a separate pending
-  record into an item.
+  `item_` record and would dispatch or discard a pending one.
+- **Ownership by attempt ID.** A queued retry reuses its attempt, so one
+  attempt ID can name several admissions.
 - **Relying on the DAG lock.** It is correct only while no holder pauses
   longer than its 30-second lease.
 
 ## Future enhancements
 
-- Lease-free run ID uniqueness for runs created without a queue, through
-  the same staging and decision.
 - A report of queued runs that have no item, for runs that released
   versions stranded.
+- The resume admission protocol for every queued retry, and an item for
+  seeded runs launched without a queue.
+- A lease-free compare-and-swap for status changes.
 
 ## References
 
@@ -407,3 +585,5 @@ expired lock, and resumes the first:
   guarantee that concurrent enqueues of one ID create one run Goal 5
   makes independent of the lock lease
 - Checkpoint retry admissions: `internal/queue/resume_admission.go`
+- The wiki store's exclusive rename:
+  `internal/persis/file/wiki/rename_noreplace_*.go`
