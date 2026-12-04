@@ -232,6 +232,35 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []auth.ProjectGrant{{ProjectID: ids["billing"], Role: auth.RoleOperator}}, result.ProjectGrants)
 
+	// A workspace an older release let take the name default became
+	// default-2, and default still names the default project.
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	_, err = registry.RegisterMigrated(ctx, project.CreateInput{Name: "default-2", MigratedFrom: "default"})
+	require.NoError(t, err)
+	withDefault, err := New(Config{
+		DefaultRole:       auth.RoleViewer,
+		Projects:          registry,
+		GroupMappings:     map[string]auth.Role{"viewers": auth.RoleViewer},
+		WorkspaceMappings: map[string][]WorkspaceGrantConfig{"legacy": {{Workspace: "billing", Role: auth.RoleOperator}}},
+		ProjectMappings: map[string][]ProjectGrantConfig{
+			"legacy": {{Project: "billing", Role: auth.RoleOperator}, {Project: "default", Role: auth.RoleViewer}},
+		},
+		DefaultProjectAccess: DefaultWorkspaceAccessNone,
+	})
+	require.NoError(t, err)
+	result, err = withDefault.Map(ctx, []string{"legacy"})
+	require.NoError(t, err)
+	assert.Equal(t, sortedGrants(
+		auth.ProjectGrant{ProjectID: ids["billing"], Role: auth.RoleOperator},
+		auth.ProjectGrant{ProjectID: def.ID, Role: auth.RoleViewer},
+	), result.ProjectGrants)
+	// v2 applied a matched global role in place of the workspace grants.
+	result, err = withDefault.Map(ctx, []string{"legacy", "viewers"})
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, result.Role)
+	assert.Empty(t, result.ProjectGrants)
+
 	result, err = mapper.Map(ctx, []string{"devs", "ops"})
 	require.NoError(t, err)
 	assert.Equal(t, sortedGrants(

@@ -285,6 +285,11 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 		return Result{}, err
 	}
 	result := Result{ProjectGrants: grants, UnknownProjects: unknown, MatchCount: matchCount}
+	if bestGlobal.Valid() && m.workspaceNames {
+		// v2 applied a matched global role in every workspace in place of
+		// the workspace grants.
+		result.ProjectGrants = nil
+	}
 	switch {
 	case bestGlobal.Valid():
 		result.Role, result.WorkspaceAccess = bestGlobal, auth.AllWorkspaceAccess()
@@ -324,12 +329,23 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 	roles := make(map[string]auth.Role, len(named))
 	var unknown []string
 	for name, grant := range named {
-		id, ok := migrated[name]
-		if !ok {
-			id, ok = exact[name]
-		}
-		if !ok && !m.workspaceNames {
-			id, ok = folded[strings.ToLower(name)]
+		var (
+			id string
+			ok bool
+		)
+		switch {
+		case strings.EqualFold(name, project.DefaultName):
+			// The default project is never a migrated workspace's, also
+			// for a workspace an older release let take its name.
+			id, ok = folded[project.DefaultName]
+		case m.workspaceNames:
+			if id, ok = migrated[name]; !ok {
+				id, ok = exact[name]
+			}
+		default:
+			if id, ok = exact[name]; !ok {
+				id, ok = folded[strings.ToLower(name)]
+			}
 		}
 		if !ok {
 			unknown = append(unknown, grant.Project)
