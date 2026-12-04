@@ -199,6 +199,44 @@ steps:
 			"PARAMS_JSON": "{}",
 		})
 	})
+
+	// A reference to the params, in a step's env or the DAG's, leaves out a
+	// body that only the file can carry, as the environment does.
+	t.Run("NULNotThroughParamReferences", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-param-references
+
+params:
+  - WEBHOOK_PAYLOAD: "a\0b"
+
+env:
+  - DAG_PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+
+steps:
+  - name: param
+    env:
+      - PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+    run: echo "${#PAYLOAD} ${#DAG_PAYLOAD}"
+    with:
+      shell: bash
+    output: PAYLOAD_LENGTHS
+  - name: params
+    env:
+      - ALL_PARAMS: ${params}
+    run: echo "$ALL_PARAMS"
+    with:
+      shell: bash
+    output: ALL_PARAMS
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD_LENGTHS": "0 0",
+			"ALL_PARAMS":      "{}",
+		})
+	})
 }
 
 func TestWebhookHMACOnlyTriggerExecutesSignedRequest(t *testing.T) {
