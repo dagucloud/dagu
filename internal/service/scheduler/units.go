@@ -194,10 +194,10 @@ type projectUnits struct {
 	// view is a copy of running, replaced with each change, which readers
 	// that must not wait for a tick take without a lock.
 	view atomic.Pointer[map[string]*unit]
-	// registered holds, by ID, the projects to have a unit by the
-	// registry's content as last heard, each with whether it was found
-	// missing; replaced with each change, it is read without a lock.
-	registered atomic.Pointer[map[string]bool]
+	// registered holds, by ID, the registered projects other than the
+	// default one as last heard; replaced with each change, it is read
+	// without a lock.
+	registered atomic.Pointer[map[string]registration]
 	// missing holds the projects last found missing, so each change is
 	// logged once. Only run changes it, under mu.
 	missing map[string]bool
@@ -263,23 +263,30 @@ func (u *projectUnits) heard(projects []project.Project) {
 	}
 }
 
-// wants reports whether the project with the given ID is to have a unit
-// by the registry's content as last heard.
-func (u *projectUnits) wants(id string) bool {
-	if registered := u.registered.Load(); registered != nil {
-		_, ok := (*registered)[id]
-		return ok
-	}
-	return false
+// registration is how the registry, and the checks of DAG directories,
+// last left a project.
+type registration struct {
+	deleting bool
+	missing  bool
 }
 
-// awaited returns the IDs of the projects to have a unit by the
-// registry's content as last heard that were not found missing.
+// registration returns how the project with the given ID was last left,
+// and false when the registry does not hold it.
+func (u *projectUnits) registration(id string) (registration, bool) {
+	if registered := u.registered.Load(); registered != nil {
+		r, ok := (*registered)[id]
+		return r, ok
+	}
+	return registration{}, false
+}
+
+// awaited returns the IDs of the registered projects, other than the
+// default one, neither marked deleting nor found missing.
 func (u *projectUnits) awaited() []string {
 	var ids []string
 	if registered := u.registered.Load(); registered != nil {
-		for id, missing := range *registered {
-			if !missing {
+		for id, r := range *registered {
+			if !r.missing && !r.deleting {
 				ids = append(ids, id)
 			}
 		}
@@ -287,13 +294,13 @@ func (u *projectUnits) awaited() []string {
 	return ids
 }
 
-// publishRegistered replaces what wants and awaited read. The caller
+// publishRegistered replaces what registration and awaited read. The caller
 // holds mu.
 func (u *projectUnits) publishRegistered() {
-	registered := make(map[string]bool)
+	registered := make(map[string]registration, len(u.projects))
 	for _, p := range u.projects {
-		if _, ok := u.wanted(p.ID); ok {
-			registered[p.ID] = u.missing[p.ID]
+		if !strings.EqualFold(p.Name, project.DefaultName) {
+			registered[p.ID] = registration{deleting: p.Deleting, missing: u.missing[p.ID]}
 		}
 	}
 	u.registered.Store(&registered)
