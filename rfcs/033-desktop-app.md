@@ -237,14 +237,15 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
 - **Windows:** the host is a windowless GUI-subsystem executable. When the
-  task's job refuses breakaway, the host relaunches itself with Explorer
-  as its parent process, outside any job, and the task's instance ends; a
-  repetition that finds the host running exits. The host starts
-  `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
-  way, so ending the task cannot kill them. `start-all` admits work only
-  when `IsProcessInJob` reports no job at all, else it reports "Run
-  isolation unavailable". Phase 0 findings (D3) on hosted runners, Server
-  2022, Server 2025 and Windows 11 25H2 arm64:
+  task's job refuses breakaway, the host waits for Explorer's shell window
+  and relaunches itself with Explorer as its parent process, outside any
+  job, and the task's instance ends; a repetition that finds the host
+  running exits. The host starts `start-all` with
+  `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same way, so ending the
+  task cannot kill them. `start-all` admits work only when
+  `IsProcessInJob` reports no job at all, else it reports "Run isolation
+  unavailable". Phase 0 findings (D3) on hosted runners, Server 2022,
+  Server 2025 and Windows 11 25H2 arm64:
   - The task's process shared a job without limits with the session's
     other task processes. Breakaway failed with `ERROR_ACCESS_DENIED`,
     and ending the task ended only the task's own process.
@@ -388,14 +389,16 @@ token to a server it has not identified through the OS.
   The window opens on Windows only with a WebView2 runtime that has
   `ICoreWebView2_22`, which intercepts requests from pages, frames,
   dedicated and shared workers, and service workers. Phase 0 (D3) found
-  requests that still leave for `dagu.localhost:443`: WebSockets,
+  requests that WebView2 still sends to `dagu.localhost:443`: WebSockets,
   preconnects, a request the app has not answered when it exits, and on
   runtimes 157 and 158 nested worker scripts and service worker update
-  checks. Each meets TLS for a name no other process holds a trusted
-  certificate for, and the UI uses no nested worker or service worker;
-  its streams use the adapter. The app's core forwards each request over the
-  verified socket; nothing listens on the network for the window, so no
-  other process can take its origin.
+  checks. The app therefore starts WebView2 with a host resolver rule
+  that maps `dagu.localhost` to no address; with it, each of these failed
+  before any connection, even with a trusted certificate for that name,
+  and intercepted requests still worked. The UI uses no nested worker or
+  service worker, and its streams use the adapter. The app's core
+  forwards each request over the verified socket; nothing listens on the
+  network for the window, so no other process can take its origin.
 - **Streams:** server-sent events, the terminal and any other response the
   page reads as a stream, such as node test results, go through an adapter
   over Tauri IPC that relays the socket stream. Downloads, such as the
