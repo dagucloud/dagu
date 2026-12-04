@@ -237,24 +237,15 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
 - **Windows:** the host is a windowless GUI-subsystem executable. When the
-  task's job refuses breakaway, the host waits for Explorer's shell window
-  and relaunches itself with Explorer as its parent process, outside any
-  job, and the task's instance ends; a repetition that finds the host
-  running exits. The host starts `start-all` with
-  `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same way, so ending the
-  task cannot kill them. `start-all` admits work only when
-  `IsProcessInJob` reports no job at all, else it reports "Run isolation
-  unavailable". Phase 0 findings (D3) on hosted runners, Server 2022,
-  Server 2025 and Windows 11 25H2 arm64:
-  - The task's process shared a job without limits with the session's
-    other task processes. Breakaway failed with `ERROR_ACCESS_DENIED`,
-    and ending the task ended only the task's own process.
-  - A process started with Explorer as its parent was in no job and
-    survived ending the task. The desktop's `ShellExecute` failed on
-    Windows 11 arm64, and on Server 2025 it started the process in a job.
-  - The task ran as the runner's administrator, started on demand. A
-    standard user can register it for itself. A real logon as a standard
-    user and Windows 10 are checked by hand before D30.
+  task's job refuses breakaway, the host relaunches itself with Explorer
+  as its parent process, outside any job, and exits, which ends the
+  task's instance. It waits a bounded time for Explorer's shell window
+  first; if none appears it exits too, and the next repetition tries
+  again. A repetition that finds the host running exits. The host starts
+  `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
+  way, so ending the task cannot kill them. `start-all` admits work only
+  when `IsProcessInJob` reports no job at all, else it reports "Run
+  isolation unavailable".
 
 #### macOS service check
 
@@ -295,6 +286,23 @@ a failure; real approvals are checked on the signed alpha.
   to the next version's copy in a new folder, and with ad hoc signing it
   did not. A service that keeps its bundle ID and team should therefore
   need no separate signed helper, which the signed alpha confirms.
+
+#### Windows service check
+
+The task (logon trigger with a five-minute repetition, `IgnoreNew`, no
+time limit) was run on demand on GitHub-hosted Windows Server 2022,
+Server 2025 and Windows 11 25H2 arm64. A runner cannot log in again, so
+the task ran as the runner's administrator; before D30, a check by hand
+covers a real logon of a standard user and Windows 10.
+
+- **Job:** the task's process shared a job without limits with the
+  session's other task processes. `CREATE_BREAKAWAY_FROM_JOB` failed with
+  `ERROR_ACCESS_DENIED`, and ending the task ended only the task's own
+  process.
+- **Relaunch:** a process started with Explorer as its parent was in no
+  job and survived ending the task. The desktop's `ShellExecute` failed
+  on Windows 11 arm64, and on Server 2025 it started the process in a job.
+- **Registration:** a standard user can register the task for itself.
 
 ### Admission and stop
 
@@ -395,7 +403,10 @@ token to a server it has not identified through the OS.
   checks. The app therefore starts WebView2 with a host resolver rule
   that maps `dagu.localhost` to no address; with it, each of these failed
   before any connection, even with a trusted certificate for that name,
-  and intercepted requests still worked. The UI uses no nested worker or
+  and intercepted requests still worked. The app clears
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in its own process and offers
+  only the browser when a WebView2 policy sets browser arguments for it,
+  since either could replace the rule. The UI uses no nested worker or
   service worker, and its streams use the adapter. The app's core
   forwards each request over the verified socket; nothing listens on the
   network for the window, so no other process can take its origin.
