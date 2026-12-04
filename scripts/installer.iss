@@ -369,12 +369,25 @@ begin
   Result := Fallback;
 end;
 
+{ An upgrade keeps the address the installed service listens on. Only the
+  script installer offers another one, so a fresh install passes none. }
+function HostArgument: string;
+var
+  ServiceHost: string;
+begin
+  Result := '';
+  ServiceHost := ReadServiceEnv('DAGU_HOST');
+  if ServiceHost <> '' then begin
+    Result := ' -HostAddress ' + PsQuote(ServiceHost);
+  end;
+end;
+
 function RetryCommand: string;
 begin
   Result := 'powershell -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{app}\') + InstallerScript +
     '" -ServiceOnly -Service yes -Port ' + WebPort +
-    ' -CoordinatorPort ' + CoordinatorPort +
+    ' -CoordinatorPort ' + CoordinatorPort + HostArgument +
     ' -InstallDir "' + ExpandConstant('{app}') + '"';
 end;
 
@@ -479,13 +492,15 @@ begin
   end;
   WebPort := Trim(PortPage.Values[0]);
   CoordinatorPort := Trim(PortPage.Values[1]);
+  { A silent install runs this handler too, so its messages must honor
+    /SUPPRESSMSGBOXES; a plain MsgBox would wait for a click no one makes. }
   if not NormalizePort(WebPort) or not NormalizePort(CoordinatorPort) then begin
-    MsgBox('Enter a port number between 1 and 65535 in each field.', mbError, MB_OK);
+    SuppressibleMsgBox('Enter a port number between 1 and 65535 in each field.', mbError, MB_OK, IDOK);
     Result := False;
     exit;
   end;
   if WebPort = CoordinatorPort then begin
-    MsgBox('The web UI and the coordinator need two different ports.', mbError, MB_OK);
+    SuppressibleMsgBox('The web UI and the coordinator need two different ports.', mbError, MB_OK, IDOK);
     Result := False;
     exit;
   end;
@@ -499,9 +514,9 @@ begin
     Port := CoordinatorPort;
   end;
   if Port <> '' then begin
-    MsgBox('Port ' + Port + ' is already in use by another program on this computer. ' +
+    SuppressibleMsgBox('Port ' + Port + ' is already in use by another program on this computer. ' +
       'Choose a different port, or close the program that uses it and click Next again.',
-      mbError, MB_OK);
+      mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
@@ -543,7 +558,7 @@ begin
               '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
               '$global:code = 0; & { try { & ' + PsQuote(ExpandConstant('{app}\') + InstallerScript) +
               ' -NoPrompt -ServiceOnly -Service yes -ServiceScope system -OpenBrowser no' +
-              ' -Port ' + WebPort + ' -CoordinatorPort ' + CoordinatorPort +
+              ' -Port ' + WebPort + ' -CoordinatorPort ' + CoordinatorPort + HostArgument +
               ' -InstallDir ' + PsQuote(ExpandConstant('{app}')) +
               '; if ($LASTEXITCODE) { $global:code = $LASTEXITCODE } }' +
               ' catch { Write-Output (''Error: '' + $_.Exception.Message); $global:code = 1 } }' +
