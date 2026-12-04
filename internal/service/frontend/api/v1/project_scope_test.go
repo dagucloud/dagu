@@ -425,7 +425,7 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 }
 
-// While projects are off, project selects nothing, as on v2.
+// While projects are off, project and library select nothing, as on v2.
 func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
@@ -435,6 +435,7 @@ func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
 	token := getAdminToken(t, server)
 
 	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
+	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
 // A project's service DAG list reads the project's own restart backoff.

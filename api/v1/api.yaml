@@ -16145,10 +16145,10 @@ components:
     LibrarySelector:
       name: library
       in: query
-      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on."
+      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off."
       required: false
       schema:
-        type: boolean
+        type: string
 
     ProjectSearchSelector:
       name: project

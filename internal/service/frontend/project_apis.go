@@ -462,8 +462,14 @@ func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile
 	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, runtime.WithManagerProject(p.Name))
 }
 
-// projectCoordinator returns cc addressing the runs of p's own DAGs, so the
-// runs that p's API sends to workers, cancels, or reads are p's.
-func projectCoordinator(cc coordinator.Client, p project.Project) coordinator.Client {
-	return coordinator.InProject(cc, dispatch.ProjectScope{ID: p.ID})
+// projectCoordinator returns cc addressing the runs of p's own DAGs, or of
+// the library DAGs that run in p when library is set, so the runs that p's
+// API sends to workers, cancels, or reads are those.
+func projectCoordinator(cc coordinator.Client, p project.Project, library bool) coordinator.Client {
+	scope := dispatch.ProjectScope{ID: p.ID, Library: library}
+	if isDefaultProject(p) {
+		// The default project is addressed by no ID.
+		scope.ID = ""
+	}
+	return coordinator.InProject(cc, scope)
 }
