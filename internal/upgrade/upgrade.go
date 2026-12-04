@@ -62,17 +62,15 @@ const (
 	InstallMethodGoInstall
 	InstallMethodApt
 	InstallMethodDnf
-	InstallMethodWinget
 )
 
-// installOwnerFile is the marker that a package installs next to the dagu
-// executable it owns. It holds one of the keys of installOwners.
+// installOwnerFile is the marker that the .deb and .rpm packages install next
+// to the dagu executable they own. It holds one of the keys of installOwners.
 const installOwnerFile = "install-owner"
 
 var installOwners = map[string]InstallMethod{
-	"apt":    InstallMethodApt,
-	"dnf":    InstallMethodDnf,
-	"winget": InstallMethodWinget,
+	"apt": InstallMethodApt,
+	"dnf": InstallMethodDnf,
 }
 
 // containerMarkerFiles are created inside containers by Docker and Podman.
@@ -87,7 +85,6 @@ var installMethodNames = map[InstallMethod]string{
 	InstallMethodGoInstall: "go install",
 	InstallMethodApt:       "apt",
 	InstallMethodDnf:       "dnf",
-	InstallMethodWinget:    "winget",
 }
 
 var installMethodUpgradeCommands = map[InstallMethod]string{
@@ -96,7 +93,6 @@ var installMethodUpgradeCommands = map[InstallMethod]string{
 	InstallMethodHomebrew:  "brew upgrade dagu",
 	InstallMethodSnap:      "snap refresh dagu",
 	InstallMethodGoInstall: "go install github.com/dagucloud/dagu/v2/cmd@latest",
-	InstallMethodWinget:    "winget upgrade --id Dagu.Dagu",
 }
 
 // String returns a human-readable name for the install method.
@@ -190,10 +186,6 @@ func CanSelfUpgrade() (bool, string) {
 		return false, fmt.Sprintf("Installed via go install. Use '%s' instead.", method.UpgradeCommand())
 	case InstallMethodApt, InstallMethodDnf:
 		return false, fmt.Sprintf("Installed via %s. Update it with %s instead.", method, method)
-	case InstallMethodWinget:
-		// WinGet checks the hash of the executable it installed before it
-		// updates or removes the package.
-		return false, fmt.Sprintf("Installed via WinGet. Use '%s' instead.", method.UpgradeCommand())
 	case InstallMethodUnknown, InstallMethodBinary:
 		return true, ""
 	}

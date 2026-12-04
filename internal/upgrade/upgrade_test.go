@@ -505,8 +505,7 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
-// The .deb and .rpm packages and the WinGet archive put the marker next to the
-// binary.
+// The .deb and .rpm packages put the marker next to the binary.
 func TestOwnerInstallMethod(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -515,7 +514,6 @@ func TestOwnerInstallMethod(t *testing.T) {
 	}{
 		{"apt", "apt\n", InstallMethodApt},
 		{"dnf", "dnf\n", InstallMethodDnf},
-		{"winget", "winget\n", InstallMethodWinget},
 		{"unknown owner", "someone\n", InstallMethodUnknown},
 		{"no marker", "", InstallMethodUnknown},
 	}
@@ -544,7 +542,6 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodGoInstall, "go install"},
 		{InstallMethodApt, "apt"},
 		{InstallMethodDnf, "dnf"},
-		{InstallMethodWinget, "winget"},
 		{InstallMethod(99), "unknown"},
 	}
 
@@ -568,7 +565,6 @@ func TestInstallMethodUpgradeCommand(t *testing.T) {
 		{InstallMethodHomebrew, "brew upgrade dagu"},
 		{InstallMethodSnap, "snap refresh dagu"},
 		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
-		{InstallMethodWinget, "winget upgrade --id Dagu.Dagu"},
 		// Updating a container means pulling an image and recreating it.
 		{InstallMethodContainer, ""},
 	}

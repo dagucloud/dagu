@@ -92,26 +92,6 @@ archives:
         formats:
           - zip
 
-  # The zip that WinGet installs. Its install-owner marker sits next to
-  # dagu.exe, wherever WinGet puts it, so `dagu upgrade` defers to WinGet.
-  # Replacing dagu.exe would change the hash WinGet checks before it updates
-  # or removes the package. WinGet's --location can be a folder shared with
-  # other files, and WinGet replaces and later deletes any file of the same
-  # name, so the zip leaves out README.md and names the license after Dagu.
-  - id: winget-zip
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_winget"
-    formats:
-      - none
-    format_overrides:
-      - goos: windows
-        formats:
-          - zip
-    files:
-      - src: LICENSE
-        dst: dagu-LICENSE.txt
-      - src: scripts/packaging/windows/winget/install-owner
-        strip_parent: true
-
 # The server package: the binary, a system unit that runs it as the dagu
 # account, and an install-owner marker that tells `dagu upgrade` to defer to
 # apt or dnf. The marker sits next to the binary, so the binary lives in
@@ -246,24 +226,3 @@ scoops:
     license: "GPL-3.0"
     post_install:
       - 'Write-Host "Run ''dagu start-all'' and open http://localhost:8080 to create the admin account."'
-
-# Writes the WinGet manifests for the winget-zip archives to
-# dist/winget/manifests. The release workflows submit them to
-# microsoft/winget-pkgs in a job of their own, so a rejected submission
-# cannot fail the release.
-winget:
-  - ids:
-      - winget-zip
-    skip_upload: true
-    name: Dagu
-    publisher: Dagu
-    package_identifier: Dagu.Dagu
-    homepage: "https://github.com/dagucloud/dagu"
-    publisher_url: "https://github.com/dagucloud"
-    short_description: "A compact, portable, and language-agnostic workflow engine"
-    license: GPL-3.0-or-later
-    license_url: "https://github.com/dagucloud/dagu/blob/main/LICENSE"
-    release_notes_url: "https://github.com/dagucloud/dagu/releases/tag/{{ .Tag }}"
-    repository:
-      owner: microsoft
-      name: winget-pkgs
