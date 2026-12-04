@@ -1264,11 +1264,15 @@ func (srv *Server) Serve(ctx context.Context) error {
 	srv.setupMCPRoute(ctx, r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
+	handler := http.Handler(r)
+	if srv.oauthCallbacks != nil {
+		handler = srv.oauthCallbacks.onMain(r)
+	}
 	srv.httpServer = &http.Server{
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
-		Handler:           r,
+		Handler:           handler,
 		Addr:              addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -1674,7 +1678,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	r.Get(callbackPath, callback)
 	// A callback-only listener checks requests as the main listener does,
 	// such as against the IP allowlist.
-	srv.oauthCallbacks = newCallbackListeners(r.Middlewares().Handler(callback), callbackPath)
+	srv.oauthCallbacks = newCallbackListeners(r.Middlewares().Handler(callback))
 	srv.connectEngine.ServeCallbacks(srv.oauthCallbacks)
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))

@@ -836,21 +836,24 @@ listener moved or stopped listening on that port.
   `GET /connection-providers` reports `appCallbacks` for a request to
   which this applies, and the UI shows `callback_uri` as the redirect URI
   to register.
-- The server receives that redirect on its own listener when the
-  starter's request reached Dagu at `callback_uri`'s origin, or when the
-  listener serves plain HTTP on `callback_uri`'s port, on every address
-  or on `callback_uri`'s loopback address, and serves its callback at
-  `callback_uri`'s path. Otherwise it also listens at `callback_uri`'s
-  loopback address and port, `127.0.0.1` for `localhost`, from the
-  session's start until a callback with the session's `state` arrives,
-  the session is cancelled, replaced, or expires, or its connection is
-  removed. That listener serves only `GET` of `callback_uri`'s host and
-  path, by the [Callback](#callback) rules and the same request checks
-  as Dagu's own listener, such as `ip_access`, and closes once no session
-  waits on it.
-- When the server cannot listen there, as when another program holds the
-  address, the start is refused with `bad_request`, naming `callback_uri`
-  and the reason, and no session starts. Other apps connect as before.
+- When the starter's request reached Dagu at `callback_uri`'s origin,
+  the redirect arrives the same way, and nothing more is needed.
+  Otherwise the server receives it at each loopback address of
+  `callback_uri`'s host, `127.0.0.1` and, when the host has it, `::1`
+  for `localhost`, from the session's start until a callback with the
+  session's `state` arrives, the session is cancelled, replaced, or
+  expires, or its connection is removed.
+- At such an address, Dagu's own listener serves the callback at
+  `callback_uri`'s path, whatever its base path, when it serves plain
+  HTTP on that port, at that address or on every address of its family.
+  At any other, a listener opens that serves only `GET` of
+  `callback_uri`'s host and path and closes once no session waits on it.
+  Both apply the [Callback](#callback) rules and the request checks of
+  Dagu's own listener, such as `ip_access`.
+- When the server cannot listen at one of those addresses, as when
+  another program holds it, the start is refused with `bad_request`,
+  naming `callback_uri` and the reason, and no session starts. Other apps
+  connect as before.
 - `callback_uri` is plain HTTP to a loopback address, without
   credentials, a query, or a fragment. HTTPS callbacks are not supported:
   a request that reached Dagu over HTTPS records none, and the app's

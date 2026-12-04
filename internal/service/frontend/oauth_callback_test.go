@@ -78,7 +78,7 @@ func TestCallbackListenerServesRecordedCallback(t *testing.T) {
 	t.Parallel()
 	engine, connections := newCallbackEngine(t)
 	var completed atomic.Int32
-	listeners := newCallbackListeners(oauthCallbackHandler(engine, func() { completed.Add(1) }), connect.CallbackPath)
+	listeners := newCallbackListeners(oauthCallbackHandler(engine, func() { completed.Add(1) }))
 	t.Cleanup(listeners.close)
 	engine.ServeCallbacks(listeners)
 	port := freeLoopbackPort(t)
@@ -112,7 +112,7 @@ func TestCallbackListenerServesRecordedCallback(t *testing.T) {
 func TestCallbackListenerAddressTaken(t *testing.T) {
 	t.Parallel()
 	engine, connections := newCallbackEngine(t)
-	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	listeners := newCallbackListeners(http.NotFoundHandler())
 	t.Cleanup(listeners.close)
 	engine.ServeCallbacks(listeners)
 	other, err := net.Listen("tcp", "127.0.0.1:0")
@@ -129,34 +129,73 @@ func TestCallbackListenerAddressTaken(t *testing.T) {
 	assert.Nil(t, state.Session)
 }
 
-// The main listener takes a recorded callback at its own plain HTTP
-// address, on every address or the callback's, and at its callback path,
-// so no listener opens there. One that serves TLS takes none. Here the
-// main listener's port is held, so a listener that opened would fail.
+// The main listener takes a recorded callback at an address it holds, at
+// that address or on every address of its family, and serves the
+// callback's path there whatever its own base path, so no listener opens
+// there. One that serves TLS takes none. Here the main listener's port is
+// held, so a listener that opened would fail.
 func TestCallbackListenerMainServes(t *testing.T) {
 	t.Parallel()
 	main, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = main.Close() })
 	port := main.Addr().(*net.TCPAddr).Port
-	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	listeners := newCallbackListeners(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
 	t.Cleanup(listeners.close)
+	onMain := listeners.onMain(http.NotFoundHandler())
+	get := func(target string) int {
+		rec := httptest.NewRecorder()
+		onMain.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec.Code
+	}
 	until := time.Now().Add(time.Minute)
-	callback := "http://localhost:" + strconv.Itoa(port) + connect.CallbackPath
+	origin := "http://127.0.0.1:" + strconv.Itoa(port)
+	callback := origin + "/dagu" + connect.CallbackPath
 
 	listeners.useMain(main.Addr(), false)
-	assert.NoError(t, listeners.Serve(callback, "s1", until))
-	assert.Error(t, listeners.Serve("http://localhost:"+strconv.Itoa(port)+"/dagu"+connect.CallbackPath, "s2", until))
+	require.NoError(t, listeners.Serve(callback, "s1", until))
+	assert.Equal(t, http.StatusAccepted, get(callback))
+	assert.Equal(t, http.StatusNotFound, get(origin+"/other"))
+	listeners.Release("s1")
+	assert.Equal(t, http.StatusNotFound, get(callback))
+
 	listeners.useMain(&net.TCPAddr{IP: net.IPv4zero, Port: port}, false)
-	assert.NoError(t, listeners.Serve(callback, "s3", until))
+	require.NoError(t, listeners.Serve(callback, "s2", until))
+	listeners.Release("s2")
 	listeners.useMain(main.Addr(), true)
-	assert.Error(t, listeners.Serve(callback, "s4", until))
+	assert.Error(t, listeners.Serve(callback, "s3", until))
+}
+
+// A localhost callback is received at both loopback addresses, since a
+// browser may pick either. While another program holds one of them, the
+// start fails and the server holds neither.
+func TestCallbackListenerLocalhost(t *testing.T) {
+	t.Parallel()
+	if !ipv6Loopback() {
+		t.Skip("this host has no IPv6 loopback address")
+	}
+	listeners := newCallbackListeners(http.NotFoundHandler())
+	t.Cleanup(listeners.close)
+	until := time.Now().Add(time.Minute)
+	port := freeLoopbackPort(t)
+	require.NoError(t, listeners.Serve("http://localhost:"+port+connect.CallbackPath, "s1", until))
+	assert.True(t, listening("127.0.0.1:"+port))
+	assert.True(t, listening("[::1]:"+port))
+
+	other, err := net.Listen("tcp", "[::1]:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+	held := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)
+	assert.Error(t, listeners.Serve("http://localhost:"+held+connect.CallbackPath, "s2", until))
+	assert.False(t, listening("127.0.0.1:"+held))
 }
 
 // A listener closes when its last session expires without a callback.
 func TestCallbackListenerExpires(t *testing.T) {
 	t.Parallel()
-	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	listeners := newCallbackListeners(http.NotFoundHandler())
 	t.Cleanup(listeners.close)
 	addr := "127.0.0.1:" + freeLoopbackPort(t)
 	require.NoError(t, listeners.Serve("http://"+addr+connect.CallbackPath, "s1", time.Now().Add(100*time.Millisecond)))
@@ -168,7 +207,7 @@ func TestCallbackListenerExpires(t *testing.T) {
 // again, so the ended listener frees the address before it is forgotten.
 func TestCallbackListenerReopens(t *testing.T) {
 	t.Parallel()
-	listeners := newCallbackListeners(http.NotFoundHandler(), connect.CallbackPath)
+	listeners := newCallbackListeners(http.NotFoundHandler())
 	t.Cleanup(listeners.close)
 	callback := "http://127.0.0.1:" + freeLoopbackPort(t) + connect.CallbackPath
 	until := time.Now().Add(time.Minute)
