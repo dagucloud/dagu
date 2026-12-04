@@ -39,6 +39,9 @@ const (
 
 var (
 	dispatchIndexReconcileInterval = 30 * time.Second
+	// dispatchClaimSettleTime bounds the time between a claim writing itself
+	// and deleting the pending record it took, on slow storage too.
+	dispatchClaimSettleTime = 30 * time.Second
 )
 
 const dispatchNoMatchCacheLimit = 1024
@@ -1547,7 +1550,9 @@ func (s *DispatchTaskStore) removePendingRecordsWithActiveClaims(ctx context.Con
 			continue
 		}
 		claimedAt := dispatchRecordTimestamp(entry.claimedAt, entry.updatedAt)
-		if now.Sub(claimedAt) < s.reservationTTL {
+		// Until a claim settles, the pending record of its task may be the
+		// one it is taking, not a duplicate; deleting it fails the claim.
+		if age := now.Sub(claimedAt); age >= dispatchClaimSettleTime && age < s.reservationTTL {
 			if prev, ok := activeTaskFiles[entry.taskFileName]; !ok || claimedAt.After(prev) {
 				activeTaskFiles[entry.taskFileName] = claimedAt
 			}

@@ -1383,6 +1383,7 @@ func TestDispatchTaskStore_ReleaseClaimRejectsMissingAndMalformedClaim(t *testin
 
 func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -1421,6 +1422,7 @@ func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testi
 
 func TestDispatchTaskStore_KeepsNewerPendingDuplicateDuringActiveClaimCleanup(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -1820,6 +1822,49 @@ func TestDispatchTaskStore_TwoStoreInstancesClaimExactlyOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, claimedCount)
+}
+
+// beforePendingDelete runs hook once, right before the first pending record
+// is deleted, as a claim does after it wrote itself.
+type beforePendingDelete struct {
+	persis.Collection
+	hook  func()
+	armed atomic.Bool
+}
+
+func (c *beforePendingDelete) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
+	if strings.HasPrefix(expected.ID, "pending/") && c.armed.CompareAndSwap(true, false) {
+		c.hook()
+	}
+	return c.Collection.CompareAndDelete(ctx, expected)
+}
+
+// A claim writes itself before it deletes the pending record it takes.
+// Another coordinator's cleanup that runs in between must not drop that
+// record as a duplicate of the claim, or the claim fails and the task is
+// lost.
+func TestDispatchTaskStore_CleanupDuringClaim(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	other := store.NewDispatchTaskStore(base)
+	col := &beforePendingDelete{Collection: base}
+	col.hook = func() {
+		// worker-2 cannot take the task, so the poll only runs the cleanup.
+		taken, err := other.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+		require.NoError(t, err)
+		require.Nil(t, taken)
+	}
+	s := store.NewDispatchTaskStore(col)
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a", TargetWorkerID: "worker-1",
+	}))
+	col.armed.Store(true)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed, "the claim keeps its task")
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
 }
 
 func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconcile(t *testing.T) {

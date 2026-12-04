@@ -18,6 +18,17 @@ func SetDispatchIndexReconcileIntervalForTest(t testing.TB, interval time.Durati
 	})
 }
 
+// SetDispatchClaimSettleTimeForTest overrides the time a claim is given to
+// delete the pending record it took.
+func SetDispatchClaimSettleTimeForTest(t testing.TB, settle time.Duration) {
+	t.Helper()
+	previous := dispatchClaimSettleTime
+	dispatchClaimSettleTime = settle
+	t.Cleanup(func() {
+		dispatchClaimSettleTime = previous
+	})
+}
+
 // MarkDispatchIndexReconcileDueForTest ages the store index so the next
 // reconciliation check is due.
 func MarkDispatchIndexReconcileDueForTest(t testing.TB, s *DispatchTaskStore) {
