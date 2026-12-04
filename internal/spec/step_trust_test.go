@@ -1351,26 +1351,24 @@ steps:
 
 // Spec 032, "Secrets": no step lists the model key of an agent DAG, since only
 // the model call reads it, so a worker resolves it when the run starts. The
-// model key is api_key_name, or else the default variable of the provider.
+// model key is api_key_name, or else the default variable of the provider, or
+// of each provider when the provider is a reference.
 func TestStepTrustAgentModelKey(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(t.Context(), []byte(`
+	const secrets = `
 type: agent
+params:
+  - PROVIDER: openai
 secrets:
   - name: OPENAI_API_KEY
     ref: prod/openai
+  - name: ANTHROPIC_API_KEY
+    ref: prod/anthropic
   - name: CLAUDE_KEY
     ref: prod/claude
   - name: GIT_TOKEN
     ref: prod/git
-llm:
-  model:
-    - provider: openai
-      name: gpt-5
-    - provider: anthropic
-      name: claude-opus-5
-      api_key_name: CLAUDE_KEY
 steps:
   - id: push
     secrets: [GIT_TOKEN]
@@ -1378,10 +1376,55 @@ steps:
 tasks:
   - name: pushed
     description: The branch is pushed.
-`))
-	require.NoError(t, err)
-	assert.Equal(t, []string{"CLAUDE_KEY", "OPENAI_API_KEY"}, dag.RunStartSecrets)
-	assert.True(t, dag.StepFetchesSecret("GIT_TOKEN"))
+`
+	for _, tc := range []struct {
+		name string
+		llm  string
+		want []string
+	}{
+		{
+			name: "api_key_name or the default of the provider",
+			llm: `
+llm:
+  model:
+    - provider: openai
+      name: gpt-5
+    - provider: anthropic
+      name: claude-opus-5
+      api_key_name: CLAUDE_KEY
+`,
+			want: []string{"CLAUDE_KEY", "OPENAI_API_KEY"},
+		},
+		{
+			name: "provider given as a reference",
+			llm: `
+llm:
+  model:
+    - provider: ${params.PROVIDER}
+      name: some-model
+`,
+			want: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+		},
+		{
+			name: "shared api_key_name on an entry of the model list",
+			llm: `
+llm:
+  api_key_name: CLAUDE_KEY
+  model:
+    - provider: openai
+      name: gpt-5
+`,
+			want: []string{"CLAUDE_KEY"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(secrets+tc.llm))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dag.RunStartSecrets)
+			assert.True(t, dag.StepFetchesSecret("GIT_TOKEN"))
+		})
+	}
 }
 
 // A harness step that lists the secret of its remote definition may use it.
