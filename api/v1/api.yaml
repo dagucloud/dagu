@@ -7048,8 +7048,8 @@ paths:
 
         The request body is passed to the DAG as the WEBHOOK_PAYLOAD environment
         variable, and as a file named by WEBHOOK_PAYLOAD_FILE. A body too large
-        for one environment variable, or holding a NUL byte, is passed only as
-        the file. If the DAG configures `webhook.forward_headers`, selected
+        for one environment variable is passed only as the file. If the DAG
+        configures `webhook.forward_headers`, selected
         request headers are passed as the WEBHOOK_HEADERS environment variable.
         For safety, the `Authorization` header is never forwarded.
         The DAG run is enqueued and the endpoint returns immediately with the
