@@ -57,6 +57,14 @@ jobs:
           cargo build --release --target $env:RUST_TARGET --manifest-path spike/d3/rs/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Copy-Item "spike/d3/rs/target/$env:RUST_TARGET/release/d3probe.exe", "spike/d3/rs/target/$env:RUST_TARGET/release/d3webview.exe" C:\d3\bin\
+          Copy-Item spike/d3/probe.ps1 C:\d3\bin\
+
+      - name: Upload probes for manual checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d3-probes-${{ matrix.os }}
+          path: C:\d3\bin\*
+          retention-days: 90
 
       - name: Environment
         run: ./spike/d3/probe.ps1 -Section env
@@ -76,10 +84,6 @@ jobs:
       - name: "T1P: as T1 with task priority 5"
         if: always()
         run: ./spike/d3/probe.ps1 -Section t1p
-
-      - name: "T2: standard user's S4U task"
-        if: always()
-        run: ./spike/d3/probe.ps1 -Section t2
 
       - name: "T3: standard user registers the interactive task"
         if: always()
