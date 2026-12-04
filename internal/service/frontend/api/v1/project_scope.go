@@ -182,8 +182,9 @@ func (a *API) projectRoutes(build func(*API) http.Handler) http.Handler {
 // project's API, and any other request with the API of the default
 // project. A request that sets library to true is served with the library
 // API of its project. Each API serves the operations with middlewares and
-// options. A request that names a project or sets library on an operation
-// that does not take it gets 400 before its project is looked up.
+// options. A request that names a project or sets library, to any value,
+// on an operation that does not take it gets 400 before its project is
+// looked up.
 func (a *API) dispatchProjects(
 	swagger *openapi3.T,
 	middlewares []api.StrictMiddlewareFunc,
@@ -199,7 +200,7 @@ func (a *API) dispatchProjects(
 		query := r.URL.Query()
 		values, named := query[projectParam]
 		library, err := libraryRequested(query)
-		if err == nil && library {
+		if _, libraryNamed := query[libraryParam]; err == nil && libraryNamed {
 			err = ops.refusal(routes, r, libraryParam, ops.library)
 		}
 		if err == nil && named {

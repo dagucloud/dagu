@@ -206,7 +206,7 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 // can see.
 func (a *API) searchDAGFeedInProjects(ctx context.Context, request api.SearchDAGFeedRequestObject, query string) (api.SearchDAGFeedResponseObject, error) {
 	page, err := searchProjects(ctx, a,
-		strings.Join([]string{query, valueOf(request.Params.Labels)}, "\x00"),
+		strings.Join([]string{"dag", query, valueOf(request.Params.Labels), string(valueOf(request.Params.Workspace))}, "\x00"),
 		valueOf(request.Params.Cursor),
 		normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultLimit),
 		func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[api.DAGSearchPageItem], error) {
@@ -297,7 +297,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 // searchWikiPageFeedInProjects searches the Wiki pages of every project the
 // caller can see.
 func (a *API) searchWikiPageFeedInProjects(ctx context.Context, request api.SearchWikiPageFeedRequestObject, query string) (api.SearchWikiPageFeedResponseObject, error) {
-	scope := []string{query, string(valueOf(request.Params.Prefix))}
+	scope := []string{"wiki", query, string(valueOf(request.Params.Workspace)), string(valueOf(request.Params.Prefix))}
 	scope = append(scope, valueOf(request.Params.Tags)...)
 	page, err := searchProjects(ctx, a,
 		strings.Join(scope, "\x00"),
