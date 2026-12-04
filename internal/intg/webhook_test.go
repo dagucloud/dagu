@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/stretchr/testify/require"
@@ -267,6 +268,36 @@ steps:
 		dag.Agent().RunSuccess(t)
 		dag.AssertOutputs(t, map[string]any{
 			"DERIVED": "0 610062",
+		})
+	})
+
+	// Params given as JSON of any shape, here an array of objects, reach the
+	// params JSON that steps see without the body.
+	t.Run("NULNotThroughJSONArrayParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-json-array-params
+
+params:
+  - WEBHOOK_PAYLOAD: ""
+
+steps:
+  - name: params
+    env:
+      - ALL_PARAMS: ${params}
+    run: echo "$ALL_PARAMS $DAG_PARAMS_JSON $DAGU_PARAMS_JSON $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: PARAMS
+`)
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(`[{"WEBHOOK_PAYLOAD":"a\u0000b"}]`))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS": "{} {} {} 610062",
 		})
 	})
 }

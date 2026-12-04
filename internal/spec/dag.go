@@ -2481,42 +2481,24 @@ func detectJSONParams(input string) string {
 	return ""
 }
 
-// buildResolvedParamsJSON returns a JSON representation of the resolved params.
-// If the raw input was JSON, the original payload is returned to preserve structure.
 // buildResolvedParamsJSON returns the params as JSON: the input itself when
-// it is JSON, else the pairs. A withheld param is left out.
+// it is JSON that names no withheld param, which keeps its structure, else
+// the resolved params without the withheld ones.
 func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, error) {
-	paramsJSON := detectJSONParams(rawInput)
-	if paramsJSON == "" {
-		var err error
-		if paramsJSON, err = marshalParamPairs(paramPairs); err != nil {
-			return "", err
-		}
+	if paramsJSON := detectJSONParams(rawInput); paramsJSON != "" && !withholdsParam(paramsJSON) {
+		return paramsJSON, nil
 	}
-	for _, pair := range paramPairs {
-		if ir.WithheldParam(pair.Name, pair.Value) {
-			paramsJSON = withoutParam(paramsJSON, pair.Name)
-		}
-	}
-	return paramsJSON, nil
+	return marshalParamPairs(paramPairs)
 }
 
-// withoutParam returns params JSON without name, or paramsJSON itself when it
-// is not an object holding name.
-func withoutParam(paramsJSON, name string) string {
-	var params map[string]json.RawMessage
-	if json.Unmarshal([]byte(paramsJSON), &params) != nil {
-		return paramsJSON
-	}
-	if _, ok := params[name]; !ok {
-		return paramsJSON
-	}
-	delete(params, name)
-	data, err := json.Marshal(params)
-	if err != nil {
-		return paramsJSON
-	}
-	return string(data)
+// withholdsParam reports whether the JSON params input names a param whose
+// value is withheld, reading it as the params of a run are read. Input that
+// cannot be read so counts as naming one.
+func withholdsParam(input string) bool {
+	pairs, err := tryParseJSONParams(input)
+	return err != nil || slices.ContainsFunc(pairs, func(pair paramPair) bool {
+		return ir.WithheldParam(pair.Name, pair.Value)
+	})
 }
 
 func parseDAGRetryInterval(v any) (time.Duration, string, error) {
@@ -2612,22 +2594,23 @@ func retryFieldLabel(fieldName string) string {
 	return fieldName
 }
 
-// marshalParamPairs converts the final param pairs into a JSON object string.
-// Returns an empty string when there are no params to serialize.
+// marshalParamPairs converts the final param pairs into a JSON object string,
+// leaving out each withheld param. Returns an empty string when there are no
+// named params.
 func marshalParamPairs(paramPairs []paramPair) (string, error) {
-	if len(paramPairs) == 0 {
-		return "", nil
-	}
-
 	payload := make(map[string]string, len(paramPairs))
+	named := false
 	for _, pair := range paramPairs {
 		if pair.Name == "" {
 			continue
 		}
-		payload[pair.Name] = pair.Value
+		named = true
+		if !ir.WithheldParam(pair.Name, pair.Value) {
+			payload[pair.Name] = pair.Value
+		}
 	}
 
-	if len(payload) == 0 {
+	if !named {
 		return "", nil
 	}
 
