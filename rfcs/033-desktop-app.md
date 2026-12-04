@@ -1,6 +1,6 @@
 # RFC 033: Dagu Desktop
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Affected areas:** `desktop` (new Tauri project), `cmd` (`start-all`),
   `launcher` (run binaries), `upgrade` (install ownership),
