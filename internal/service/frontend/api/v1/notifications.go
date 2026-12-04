@@ -310,7 +310,7 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	}
 	err := a.checkOtherProjects(ctx, func(target *API) error {
 		if target.notificationService == nil {
-			return nil
+			return errProjectSettingsUnreadable
 		}
 		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
 	})

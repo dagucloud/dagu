@@ -124,7 +124,7 @@ func (a *API) DeleteIncidentProvider(ctx context.Context, request api.DeleteInci
 	}
 	err := a.checkOtherProjects(ctx, func(target *API) error {
 		if target.incidentService == nil {
-			return nil
+			return errProjectSettingsUnreadable
 		}
 		return target.incidentService.CheckProviderUnused(ctx, request.ProviderId)
 	})

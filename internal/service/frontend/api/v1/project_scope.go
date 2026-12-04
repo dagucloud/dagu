@@ -279,6 +279,10 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
 }
 
+// errProjectSettingsUnreadable is what a check of checkOtherProjects returns
+// when a project's settings it needs did not open.
+var errProjectSettingsUnreadable = errors.New("the project's settings cannot be read")
+
 // checkOtherProjects calls check with the API of each registered project
 // other than the default one while projects are on, and returns the first
 // error, naming its project. A project whose API cannot be served fails the
@@ -304,7 +308,15 @@ func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) er
 			}
 			return projectUnserved(p, p.Name)
 		}
-		if err := check(target); err != nil {
+		err := check(target)
+		if errors.Is(err, errProjectSettingsUnreadable) {
+			return &Error{
+				HTTPStatus: http.StatusServiceUnavailable,
+				Code:       api.ErrorCodeInternalError,
+				Message:    fmt.Sprintf("project %s: its settings cannot be read", p.Name),
+			}
+		}
+		if err != nil {
 			return fmt.Errorf("project %s: %w", p.Name, err)
 		}
 	}
