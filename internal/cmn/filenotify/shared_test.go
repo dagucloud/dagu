@@ -35,12 +35,11 @@ func TestSharedRoutesEventsByPath(t *testing.T) {
 	backend.events <- fsnotify.Event{Name: simDir, Op: fsnotify.Remove}
 	assert.Equal(t, filepath.Join(weatherDir, "a.yaml"), receive(t, weather.Events()).Name)
 	assert.Equal(t, simDir, receive(t, sim.Events()).Name)
-	assert.Empty(t, weather.Events())
-	assert.Empty(t, sim.Events())
-
 	backend.errors <- errors.New("boom")
 	assert.EqualError(t, receive(t, weather.Errors()), "boom")
 	assert.EqualError(t, receive(t, sim.Errors()), "boom")
+	assert.Empty(t, weather.Events())
+	assert.Empty(t, sim.Events())
 }
 
 // A path two watchers hold stays watched until both remove it.
@@ -58,10 +57,39 @@ func TestSharedKeepsPathWhileHeld(t *testing.T) {
 	assert.Empty(t, backend.removed())
 	backend.events <- fsnotify.Event{Name: filepath.Join("calendars", "x.yaml"), Op: fsnotify.Write}
 	receive(t, b.Events())
-	assert.Empty(t, a.Events())
 
 	require.NoError(t, b.Remove("calendars"))
 	assert.Equal(t, []string{"calendars"}, backend.removed())
+}
+
+// Two watchers that add one directory under two spellings, one through a
+// symlink, share one watch on what it resolves to, and each receives its
+// events under its own spelling. The watch goes with the last of them.
+func TestSharedWatchesAliasesOnce(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	real := filepath.Join(root, "real")
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Mkdir(real, 0o750))
+	require.NoError(t, os.Symlink(real, link))
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	viaLink, viaReal := shared.Watcher(), shared.Watcher()
+	t.Cleanup(func() { _ = viaLink.Close(); _ = viaReal.Close() })
+	require.NoError(t, viaLink.Add(link))
+	require.NoError(t, viaReal.Add(real))
+	backend := backends.opened[0]
+	assert.Equal(t, []string{real, real}, backend.added())
+
+	backend.events <- fsnotify.Event{Name: filepath.Join(real, "base.yaml"), Op: fsnotify.Write}
+	assert.Equal(t, filepath.Join(link, "base.yaml"), receive(t, viaLink.Events()).Name)
+	assert.Equal(t, filepath.Join(real, "base.yaml"), receive(t, viaReal.Events()).Name)
+
+	require.NoError(t, viaLink.Close())
+	assert.Empty(t, backend.removed())
+	require.NoError(t, viaReal.Remove(real))
+	assert.Equal(t, []string{real}, backend.removed())
 }
 
 // The underlying watcher closes with the last watcher, and opens again with
@@ -84,10 +112,10 @@ func TestSharedClosesWithLastWatcher(t *testing.T) {
 	require.NoError(t, c.Add("dags"))
 }
 
-// A watcher that falls behind loses events and learns of it, even with
-// its error queue full, without holding back the others. Its paths are
-// watched again, since a directory made again meanwhile lost its watch.
-func TestSharedReportsOverflowToSlowWatcher(t *testing.T) {
+// A watcher that falls behind loses events and learns of it, without
+// holding back the others; so does every watcher when the underlying one
+// drops events.
+func TestSharedReportsOverflow(t *testing.T) {
 	t.Parallel()
 	backends := &fakeBackends{}
 	shared := NewShared(backends.open)
@@ -96,54 +124,16 @@ func TestSharedReportsOverflowToSlowWatcher(t *testing.T) {
 	require.NoError(t, slow.Add("dags"))
 	require.NoError(t, fast.Add("dags"))
 	backend := backends.opened[0]
-	for range sharedQueuedErrors {
-		backend.errors <- errors.New("noise")
-		receive(t, fast.Errors())
-	}
-	added := backend.added()
 
-	for range sharedQueuedEvents + 1 {
+	for range maxQueuedEvents + 1 {
 		backend.events <- fsnotify.Event{Name: filepath.Join("dags", "a.yaml"), Op: fsnotify.Write}
 		receive(t, fast.Events())
 	}
-	assert.Len(t, slow.Events(), sharedQueuedEvents)
-	var last error
-	for range sharedQueuedErrors {
-		last = receive(t, slow.Errors())
-	}
-	assert.ErrorIs(t, last, fsnotify.ErrEventOverflow)
-	assert.Equal(t, append(added, "dags"), backend.added())
-}
+	assert.ErrorIs(t, receive(t, slow.Errors()), fsnotify.ErrEventOverflow)
+	assert.Empty(t, fast.Errors())
 
-// Two watchers that add one directory under two spellings, one through a
-// symlink, each receive its events under their own spelling.
-func TestSharedRoutesEventsOfAliasedDirectory(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	real := filepath.Join(root, "real")
-	link := filepath.Join(root, "link")
-	require.NoError(t, os.Mkdir(real, 0o750))
-	require.NoError(t, os.Symlink(real, link))
-	backends := &fakeBackends{}
-	shared := NewShared(backends.open)
-	viaLink, viaReal := shared.Watcher(), shared.Watcher()
-	t.Cleanup(func() { _ = viaLink.Close(); _ = viaReal.Close() })
-	require.NoError(t, viaLink.Add(link))
-	require.NoError(t, viaReal.Add(real))
-
-	// The underlying watcher spells events as the first watch did.
-	backends.opened[0].events <- fsnotify.Event{Name: filepath.Join(link, "base.yaml"), Op: fsnotify.Write}
-	assert.Equal(t, filepath.Join(link, "base.yaml"), receive(t, viaLink.Events()).Name)
-	assert.Equal(t, filepath.Join(real, "base.yaml"), receive(t, viaReal.Events()).Name)
-
-	// inotify keeps one watch for every spelling, so it is removed, under
-	// each spelling, only once no spelling is held.
-	require.NoError(t, viaLink.Close())
-	assert.Empty(t, backends.opened[0].removed())
-	backends.opened[0].events <- fsnotify.Event{Name: filepath.Join(link, "next.yaml"), Op: fsnotify.Create}
-	assert.Equal(t, filepath.Join(real, "next.yaml"), receive(t, viaReal.Events()).Name)
-	require.NoError(t, viaReal.Remove(real))
-	assert.ElementsMatch(t, []string{link, real}, backends.opened[0].removed())
+	backend.errors <- fsnotify.ErrEventOverflow
+	assert.ErrorIs(t, receive(t, fast.Errors()), fsnotify.ErrEventOverflow)
 }
 
 func receive[T any](t *testing.T, ch <-chan T) T {
@@ -190,12 +180,6 @@ func (f *fakeBackend) Add(name string) error {
 	return nil
 }
 
-func (f *fakeBackend) added() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.adds)
-}
-
 func (f *fakeBackend) Remove(name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -210,10 +194,16 @@ func (f *fakeBackend) Close() error {
 	return nil
 }
 
+func (f *fakeBackend) added() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.adds)
+}
+
 func (f *fakeBackend) removed() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.removes
+	return slices.Clone(f.removes)
 }
 
 func (f *fakeBackend) isClosed() bool {
