@@ -51,7 +51,8 @@ Examples:
   dagu upgrade -y -f              # Skip prompt and allow downgrade
 
 Note: This command cannot be used if dagu was installed via Homebrew, Snap,
-go install, or is running in Docker. Use the appropriate package manager instead.`,
+go install, Dagu Desktop, or its apt or dnf package, or is running in Docker.
+It then names the way to update instead.`,
 		},
 		upgradeFlags,
 		runUpgrade,

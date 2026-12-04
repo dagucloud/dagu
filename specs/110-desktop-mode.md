@@ -2,7 +2,7 @@
 
 ## Status
 
-Not implemented.
+Partially implemented.
 
 Behavior lands in parts, tracked in #4474. Each part implements the
 sections the table names, marks them implemented here, and adds conformance
@@ -20,7 +20,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
 | [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Not implemented |
-| [Install Ownership](#install-ownership) | D14 | Not implemented |
+| [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Not implemented |
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
