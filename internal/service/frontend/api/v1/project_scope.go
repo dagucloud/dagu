@@ -286,7 +286,8 @@ var errProjectSettingsUnreadable = errors.New("the project's settings cannot be 
 // checkOtherProjects calls check with the API of each registered project
 // other than the default one while projects are on, and returns the first
 // error, naming its project. A project whose API cannot be served fails the
-// check unless it is being deleted, since its settings cannot be read.
+// check with 503, a project being deleted included, since a refused delete
+// keeps its settings.
 func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) error {
 	if a.projectRequests == nil || a.projectAPIs == nil {
 		return nil
@@ -303,12 +304,10 @@ func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) er
 		}
 		target, ok := a.projectAPIs(p)
 		if !ok {
-			if p.Deleting {
-				continue
-			}
-			return projectUnserved(p, p.Name)
+			err = errProjectSettingsUnreadable
+		} else {
+			err = check(target)
 		}
-		err := check(target)
 		if errors.Is(err, errProjectSettingsUnreadable) {
 			return &Error{
 				HTTPStatus: http.StatusServiceUnavailable,
