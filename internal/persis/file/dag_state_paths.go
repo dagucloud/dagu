@@ -6,6 +6,7 @@ package file
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -165,7 +166,7 @@ func DAGRunPaths(
 		true,
 	)
 	queue := escapeSegment(name, true)
-	items, err := queueItemsByRun(filepath.Join(queueDirOf(from), queue))
+	records, err := queueRecordsByRun(filepath.Join(queueDirOf(from), queue))
 	if err != nil {
 		return nil, err
 	}
@@ -208,23 +209,22 @@ func DAGRunPaths(
 				}
 			}
 		}
-		for _, item := range items[latest.DAGRunID] {
+		for _, record := range records[ir.NewDAGRunRef(latest.Name, latest.DAGRunID)] {
 			paths = append(paths, DAGStatePath{
-				From: filepath.Join(queueDirOf(from), queue, item),
-				To:   filepath.Join(queueDirOf(to), queue, item),
+				From: filepath.Join(queueDirOf(from), queue, record),
+				To:   filepath.Join(queueDirOf(to), queue, record),
 			})
 		}
 	}
 	return paths, nil
 }
 
-// queueItemPattern matches the file of a queue item, item_<priority>_<time>Z_<run ID>.json,
-// and captures the run ID.
-var queueItemPattern = regexp.MustCompile(`^item_[a-z]+_[0-9]{8}_[0-9]{6}_[0-9]{9}Z_(.+)\.json$`)
-
-// queueItemsByRun returns the names of the item files in the queue
-// directory dir, by the ID of each item's run.
-func queueItemsByRun(dir string) (map[string][]string, error) {
+// queueRecordsByRun returns the names of the record files in the queue
+// directory dir, its items and the admissions not yet published as items,
+// by the run each record stores. A file name need not name its run: an
+// admitted run's item is named by its admission. A file that names no run
+// is left out.
+func queueRecordsByRun(dir string) (map[ir.DAGRunRef][]string, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -232,13 +232,24 @@ func queueItemsByRun(dir string) (map[string][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := make(map[string][]string)
+	records := make(map[ir.DAGRunRef][]string)
 	for _, entry := range entries {
-		if match := queueItemPattern.FindStringSubmatch(entry.Name()); match != nil && !entry.IsDir() {
-			items[match[1]] = append(items[match[1]], entry.Name())
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
 		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var record struct {
+			DAGRun ir.DAGRunRef `json:"dagRun"`
+		}
+		if json.Unmarshal(data, &record) != nil || record.DAGRun.Zero() {
+			continue
+		}
+		records[record.DAGRun] = append(records[record.DAGRun], entry.Name())
 	}
-	return items, nil
+	return records, nil
 }
 
 // queueDirOf returns the directory of the queues of the stores on p.
