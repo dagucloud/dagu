@@ -72,6 +72,7 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 		app = parsed
 	}
 	app.Name = body.Name
+	app.CallbackURI = a.localCallback(ctx, app.ClientType)
 	app.Agent = valueOf(body.Agent)
 	app.Tenant = valueOf(body.Tenant)
 	app.Endpoints = mergeEndpoints(nil, body.Endpoints)
@@ -135,8 +136,9 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 			secretChanged = secret != app.ClientSecret
 			app.ClientSecret = secret
 		}
-		if body.ClientType != nil {
+		if body.ClientType != nil && connection.ClientType(*body.ClientType) != app.ClientType {
 			app.ClientType = connection.ClientType(*body.ClientType)
+			app.CallbackURI = a.localCallback(ctx, app.ClientType)
 		}
 		if body.Agent != nil {
 			app.Agent = *body.Agent
@@ -254,6 +256,7 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		Kind:                   api.OAuthAppKind(app.Kind),
 		ClientId:               app.ClientID,
 		ClientType:             api.OAuthClientType(app.ClientType),
+		CallbackUri:            ptrOf(app.CallbackURI),
 		Agent:                  app.Agent,
 		Tenant:                 ptrOf(app.Tenant),
 		Endpoints:              toAppEndpoints(app.Endpoints),

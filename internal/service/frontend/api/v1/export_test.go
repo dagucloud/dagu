@@ -56,7 +56,7 @@ func WithRunSortDAGLimitForTest(limit int) APIOption {
 }
 
 // WithLocalhostOrigin returns ctx as the API's middleware leaves it for a
-// request that reached the server directly at origin.
+// request from this host that reached the server directly at origin.
 func WithLocalhostOrigin(ctx context.Context, origin string) context.Context {
-	return context.WithValue(ctx, localhostOriginKey{}, origin)
+	return context.WithValue(context.WithValue(ctx, localhostOriginKey{}, origin), sameHostKey{}, true)
 }

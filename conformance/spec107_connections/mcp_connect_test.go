@@ -51,6 +51,16 @@ func TestMCPConnect(t *testing.T) {
 	require.Equal(t, "mcp", conn.Provider)
 	require.Equal(t, resource, conn.Resource)
 	require.Len(t, as.Registrations(), 1)
+	// The registered client records the localhost callback it was
+	// registered with, since the server has no public URL.
+	var apps struct {
+		Apps []struct {
+			CallbackURI string `json:"callbackUri"`
+		}
+	}
+	s.api.call(t, http.MethodGet, "/oauth-apps", nil, &apps)
+	require.Len(t, apps.Apps, 1)
+	require.Equal(t, strings.TrimSuffix(string(s.api), "/api/v1")+"/oauth/callback", apps.Apps[0].CallbackURI)
 
 	var start struct {
 		Session          string

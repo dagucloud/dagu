@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
 // A request to localhost or a loopback address gives its origin, with the
@@ -49,4 +51,25 @@ func TestLocalhostPublicURL(t *testing.T) {
 
 	a.publicURL = func() string { return "https://dagu.example.com" }
 	assert.Equal(t, "https://dagu.example.com", publicURL(a, "localhost:8080", local, nil))
+}
+
+// Only a request from this host records a web app's localhost callback.
+// A browser at a published container port comes from a bridge gateway and
+// does not share the server's loopback addresses.
+func TestLocalCallbackFromThisHost(t *testing.T) {
+	t.Parallel()
+	callback := func(peer string) string {
+		var got string
+		handler := localhostOrigin("")(func(ctx context.Context, _ http.ResponseWriter, _ *http.Request, _ any) (any, error) {
+			got = (&API{}).localCallback(ctx, connection.ClientTypeWeb)
+			return nil, nil
+		}, "CreateOAuthApp")
+		r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/v1/oauth-apps", nil)
+		r.RemoteAddr = peer
+		_, _ = handler(r.Context(), httptest.NewRecorder(), r, nil)
+		return got
+	}
+	assert.Equal(t, "http://localhost:8080/oauth/callback", callback("127.0.0.1:50000"))
+	assert.Equal(t, "http://localhost:8080/oauth/callback", callback("[::1]:50000"))
+	assert.Empty(t, callback("172.17.0.1:50000"), "a published container port")
 }

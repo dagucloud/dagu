@@ -88,6 +88,18 @@ func TestAppValidate(t *testing.T) {
 		},
 		{name: "TenantOutsideMicrosoft", modify: func(a *connection.App) { a.Tenant = "common" }, want: connection.ErrInvalid},
 		{name: "UnknownStatus", modify: func(a *connection.App) { a.Status = "" }, want: connection.ErrInvalid},
+		{name: "LocalhostCallback", modify: func(a *connection.App) { a.CallbackURI = "http://localhost:8080/dagu/oauth/callback" }},
+		{name: "LoopbackCallbackWithoutPort", modify: func(a *connection.App) { a.CallbackURI = "http://[::1]/oauth/callback" }},
+		{name: "HTTPSCallback", modify: func(a *connection.App) { a.CallbackURI = "https://localhost:8443/oauth/callback" }, want: connection.ErrInvalid},
+		{name: "RemoteCallback", modify: func(a *connection.App) { a.CallbackURI = "http://dagu.example.com/oauth/callback" }, want: connection.ErrInvalid},
+		{name: "CallbackWithQuery", modify: func(a *connection.App) { a.CallbackURI = "http://127.0.0.1:8080/oauth/callback?x=1" }, want: connection.ErrInvalid},
+		{
+			name: "DesktopClientCallback",
+			modify: func(a *connection.App) {
+				a.ClientType, a.CallbackURI = connection.ClientTypeDesktop, "http://localhost:8080/oauth/callback"
+			},
+			want: connection.ErrInvalid,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

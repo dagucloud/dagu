@@ -42,6 +42,10 @@ var errConnectionAppMissing = &Error{
 // at localhost.
 type localhostOriginKey struct{}
 
+// sameHostKey marks a request at a localhost origin that came from a
+// loopback address, so its sender shares the server's loopback addresses.
+type sameHostKey struct{}
+
 // StartConnectionAuthorization starts a connect, or a reconnect of a
 // connection that has connected before.
 func (a *API) StartConnectionAuthorization(ctx context.Context, request api.StartConnectionAuthorizationRequestObject) (api.StartConnectionAuthorizationResponseObject, error) {
@@ -81,6 +85,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 		Redirect: connect.RedirectOptions{
 			Mode:        connect.RedirectMode(valueOf(body.Mode)),
 			PublicURL:   a.usablePublicURL(ctx),
+			Localhost:   a.appCallbacks(ctx),
 			LoopbackURI: valueOf(body.LoopbackRedirectUri),
 		},
 		ExpectedAccount: strings.TrimSpace(valueOf(body.ExpectedAccount)),
@@ -228,13 +233,48 @@ func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connecti
 // or tunnel URL, else the origin of a request that reached the server
 // directly at localhost, or empty.
 func (a *API) usablePublicURL(ctx context.Context) string {
-	if a.publicURL != nil {
-		if u := a.publicURL(); u != "" {
-			return u
-		}
+	if u := a.configuredPublicURL(); u != "" {
+		return u
 	}
+	return requestOrigin(ctx)
+}
+
+// configuredPublicURL returns the configured or tunnel URL, or empty.
+func (a *API) configuredPublicURL() string {
+	if a.publicURL == nil {
+		return ""
+	}
+	return a.publicURL()
+}
+
+// requestOrigin returns the origin, with the base path, of a request that
+// reached the server directly at localhost, or empty.
+func requestOrigin(ctx context.Context) string {
 	origin, _ := ctx.Value(localhostOriginKey{}).(string)
 	return origin
+}
+
+// appCallbacks reports whether web apps' recorded callbacks apply to the
+// request in ctx: the server has no configured or tunnel URL, and the
+// request came from this host at a localhost origin. A browser at a
+// published container port comes from a bridge gateway, and the server
+// cannot listen on that browser's host.
+func (a *API) appCallbacks(ctx context.Context) bool {
+	sameHost, _ := ctx.Value(sameHostKey{}).(bool)
+	return sameHost && a.configuredPublicURL() == ""
+}
+
+// localCallback returns the callback that a client of clientType
+// registered now records: for a web client, the one at the localhost
+// origin of the request in ctx, when appCallbacks holds. It is empty
+// otherwise, also for a request over HTTPS, since no callback over HTTPS
+// is served.
+func (a *API) localCallback(ctx context.Context, clientType connection.ClientType) string {
+	origin := requestOrigin(ctx)
+	if clientType != connection.ClientTypeWeb || !a.appCallbacks(ctx) || !strings.HasPrefix(origin, "http://") {
+		return ""
+	}
+	return origin + connect.CallbackPath
 }
 
 // localhostOrigin records the origin, with basePath, of a request that
@@ -249,6 +289,9 @@ func localhostOrigin(basePath string) api.StrictMiddlewareFunc {
 					origin += "/" + basePath
 				}
 				ctx = context.WithValue(ctx, localhostOriginKey{}, origin)
+				if isLoopbackPeer(r.RemoteAddr) {
+					ctx = context.WithValue(ctx, sameHostKey{}, true)
+				}
 			}
 			return next(ctx, w, r, request)
 		}
@@ -284,6 +327,14 @@ func localOrigin(r *http.Request) string {
 		}
 	}
 	return origin
+}
+
+// isLoopbackPeer reports whether remoteAddr, a request's peer, is a
+// loopback address.
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 // isLocalhost reports whether host is localhost or a loopback address,

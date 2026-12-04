@@ -425,6 +425,39 @@ describe('ConnectionPage', () => {
 
   // The poll runs only while a server callback session waits, and ends
   // once the session reaches confirm.
+  // Before sign-in, a web app on this host without a public URL shows the
+  // localhost callback it recorded, where the server redirects, not the
+  // callback at this page's origin.
+  it('shows the recorded localhost callback to register', async () => {
+    const recorded = 'http://localhost:8080/oauth/callback';
+    const here = 'http://localhost:8081/oauth/callback';
+    serverCallbackRoutes();
+    mocks.routes['GET /connection-providers'] = () => ({
+      appCallbacks: true,
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.server_callback,
+          clientType: OAuthClientType.web,
+          redirectUri: here,
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'app-1',
+      clientId: 'web.apps.googleusercontent.com',
+      clientType: OAuthClientType.web,
+      callbackUri: recorded,
+    });
+    const user = userEvent.setup();
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(await within(dialog).findByText(recorded)).toBeVisible();
+    expect(within(dialog).queryByText(here)).toBeNull();
+  });
+
   it('polls a server callback session until confirm', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
