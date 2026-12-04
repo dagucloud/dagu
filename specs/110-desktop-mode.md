@@ -168,8 +168,9 @@ Rules:
 
 - A missing file holds no profile, no binding, and no fingerprint.
 - A process that reads the file, and finds it unreadable, not valid JSON, a
-  member it reads of the wrong type, or a path that is not absolute, exits
-  with code 1 and `Cannot read Dagu Desktop settings <path>: <error>`.
+  member it reads of the wrong type, a `profile` without `configFile`, or a
+  path that is not absolute, exits with code 1 and
+  `Cannot read Dagu Desktop settings <path>: <error>`.
 - A process reads the file once, when it starts. A change applies to
   processes that start later.
 
@@ -186,7 +187,7 @@ A desktop binary resolves its profile from the first row that applies:
 With the desktop profile:
 
 - The config file is `profile.configFile`. A missing file counts as an
-  empty one. Without `profile.configFile`, it is the default config file.
+  empty one.
 - Each `paths.*` setting in `profile.paths` takes that value, over the
   config file and the environment. A flag that sets a folder, such as
   `start-all --dags`, still overrides it.

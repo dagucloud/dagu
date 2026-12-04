@@ -40,7 +40,7 @@ type Settings struct {
 // Profile is the config file and the folders that Dagu Desktop records for
 // its service and its CLI.
 type Profile struct {
-	// ConfigFile is the absolute config file, or empty when none is recorded.
+	// ConfigFile is the absolute config file, which may not exist.
 	ConfigFile string `json:"configFile"`
 	// Paths maps paths.* settings, such as paths.data_dir, to absolute paths.
 	Paths map[string]string `json:"paths"`
@@ -93,8 +93,8 @@ func Folder() (string, error) {
 
 // ReadSettings reads the settings file of the Desktop folder. A missing file
 // gives empty settings. A file that cannot be read, is not valid JSON, or
-// holds a member of the wrong type or a path that is not absolute gives a
-// *SettingsError.
+// holds a member of the wrong type, a profile without a config file, or a
+// path that is not absolute gives a *SettingsError.
 func ReadSettings() (Settings, error) {
 	folder, err := Folder()
 	if err != nil {
@@ -123,7 +123,10 @@ func (p *Profile) validate() error {
 	if p == nil {
 		return nil
 	}
-	if p.ConfigFile != "" && !filepath.IsAbs(p.ConfigFile) {
+	if p.ConfigFile == "" {
+		return errors.New("profile.configFile is missing")
+	}
+	if !filepath.IsAbs(p.ConfigFile) {
 		return fmt.Errorf("profile.configFile %q is not an absolute path", p.ConfigFile)
 	}
 	for _, key := range slices.Sorted(maps.Keys(p.Paths)) {

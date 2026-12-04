@@ -52,8 +52,9 @@ func TestDesktopProfileSelectsFolders(t *testing.T) {
 func TestDesktopProfileAgreeingVariable(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
-	data := filepath.Join(t.TempDir(), "data")
-	install.writeProfile(t, profile{Paths: map[string]string{"paths.data_dir": data}})
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	install.writeProfile(t, profile{ConfigFile: filepath.Join(root, "config.yaml"), Paths: map[string]string{"paths.data_dir": data}})
 
 	result := install.run(t, []string{"DAGU_HOME=", "DAGU_DATA_DIR=" + data}, "config")
 
@@ -68,7 +69,10 @@ func TestDesktopProfileFlags(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	root := t.TempDir()
-	install.writeProfile(t, profile{Paths: map[string]string{"paths.data_dir": filepath.Join(root, "profile-data")}})
+	install.writeProfile(t, profile{
+		ConfigFile: filepath.Join(root, "config.yaml"),
+		Paths:      map[string]string{"paths.data_dir": filepath.Join(root, "profile-data")},
+	})
 	flagHome := filepath.Join(root, "flag-home")
 	configFile := filepath.Join(root, "flag.yaml")
 	writeFile(t, configFile, "")
@@ -105,10 +109,10 @@ func TestDesktopBinaryWithoutProfile(t *testing.T) {
 }
 
 // TestDesktopSettingsUnreadable shows a desktop binary refusing a settings
-// file that is not valid JSON or records a relative path.
+// file that is not valid JSON or records a profile without a config file.
 func TestDesktopSettingsUnreadable(t *testing.T) {
 	t.Parallel()
-	for _, settings := range []string{`{"profile":`, `{"profile": {"paths": {"paths.data_dir": "data"}}}`} {
+	for _, settings := range []string{`{"profile":`, `{"profile": {"paths": {}}}`} {
 		install := newDesktopInstall(t)
 		install.writeSettings(t, settings)
 
@@ -124,9 +128,13 @@ func TestDesktopSettingsUnreadable(t *testing.T) {
 func TestBinaryWithoutMarkerIgnoresSettings(t *testing.T) {
 	t.Parallel()
 	install := newInstall(t, harness.Binary(t))
-	envData := filepath.Join(t.TempDir(), "env-data")
+	root := t.TempDir()
+	envData := filepath.Join(root, "env-data")
 
-	install.writeProfile(t, profile{Paths: map[string]string{"paths.data_dir": filepath.Join(t.TempDir(), "profile-data")}})
+	install.writeProfile(t, profile{
+		ConfigFile: filepath.Join(root, "config.yaml"),
+		Paths:      map[string]string{"paths.data_dir": filepath.Join(root, "profile-data")},
+	})
 	result := install.run(t, []string{"DAGU_DATA_DIR=" + envData}, "config")
 	result.ExpectExitCode(0)
 	requireLine(t, result.Stdout(), "Data directory:", envData)
@@ -147,8 +155,9 @@ func TestDesktopBinaryThroughLink(t *testing.T) {
 	link := filepath.Join(t.TempDir(), filepath.Base(desktopBinary))
 	require.NoError(t, os.Symlink(desktopBinary, link))
 	install := newInstall(t, link)
-	data := filepath.Join(t.TempDir(), "data")
-	install.writeProfile(t, profile{Paths: map[string]string{"paths.data_dir": data}})
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	install.writeProfile(t, profile{ConfigFile: filepath.Join(root, "config.yaml"), Paths: map[string]string{"paths.data_dir": data}})
 
 	result := install.run(t, nil, "config")
 

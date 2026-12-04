@@ -2528,7 +2528,7 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
 	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
 	configDir := paths.ConfigDir
-	if l.desktop != nil && l.desktop.configFile != "" {
+	if l.desktop != nil {
 		// A recorded config file that does not exist reads as an empty one,
 		// so no folder is searched for config.yaml.
 		l.defaultConfigFile = l.desktop.configFile

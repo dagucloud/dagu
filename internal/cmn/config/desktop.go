@@ -34,7 +34,7 @@ var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 type desktopProfile struct {
 	// settingsFile is the settings file that records the profile.
 	settingsFile string
-	// configFile is the absolute config file, or empty when none is recorded.
+	// configFile is the absolute config file, which may not exist.
 	configFile string
 	// paths holds, by paths.* setting, the folders the profile sets.
 	paths map[string]string
@@ -155,6 +155,9 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 		homeDir:      homeDir,
 	}
 	known := pathSettingValues(PathsConfig{})
+	// The profile records paths.wiki_dir, never its deprecated name, which
+	// a wiki_dir of the config file would override.
+	delete(known, "paths.docs_dir")
 	for setting, path := range settings.Profile.Paths {
 		if _, ok := known[setting]; ok {
 			profile.paths[setting] = filepath.Clean(path)

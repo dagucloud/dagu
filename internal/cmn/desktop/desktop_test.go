@@ -45,8 +45,13 @@ func TestReadSettings(t *testing.T) {
 	}{
 		{name: "NotJSON", content: `{"profile":`, cause: "unexpected end of JSON input"},
 		{name: "WrongType", content: `{"profile": {"paths": {"paths.data_dir": 1}}}`, cause: "cannot unmarshal number"},
+		{name: "NoConfigFile", content: `{"profile": {"paths": {}}}`, cause: "profile.configFile is missing"},
 		{name: "RelativeConfigFile", content: `{"profile": {"configFile": "config.yaml"}}`, cause: "profile.configFile \"config.yaml\" is not an absolute path"},
-		{name: "RelativePath", content: `{"profile": {"paths": {"paths.data_dir": "data"}}}`, cause: "profile.paths paths.data_dir \"data\" is not an absolute path"},
+		{
+			name:    "RelativePath",
+			content: `{"profile": {"configFile": "` + jsonPath(configFile) + `", "paths": {"paths.data_dir": "data"}}}`,
+			cause:   "profile.paths paths.data_dir \"data\" is not an absolute path",
+		},
 	}
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
