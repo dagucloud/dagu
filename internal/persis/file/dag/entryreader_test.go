@@ -590,6 +590,29 @@ func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 	assert.Zero(t, watcher.count("remove", dir))
 }
 
+// A watch that fails to be added again after an overflow is tried again at
+// the next refresh.
+func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(200*time.Millisecond))
+	er.events = make(chan persis.DAGChangeEvent, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, er.Init(ctx))
+	go er.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		er.Stop()
+	})
+
+	watcher.failNextAdd()
+	watcher.errors <- fsnotify.ErrEventOverflow
+	require.Eventually(t, func() bool {
+		return watcher.count("add", dir) >= 3
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 // recordingWatcher records the watches added and removed; its events and
 // errors are what the test sends.
 type recordingWatcher struct {
@@ -598,6 +621,8 @@ type recordingWatcher struct {
 
 	mu    sync.Mutex
 	calls []string
+	// failing makes the next Add fail.
+	failing bool
 }
 
 func (w *recordingWatcher) Events() <-chan fsnotify.Event { return w.events }
@@ -611,7 +636,17 @@ func (w *recordingWatcher) record(op, name string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.calls = append(w.calls, op+" "+name)
+	if op == "add" && w.failing {
+		w.failing = false
+		return os.ErrNotExist
+	}
 	return nil
+}
+
+func (w *recordingWatcher) failNextAdd() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failing = true
 }
 
 func (w *recordingWatcher) count(op, name string) int {

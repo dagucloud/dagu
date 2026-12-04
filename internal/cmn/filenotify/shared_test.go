@@ -168,6 +168,7 @@ type fakeBackend struct {
 	adds    []string
 	removes []string
 	closed  bool
+	addErr  error
 }
 
 func (f *fakeBackend) Events() <-chan fsnotify.Event { return f.events }
@@ -177,7 +178,13 @@ func (f *fakeBackend) Add(name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.adds = append(f.adds, name)
-	return nil
+	return f.addErr
+}
+
+func (f *fakeBackend) failAdd(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addErr = err
 }
 
 func (f *fakeBackend) Remove(name string) error {
@@ -210,4 +217,50 @@ func (f *fakeBackend) isClosed() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.closed
+}
+
+// A watcher that holds a directory under two spellings receives each event
+// under both, and a symlink added again after it was pointed elsewhere is
+// watched where it points now.
+func TestSharedFollowsEachSpellingOfAWatcher(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	real, other := filepath.Join(root, "real"), filepath.Join(root, "other")
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Mkdir(real, 0o750))
+	require.NoError(t, os.Mkdir(other, 0o750))
+	require.NoError(t, os.Symlink(real, link))
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	w := shared.Watcher()
+	t.Cleanup(func() { _ = w.Close() })
+	require.NoError(t, w.Add(link))
+	require.NoError(t, w.Add(real))
+	backend := backends.opened[0]
+
+	backend.events <- fsnotify.Event{Name: filepath.Join(real, "a.yaml"), Op: fsnotify.Write}
+	names := []string{receive(t, w.Events()).Name, receive(t, w.Events()).Name}
+	assert.ElementsMatch(t, []string{filepath.Join(link, "a.yaml"), filepath.Join(real, "a.yaml")}, names)
+
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(other, link))
+	require.NoError(t, w.Add(link))
+	added := backend.added()
+	assert.Equal(t, other, added[len(added)-1])
+	backend.events <- fsnotify.Event{Name: filepath.Join(other, "b.yaml"), Op: fsnotify.Write}
+	assert.Equal(t, filepath.Join(link, "b.yaml"), receive(t, w.Events()).Name)
+}
+
+// Adding a held path again reports the backend's failure, so the caller
+// tries again later.
+func TestSharedReportsFailedRewatch(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	w := shared.Watcher()
+	t.Cleanup(func() { _ = w.Close() })
+	require.NoError(t, w.Add("dags"))
+	backends.opened[0].failAdd(os.ErrNotExist)
+	assert.ErrorIs(t, w.Add("dags"), os.ErrNotExist)
 }

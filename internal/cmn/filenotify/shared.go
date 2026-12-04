@@ -100,16 +100,17 @@ func (s *Shared) route(base FileWatcher, event fsnotify.Event) {
 	if s.base != base {
 		return
 	}
-	seen := make(map[*sharedWatcher]bool)
+	// A watcher that holds a directory under two spellings receives the
+	// event under each.
+	seen := make(map[sharedHold]bool)
 	for _, key := range []string{event.Name, filepath.Dir(event.Name)} {
 		for _, hold := range s.holds[key] {
-			if seen[hold.watcher] {
-				continue
-			}
-			seen[hold.watcher] = true
 			renamed := event
 			renamed.Name = hold.name + strings.TrimPrefix(event.Name, key)
-			hold.watcher.events <- renamed
+			if sent := (sharedHold{watcher: hold.watcher, name: renamed.Name}); !seen[sent] {
+				seen[sent] = true
+				hold.watcher.events <- renamed
+			}
 		}
 	}
 }
@@ -144,7 +145,7 @@ type sharedWatcher struct {
 
 // Add watches name. The underlying watcher is asked again when name is
 // held already, since a directory made again under the same name needs a
-// new watch.
+// new watch, and a symlink may resolve elsewhere now.
 func (w *sharedWatcher) Add(name string) error {
 	s := w.shared
 	s.mu.Lock()
@@ -152,11 +153,16 @@ func (w *sharedWatcher) Add(name string) error {
 	if w.closed {
 		return errSharedWatcherClosed
 	}
-	if real, held := w.reals[name]; held {
-		_ = s.base.Add(real)
-		return nil
-	}
 	real := resolve(name)
+	if old, held := w.reals[name]; held {
+		if old == real {
+			if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+				return err
+			}
+			return nil
+		}
+		s.release(w, name)
+	}
 	if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
 		return err
 	}
