@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -185,7 +186,7 @@ func copyExecutable(src, dst string) error {
 	if err := os.Link(src, dst); err == nil {
 		return nil
 	}
-	in, err := os.Open(src)
+	in, err := fileutil.Open(src)
 	if err != nil {
 		return err
 	}
