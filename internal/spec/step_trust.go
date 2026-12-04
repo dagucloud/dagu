@@ -335,10 +335,7 @@ func modelKeyNames(dag *ir.DAG) []string {
 			names = append(names, name)
 			continue
 		}
-		providers := []llm.ProviderType{
-			llm.ProviderOpenAI, llm.ProviderAnthropic, llm.ProviderGemini,
-			llm.ProviderOpenRouter, llm.ProviderZAI, llm.ProviderOpenCode,
-		}
+		providers := llm.ProviderTypes()
 		if provider, err := llm.ParseProviderType(model.Provider); err == nil {
 			providers = []llm.ProviderType{provider}
 		}
