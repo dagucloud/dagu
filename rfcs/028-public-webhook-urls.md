@@ -96,14 +96,15 @@ bodies over as a file. Deliveries reach the server over the connection of
   for local requests.
 - `WEBHOOK_PAYLOAD_FILE` is the path of a file holding the body, written by
   the process that runs the DAG, so it works on workers too.
-  `WEBHOOK_PAYLOAD` stays set only while the body fits in one environment
-  variable where the run executes (128 KiB on Linux and macOS, 32,767
-  characters on Windows) and holds no NUL byte. A body left out of it is
-  withheld from every reference to the params, wherever it is resolved:
-  a param's `eval`, the DAG's `env`, and the steps. `${params.WEBHOOK_PAYLOAD}`
-  is empty, and `${params}` and `DAG_PARAMS_JSON` leave it out. Local
-  requests get the same size bound; their body is JSON text, in which a
-  NUL byte is always escaped.
+  `WEBHOOK_PAYLOAD` stays set only while the body holds no NUL byte and
+  every environment entry that carries it fits where the run executes
+  (128 KiB on Linux and macOS, 32,767 characters on Windows): its own, and
+  `DAG_PARAMS_JSON` with the other params in it. Otherwise the body is
+  withheld, decided before any reference to the params can read it: a
+  param's `eval`, the DAG's `env`, and the steps. `${params.WEBHOOK_PAYLOAD}`
+  is empty, and `${params}` and `DAG_PARAMS_JSON` leave it out, compacted.
+  Local requests get the same; their body is JSON text, in which a NUL
+  byte is always escaped.
 
 ## Deliveries and data
 
