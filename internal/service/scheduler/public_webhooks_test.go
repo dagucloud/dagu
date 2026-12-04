@@ -124,11 +124,10 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued)
 
-	// A DAG the name finds outside the project's DAG directory, as a
-	// library DAG is, is not found.
-	elsewhere := unit.scheduler.webhookRuns()
-	elsewhere.scope.dagsDir = t.TempDir()
-	_, err = elsewhere.DAG(context.Background(), forecast)
+	// A library DAG the name finds is not found.
+	library := unit.scheduler.webhookRuns()
+	library.libraryDAG = func(context.Context, string) (bool, error) { return true, nil }
+	_, err = library.DAG(context.Background(), forecast)
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 
 	unit.scheduler.endRelay()
@@ -153,6 +152,29 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	assert.Equal(t, []*auth.Webhook{report}, all)
 	_, err = every.GetByID(context.Background(), "w1")
 	assert.ErrorIs(t, err, auth.ErrWebhookNotFound)
+}
+
+// A delivery to a project marked deleting queues nothing, even before the
+// relay's next read of the webhooks.
+func TestPublicWebhooksRefuseADeletingProject(t *testing.T) {
+	t.Parallel()
+	f := newIdleUnitsFixture(t, 0)
+	forecast := &auth.Webhook{ID: "w1", DAGName: "forecast", Public: &auth.WebhookPublic{Token: "t2"}}
+	f.process.webhooks = &fakeWebhooks{}
+	f.webhooks = map[string]publicwebhook.Webhooks{"weather": &fakeWebhooks{list: []*auth.Webhook{forecast}}}
+	weather := f.create(t, "weather")
+	f.writeDAG(t, weather, "forecast")
+	f.startUnits(t)
+	f.registry.show(f.defaults, weather)
+	f.requireRunning(t, weather.ID)
+	every := newProjectWebhooks(f.process)
+	_, err := every.ListComplete(context.Background())
+	require.NoError(t, err)
+
+	deleting := weather
+	deleting.Deleting = true
+	f.registry.show(f.defaults, deleting)
+	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, &ir.DAG{Name: "forecast"}, "delivery-1", ""), auth.ErrWebhookNotFound)
 }
 
 // A registered project whose unit has not run since the scheduler

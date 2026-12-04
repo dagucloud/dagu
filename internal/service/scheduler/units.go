@@ -194,6 +194,10 @@ type projectUnits struct {
 	// view is a copy of running, replaced with each change, which readers
 	// that must not wait for a tick take without a lock.
 	view atomic.Pointer[map[string]*unit]
+	// registered holds, by ID, the projects to have a unit by the
+	// registry's content as last heard, each with whether it was found
+	// missing; replaced with each change, it is read without a lock.
+	registered atomic.Pointer[map[string]bool]
 	// missing holds the projects last found missing, so each change is
 	// logged once. Only run changes it, under mu.
 	missing map[string]bool
@@ -244,6 +248,7 @@ func newProjectUnits(
 func (u *projectUnits) heard(projects []project.Project) {
 	u.mu.Lock()
 	u.projects = projects
+	u.publishRegistered()
 	var gone []string
 	for _, id := range slices.Concat(slices.Collect(maps.Keys(u.snapshot())), slices.Collect(maps.Keys(u.busy))) {
 		if _, ok := u.wanted(id); !ok {
@@ -261,24 +266,37 @@ func (u *projectUnits) heard(projects []project.Project) {
 // wants reports whether the project with the given ID is to have a unit
 // by the registry's content as last heard.
 func (u *projectUnits) wants(id string) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	_, ok := u.wanted(id)
-	return ok
+	if registered := u.registered.Load(); registered != nil {
+		_, ok := (*registered)[id]
+		return ok
+	}
+	return false
 }
 
 // awaited returns the IDs of the projects to have a unit by the
 // registry's content as last heard that were not found missing.
 func (u *projectUnits) awaited() []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	var ids []string
-	for _, p := range u.projects {
-		if _, ok := u.wanted(p.ID); ok && !u.missing[p.ID] {
-			ids = append(ids, p.ID)
+	if registered := u.registered.Load(); registered != nil {
+		for id, missing := range *registered {
+			if !missing {
+				ids = append(ids, id)
+			}
 		}
 	}
 	return ids
+}
+
+// publishRegistered replaces what wants and awaited read. The caller
+// holds mu.
+func (u *projectUnits) publishRegistered() {
+	registered := make(map[string]bool)
+	for _, p := range u.projects {
+		if _, ok := u.wanted(p.ID); ok {
+			registered[p.ID] = u.missing[p.ID]
+		}
+	}
+	u.registered.Store(&registered)
 }
 
 // wanted returns the project with the given ID when it is to have a unit
@@ -439,12 +457,14 @@ func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, store
 	case missing && !was:
 		u.mu.Lock()
 		u.missing[p.ID] = true
+		u.publishRegistered()
 		u.mu.Unlock()
 		logger.Warn(ctx, "Not scheduling a project with no DAG directory or file that runs in place",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	case !missing && was:
 		u.mu.Lock()
 		delete(u.missing, p.ID)
+		u.publishRegistered()
 		u.mu.Unlock()
 		logger.Info(ctx, "Scheduling a project that is no longer missing",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
