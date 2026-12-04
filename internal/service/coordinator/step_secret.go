@@ -17,7 +17,8 @@ import (
 
 // Spec 103, "Resolution". In a DAG with step scope, the coordinator gives the
 // value of a registry secret only to a step of the DAG of the attempt that
-// lists the secret, while neither the attempt nor the step has a final status.
+// lists the secret, while neither the attempt nor the step has a final status;
+// an action of an agent DAG has no final status while its attempt runs.
 // The check of a secret at the start of the run has no value and names no
 // step. A secret that a DAG-level field that only Dagu reads refers to
 // resolves at the start of the run.
@@ -61,6 +62,12 @@ func (h *Handler) authorizeStepSecretReference(
 	// child DAG that runs in the same process has its status in the child run,
 	// which the request does not name, so only the attempt is checked for it.
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
+		return nil
+	}
+	// The agent of an agent DAG can run an action again while the attempt
+	// runs, and the request comes before the worker reports the new run, so
+	// the last status of an action is not final.
+	if dag.IsAgent() {
 		return nil
 	}
 	if node := statusNode(runStatus, stepName); node != nil && !nodeMayFetchSecret(node.Status) {

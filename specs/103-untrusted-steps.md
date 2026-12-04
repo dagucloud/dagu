@@ -217,7 +217,9 @@ The coordinator gives the value only when all these conditions are true:
 
 - the lease of the attempt is valid, as for any secret
 - the step is a step of the DAG of the attempt, and its `secrets` list names the secret
-- the attempt has no final status, and the step has no final status in the reports of the worker
+- the attempt has no final status, and the step has no final status in the reports of the worker.
+  The agent of a DAG of `type: agent` can run an action again, so an action has no final status
+  while its attempt runs
 
 Otherwise the request fails with `PermissionDenied`, and the step fails. The error names the step
 and the secret, and holds no value.

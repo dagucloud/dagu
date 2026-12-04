@@ -42,6 +42,13 @@ type stepSecretFixture struct {
 // step review lists the secret and waits for an approval. runStartSecrets names the secrets that a DAG-level field reads.
 func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFixture {
 	t.Helper()
+	return newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.RunStartSecrets = runStartSecrets })
+}
+
+// newStepSecretFixtureOf makes the attempt of newStepSecretFixture with the DAG
+// that edit changes.
+func newStepSecretFixtureOf(t *testing.T, edit func(*ir.DAG)) *stepSecretFixture {
+	t.Helper()
 	ctx := context.Background()
 	enc, err := crypto.NewEncryptor("test-key-for-step-secrets")
 	require.NoError(t, err)
@@ -66,7 +73,6 @@ func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFi
 		Labels:          ir.NewLabels([]string{"workspace=payments"}),
 		Secrets:         []secretref.Ref{{Name: "GIT_TOKEN", Ref: "prod/git-token"}},
 		SecretStepScope: true,
-		RunStartSecrets: runStartSecrets,
 		Steps: []ir.Step{
 			{Name: "push", Secrets: []string{"GIT_TOKEN"}},
 			{Name: "other"},
@@ -76,6 +82,7 @@ func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFi
 		},
 		HandlerOn: ir.HandlerOn{Exit: &ir.Step{Name: "on_exit", Secrets: []string{"GIT_TOKEN"}}},
 	}
+	edit(dag)
 	attempt, err := dagRunRepository.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
 	require.NoError(t, err)
 	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
@@ -200,6 +207,18 @@ func TestStepSecretRunStart(t *testing.T) {
 	f := newStepSecretFixture(t, "GIT_TOKEN")
 
 	resp, err := f.handler.ResolveSecretReference(context.Background(), f.request("", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+}
+
+// Spec 103, "Resolution": the agent of an agent DAG can run an action again
+// while the attempt runs, so an action that finished before still gets the
+// secret of its list.
+func TestStepSecretAgentAction(t *testing.T) {
+	t.Parallel()
+	f := newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.Type = ir.TypeAgent })
+
+	resp, err := f.handler.ResolveSecretReference(context.Background(), f.request("done", false))
 	require.NoError(t, err)
 	assert.Equal(t, stepSecretValue, resp.GetValue())
 }
