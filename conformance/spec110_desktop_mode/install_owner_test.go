@@ -14,13 +14,15 @@ import (
 )
 
 // dagu upgrade leaves an install with an install-owner marker to its owner:
-// it names the owner's way to update and changes nothing.
+// it names the owner's way to update and changes nothing, neither the binary
+// nor the profile, which it does not open.
 func TestUpgradeRefusesOwnedInstall(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	binary := harness.CopyBinary(t, dir)
 	before, err := os.Stat(binary)
 	require.NoError(t, err)
+	home := filepath.Join(t.TempDir(), "dagu")
 
 	owners := []struct{ marker, message string }{
 		{"desktop", "Installed with Dagu Desktop. Update from Dagu Desktop."},
@@ -32,12 +34,13 @@ func TestUpgradeRefusesOwnedInstall(t *testing.T) {
 		t.Run(owner.marker, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "install-owner"), []byte(owner.marker+"\n"), 0o600))
 
-			result := harness.NewRunner(t).WithBinary(binary).Run("upgrade")
+			result := harness.NewRunner(t).WithBinary(binary).RunWithEnv([]string{"DAGU_HOME=" + home}, "upgrade")
 			result.ExpectExitCode(1)
 			result.ExpectStderrContains(owner.message)
 		})
 	}
 
+	require.NoDirExists(t, home)
 	after, err := os.Stat(binary)
 	require.NoError(t, err)
 	require.Equal(t, before.Size(), after.Size())

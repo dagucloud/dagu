@@ -118,6 +118,18 @@ describe('UpdateBanner', () => {
     }
   });
 
+  // The owner's instruction needs no terminal.
+  it("keeps the owner's instruction on a phone", () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      renderBanner({ installMethod: 'apt', upgradeCommand: '' });
+      expect(screen.getByText(/Update with apt/)).toBeInTheDocument();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it('omits the run instruction when no single command updates Dagu', () => {
     renderBanner({ upgradeCommand: '' });
 

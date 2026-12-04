@@ -115,8 +115,12 @@ export function UpdateBanner() {
       storageKey={UPDATE_DISMISSED_KEY}
       dismissedValue={minorSeries(config.latestVersion)}
     >
-      {/* A phone has one line for it: the instruction is for a terminal. */}
-      {phone ? (
+      {/* The owner's instruction needs no terminal, so it shows on a phone
+          too. Other instructions are for a terminal, and a phone has one
+          line for the notice. */}
+      {ownerNotice ? (
+        <I18nTemplate text={ownerNotice} values={values} />
+      ) : phone ? (
         <I18nTemplate
           text="Update available: v{current} → {latest} {guideLink}"
           values={values}
@@ -142,8 +146,6 @@ export function UpdateBanner() {
           text="Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}"
           values={values}
         />
-      ) : ownerNotice ? (
-        <I18nTemplate text={ownerNotice} values={values} />
       ) : config.upgradeCommand ? (
         <I18nTemplate
           text="Update available: v{current} → {latest} {guideLink} · Run {command} to update"
