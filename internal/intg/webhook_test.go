@@ -208,6 +208,32 @@ steps:
 		})
 	})
 
+	// Withholding a body from params given as JSON leaves every other param
+	// as it was written, an object still an object.
+	t.Run("WithheldFromJSONParamsOnly", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-withheld-json-params
+
+steps:
+  - name: params
+    run: echo "${#WEBHOOK_PAYLOAD} $DAG_PARAMS_JSON $DAGU_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PARAMS
+`)
+		params := `{"WEBHOOK_PAYLOAD":"` + strings.Repeat("a", 200_000) + `","options":{"dryRun":false}}`
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS": `0 {"options":{"dryRun":false}} {"options":{"dryRun":false}}`,
+		})
+	})
+
 	// No environment value can hold a NUL byte, so a body holding one reaches
 	// steps only as a file, byte for byte.
 	t.Run("NULOnlyAsFile", func(t *testing.T) {
@@ -307,7 +333,7 @@ steps:
 	})
 
 	// Params given as JSON of any shape, here an array of objects, reach the
-	// params JSON that steps see without the body.
+	// params JSON that steps see without the body and otherwise as written.
 	t.Run("NULNotThroughJSONArrayParams", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
@@ -317,6 +343,7 @@ name: webhook-nul-json-array-params
 
 params:
   - WEBHOOK_PAYLOAD: ""
+  - options: ""
 
 steps:
   - name: params
@@ -327,12 +354,12 @@ steps:
       shell: bash
     output: PARAMS
 `)
-		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(`[{"WEBHOOK_PAYLOAD":"a\u0000b"}]`))
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(`[{"WEBHOOK_PAYLOAD":"a\u0000b"},{"options":{"dryRun":false}}]`))
 		require.NoError(t, err)
 		dag.DAG = loaded
 		dag.Agent().RunSuccess(t)
 		dag.AssertOutputs(t, map[string]any{
-			"PARAMS": "{} {} {} 610062",
+			"PARAMS": `[{},{"options":{"dryRun":false}}] [{},{"options":{"dryRun":false}}] [{},{"options":{"dryRun":false}}] 610062`,
 		})
 	})
 }

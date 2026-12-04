@@ -2482,23 +2482,93 @@ func detectJSONParams(input string) string {
 }
 
 // buildResolvedParamsJSON returns the params as JSON: the input itself when
-// it is JSON that names no withheld param, which keeps its structure, else
-// the resolved params without the withheld ones.
+// it is JSON, which keeps its structure, without the members that name a
+// withheld param; else the resolved params without the withheld ones.
 func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, error) {
-	if paramsJSON := detectJSONParams(rawInput); paramsJSON != "" && !withholdsParam(paramsJSON) {
-		return paramsJSON, nil
+	if paramsJSON := detectJSONParams(rawInput); paramsJSON != "" {
+		if kept, ok := withoutWithheldParams(paramsJSON); ok {
+			return kept, nil
+		}
 	}
 	return marshalParamPairs(paramPairs)
 }
 
-// withholdsParam reports whether the JSON params input names a param whose
-// value is withheld, reading it as the params of a run are read. Input that
-// cannot be read so counts as naming one.
-func withholdsParam(input string) bool {
-	pairs, err := tryParseJSONParams(input)
-	return err != nil || slices.ContainsFunc(pairs, func(pair paramPair) bool {
-		return ir.WithheldParam(pair.Name, pair.Value)
-	})
+// withoutWithheldParams returns JSON params input without each member that
+// names a withheld param, in each shape that params are read from: an object,
+// or an array of objects and positional values. Every other value keeps its
+// JSON as written, and so its type. Input that withholds nothing is returned
+// as is. It reports false for input that is not such JSON.
+func withoutWithheldParams(input string) (string, bool) {
+	if strings.HasPrefix(input, "{") {
+		return withoutWithheldMembers(input)
+	}
+	var items []json.RawMessage
+	if json.Unmarshal([]byte(input), &items) != nil {
+		return "", false
+	}
+	kept := make([]string, len(items))
+	withheld := false
+	for i, item := range items {
+		kept[i] = string(item)
+		if len(item) == 0 || item[0] != '{' {
+			continue
+		}
+		object, ok := withoutWithheldMembers(kept[i])
+		if !ok {
+			return "", false
+		}
+		withheld = withheld || object != kept[i]
+		kept[i] = object
+	}
+	if !withheld {
+		return input, true
+	}
+	return "[" + strings.Join(kept, ",") + "]", true
+}
+
+// withoutWithheldMembers returns the JSON object without each member that
+// names a withheld param, or the object as is when none does.
+func withoutWithheldMembers(object string) (string, bool) {
+	decoder := json.NewDecoder(strings.NewReader(object))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", false
+	}
+	var members []string
+	withheld := false
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return "", false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return "", false
+		}
+		if ir.WithheldParam(name, jsonParamValueText(value)) {
+			withheld = true
+			continue
+		}
+		key, err := json.Marshal(name)
+		if err != nil {
+			return "", false
+		}
+		members = append(members, string(key)+":"+string(value))
+	}
+	if !withheld {
+		return object, true
+	}
+	return "{" + strings.Join(members, ",") + "}", true
+}
+
+// jsonParamValueText returns the param text of a JSON value, as params read
+// from JSON give it.
+func jsonParamValueText(value json.RawMessage) string {
+	decoded, ok := decodeJSONNumbers(string(value))
+	if !ok {
+		return string(value)
+	}
+	return jsonParamText(decoded)
 }
 
 func parseDAGRetryInterval(v any) (time.Duration, string, error) {
