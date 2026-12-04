@@ -586,6 +586,11 @@ Rules:
 - A run that a webhook starts belongs to the project the URL reached. It
   waits in that project's queue, and the request gets `200` once it is
   queued, in the default project and in every other one.
+- The scheduler holds one Dagu Cloud relay connection for the public
+  webhook URLs of every project it schedules. A delivery to a public URL
+  queues its run in the project of the webhook that has the URL. A
+  project that is not scheduled, missing or marked deleting, has its
+  public URLs left out of the relay's set.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.

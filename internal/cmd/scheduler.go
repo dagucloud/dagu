@@ -114,8 +114,8 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 }
 
 // unitDependencies returns the dependencies of the scheduler unit of
-// project p, from its stores and the stores every project shares. A unit
-// holds no public webhook URL: the webhooks are the default project's. Its
+// project p, from its stores and the stores every project shares. The
+// unit's webhooks go into the relay the scheduler holds. Its
 // restart scanner sees the leases of its project's runs on workers, and
 // whether the coordinator still holds one of its runs for a worker; the unit
 // sends no run to a worker, so its queues read neither.
@@ -151,6 +151,15 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
+	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
+		webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
+		if err != nil {
+			logger.Warn(ctx, "The project's public webhook URLs are not relayed because its webhook store is unavailable",
+				slog.String("project", p.Name), tag.Error(err))
+		} else {
+			deps.Webhooks = webhooks
+		}
+	}
 	return deps, nil
 }
 

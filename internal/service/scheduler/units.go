@@ -119,6 +119,14 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	return unit, nil
 }
 
+// projectName names the scheduler's project.
+func (s *Scheduler) projectName() string {
+	if s.scope.project == "" {
+		return project.DefaultName
+	}
+	return s.scope.project
+}
+
 // startAsUnit migrates the suspension state of the unit's project and
 // starts the unit. The unit's loops run on wg until ctx ends or the unit
 // stops.

@@ -190,26 +190,26 @@ type enqueued struct {
 	dagName, runID, params string
 }
 
-func (r *fakeRuns) DAG(_ context.Context, dagName string) (*ir.DAG, error) {
-	if dagName == "missing" {
+func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
+	if wh.DAGName == "missing" {
 		return nil, errors.New("DAG missing not found")
 	}
-	return &ir.DAG{Name: dagName, Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
+	return &ir.DAG{Name: wh.DAGName, Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
 }
 
-func (r *fakeRuns) Queued(context.Context, *ir.DAG) (int, error) {
+func (r *fakeRuns) Queued(context.Context, *auth.Webhook, *ir.DAG) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.queued, nil
 }
 
-func (r *fakeRuns) Enqueue(_ context.Context, dagName string, _ *ir.DAG, runID, params string) error {
+func (r *fakeRuns) Enqueue(_ context.Context, wh *auth.Webhook, _ *ir.DAG, runID, params string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return r.err
 	}
-	r.enqueued = append(r.enqueued, enqueued{dagName, runID, params})
+	r.enqueued = append(r.enqueued, enqueued{wh.DAGName, runID, params})
 	return nil
 }
 
