@@ -727,6 +727,11 @@ func loadInProcessDAG(
 		err = errMissingDAGPath
 	}
 	if err == nil && req.NodeStep != "" {
+		// The step may be a handler of the base config, which the load above
+		// skips, so the child takes the handlers its parent runs.
+		if req.ParentDAG != nil {
+			dag.HandlerOn = req.ParentDAG.HandlerOn
+		}
 		dag, err = dag.NodeStepChild(req.NodeStep)
 	}
 	if err != nil {
@@ -755,9 +760,12 @@ func inProcessLoadOptions(
 	workDir string,
 ) []spec.LoadOption {
 	cfg := config.GetConfig(ctx)
+	// The child keeps the skills of the DAG it was resolved to, so the load
+	// reads no skills directory.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(req.DAG.Name),
 		spec.WithSkipBaseHandlers(),
+		spec.WithSkills(childSkills(req)),
 	}
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))

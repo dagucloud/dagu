@@ -410,6 +410,7 @@ func newScheduler(
 				sc.artifactDir,
 				sc.baseConfig,
 				sc.workspaceBaseConfigDir,
+				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
 				runID,
@@ -793,6 +794,11 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 			StartedAt: time.Now(),
 		}
 		if err := s.serviceRegistry.Register(ctx, serviceregistry.ServiceNameScheduler, hostInfo); err != nil {
+			if s.units != nil {
+				// A project delete waits only for the processes it finds
+				// registered, so an unlisted one could still run its DAGs.
+				return fmt.Errorf("failed to register with service registry: %w", err)
+			}
 			logger.Error(ctx, "Failed to register with service registry", tag.Error(err))
 			// Continue anyway - service registry is not critical
 		} else {
@@ -877,7 +883,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		return err
 	}
-	s.units.start(ctx, &wg)
+	if err := s.units.start(ctx, &wg); err != nil {
+		return fmt.Errorf("start the project units: %w", err)
+	}
 
 	// A hold a previous process left behind would pause this one for nobody.
 	s.wakeHold.clearStale(ctx)
@@ -1398,6 +1406,7 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.artifactDir,
 		s.scope.baseConfig,
 		s.scope.workspaceBaseConfigDir,
+		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,
 		runID,

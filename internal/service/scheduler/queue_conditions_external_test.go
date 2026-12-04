@@ -1587,6 +1587,10 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx cont
 	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
+func (*queueConditionDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }

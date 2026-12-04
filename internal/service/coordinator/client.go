@@ -412,6 +412,7 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
+		spec.WithSkills(task.Skills),
 	}
 	if task.SourceWorkDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(task.SourceWorkDir))

@@ -12,7 +12,9 @@ the cache of [Source of truth](#source-of-truth). `PUT /skills/{name}` creates o
 write and delete one file, under the preconditions of
 [Preconditions and conflicts](#preconditions-and-conflicts). Unit tests cover them, and a
 conformance test covers discovery. `GET /skills/{name}/download` and `POST /skills-download`
-stream ZIP files. The use of a skill by a step, its transfer to a worker and the UI come later.
+stream ZIP files. A `chat.completion` step uses skills as
+[Spec 090](090-agent-tools.md#skills) states, also on a worker, and `dagu validate` refuses a skill
+with an error. The UI comes later.
 
 ## Scope
 
@@ -29,7 +31,8 @@ This spec does not define:
 - the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
 - the record of the version of a skill that a run uses, and its transfer to a worker. See
   [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
-- the UI for skills, and `dagu validate` for skills
+- the UI for skills, and `dagu validate` for skills. See
+  [Spec 090](090-agent-tools.md#skill-errors).
 - the upload of a ZIP file, a command that checks a skill, and the other items of [Open items](#open-items)
 
 ## Goal

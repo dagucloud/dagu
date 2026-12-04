@@ -61,18 +61,8 @@ func openProject(
 	return stores, nil
 }
 
-// followProjects keeps the stores of every registered project open, and
-// records the projects it releases, until ctx ends, and returns the cache
-// that holds them. It does nothing and returns nil while projects are off,
-// since the default project is then the only one.
-func (c *Context) followProjects(ctx context.Context) *file.ProjectStoreCache {
-	cache := c.newProjectStoreCache()
-	runProjectStores(ctx, cache)
-	return cache
-}
-
-// newProjectStoreCache returns the cache that followProjects runs, or nil
-// while projects are off.
+// newProjectStoreCache returns the cache of every registered project's
+// stores, which runProjectStores runs, or nil while projects are off.
 func (c *Context) newProjectStoreCache() *file.ProjectStoreCache {
 	if !c.Config.ProjectsEnabled {
 		return nil

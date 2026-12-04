@@ -65,12 +65,17 @@ type Stored struct {
 type ImportOptions struct {
 	// Replace replaces an inventory whose name exists, keeping its ID.
 	Replace bool
+	// Prune makes the imported inventories the only ones: it replaces those
+	// whose names exist, as Replace does, and deletes every other.
+	Prune bool
 	// DryRun checks the import and stores nothing.
 	DryRun bool
 }
 
-// ImportResult lists the imported inventories by name, in import order.
+// ImportResult lists the imported inventories by name, in import order, and
+// the inventories a pruning import deleted, in name order.
 type ImportResult struct {
 	Created  []string
 	Replaced []string
+	Deleted  []string
 }

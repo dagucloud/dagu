@@ -25,6 +25,8 @@ type buildContext struct {
 	index int
 
 	customStepTypes *customStepTypeRegistry
+	// skillLoads keeps the skills that the build of one file reads.
+	skillLoads *skillLoads
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
@@ -107,6 +109,8 @@ const (
 	// run, also when the worker selector reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
+	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
+	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read
 )
 
 // buildOpts is used to control the behavior of the builder.
@@ -131,6 +135,9 @@ type buildOpts struct {
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.
 	DAGsDir string
+	// Skills are the skills of a run that a load with buildFlagGivenSkills
+	// takes instead of reading the skill folders.
+	Skills []ir.SkillEntry
 	// DefaultWorkingDir is the default working directory for DAGs without explicit workingDir.
 	DefaultWorkingDir string
 	// SourceFile is the path the DAG was authored at. It is set when the

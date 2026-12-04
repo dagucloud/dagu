@@ -30,7 +30,32 @@ const (
 // validateStep checks the chat settings that the generic step checks leave
 // out.
 func validateStep(step ir.Step) error {
-	return validateOutputSchema(step)
+	if err := validateOutputSchema(step); err != nil {
+		return err
+	}
+	return validateToolNames(step)
+}
+
+// validateToolNames checks that no tool of the step takes the name of a tool
+// that Dagu adds for a skill: load_skill and read_skill_file. The check of the
+// respond tool is in validateOutputSchema.
+func validateToolNames(step ir.Step) error {
+	cfg := step.LLM
+	if cfg == nil || !cfg.HasSkills() {
+		return nil
+	}
+	for i, entry := range cfg.ToolEntries {
+		path := agenttools.EntryPath(entry, i)
+		switch name := entry.ToolName(); name {
+		case agenttools.LoadSkillToolName:
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
+		case agenttools.ReadSkillFileToolName:
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that reads a file of a skill", name))
+		}
+	}
+	return nil
 }
 
 // validateOutputSchema checks that the model can answer a step's
@@ -183,11 +208,13 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 // model.
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
+	definitions := toolDefinitions(tools)
 	if e.toolRegistry.HasTools() {
 		e.toolExecutor = e.newToolExecutor(ctx, runtime.GetEnv(ctx).WorkingDir, cfg)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
+		definitions = append(e.toolRegistry.ToolDefinitions(), definitions...)
 	}
-	e.savedToolDefinitions = toolDefinitions(tools)
+	e.recordCatalog(ctx, definitions)
 
 	conv := newConversation(allMessages)
 	corrected := false
@@ -195,7 +222,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 	for range maxIterations {
 		req := &llmpkg.ChatRequest{
 			Model:       cfg.Model,
-			Messages:    withInstruction(conv.request(ctx)),
+			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))),
 			Temperature: cfg.Temperature,
 			MaxTokens:   cfg.MaxTokens,
 			TopP:        cfg.TopP,

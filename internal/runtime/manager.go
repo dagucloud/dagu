@@ -197,7 +197,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 		// Stop all matching DAG runs
 		var stopErrors []error
 		for _, runID := range matchingRunIDs {
-			if err := m.stopSingleDAGRun(ctx, dag, runID); err != nil {
+			if err := m.stopSingleDAGRun(ctx, dag, runID, ""); err != nil {
 				stopErrors = append(stopErrors, fmt.Errorf("failed to stop DAG run %s: %w", runID, err))
 			}
 		}
@@ -211,16 +211,33 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 	}
 
 	// If dagRunID is specified, stop just that specific run
-	return m.stopSingleDAGRun(ctx, dag, dagRunID)
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, "")
+}
+
+// StopAttempt stops one attempt of a DAG-run, as Stop does for the run. It
+// changes no other attempt's saved state: while another attempt reads as the
+// run's latest, it only asks the run's socket to stop when attemptID holds a
+// fresh process record, and returns an error wrapping dagrun.ErrNoStatusData
+// when the socket does not answer. The socket belongs to the run, so a retry
+// that started after attemptID ended can receive that request.
+func (m *Manager) StopAttempt(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
+	ctx = logger.WithValues(ctx, tag.DAG(dag.Name), tag.AttemptID(attemptID))
+	logger.Info(ctx, "Stopping DAG")
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID)
 }
 
 // stopSingleDAGRun stops a single DAG run by its ID. For explicit run IDs, it
 // can also cancel a failed root run that is waiting for DAG-level auto-retry.
-func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+// A non-empty attemptID limits it to that attempt.
+func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	// Set run ID in context for all logs in this function
 	ctx = logger.WithValues(ctx, tag.RunID(dagRunID))
 	runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
 	run, findErr := m.dagRunRepository.FindAttempt(ctx, runRef)
+	if findErr == nil && attemptID != "" && run.ID() != attemptID {
+		// The latest attempt is another one, whose state is not touched.
+		run, findErr = nil, fmt.Errorf("%w: attempt %s is not the latest", dagrun.ErrNoStatusData, attemptID)
+	}
 
 	if findErr == nil {
 		status, statusErr := run.ReadStatus(ctx)
@@ -237,7 +254,18 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID st
 	}
 
 	// Check if the process is running locally using proc store
-	alive, err := m.procRepository.IsRunAlive(ctx, dag.ProcGroup(), runRef)
+	var (
+		alive bool
+		err   error
+	)
+	// While the named attempt is the run's latest, the run's record counts
+	// as it does for Stop, so a record whose attempt ID does not match, as
+	// one an earlier version wrote, still reaches the socket.
+	if attemptID != "" && findErr != nil {
+		alive, err = m.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), runRef, attemptID)
+	} else {
+		alive, err = m.procRepository.IsRunAlive(ctx, dag.ProcGroup(), runRef)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to retrieve status from proc store: %w", err)
 	}

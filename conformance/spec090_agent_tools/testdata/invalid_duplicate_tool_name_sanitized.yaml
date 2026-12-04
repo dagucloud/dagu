@@ -1,0 +1,13 @@
+working_dir: .
+env:
+  - LLM_BASE_URL: ${LLM_BASE_URL}
+steps:
+  - action: chat.completion
+    with:
+      prompt: help the customer
+      provider: local
+      model: test-model
+      base_url: $LLM_BASE_URL
+      dags:
+        - name: ops_notify
+        - name: ops.notify

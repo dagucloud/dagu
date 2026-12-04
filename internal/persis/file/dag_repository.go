@@ -133,6 +133,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
 		BaseConfigPath:         src.baseConfig,
 		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
+		DAGsDir:                src.paths.DAGsDir,
 		Calendars:              src.calendars,
 	}), nil
 }

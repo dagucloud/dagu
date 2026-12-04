@@ -383,3 +383,33 @@ func TestBuildToolRegistryChecksOnlyModelInputs(t *testing.T) {
 		})
 	}
 }
+
+// The record of the catalog gives the source of each tool and keeps the fixed
+// inputs out of the schemas.
+func TestToolDefinitionsRecordTheSource(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"refund": toolDAG("refund", "Refund", "customer_id", "amount"),
+		"lookup": toolDAG("lookup", "Lookup"),
+	})
+	refund := dagEntry("refund")
+	refund.Params = map[string]ir.ToolParam{"customer_id": {Value: "c-42"}}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
+		ToolEntries: []ir.ToolEntry{refund, listedEntry("lookup")},
+		Skills:      []ir.SkillEntry{skillEntry("tone", "Be kind.")},
+	})
+	require.NoError(t, err)
+
+	definitions := registry.ToolDefinitions()
+	sources := make(map[string]string, len(definitions))
+	for _, def := range definitions {
+		sources[def.Name] = def.Source
+	}
+	assert.Equal(t, map[string]string{"refund": "dag:refund", "lookup": "dag:lookup", "load_skill": "skills"}, sources)
+	record, err := json.Marshal(definitions)
+	require.NoError(t, err)
+	assert.Contains(t, string(record), "amount")
+	assert.NotContains(t, string(record), "customer_id")
+	assert.NotContains(t, string(record), "c-42")
+}

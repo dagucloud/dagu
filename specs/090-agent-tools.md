@@ -24,8 +24,30 @@ Implemented:
   configuration block `agent_tools`, and the stop at start when
   `DAGU_AGENT_TOOLS` exists. The catalog of DAG tools counts against
   `max_tools`.
+- The key `skills` in the `with` of a `chat.completion` step and in the
+  `llm` block, the tools `load_skill` and `read_skill_file`, the section
+  `Skills` of the system message, and the errors of
+  [Skill errors](#skill-errors). For now the DAG that Dagu saves for the run
+  holds the name, the description, the hash and the body of each skill, the
+  path, the size and the SHA-256 of each text file of `references/` and
+  `scripts/`, and the text of each file that `read_skill_file` returns,
+  instead of a store of the versions. The limit of 4 MiB of
+  [Skill list](#skill-list) bounds this text. A run on a worker and a child
+  DAG that runs in the same process use the skills of the DAG of the run, as
+  [Skill list](#skill-list) states: neither reads a skills directory. A
+  run on a worker that calls a DAG of another file whose steps use skills
+  fails when the worker reads that DAG from the coordinator, which sends it
+  without its skills.
+- The [Record](#record) and the [Skill record](#skill-record) of a
+  `chat.completion` step: the source `dag:<name>` of a DAG tool and
+  `skills` of `load_skill` and `read_skill_file`, and the name, the
+  description and the hash of each skill. A secret value of the run in the
+  description of a skill is masked, as in the system message. The tool
+  `respond` of [Spec 059](059-chat-completion.md) is not a tool of the
+  catalog and has no source.
 
-Not implemented yet: the keys `skills` and `tool_for`; the inline entry of
+Not implemented yet: the store of the versions of a skill; the key
+`tool_for`; the inline entry of
 `mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
@@ -135,11 +157,14 @@ The `skills` key is a list of skill names. Each item is a string. An object
 item is a validation error. A value that is not a list gives the same error on
 both actions: `skills must be a list of skill names`. An empty list is valid.
 The key is valid in the `with` of a `chat.completion` step, in the `with` of an
-`agent.run` step, and in the `llm` block. A step names at most 20 skills. Dagu
+`agent.run` step, and in the `llm` block. In the `llm` of another action, such
+as `browser.run`, it is a validation error. A step names at most 20 skills. Dagu
 counts the names before it reads a folder. A name that occurs twice counts
 once. The catalog of the skills is the lines `- <name>: <description>`. Its
 estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
-body in [Spec 096](096-skills.md#the-rules).
+body in [Spec 096](096-skills.md#the-rules). The text of the skills of a step
+is at most 4194304 bytes (4 MiB): the bodies, and the files that
+`read_skill_file` returns.
 
 Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
 the run names each skill by its name and its hash, the version of
@@ -163,9 +188,16 @@ an error result to the model.
 
 When a skill has a text file in `references/` or `scripts/`, Dagu adds the
 tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
-the text of one such file of the version that the run names. Any other path,
-and a file that Spec 096 marks `file-too-large-to-read`, give an error result
-to the model.
+the text of one such file of the version that the run names. The file
+`.gitkeep` is not such a file. Any other path, and a file that Spec 096 marks
+`file-too-large-to-read`, give an error result to the model. The path is
+the path of the file in the skill folder, with `/` separators, as the result
+of `load_skill` lists it; another spelling gives an error result. Dagu limits
+the result with the limit `tool_result_max_bytes`.
+
+The result of `load_skill` lists the files that `read_skill_file` returns,
+at most 100. When a skill has more, the result gives the number of the files
+that it does not list.
 
 Dagu adds the section `Skills` to the first system message of each request. It
 puts a system message first when the request has none. The section lists each
@@ -197,7 +229,8 @@ names the skill, the file and the rule.
 
 - a skill that does not exist
 - a skill that breaks a rule of the format. See [Spec 096](096-skills.md).
-- more than 20 skills in one step, or a catalog above 2000 tokens
+- more than 20 skills in one step, a catalog above 2000 tokens, or more than
+  4 MiB of skill text in one step. The error gives the number and the limit.
 - an item of `skills` that is not a string
 
 ## The key dags
@@ -242,7 +275,9 @@ agent data.
 `params` is a map from an input name to a value. It is valid on an entry of
 `dags`.
 
-A value is fixed, unless it is an object whose only key is `from_ai`.
+A value is fixed, unless it is an object with the key `from_ai`. That object
+has no other key; an object deeper in a fixed value is fixed data, whatever
+its keys.
 Dagu resolves a fixed value when it builds the catalog. The schema that the
 model sees does not contain a fixed input. A model argument that names a
 fixed input gives an error result, as for each input that the schema does not
@@ -542,6 +577,8 @@ gives the path of the key.
   an object
 - an item of the deprecated list form of `tools` that is not the name of a DAG
 - an entry with no `name`, or an inline entry with no `name` or no `url`
+- an input of `params` with `from_ai` and another key. The error names the
+  input and the other key.
 - an entry of `mcp_servers` with both `connection` and `url`
 - two entries or tool steps that give the same tool name, a tool name above
   64 characters, two inline entries with the same `name`, or an inline entry
@@ -716,7 +753,33 @@ steps:
 
 ## Conformance
 
-Black-box tests go in `conformance/spec090_agent_tools/`. No test is there
-yet. The tests use a local OpenAI-compatible endpoint and a local MCP server.
-They need no external service. The tests of [Spec 091](091-agent-node.md)
-cover the keys `dags` and `tools` of `agent.run` and its tool bridge.
+The binary-level tests are in `conformance/spec090_agent_tools/`. They cover
+part of the implemented behavior on `chat.completion` steps. The table lists
+what each test proves. They use a local OpenAI-compatible endpoint and need no
+external service. The tests of [Spec 091](091-agent-node.md) will cover the
+keys `dags` and `tools` of `agent.run` and its tool bridge.
+
+| Test | Proves |
+| --- | --- |
+| `TestDAGWithoutDescriptionGetsADefault` | A DAG with no description is offered with the description `Run the DAG <name>.` |
+| `TestFixedInputIsHiddenAndApplied` | A fixed input of `params` is absent from the schema that the model sees and reaches the child run. A `from_ai` description replaces the description of the input. |
+| `TestModelArgumentForAFixedInputIsAnErrorResult` | A model argument that names a fixed input gives an error result, and no child run gets the value of the model. |
+| `TestValidateRejectsBadToolEntries` | `dagu validate` rejects a tool map on `chat.completion`, an item of the list form that is not a DAG name, the list form beside `dags`, an unknown key of an entry and an entry with no `name`, with the path of the key. |
+| `TestValidateRejectsAKeyBesideFromAI` | `dagu validate` rejects an input of `params` with `from_ai` and another key, with the path of the input and the other key, and without the value. |
+| `TestValidateAcceptsTheDeprecatedToolsList` | `dagu validate` accepts the list form of `tools` with exit code 0 and prints the deprecation warning. |
+| `TestValidateRejectsBadToolNames` | Two entries with one tool name, also after the character rule, and a tool name above 64 characters are validation errors that name the paths. |
+| `TestMaxToolsFailsTheStep` | A catalog above `max_tools` fails the step with the number and the limit, and the model gets no request. |
+| `TestConfigMaxToolsAppliesToEachStep` | `agent_tools.max_tools` of the configuration limits a step with no limit, and the value of the step wins. |
+| `TestToolResultIsCutAtTheLimit` | A tool result above `tool_result_max_bytes` is cut to the limit, keeps its head and splits no character. |
+| `TestValidateRejectsLimitsOutOfRange` | `dagu validate` rejects a `max_tools` below 1 and a negative `tool_result_max_bytes`. |
+| `TestAgentToolsConfigIsClosedAndStrict` | An unknown key, a duplicate key, a wrong type and a value out of range in `agent_tools` stop Dagu, and a string value is shown by its kind only. |
+| `TestAgentToolsConfigIsFileOnly` | `DAGU_AGENT_TOOLS` stops Dagu without showing its value, and the variables of the keys set nothing. |
+| `TestConfigValuesPrintTheAgentToolsLimits` | `dagu config --values` prints each key of `agent_tools` with its value and its source. |
+| `TestSkillsSectionAndLoadSkillTool` | A step with skills gets the section `Skills` in the system message and the tool `load_skill`, whose schema lists the names. The section holds no body. |
+| `TestLoadSkillReturnsTheBodyOnEachCall` | `load_skill` returns the body of the skill on each call. |
+| `TestReadSkillFile` | `read_skill_file` returns the text of a file of `references/`, and a path outside the files of the skill gives an error result with no text of the other file. |
+| `TestLoadSkillCountsAgainstMaxTools` | `load_skill` counts against `max_tools`. |
+| `TestValidateRejectsBadSkills` | `dagu validate` rejects a missing skill, a skill that breaks a rule of Spec 096, an item that is not a name, and a DAG tool named `load_skill`, with the item, the skill and the rule. |
+| `TestSkillsNextToTheDAGFileAreNotRead` | A folder `skills` next to the DAG file is not read: only the folder `skills` of the DAGs directory is. |
+| `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, in one skill or in several that each fit below it, with the number and the limit. |
+| `TestDispatchedRunUsesTheSkillsOfTheRun` | A run on a worker with no skills directory uses the skills of the DAG of the run. The step messages API returns the source of each tool and the name, the description and the hash of each skill. |

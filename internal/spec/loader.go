@@ -193,6 +193,26 @@ func SkipSchemaValidation() LoadOption {
 	}
 }
 
+// SkipSkillRead keeps the names of a skills list and reads no skill folder:
+// each skill holds its name only. It serves a load whose skills come from the
+// DAG of a stored run, or that never runs the steps.
+func SkipSkillRead() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagSkipSkillRead
+	}
+}
+
+// WithSkills gives the skills that a run received, such as those that a
+// dispatch carries. A skills list takes each skill it names from skills and
+// reads no skill folder. A name that skills does not hold is a validation
+// error. SkipSkillRead takes precedence.
+func WithSkills(skills []ir.SkillEntry) LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagGivenSkills
+		o.Skills = skills
+	}
+}
+
 // WithSkipBaseHandlers skips merging handlerOn from base config.
 // This is used for sub-DAG runs to prevent handler inheritance from base config.
 // Sub-DAGs should have their own handlers defined explicitly if needed.
@@ -584,6 +604,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		}
 	}
 
+	ctx.skillLoads = &skillLoads{}
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
 		docBase := fileBase
@@ -597,6 +618,9 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		}
 
 		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
+		if err == nil && ctx.opts.Has(buildFlagGivenSkills) && !ctx.opts.Has(buildFlagSkipSkillRead) {
+			err = checkGivenSkills(dag, ctx.opts.Skills)
+		}
 		if err != nil {
 			return nil, documentError(docs, doc.index, err)
 		}
@@ -605,6 +629,9 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	}
 	if err := validateUniqueNames(dags); err != nil {
 		return nil, err
+	}
+	for _, dag := range dags {
+		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}
 	return dags, nil
 }

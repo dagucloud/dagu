@@ -46,6 +46,25 @@ func untrustedPlan(t *testing.T, cfg config.UntrustedConfig, workDir string, ste
 	return ph
 }
 
+// untrustedHandlerPlan is untrustedPlan with the handlers of the run: both
+// the runner and the DAG of the run context get them.
+func untrustedHandlerPlan(t *testing.T, cfg config.UntrustedConfig, handlers ir.HandlerOn, steps ...ir.Step) planHelper {
+	t.Helper()
+	r := setupRunner(t, func(c *runtime.Config) {
+		c.OnInit, c.OnSuccess, c.OnFailure = handlers.Init, handlers.Success, handlers.Failure
+		c.OnAbort, c.OnExit, c.OnWait = handlers.Abort, handlers.Exit, handlers.Wait
+	})
+	r.Config.Untrusted = cfg
+	ph := r.newPlan(t, steps...)
+	ph.steps = steps
+	ph.handlerOn = handlers
+	ph.contextOpts = []runtime.ContextOption{runtime.WithWorkDir(ph.workDir)}
+	return ph
+}
+
+// printDAGUNames prints the names of the DAGU_ variables of the process.
+const printDAGUNames = `env | grep '^DAGU_' | cut -d= -f1 | sort | tr '\n' ' '`
+
 func skipWithoutPosixShell(t *testing.T) {
 	t.Helper()
 	if windowsShellTest() {
@@ -105,16 +124,54 @@ func TestUntrustedStepWithIsolationOff(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 
-	names := `env | grep '^DAGU_' | cut -d= -f1 | sort | tr '\n' ' '`
 	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
-		newStep("verify", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(names), withOutput("NAMES")),
-		newStep("check", withEnvVars("DAGU_TEST_VAR=x"), withScript(names), withOutput("NAMES")),
+		newStep("verify", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
+		newStep("check", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
 	).assertRun(t, ir.Succeeded)
 
 	verify := result.nodeByName(t, "verify")
 	assert.Equal(t, "DAGU_OUTPUT_FILE", verify.OutputVariablesMap()["NAMES"])
 	assert.Contains(t, result.nodeByName(t, "check").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
 	stderr, err := os.ReadFile(verify.NodeData().State.Stderr)
+	require.NoError(t, err)
+	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
+}
+
+// An untrusted handler takes the path of an untrusted step: without a
+// restricted user and with the isolation on, it fails before its process
+// starts.
+func TestUntrustedHandlerNeedsIsolation(t *testing.T) {
+	t.Parallel()
+	skipWithoutPosixShell(t)
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	cleanup := newStep("cleanup", withUntrusted(), withCommand("touch "+marker))
+	result := untrustedHandlerPlan(t, config.UntrustedConfig{}, ir.HandlerOn{Exit: &cleanup},
+		successStep("build")).assertRun(t, ir.Failed)
+
+	result.assertNodeStatus(t, "build", ir.NodeSucceeded)
+	result.assertNodeStatus(t, "cleanup", ir.NodeFailed)
+	require.ErrorIs(t, result.nodeByName(t, "cleanup").Error(), untrusted.ErrIsolationRequired)
+	assert.NoFileExists(t, marker)
+}
+
+// With untrusted.isolation off, an untrusted failure handler runs without the
+// DAGU_ variables but DAGU_OUTPUT_FILE, and its log says that the isolation
+// is off. The trusted exit handler after it keeps its DAGU_ variables.
+func TestUntrustedHandlerWithIsolationOff(t *testing.T) {
+	t.Parallel()
+	skipWithoutPosixShell(t)
+
+	collect := newStep("collect", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
+	notify := newStep("notify", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
+	result := untrustedHandlerPlan(t, config.UntrustedConfig{IsolationOff: true},
+		ir.HandlerOn{Failure: &collect, Exit: &notify}, failStep("build")).assertRun(t, ir.Failed)
+
+	collected := result.nodeByName(t, "collect")
+	result.assertNodeStatus(t, "collect", ir.NodeSucceeded)
+	assert.Equal(t, "DAGU_OUTPUT_FILE", collected.OutputVariablesMap()["NAMES"])
+	assert.Contains(t, result.nodeByName(t, "notify").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
+	stderr, err := os.ReadFile(collected.NodeData().State.Stderr)
 	require.NoError(t, err)
 	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
 }
@@ -210,6 +267,32 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(stderr), "untrusted: this trusted step runs with the private HOME "+homes[0])
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
+}
+
+// A run whose only untrusted step is a handler is a run with an untrusted
+// step: with isolation, a trusted step and a trusted handler whose HOME the
+// restricted user can write each get a private HOME.
+func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "linux" {
+		t.Skip("the restricted user exists on Linux only")
+	}
+
+	shared := t.TempDir()
+	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
+	printHome := withScript(`printf '%s' "$HOME"`)
+	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
+	// The untrusted handler makes the run isolated and does not run.
+	cleanup := newStep("cleanup", withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true"))
+	cfg := config.UntrustedConfig{Enabled: true, UID: 64011, GID: 64011}
+	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
+		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
+
+	result.assertNodeStatus(t, "cleanup", ir.NodeSkipped)
+	for _, name := range []string{"check", "notify"} {
+		home := result.nodeByName(t, name).OutputVariablesMap()["H"]
+		assert.True(t, strings.HasPrefix(filepath.Base(home), "dagu-home-"), "%s: %s", name, home)
+	}
 }
 
 // In a run with an untrusted step, a redirect into the work directory does not

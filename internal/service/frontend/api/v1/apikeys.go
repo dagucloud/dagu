@@ -110,6 +110,9 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
+	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		return nil, err
+	}
 
 	if err := a.requireCommunityAPIKeyLimit(ctx); err != nil {
 		return nil, err
@@ -152,6 +155,16 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		}
 		if errors.Is(err, auth.ErrInvalidAPIKeyAttribution) {
 			return nil, invalidAPIKeyAttributionError()
+		}
+		return nil, err
+	}
+
+	// A delete from another process, which marks the project before it
+	// removes its grants, may have removed them since the check above, so
+	// a key that would keep a grant on such a project is not kept.
+	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if deleteErr := a.authService.DeleteAPIKey(ctx, result.APIKey.ID); deleteErr != nil {
+			return nil, errors.Join(err, deleteErr)
 		}
 		return nil, err
 	}
@@ -247,6 +260,9 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if manager.projectsOn && request.Body.ProjectGrants != nil {
 		projectGrants, err := manager.projectGrants(*request.Body.ProjectGrants)
 		if err != nil {
+			return nil, err
+		}
+		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 			return nil, err
 		}
 		input.ProjectGrants = &projectGrants

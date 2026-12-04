@@ -74,6 +74,10 @@ type DispatchTask struct {
 	Dates         []ir.DateValue
 	SourceFile    string
 	SourceWorkDir string
+	// Skills are the skills that the steps of Definition list, as the run
+	// received them when it was admitted. The worker and the coordinator
+	// take them instead of reading a skills directory.
+	Skills []ir.SkillEntry `json:",omitempty"`
 
 	WorkerSelector map[string]string
 	// TargetNodes are the node names the run is narrowed to (RFC 013).

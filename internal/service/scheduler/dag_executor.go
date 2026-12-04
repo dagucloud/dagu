@@ -273,6 +273,7 @@ func (e *DAGExecutor) executeDAG(
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(previousStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath), dag.BaseConfigWorkspace),
+			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if definitionID != "" {
 			taskOpts = append(taskOpts, executor.WithDefinitionID(definitionID))

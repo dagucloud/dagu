@@ -952,7 +952,10 @@ type Task struct {
 	// only a worker that runs each of them claims the task.
 	ConnectionConsumers []string `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"`
 	// Project whose run this is. Unset for the default project's own DAGs.
-	Project       *ProjectScope `protobuf:"bytes,52,opt,name=project,proto3" json:"project,omitempty"`
+	Project *ProjectScope `protobuf:"bytes,52,opt,name=project,proto3" json:"project,omitempty"`
+	// Skills that the steps of the definition list, as JSON: the snapshot the
+	// run received when it was admitted. Empty when no step lists a skill.
+	SkillsJson    string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1339,6 +1342,13 @@ func (x *Task) GetProject() *ProjectScope {
 	return nil
 }
 
+func (x *Task) GetSkillsJson() string {
+	if x != nil {
+		return x.SkillsJson
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.Operation = v
 }
@@ -1543,6 +1553,10 @@ func (x *Task) SetProject(v *ProjectScope) {
 	x.Project = v
 }
 
+func (x *Task) SetSkillsJson(v string) {
+	x.SkillsJson = v
+}
+
 func (x *Task) HasPreviousStatus() bool {
 	if x == nil {
 		return false
@@ -1669,6 +1683,9 @@ type Task_builder struct {
 	ConnectionConsumers []string
 	// Project whose run this is. Unset for the default project's own DAGs.
 	Project *ProjectScope
+	// Skills that the steps of the definition list, as JSON: the snapshot the
+	// run received when it was admitted. Empty when no step lists a skill.
+	SkillsJson string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1726,6 +1743,7 @@ func (b0 Task_builder) Build() *Task {
 	x.NeedsConnectionTokens = b.NeedsConnectionTokens
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Project = b.Project
+	x.SkillsJson = b.SkillsJson
 	return m0
 }
 
@@ -7482,6 +7500,7 @@ type ResolveSecretReferenceRequest struct {
 	// only to an attempt that targets nodes.
 	Node          string        `protobuf:"bytes,9,opt,name=node,proto3" json:"node,omitempty"`
 	Project       *ProjectScope `protobuf:"bytes,10,opt,name=project,proto3" json:"project,omitempty"`
+	StepName      string        `protobuf:"bytes,11,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"` // Step that lists the secret; required for a value in a DAG with step scope
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7581,6 +7600,13 @@ func (x *ResolveSecretReferenceRequest) GetProject() *ProjectScope {
 	return nil
 }
 
+func (x *ResolveSecretReferenceRequest) GetStepName() string {
+	if x != nil {
+		return x.StepName
+	}
+	return ""
+}
+
 func (x *ResolveSecretReferenceRequest) SetName(v string) {
 	x.Name = v
 }
@@ -7621,6 +7647,10 @@ func (x *ResolveSecretReferenceRequest) SetProject(v *ProjectScope) {
 	x.Project = v
 }
 
+func (x *ResolveSecretReferenceRequest) SetStepName(v string) {
+	x.StepName = v
+}
+
 func (x *ResolveSecretReferenceRequest) HasProject() bool {
 	if x == nil {
 		return false
@@ -7645,8 +7675,9 @@ type ResolveSecretReferenceRequest_builder struct {
 	DagName    string
 	// Node whose connection uses ref, set in place of name. The ref is served
 	// only to an attempt that targets nodes.
-	Node    string
-	Project *ProjectScope
+	Node     string
+	Project  *ProjectScope
+	StepName string
 }
 
 func (b0 ResolveSecretReferenceRequest_builder) Build() *ResolveSecretReferenceRequest {
@@ -7663,6 +7694,7 @@ func (b0 ResolveSecretReferenceRequest_builder) Build() *ResolveSecretReferenceR
 	x.DagName = b.DagName
 	x.Node = b.Node
 	x.Project = b.Project
+	x.StepName = b.StepName
 	return m0
 }
 
@@ -10660,7 +10692,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xdb\x11\n" +
+	"\x10DispatchResponse\"\xfc\x11\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -10726,7 +10758,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tnode_step\x181 \x01(\tR\bnodeStep\x126\n" +
 	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x121\n" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
-	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x1aA\n" +
+	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
+	"\vskills_json\x185 \x01(\tR\n" +
+	"skillsJson\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -11043,7 +11077,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x06caller\x18\x03 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\":\n" +
 	"\x0eGetDAGResponse\x12\x12\n" +
 	"\x04spec\x18\x01 \x01(\tR\x04spec\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"\xc6\x02\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\xe3\x02\n" +
 	"\x1dResolveSecretReferenceRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x1c\n" +
@@ -11058,7 +11092,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\bdag_name\x18\b \x01(\tR\adagName\x12\x12\n" +
 	"\x04node\x18\t \x01(\tR\x04node\x126\n" +
 	"\aproject\x18\n" +
-	" \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"6\n" +
+	" \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1b\n" +
+	"\tstep_name\x18\v \x01(\tR\bstepName\"6\n" +
 	"\x1eResolveSecretReferenceResponse\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\"\x8f\x02\n" +
 	"\x1cResolveRuntimeProfileRequest\x12\x1b\n" +

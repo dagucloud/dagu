@@ -78,6 +78,42 @@ func (d *DAG) SecretScopeOf(step Step) StepSecretScope {
 	return StepSecretScope{}
 }
 
+// StepFetchesSecret reports whether, on a worker, the value of the secret with
+// the name comes when a step that lists it starts (Spec 103, "Resolution"):
+// the DAG has step scope, the secret is a registry secret, and no DAG-level
+// field that only Dagu reads refers to it. Every other secret resolves when
+// the run starts.
+func (d *DAG) StepFetchesSecret(name string) bool {
+	if !d.HasSecretStepScope() || slices.Contains(d.RunStartSecrets, name) {
+		return false
+	}
+	for _, secret := range d.Secrets {
+		if secret.Name == name {
+			return secret.Ref != ""
+		}
+	}
+	return false
+}
+
+// SecretStep returns the step or the handler of the DAG that has the name. A
+// step in the body of a foreach step is not returned: it cannot list a secret.
+func (d *DAG) SecretStep(name string) (Step, bool) {
+	if d == nil || name == "" {
+		return Step{}, false
+	}
+	for _, step := range d.Steps {
+		if step.Name == name {
+			return step, true
+		}
+	}
+	for _, handler := range d.handlerSteps() {
+		if handler != nil && handler.Name == name {
+			return *handler, true
+		}
+	}
+	return Step{}, false
+}
+
 func (d *DAG) handlerSteps() []*Step {
 	return []*Step{
 		d.HandlerOn.Init,

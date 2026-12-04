@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -54,6 +55,8 @@ type ServerStores struct {
 	backend *Backend
 	pauses  *store.SchedulerPauseStore
 	owners  *filedag.Owners
+	// inPlace reads the registry's records of the files that run in place.
+	inPlace project.InPlaceRecords
 
 	encryptorMu sync.Mutex
 	encryptor   *crypto.Encryptor
@@ -72,6 +75,7 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	)
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	projects := projectregistry.New(cfg.Paths.DataDir)
+	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
 	return &ServerStores{
 		ServiceRegistry: registry,
 		ProjectReleases: registry,
@@ -89,11 +93,12 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 		cfg:                       cfg,
 		backend:                   backend,
 		pauses:                    pauses,
+		inPlace:                   inPlace,
 		owners: filedag.NewOwners(filedag.OwnerDirs{
 			DAGsDir:     cfg.Paths.DAGsDir,
 			ProjectsDir: cfg.Paths.ProjectsDir,
 			Library:     cfg.Paths.AltDAGsDir,
-		}, projects, projects.InPlace(cfg.Paths.ProjectsDir)),
+		}, projects, inPlace),
 	}
 }
 

@@ -167,7 +167,7 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 	svc := &Service{
 		store:                   store,
 		dagRepository:           dagRepository,
-		http:                    &http.Client{Timeout: 30 * time.Second},
+		http:                    &http.Client{Timeout: 30 * time.Second, Transport: newDeliveryTransport()},
 		logger:                  slog.Default(),
 		reusableChannelsEnabled: func() bool { return true },
 		publicURL:               func() string { return "" },
@@ -181,6 +181,17 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 		opt(svc)
 	}
 	return svc
+}
+
+// newDeliveryTransport keeps deliveries off http.DefaultTransport, whose idle
+// connections other code in the process may close. Closing one can fail a
+// request whose response already arrived, and the retry then delivers the
+// event twice.
+func newDeliveryTransport() http.RoundTripper {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return base.Clone()
+	}
+	return http.DefaultTransport
 }
 
 func (s *Service) reusableChannelsAllowed() bool {

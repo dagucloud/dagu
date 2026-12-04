@@ -240,3 +240,41 @@ func validateWorkspaceNodes(dag *ir.DAG) ir.ErrorList {
 	})
 	return errs
 }
+
+// errForeachNodeCommand refuses a command step with nodes in a foreach body.
+// Each node's child run finds its step by name among the DAG's steps and
+// handlers, and would not receive the item.
+var errForeachNodeCommand = errors.New("a command step in foreach.steps cannot target nodes; use dag.run with nodes")
+
+// validateNodeCommandSteps checks that the child run of each command step
+// with nodes can find that step by name: the step is a step or a handler, and
+// no handler with nodes shares its name with a step with nodes.
+func validateNodeCommandSteps(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.Foreach == nil {
+			return
+		}
+		for _, body := range step.Foreach.Steps {
+			if runsOnEachNode(body) {
+				errs = append(errs, ir.NewValidationError(path+".foreach.steps."+body.Name+".nodes", nil, errForeachNodeCommand))
+			}
+		}
+	})
+	for _, handler := range []*ir.Step{dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success, dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait} {
+		if handler == nil || !runsOnEachNode(*handler) {
+			continue
+		}
+		if slices.ContainsFunc(dag.Steps, func(step ir.Step) bool { return step.Name == handler.Name && runsOnEachNode(step) }) {
+			errs = append(errs, ir.NewValidationError("handler_on."+handlerFieldName(ir.HandlerType(handler.Name))+".nodes", nil,
+				fmt.Errorf("step %q also runs on nodes; rename the step, since a node's child run finds its step by name", handler.Name)))
+		}
+	}
+	return errs
+}
+
+// runsOnEachNode reports a command step with nodes, which runs alone in a
+// child run on each node.
+func runsOnEachNode(step ir.Step) bool {
+	return step.Nodes != nil && step.SubDAG == nil
+}

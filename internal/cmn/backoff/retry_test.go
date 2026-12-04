@@ -97,7 +97,7 @@ func TestRetry(t *testing.T) {
 
 		assert.Equal(t, context.Canceled, err)
 		assert.Equal(t, 1, attempts)
-		assert.Less(t, elapsed, 200*time.Millisecond)
+		assert.Less(t, elapsed, policy.interval/2)
 	})
 
 	t.Run("RetriesExhausted", func(t *testing.T) {

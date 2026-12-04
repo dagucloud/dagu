@@ -299,6 +299,10 @@ func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, strin
 	return false, nil
 }
 
+func (*claimReleaseStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
@@ -362,6 +366,10 @@ func (s *pollingDispatchStore) HasOutstandingAttempt(context.Context, string, ti
 }
 
 func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (*pollingDispatchStore) HasProjectTask(context.Context, string) (bool, error) {
 	return false, nil
 }
 

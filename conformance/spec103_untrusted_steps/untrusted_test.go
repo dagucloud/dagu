@@ -61,6 +61,40 @@ func TestIsolationOffRunsWithAWarning(t *testing.T) {
 	assert.NotContains(t, out, "spec103-token-value")
 }
 
+// Spec 103, "The key": a handler step runs a process on the host, so it can
+// be untrusted, and it runs as any untrusted step. Without isolation it fails
+// with the reason isolation_required. With untrusted.isolation off it runs
+// without the secrets and the DAGU_ variables.
+func TestUntrustedHandler(t *testing.T) {
+	t.Parallel()
+
+	t.Run("without isolation", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.RunWithEnv(tokenEnv, "start", "untrusted_handler.yaml")
+		result.ExpectNonZeroExitCode()
+		out := result.Stdout() + result.Stderr()
+		require.Contains(t, out, "isolation_required")
+		assert.Contains(t, out, "build:done", "the step before the handler ran")
+		assert.NotContains(t, out, "exit:done", "the untrusted handler did not start")
+	})
+
+	t.Run("isolation off", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.RunWithEnv(tokenEnv, "start", "--config", "untrusted_off_config.yaml", "untrusted_handler.yaml")
+		result.ExpectExitCode(0)
+		out := result.Stdout() + result.Stderr()
+		require.Contains(t, out, "exit:done")
+		require.Contains(t, out, "untrusted: isolation is off: the key untrusted.isolation is off")
+		assert.NotContains(t, out, "exit:token")
+		assert.NotContains(t, out, "exit:marker")
+		assert.NotContains(t, out, "spec103-token-value")
+	})
+}
+
 // Spec 103, "The restricted user": an invalid block untrusted stops the
 // process at start. The error names the keys and the value.
 func TestUntrustedConfigErrorsStopTheProcess(t *testing.T) {

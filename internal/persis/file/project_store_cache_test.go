@@ -33,10 +33,13 @@ var (
 func TestProjectStoreCacheFollowsRegistry(t *testing.T) {
 	defaults := &persisfile.ProjectStores{}
 	var opened []string
+	// recordsAtOpen counts the records made before each open.
+	var recordsAtOpen []int
 	registry, releases := newFakeRegistry(), &releaseLog{}
 	cache := persisfile.NewProjectStoreCache(registry, defaults,
 		func(_ context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			opened = append(opened, p.Name)
+			recordsAtOpen = append(recordsAtOpen, len(releases.recorded()))
 			return &persisfile.ProjectStores{}, nil
 		}, releases)
 	_, read := cache.Projects()
@@ -58,11 +61,11 @@ func TestProjectStoreCacheFollowsRegistry(t *testing.T) {
 	assert.Empty(t, releases.recorded())
 
 	deleting := weatherProject
-	deleting.Deleting = true
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
 	registry.show(defaultProject, deleting)
 	_, ok = cache.Get(weatherProject.ID)
 	assert.False(t, ok)
-	assert.Equal(t, [][]string{{weatherProject.ID}}, releases.recorded())
+	assert.Equal(t, [][]string{{"mark-1"}}, releases.recorded())
 
 	// A refused delete removes the mark, so the stores open again and the
 	// release is withdrawn.
@@ -70,7 +73,9 @@ func TestProjectStoreCacheFollowsRegistry(t *testing.T) {
 	again, ok := cache.Get(weatherProject.ID)
 	require.True(t, ok)
 	assert.NotSame(t, first, again)
-	assert.Equal(t, [][]string{{weatherProject.ID}, nil}, releases.recorded())
+	assert.Equal(t, [][]string{{"mark-1"}, nil}, releases.recorded())
+	assert.Equal(t, []int{0, 2}, recordsAtOpen,
+		"the release is withdrawn before the stores open again, so a later delete waits")
 
 	registry.show(defaultProject)
 	_, ok = cache.Get(weatherProject.ID)
@@ -114,12 +119,12 @@ func TestProjectStoreCacheRetriesFailedRecord(t *testing.T) {
 	runCache(t, cache)
 
 	deleting := weatherProject
-	deleting.Deleting = true
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
 	releases.setFailing(true)
 	registry.show(defaultProject, deleting)
 	releases.setFailing(false)
 	registry.show(defaultProject, weatherProject)
-	assert.Equal(t, [][]string{{weatherProject.ID}, nil}, releases.recorded())
+	assert.Equal(t, [][]string{{"mark-1"}, nil}, releases.recorded())
 }
 
 // A subscriber hears of each change once the cache serves the stores of
@@ -159,11 +164,11 @@ func TestProjectStoreCacheRecordsReleaseAfterSubscribers(t *testing.T) {
 	runCache(t, cache)
 
 	deleting := weatherProject
-	deleting.Deleting = true
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
 	registry.show(defaultProject, weatherProject)
 	registry.show(defaultProject, deleting)
 	assert.Equal(t, [][][]string{nil, nil}, recordedWhenHeard)
-	assert.Equal(t, [][]string{{weatherProject.ID}}, releases.recorded())
+	assert.Equal(t, [][]string{{"mark-1"}}, releases.recorded())
 }
 
 // Stores that fail to open are opened again without a registry change, and
@@ -201,7 +206,7 @@ func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	weather, err := registry.Create(ctx, project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
-	_, err = registry.SetDeleting(ctx, weather.ID, true)
+	marked, err := registry.SetDeleting(ctx, weather.ID, true)
 	require.NoError(t, err)
 	require.NoError(t, server.ServiceRegistry.Register(ctx, serviceregistry.ServiceNameScheduler,
 		serviceregistry.HostInfo{ID: "scheduler-1", Host: "localhost"}))
@@ -217,7 +222,7 @@ func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		members, err := persisfile.NewServiceRegistry(cfg).GetServiceMembers(ctx, serviceregistry.ServiceNameScheduler)
-		return err == nil && len(members) == 1 && slices.Equal(members[0].ReleasedProjects, []string{weather.ID})
+		return err == nil && len(members) == 1 && slices.Equal(members[0].ReleasedProjects, []string{marked.DeleteMark})
 	}, 5*time.Second, 20*time.Millisecond)
 	registered, err := registry.Get(ctx, project.DefaultName)
 	require.NoError(t, err)
@@ -243,13 +248,74 @@ func runCache(t *testing.T, cache *persisfile.ProjectStoreCache) {
 	})
 }
 
+// Refresh follows the registry as read now, and a content Watch read
+// before it, reported after, does not undo it: a project marked deleting
+// stays released. Once the registry returns to what Watch reported last,
+// which Watch does not report again, the cache follows it too.
+func TestProjectStoreCacheRefresh(t *testing.T) {
+	registry, releases := newFakeRegistry(), &releaseLog{}
+	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
+		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
+			return &persisfile.ProjectStores{}, nil
+		}, releases)
+	cache.SetOpenRetryForTest(10 * time.Millisecond)
+	runCache(t, cache)
+	registry.show(defaultProject, weatherProject)
+
+	deleting := weatherProject
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
+	registry.list(defaultProject, deleting)
+	require.NoError(t, cache.Refresh(context.Background()))
+	_, ok := cache.Get(weatherProject.ID)
+	assert.False(t, ok)
+
+	registry.deliver(defaultProject, weatherProject)
+	_, ok = cache.Get(weatherProject.ID)
+	assert.False(t, ok, "a content read before the refresh")
+	assert.Equal(t, []string{"mark-1"}, releases.recorded()[len(releases.recorded())-1])
+
+	registry.list(defaultProject, weatherProject)
+	require.Eventually(t, func() bool {
+		_, ok := cache.Get(weatherProject.ID)
+		return ok
+	}, 5*time.Second, 10*time.Millisecond, "the registry as the watch reported it last")
+}
+
+// A read of the registry that fails keeps what the cache followed last: a
+// content the watch read earlier does not reopen a project released since.
+func TestProjectStoreCacheKeepsContentOnFailedRead(t *testing.T) {
+	registry, releases := newFakeRegistry(), &releaseLog{}
+	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
+		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
+			return &persisfile.ProjectStores{}, nil
+		}, releases)
+	runCache(t, cache)
+	registry.show(defaultProject, weatherProject)
+	deleting := weatherProject
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
+	registry.list(defaultProject, deleting)
+	require.NoError(t, cache.Refresh(context.Background()))
+
+	registry.failing.Store(true)
+	registry.deliver(defaultProject, weatherProject)
+	_, ok := cache.Get(weatherProject.ID)
+	assert.False(t, ok)
+	assert.Equal(t, []string{"mark-1"}, releases.recorded()[len(releases.recorded())-1])
+}
+
 // fakeRegistry hands the cache each registry content a test shows, and
-// waits until the cache has followed it.
+// waits until the cache has followed it. List returns the content last
+// shown or listed.
 type fakeRegistry struct {
 	project.Registry
 	contents chan []project.Project
 	followed chan struct{}
 	ensured  atomic.Bool
+
+	mu     sync.Mutex
+	listed []project.Project
+	// failing fails each List while set.
+	failing atomic.Bool
 }
 
 func newFakeRegistry() *fakeRegistry {
@@ -257,8 +323,31 @@ func newFakeRegistry() *fakeRegistry {
 }
 
 func (r *fakeRegistry) show(projects ...project.Project) {
+	r.list(projects...)
+	r.deliver(projects...)
+}
+
+// list sets what List returns, as a change Watch has not reported yet.
+func (r *fakeRegistry) list(projects ...project.Project) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listed = projects
+}
+
+// deliver reports projects through Watch, as a content Watch read, and
+// waits until the cache has followed it.
+func (r *fakeRegistry) deliver(projects ...project.Project) {
 	r.contents <- projects
 	<-r.followed
+}
+
+func (r *fakeRegistry) List(context.Context) ([]project.Project, error) {
+	if r.failing.Load() {
+		return nil, errors.New("registry unreadable")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.listed), nil
 }
 
 func (r *fakeRegistry) EnsureDefault(context.Context) (project.Project, error) {

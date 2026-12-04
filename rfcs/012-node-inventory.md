@@ -4,8 +4,8 @@
 - **Date:** 2026-11-12
 - **Affected areas:** a new `inventory` package, `ir` (label filters),
   `persis/store`, `secret`, `runtime/builtin/ssh`, `service/frontend` (API,
-  UI), `service/coordinator`, `service/worker`, `service/mcp`, `cmn/config`,
-  `cmd`, `api/v1`, `proto`, `ui`, and `docs`
+  UI), `service/coordinator`, `service/worker`, `service/mcp`, `gitsync`,
+  `cmn/config`, `cmd`, `api/v1`, `proto`, `ui`, and `docs`
 
 ## Summary
 
@@ -121,7 +121,8 @@ DAG files. A DAG is the same in every environment and names a role, such as
 `web`. Users keep staging and production as separate projects, each with its
 own inventories, so the same DAG reaches different hosts in each. Inventories are
 project state, kept where RFC 003 keeps a project's state and never among its
-DAG files, and git sync never reads or writes them.
+DAG files. A git sync copies no inventory into the DAG directory. It may name
+an inventory file that it applies, as [Git sync](#git-sync) describes.
 
 A project's nodes are the nodes of all its inventories, plus the workers. A
 project without inventories has only its worker nodes.
@@ -294,6 +295,31 @@ their IDs. `dagu nodes import` reads the same array:
 
 The Nodes page imports and exports the same JSON. Export and import move
 inventories between servers and take bulk edits made in a text editor.
+
+### Git sync
+
+A team that keeps its hosts in version control names an inventory file in
+the git sync settings: `git_sync.inventory_path` is a path from the
+repository root to a JSON array in the export format. Each server names its
+own file, so a staging and a production server sync the same DAGs from one
+repository and read different hosts. With [RFC 003](003-projects.md#git-sync),
+each project's git sync may name a file of its own.
+
+- **Each pull makes the inventories match the file.** An inventory in the
+  file is created, or replaces the inventory of its name and keeps its ID,
+  and every other inventory is deleted. The change is checked as a whole
+  first, as an import is, so a file that breaks a rule changes nothing.
+- **The file is the source.** A pull compares the inventories with the file
+  even when the repository has not changed, so a change made in Dagu lasts
+  until the next pull. A pull writes nothing when they already match.
+- **Git sync never writes the file.** It is not a sync item, and is not
+  copied into the DAG directory, even when it lies under `git_sync.path`.
+- **Host keys.** Trusted keys are not part of an inventory, so the file pins
+  each node's key with `host_key`. A node that keeps its name keeps the key
+  trusted for it, as with any change.
+- Without an inventory path, a git sync leaves inventories alone. With
+  [Dagu Cloud sync](#dagu-cloud-sync) on as well, the file still wins, and
+  Dagu Cloud receives each change a pull makes.
 
 ### Reading the inventory from a run
 
@@ -510,6 +536,8 @@ The inventory is in the free tier.
 | Two changes add the same node name to different inventories at once | The first stored wins. The second is refused, naming the other inventory |
 | An import breaks any rule | Nothing is imported, and every error is listed |
 | The server stops partway through an import | The inventories written so far stay. The same import with `--replace` finishes it |
+| A git sync's inventory file is missing or breaks a rule | The pull fails, naming the file, and the inventories stay as they are |
+| The server stops partway through applying an inventory file | The changes written so far stay. The next pull finishes it |
 | A selector is invalid | The API, CLI, and UI report the term and the error. A step with that selector fails before any node starts |
 | A worker node is offline | It is listed as `offline`, and RFC 013 fails a run that targets it |
 | A worker's labels break the label rules | The worker does not start, and names the label |
@@ -575,6 +603,9 @@ checked with RFC 013's first rollout phase.
    unreachable.
 10. A worker with a set ID is listed with its labels, stays listed while
     offline, and matches a selector as an SSH node with the same labels does.
+11. With an inventory path, each pull makes the inventories match the file,
+    two servers that sync one repository read their own files, and a file
+    that breaks a rule changes nothing.
 
 ## Alternatives considered
 
@@ -586,12 +617,15 @@ checked with RFC 013's first rollout phase.
 - **Inventories as YAML files that people edit.** A file name would limit an
   inventory's name, a hand edit could leave a file invalid until a run reads
   it, and the UI would rewrite a file a person also edits. Export and import
-  cover bulk edits.
+  cover bulk edits, and a [git sync](#git-sync) applies a file that a team
+  keeps in version control, checked before it is stored and never written
+  by Dagu.
 - **Nodes in `base.yaml` or in DAG files.** Puts fleet data into the DAG
   schema and gives two DAGs different views of one fleet.
 - **Inventories in the DAG directory, synced with the DAGs.** Every server
   that syncs the repository would get the same hosts, and a staging server
-  would hold production's.
+  would hold production's. A git sync instead applies the one file that its
+  server names.
 - **Dagu Cloud as the only place inventories live.** Nothing to keep on the
   server, but runs would stop whenever Dagu Cloud is unreachable.
 - **Rundeck's filter language.** A second selector syntax, in which `,`

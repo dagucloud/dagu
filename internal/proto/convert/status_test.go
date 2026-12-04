@@ -104,6 +104,8 @@ func TestRoundTrip(t *testing.T) {
 						{DAGRunID: "sub-run-1", Params: "p1=v1"},
 						{DAGRunID: "sub-run-2", Params: "p2=v2"},
 					},
+					ToolDefinitions:  []ir.ToolDefinition{{Name: "refund", Source: "dag:refund"}},
+					SkillDefinitions: []ir.SkillDefinition{{Name: "tone", Description: "Be kind", Hash: "h-tone"}},
 				},
 			},
 			OnInit:    &ir.Node{Step: ir.Step{Name: "on-init"}, Status: ir.NodeSucceeded},
@@ -158,6 +160,9 @@ func TestRoundTrip(t *testing.T) {
 		require.Len(t, node.SubRuns, 2)
 		assert.Equal(t, "sub-run-1", node.SubRuns[0].DAGRunID)
 		assert.Equal(t, "sub-run-2", node.SubRuns[1].DAGRunID)
+		// A worker reports the catalog record of a chat step with its status.
+		assert.Equal(t, []ir.ToolDefinition{{Name: "refund", Source: "dag:refund"}}, node.ToolDefinitions)
+		assert.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "Be kind", Hash: "h-tone"}}, node.SkillDefinitions)
 
 		// Verify handler nodes
 		require.NotNil(t, result.OnInit)

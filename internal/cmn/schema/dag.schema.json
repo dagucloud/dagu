@@ -7159,6 +7159,11 @@
         "tools": {
           "$ref": "#/definitions/toolList"
         },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills offered to the model (skills/<name>/SKILL.md). The system message lists the skills, and the model reads one with the tool load_skill."
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 1,
@@ -7226,12 +7231,20 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "actionLLMConfig": {
+      "allOf": [
+        { "$ref": "#/definitions/standardLLMConfig" },
+        { "not": { "required": ["skills"] } }
+      ],
+      "description": "LLM configuration of an action other than chat.completion, which offers no skills."
+    },
     "toolParams": {
       "type": "object",
       "propertyNames": { "pattern": "\\S" },
       "additionalProperties": {
-        "if": { "type": "object", "required": ["from_ai"], "maxProperties": 1 },
+        "if": { "type": "object", "required": ["from_ai"] },
         "then": {
+          "maxProperties": 1,
           "properties": {
             "from_ai": {
               "oneOf": [
@@ -7246,7 +7259,7 @@
           }
         }
       },
-      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object whose only key is from_ai. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
+      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object with the key from_ai, which takes no other key. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
     },
     "toolDAGEntry": {
       "type": "object",
@@ -7257,6 +7270,12 @@
         "params": { "$ref": "#/definitions/toolParams" }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
+    },
+    "skillEntry": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[\\p{Ll}\\p{Nd}]+(-[\\p{Ll}\\p{Nd}]+)*$",
+      "description": "Name of a skill folder in the skills directory (skills/<name>/SKILL.md)."
     },
     "toolList": {
       "type": "array",
@@ -8451,6 +8470,11 @@
         "tools": {
           "$ref": "#/definitions/llmConfig/properties/tools"
         },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills offered to the model (skills/<name>/SKILL.md). The system message lists the skills, and the model reads one with the tool load_skill."
+        },
         "max_tools": {
           "$ref": "#/definitions/llmConfig/properties/max_tools"
         },
@@ -8502,7 +8526,7 @@
           "description": "Maximum time for the extraction, such as 90s. Defaults to 2m."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "browser": { "$ref": "#/definitions/browserOptions" },
@@ -8533,7 +8557,7 @@
           "description": "Set false to ask the model every run, the same as ai: every_run. Set ai or cache, not both."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "browser": { "$ref": "#/definitions/browserOptions" },
@@ -8902,7 +8926,7 @@
           "description": "Maximum time for the extraction, such as 90s. Defaults to 5m."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "mode": { "$ref": "#/definitions/computerMode" },
@@ -9016,7 +9040,7 @@
           }
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         }
       },
@@ -9752,7 +9776,7 @@
           "description": "xlsx.extract: keep the cells the model named by sheet layout, so a repeated layout needs no model call (default true)."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "xlsx.extract: the model to ask, replacing the DAG-level llm block; the same fields as that block."
         }
       },

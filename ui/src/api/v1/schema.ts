@@ -4922,7 +4922,7 @@ export interface paths {
         };
         /**
          * List inventory nodes
-         * @description Lists the nodes in name order, one page at a time: the nodes of the inventories, with their inventory's defaults applied, and the workers that set `worker.id`. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values.
+         * @description Lists the nodes of the project in name order, one page at a time: the nodes of its inventories, with their inventory's defaults applied, and the workers that set `worker.id`, which every project shares. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values.
          */
         get: operations["listInventoryNodes"];
         put?: never;
@@ -4949,7 +4949,7 @@ export interface paths {
         post?: never;
         /**
          * Forget an offline worker node
-         * @description Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by the whole server, so this requires the admin role, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403.
+         * @description Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by every project, so this requires the server-wide admin role, whatever project the request names, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403.
          */
         delete: operations["forgetWorkerNode"];
         options?: never;
@@ -5888,6 +5888,54 @@ export interface paths {
         patch: operations["updateWorkspace"];
         trace?: never;
     };
+    "/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List projects
+         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project
+         * @description Registers a project. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist. Every server, scheduler, and coordinator starts using the project without a restart. Admin only, and audited. Not found while projects are off.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project
+         * @description Marks the project deleting, waits until every live server, scheduler, and coordinator has released it, and removes its DAG directory, its state directories, its grants, each API key left with no role, and its registry entry. A refused delete changes nothing, and `message` says why. Admin only, and audited. Not found while projects are off.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a project's display name
+         * @description Changes the display name of the project, the default project included. Only the registry changes. Admin only, and audited. Not found while projects are off.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6148,6 +6196,8 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** @description Tool definitions that were available to the LLM */
             toolDefinitions?: components["schemas"]["ToolDefinition"][];
+            /** @description Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill. */
+            skillDefinitions?: components["schemas"]["SkillDefinition"][];
             stepStatus: components["schemas"]["NodeStatus"];
             stepStatusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description True if step is still running and more messages may arrive */
@@ -6244,6 +6294,15 @@ export interface components {
             /** @description For a conflict: the hash of the skill now. Absent when the server knows no current version: another writer holds the skill, or the skill is being changed. */
             hash?: string;
         };
+        /** @description A skill that the effective catalog of a step offered to the LLM */
+        SkillDefinition: {
+            /** @description Name of the skill */
+            name: string;
+            /** @description Description of the skill */
+            description?: string;
+            /** @description Hash of the version of the skill that the step received */
+            hash?: string;
+        };
         /** @description A tool definition that was available to the LLM */
         ToolDefinition: {
             /** @description Name of the tool */
@@ -6254,6 +6313,8 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
+            /** @description Where a tool of the catalog of a chat step comes from: dag:<name> for a DAG tool, or skills for load_skill. Absent for a tool outside that catalog, such as respond, and for an older run. */
+            source?: string;
         };
         /** @description Request body for rejecting a waiting step */
         RejectStepRequest: {
@@ -11777,6 +11838,40 @@ export interface components {
         WorkspaceListResponse: {
             workspaces: components["schemas"]["WorkspaceResponse"][];
         };
+        CreateProjectRequest: {
+            /** @description 1 to 64 ASCII letters, digits, `_`, and `-`, starting with a letter or digit; not `default` or a Windows device name, in any case */
+            name: string;
+            /** @description Up to 200 characters. The name when omitted or empty */
+            displayName?: string;
+        };
+        UpdateProjectRequest: {
+            /** @description Up to 200 characters. Empty restores the name. A request without it is refused with 400 */
+            displayName?: string;
+        };
+        /**
+         * @description `active`; `missing` when its DAG directory is gone and it runs no file in place that exists, so it is not scheduled; `deleting` while the project is marked deleting: a delete is in progress, or one failed after it began removing files, and deleting the project again finishes it
+         * @enum {string}
+         */
+        ProjectState: ProjectState;
+        Project: {
+            name: string;
+            displayName: string;
+            /** Format: date-time */
+            createdAt: string;
+            state: components["schemas"]["ProjectState"];
+            role: components["schemas"]["UserRole"];
+        };
+        /** @description A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it */
+        UnattachedStateDir: {
+            path: string;
+            /** @description Name of the project the directory records */
+            name: string;
+        };
+        ProjectListResponse: {
+            projects: components["schemas"]["Project"][];
+            /** @description Listed for admins only */
+            unattachedStateDirs?: components["schemas"]["UnattachedStateDir"][];
+        };
         WorkspaceDeprecationResponse: {
             /** @description Workspace settings in use, ordered by kind and name */
             items: components["schemas"]["WorkspaceDeprecationItem"][];
@@ -11875,6 +11970,8 @@ export interface components {
         OAuthAppId: string;
         /** @description The session handle that starting the session returned. */
         ConnectionSession: string;
+        /** @description Name of the project, matched without regard to case */
+        ProjectName: string;
         /** @description Filter entries after this time (ISO 8601 format) */
         LogStartTime: string;
         /** @description Filter entries before this time (ISO 8601 format) */
@@ -28631,6 +28728,8 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description number of items per page (default is 30, max is 100) */
                 perPage?: components["parameters"]["PerPage"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Node selector: label filter terms separated by commas, as a step's `nodes` field takes them. A node is listed when it matches every term. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400 naming the term. */
                 labels?: string;
                 /** @description Lists only the nodes of one inventory, given by its ID or by its name compared without case, so no worker node. An inventory that does not exist returns HTTP 400. */
@@ -28684,7 +28783,10 @@ export interface operations {
     };
     getInventoryNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 /** @description Node name, compared without case */
@@ -28734,7 +28836,10 @@ export interface operations {
     };
     forgetWorkerNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 /** @description Node name, compared without case */
@@ -28809,7 +28914,10 @@ export interface operations {
     };
     listInventoryNodeLabels: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28847,7 +28955,10 @@ export interface operations {
     };
     listInventories: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28885,7 +28996,10 @@ export interface operations {
     };
     createInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28956,7 +29070,10 @@ export interface operations {
     };
     getInventory: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 inventoryId: string;
@@ -29006,6 +29123,8 @@ export interface operations {
     replaceInventory: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -29100,6 +29219,8 @@ export interface operations {
     deleteInventory: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -29168,6 +29289,8 @@ export interface operations {
     addInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -29250,7 +29373,10 @@ export interface operations {
     };
     testNewInventoryNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path: {
                 inventoryId: string;
@@ -29322,6 +29448,8 @@ export interface operations {
     putInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -29427,6 +29555,8 @@ export interface operations {
     deleteInventoryNode: {
         parameters: {
             query: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
             };
@@ -29508,6 +29638,8 @@ export interface operations {
     importInventories: {
         parameters: {
             query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Replace an inventory whose name is taken, keeping its ID. */
                 replace?: boolean;
                 /** @description Check the import and store nothing. */
@@ -29592,7 +29724,10 @@ export interface operations {
     };
     testInventoryNodeConnections: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29652,7 +29787,10 @@ export interface operations {
     };
     trustInventoryNodeHostKeys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31375,6 +31513,245 @@ export interface operations {
             };
         };
     };
+    listProjects: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects the caller can see */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectListResponse"];
+                };
+            };
+            /** @description Projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description The project as registered */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description The name or display name breaks the rules; nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A project of that name exists in any case, a state directory of that name records another project, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project, matched without regard to case */
+                projectName: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No project has this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The delete is refused: the project is the default project, has a run that is queued, running, or waiting, a git checkout tracks files in its DAG directory, its DAG directory holds a protected path, a file runs in place as its, its in-place wiki folder holds pages, a live process did not release it in time, or another create or delete of a project is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project, matched without regard to case */
+                projectName: components["parameters"]["ProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description The project as stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description The display name breaks the rules; nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No project has this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
 }
 export enum PathsDagsGetParametersQuerySort {
     name = "name",
@@ -32269,6 +32646,11 @@ export enum InventoryHostKeyTrustOutcome {
     trusted = "trusted",
     replaced = "replaced",
     unchanged = "unchanged"
+}
+export enum ProjectState {
+    active = "active",
+    missing = "missing",
+    deleting = "deleting"
 }
 export enum WorkspaceDeprecationItemKind {
     baseConfig = "baseConfig",

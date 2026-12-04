@@ -33,6 +33,7 @@ type sideChannelExecutor struct {
 	previousStdout    string
 	closed            bool
 	toolDefinitions   []ir.ToolDefinition
+	skillDefinitions  []ir.SkillDefinition
 	messages          []ir.LLMMessage
 	subRuns           []ir.SubDAGRun
 	statusDetails     []ir.NodeStatusDetail
@@ -72,6 +73,9 @@ func (e *sideChannelExecutor) GetStatusDetails() []ir.NodeStatusDetail {
 }
 func (e *sideChannelExecutor) GetToolDefinitions() []ir.ToolDefinition {
 	return append([]ir.ToolDefinition(nil), e.toolDefinitions...)
+}
+func (e *sideChannelExecutor) GetSkillDefinitions() []ir.SkillDefinition {
+	return append([]ir.SkillDefinition(nil), e.skillDefinitions...)
 }
 func (e *sideChannelExecutor) GetOutputs() map[string]any {
 	return e.outputs
@@ -226,6 +230,9 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 			toolDefinitions: []ir.ToolDefinition{
 				{Name: "lookup", Description: "look up data"},
 			},
+			skillDefinitions: []ir.SkillDefinition{
+				{Name: "tone", Description: "Be kind", Hash: "h-tone"},
+			},
 			outputs: map[string]any{"answer": float64(42)},
 		}
 		execCh <- exec
@@ -268,6 +275,7 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 	require.Equal(t, []runtime.SubDAGRun{{DAGRunID: "old-run", DAGName: "old-dag", Params: "OLD=1"}}, state.SubRunsRepeated)
 	require.Equal(t, []ir.NodeStatusDetail{{Label: "customer-a", Status: ir.NodeFailed}}, state.StatusDetails)
 	require.Equal(t, []ir.ToolDefinition{{Name: "lookup", Description: "look up data"}}, node.GetToolDefinitions())
+	require.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "Be kind", Hash: "h-tone"}}, node.GetSkillDefinitions())
 	require.NotNil(t, state.OutputsValue)
 	require.JSONEq(t, `{"answer":42}`, *state.OutputsValue)
 }

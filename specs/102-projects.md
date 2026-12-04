@@ -399,8 +399,8 @@ when it is recreated.
 
 | Scope | Contents |
 | --- | --- |
-| Server | `config.yaml`, library DAG files, business calendars, the registry, the v2 webhook URLs that migration kept, users and their grants, API keys, OIDC and proxy authentication, the encryption key, license, upgrade check, the Dagu Cloud connection with its report and remote access state, remote nodes, coordinator and worker state (dispatch tasks, leases, active distributed runs, worker heartbeats), service registry, the scheduler lock, pause flag, and restart backoff, audit log, admin logs, notification channels and notification settings, incident providers, queues defined in `config.yaml` and the runs admitted to them |
-| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, skills, per-DAG webhooks and their public URLs, node inventories, other queues |
+| Server | `config.yaml`, library DAG files, business calendars, the registry, the v2 webhook URLs that migration kept, users and their grants, API keys, OIDC and proxy authentication, the encryption key, license, upgrade check, the Dagu Cloud connection with its report and remote access state, remote nodes, coordinator and worker state (dispatch tasks, leases, active distributed runs, worker heartbeats, worker nodes), service registry, the scheduler lock, pause flag, and restart backoff, audit log, admin logs, notification channels and notification settings, incident providers, queues defined in `config.yaml` and the runs admitted to them |
+| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, skills, per-DAG webhooks and their public URLs, node inventories, trusted host keys, other queues |
 
 Rules:
 
@@ -536,8 +536,9 @@ Rules:
 #### API
 
 - API paths that address DAGs, runs, secrets, profiles, notification routes,
-  incident policies, base config, wiki pages, skills, or git sync take a
-  `project` parameter. It takes a name and resolves it without regard to case.
+  incident policies, base config, wiki pages, skills, git sync, node
+  inventories, or trusted host keys take a `project` parameter. It takes a
+  name and resolves it without regard to case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.
@@ -553,8 +554,13 @@ Rules:
   notification routes, or incident policies addresses one project. No path
   addresses them outside a project, so a client that writes v2's global
   entries gets an error and writes nothing.
-- `/projects` lists the projects the caller can see. See
-  [Lifecycle](#lifecycle) for create, display name changes, and delete.
+- `/projects` lists the projects the caller can see, the default project
+  first, then by name, each with the caller's role in it and its state:
+  `active`, `missing`, or `deleting`. For an admin, it also lists the
+  [unattached state directories](#changed-on-disk). See
+  [Lifecycle](#lifecycle) for create, display name changes, and delete,
+  which only admins make.
+- While projects are off, `/projects` answers `404` to every request.
 
 #### MCP
 
@@ -742,8 +748,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 The protected paths are each directory or file that another `paths`
 setting names, whether set or defaulted, the default project's wiki
 directory, `paths.base_config`, and `config.yaml`. No project's DAG
-directory is or contains a protected path, so deleting a project never
-removes another project's, the library's, or the server's files.
+directory is or contains a protected path, and a delete is refused while a
+state directory does, so deleting a project never removes another
+project's, the library's, or the server's files.
 
 #### Display Name
 
@@ -779,16 +786,56 @@ Rules:
 - Delete removes nothing while a live process still uses the project's
   stores.
 - A run that is not finished includes one queued in the project's own
-  queues or in a queue defined in `config.yaml`.
+  queues or in a queue defined in `config.yaml`, an ephemeral run, and a
+  run dispatched to a worker that has not finished it.
 - Delete is refused for the default project.
-- Delete is refused while the project's DAG directory exists and is in a
-  git checkout or contains one. The checkout owns those files, so they are
-  removed there first.
+- Delete is refused while a git checkout tracks files in the project's DAG
+  directory: a checkout that the directory lies in, also through a symbolic
+  link, or one that the directory holds. The checkout owns those files, so
+  they are removed there first. A checkout above the directory that tracks
+  nothing there, such as a dotfiles repository in the home directory, does
+  not refuse the delete. A checkout that the directory is or holds refuses
+  it whatever it tracks, since the delete would remove its history. A worktree or submodule, whose `.git` is a file, a bare
+  repository, and a checkout whose index cannot be read count as tracking,
+  and the refusal names the repository.
 - Delete is refused while the registry records a file that runs in place as
   the project's, whether or not the file exists now.
-- Delete is refused while the project's DAG directory is or contains a
-  [protected path](#protected-paths).
-- A refused delete changes nothing. A mark it set is removed.
+- Delete is refused while the project's DAG directory or one of its state
+  directories is or contains a [protected path](#protected-paths).
+- Delete is refused while `<wiki>/X/`, the wiki folder of the v2 workspace
+  that a migrated project came from, holds pages, whether or not
+  `<projects_dir>/<name>/wiki/` exists, and while a folder whose name
+  matches `X` in another case does, unless another migrated project's
+  workspace name matches it too. The default project's wiki leaves
+  that folder out only while the project is registered, so a delete would
+  show its pages to users with no role in the project. The admin moves the
+  pages to `<projects_dir>/<name>/wiki/` or removes them first.
+- Delete is refused when a live process has not released the project
+  within 45 seconds. A process that ended without leaving the service
+  registry stops counting as live within 30 seconds.
+- Each server, scheduler, and coordinator process, while projects are on,
+  is listed in the service registry, where it records the projects it has
+  released. One that cannot be listed does not start. Each mark is new, so a release recorded for an earlier delete
+  does not count.
+- The checks above run again once every process has released the project,
+  right before anything is removed.
+- One create or delete of a project runs at a time, across every process
+  that shares `<data_dir>`. Another one waits up to 10 seconds, and is then
+  refused, changing nothing. A delete that stalls until another process
+  takes its turn over stops before its next removal and keeps the mark.
+- Delete removes, in this order: the DAG directory, the state directories,
+  the grants, each API key left with no role, and last the registry entry,
+  which holds the Dagu Cloud binding. A state directory that records
+  another project is kept.
+- Deleting a migrated project first moves the attachments, revisions, and
+  page metadata kept with the default project's for pages under
+  `<wiki>/X/` into its state directory, so the delete removes them all.
+  `<wiki>/X/` follows the rule in
+  [Wiki of Migrated Projects](#wiki-of-migrated-projects).
+- A refused delete changes nothing. A mark it set is removed, as is a
+  mark that a delete left when it ended before it removed anything. A
+  delete that fails while removing keeps the mark, and a later delete of
+  the project finishes it.
 
 #### Changed on Disk
 
@@ -799,7 +846,9 @@ Rules:
   place that exists is not missing, and keeps running that file.
 - A DAG directory renamed outside Dagu is not a project until an admin
   creates a project of its new name. The old project is missing.
-- An unattached state directory is listed for admins to restore or delete.
+- An unattached state directory, one in `<data_dir>/projects/` or in the
+  `.projects/` folder of a path set apart that records a project the
+  registry lacks, is listed for admins to restore or delete.
   It is never attached to a project by its name.
 
 #### The Default Project
@@ -1336,11 +1385,18 @@ Delete is refused, and changes nothing, when:
 
 - the project is the default project;
 - the project has a run that is not finished;
-- the project's DAG directory exists and is in a git checkout or contains
-  one;
+- a git checkout tracks files in the project's DAG directory;
 - the registry records a file that runs in place as the project's;
-- the project's DAG directory is or contains a
-  [protected path](#protected-paths).
+- the project's DAG directory or one of its state directories is or
+  contains a [protected path](#protected-paths);
+- the project was made by migration and `<wiki>/X/`, the wiki folder of its
+  v2 workspace, holds pages;
+- a live server, scheduler, or coordinator has not released the project
+  within 45 seconds;
+- another create or delete of a project runs for more than 10 seconds.
+
+Create is also refused, and changes nothing, while another create or
+delete of a project runs for more than 10 seconds.
 
 ### Choosing a Project
 

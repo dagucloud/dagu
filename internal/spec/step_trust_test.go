@@ -4,8 +4,10 @@
 package spec_test
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -567,17 +569,18 @@ steps:
 			wants: []string{"untrusted is valid only on a step with run, command or script"},
 		},
 		{
-			name: "untrusted on a handler step",
-			yaml: `
+			name: "untrusted handler step with secrets",
+			yaml: trustSecrets + `
 steps:
   - id: build
     run: echo hi
 handler_on:
   exit:
     untrusted: true
+    secrets: [GIT_TOKEN]
     run: ./cleanup.sh
 `,
-			wants: []string{"field 'handler_on.exit.untrusted'", "untrusted handler steps are not supported yet"},
+			wants: []string{"field 'handler_on.exit.secrets'", "cannot have the key secrets"},
 		},
 		{
 			name: "untrusted on a step of an agent DAG",
@@ -1123,6 +1126,28 @@ steps:
 	assert.False(t, dag.SecretScopeOf(dag.Steps[4]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
 }
 
+// Spec 103, "The key": a handler step that runs a process can be untrusted.
+// It makes the step scope and the run a run with an untrusted step.
+func TestStepTrustUntrustedHandler(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+handler_on:
+  failure:
+    untrusted: true
+    run: ./collect-logs.sh
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Failure)
+	assert.True(t, dag.HandlerOn.Failure.Untrusted)
+	assert.True(t, dag.HasUntrustedStep())
+	assert.False(t, dag.SecretScopeOf(*dag.HandlerOn.Failure).Allows("GIT_TOKEN"), "an untrusted handler gets no secret")
+}
+
 // Spec 104, "The two allowed forms": a trusted step reads an output of an
 // untrusted step as the whole value of an env entry and uses the variable in
 // its command. An output of a trusted step stays valid in a command, and a
@@ -1218,6 +1243,58 @@ steps:
     run: echo hi
 `))
 	require.NoError(t, err)
+}
+
+// Spec 103, "Resolution": in a DAG with step scope, a registry secret that a
+// DAG-level field that only Dagu reads refers to resolves when the run starts.
+// Any other registry secret comes when a step that lists it starts. The
+// stored DAG keeps the decision, so the coordinator, which does not store the
+// SMTP and SSH logins, decides the same.
+func TestStepTrustRunStartSecrets(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+  - name: REG
+    ref: prod/reg
+  - name: SMTP_PASS
+    ref: prod/smtp
+  - name: SSH_PASS
+    ref: prod/ssh
+  - name: OTEL_TOKEN
+    ref: prod/otel
+smtp:
+  host: smtp.example.com
+  port: "587"
+  username: bot
+  password: ${SMTP_PASS}
+ssh:
+  user: deploy
+  host: example.com
+  password: ${SSH_PASS}
+otel:
+  enabled: true
+  endpoint: collector.example.com:4317
+  headers:
+    Authorization: Bearer ${OTEL_TOKEN}
+steps:
+  - id: push
+    secrets: [REG, SMTP_PASS]
+    run: echo hi
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"OTEL_TOKEN", "SMTP_PASS", "SSH_PASS"}, dag.RunStartSecrets)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var stored ir.DAG
+	require.NoError(t, json.Unmarshal(data, &stored))
+	for _, d := range []*ir.DAG{dag, &stored} {
+		assert.True(t, d.StepFetchesSecret("REG"))
+		assert.False(t, d.StepFetchesSecret("SMTP_PASS"))
+		assert.False(t, d.StepFetchesSecret("SSH_PASS"))
+		assert.False(t, d.StepFetchesSecret("OTEL_TOKEN"))
+		assert.False(t, d.StepFetchesSecret("API_KEY"), "a provider secret resolves at the run start")
+	}
 }
 
 // A harness step that lists the secret of its remote definition may use it.

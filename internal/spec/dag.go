@@ -1266,6 +1266,7 @@ func (s *dagBuildState) validateResult() {
 			s.errs = append(s.errs, err)
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
+		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
@@ -3212,7 +3213,7 @@ func buildS3(_ buildContext, d *dag) (*ir.S3Config, error) {
 	}, nil
 }
 
-func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
+func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if d.LLM == nil {
 		return nil, nil
 	}
@@ -3297,6 +3298,10 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	skills, err := parseSkillEntries(ctx, cfg.Skills, "llm.skills")
+	if err != nil {
+		return nil, err
+	}
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
@@ -3314,6 +3319,7 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		Stream:      cfg.Stream,
 		Thinking:    thinking,
 		ToolEntries: toolEntries,
+		Skills:      skills,
 		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,

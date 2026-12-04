@@ -227,6 +227,7 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 
 	dagCopy, err := spec.ResolveRuntimeParams(ctx, child.DAG, runParams.Params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: config.GetConfig(ctx).Paths.BaseConfig,
+		Skills:     childSkills(ctx, child.DAG),
 	})
 	if err != nil {
 		return enqueueRunOutput{}, fmt.Errorf("failed to resolve sub DAG params: %w", err)

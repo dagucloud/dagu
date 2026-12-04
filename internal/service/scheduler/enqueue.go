@@ -52,6 +52,7 @@ func EnqueueCatchupRun(
 	baseArtifactDir string,
 	baseConfig string,
 	workspaceBaseConfigDir string,
+	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
 	runID string,
@@ -89,7 +90,7 @@ func EnqueueCatchupRun(
 		return fmt.Errorf("failed to check existing run: %w", err)
 	}
 
-	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir)
+	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir, dagsDir)
 	if err != nil {
 		return fmt.Errorf("failed to load full DAG for enqueue: %w", err)
 	}
