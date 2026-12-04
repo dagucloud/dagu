@@ -308,7 +308,16 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.notificationService.DeleteChannel(ctx, request.ChannelId); err != nil {
+	err := a.checkOtherProjects(ctx, func(target *API) error {
+		if target.notificationService == nil {
+			return nil
+		}
+		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
+	})
+	if err == nil {
+		err = a.notificationService.DeleteChannel(ctx, request.ChannelId)
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, notificationmodel.ErrChannelNotFound):
 			return nil, notificationNotFound(err.Error())

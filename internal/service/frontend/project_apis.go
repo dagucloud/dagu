@@ -266,11 +266,7 @@ func (s projectSettingServices) options(p project.Project, stores *persisfile.Pr
 		svc.SetPublicURLResolver(s.publicURL)
 		opts = append(opts, apiv1.WithIncidentService(svc))
 	}
-	baseConfig, err := projectBaseConfigStore(stores)
-	if err != nil {
-		return nil, err
-	}
-	opts = append(opts, apiv1.WithBaseConfigStore(baseConfig))
+	opts = append(opts, apiv1.WithBaseConfigStore(projectBaseConfigStore(stores)))
 	var pages wiki.PageStore
 	if s.wiki != nil {
 		pages = s.wiki(p)
@@ -278,28 +274,63 @@ func (s projectSettingServices) options(p project.Project, stores *persisfile.Pr
 	return append(opts, apiv1.WithWikiStore(pages)), nil
 }
 
-// projectBaseConfigStore opens the base config of a project other than the
-// default one, or returns nil while its DAG directory is missing, since
-// opening the store would make that directory again.
-func projectBaseConfigStore(stores *persisfile.ProjectStores) (dagsettings.BaseConfigStore, error) {
+// projectBaseConfigStore returns the base config of a project other than
+// the default one, or nil when the project has none.
+func projectBaseConfigStore(stores *persisfile.ProjectStores) dagsettings.BaseConfigStore {
 	file, _ := stores.BaseConfig()
 	if file == "" {
-		return nil, nil
-	}
-	if _, err := os.Stat(filepath.Dir(file)); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("check the DAG directory: %w", err)
+		return nil
 	}
 	// Base config edits change every DAG of the project, so they signal the
 	// scheduler on other hosts as DAG edits do.
-	marker := filedag.NewChangeMarker(stores.DAGChangeMarkerPath())
-	store, err := filebaseconfig.New(file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(marker.Bump))
-	if err != nil {
-		return nil, fmt.Errorf("open the base config store: %w", err)
+	return &projectBaseConfig{file: file, onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump}
+}
+
+// projectBaseConfig opens a project's base config store once the project's
+// DAG directory exists, since opening it would make that directory again.
+// Until then the project has no base config and a write fails.
+type projectBaseConfig struct {
+	file     string
+	onChange func(context.Context)
+
+	mu    sync.Mutex
+	store *filebaseconfig.Store
+}
+
+func (b *projectBaseConfig) open() (*filebaseconfig.Store, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.store != nil {
+		return b.store, nil
 	}
+	if _, err := os.Stat(filepath.Dir(b.file)); err != nil {
+		return nil, fmt.Errorf("the project's DAG directory: %w", err)
+	}
+	store, err := filebaseconfig.New(b.file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(b.onChange))
+	if err != nil {
+		return nil, err
+	}
+	b.store = store
 	return store, nil
+}
+
+func (b *projectBaseConfig) GetSpec(ctx context.Context) (string, error) {
+	store, err := b.open()
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return store.GetSpec(ctx)
+}
+
+func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
+	store, err := b.open()
+	if err != nil {
+		return err
+	}
+	return store.UpdateSpec(ctx, spec)
 }
 
 // projectBackoff returns the part of backoff that holds the restart backoff

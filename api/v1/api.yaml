@@ -7525,6 +7525,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of notification channels"
@@ -7596,6 +7597,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: channelId
           in: path
           required: true
@@ -7775,6 +7777,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of incident providers"
@@ -7844,6 +7847,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: providerId
           in: path
           required: true

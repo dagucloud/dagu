@@ -279,6 +279,38 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
 }
 
+// checkOtherProjects calls check with the API of each registered project
+// other than the default one while projects are on, and returns the first
+// error, naming its project. A project whose API cannot be served fails the
+// check unless it is being deleted, since its settings cannot be read.
+func (a *API) checkOtherProjects(ctx context.Context, check func(*API) error) error {
+	if a.projectRequests == nil || a.projectAPIs == nil {
+		return nil
+	}
+	// Every project counts, whatever the caller's role in it.
+	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
+	if err != nil {
+		return err
+	}
+	for _, access := range projects {
+		p := access.Project
+		if strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		target, ok := a.projectAPIs(p)
+		if !ok {
+			if p.Deleting {
+				continue
+			}
+			return projectUnserved(p, p.Name)
+		}
+		if err := check(target); err != nil {
+			return fmt.Errorf("project %s: %w", p.Name, err)
+		}
+	}
+	return nil
+}
+
 // hasDAG reports whether dags has a DAG called name. A DAG that cannot be
 // read counts, since its file exists.
 func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {

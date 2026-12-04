@@ -122,7 +122,16 @@ func (a *API) DeleteIncidentProvider(ctx context.Context, request api.DeleteInci
 	if err := a.requireProviderManagement(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.incidentService.DeleteProvider(ctx, request.ProviderId); err != nil {
+	err := a.checkOtherProjects(ctx, func(target *API) error {
+		if target.incidentService == nil {
+			return nil
+		}
+		return target.incidentService.CheckProviderUnused(ctx, request.ProviderId)
+	})
+	if err == nil {
+		err = a.incidentService.DeleteProvider(ctx, request.ProviderId)
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, incidentmodel.ErrProviderNotFound):
 			return nil, incidentNotFound(err.Error())

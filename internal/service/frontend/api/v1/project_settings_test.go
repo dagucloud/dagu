@@ -186,3 +186,33 @@ func webhookDAGNames(t *testing.T, server test.Server, token, path string) []str
 	}
 	return names
 }
+
+// A channel that only another project's routes name cannot be deleted, and
+// a developer of that project sees the channels its routes can name, without
+// their delivery details (Spec 102 "Settings").
+func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	var channel api.NotificationChannel
+	server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
+		Name:    "Ops",
+		Type:    api.NotificationProviderTypeWebhook,
+		Enabled: true,
+		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+		Enabled: true,
+		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+	listed := server.Client().Get("/api/v1/notification-channels?project=infra").
+		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
+	assert.Contains(t, listed.Body, channel.Id)
+	assert.NotContains(t, listed.Body, "hooks.example.com")
+
+	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project infra")
+}
