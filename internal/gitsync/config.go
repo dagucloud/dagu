@@ -185,8 +185,9 @@ func repositoryKey(repo string) string {
 		}
 		repo = host + u.Path
 	} else if rest, ok := strings.CutPrefix(repo, "git@"); ok {
-		// git@host:org/repo names host/org/repo.
-		repo = strings.Replace(rest, ":", "/", 1)
+		// git@host:org/repo and git@host:/org/repo name host/org/repo.
+		host, repoPath, _ := strings.Cut(rest, ":")
+		repo = host + "/" + strings.TrimPrefix(repoPath, "/")
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
 }

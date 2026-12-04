@@ -222,14 +222,15 @@ func (c *GitClient) checkOrigin() error {
 	return nil
 }
 
-// redactURL returns repo with any password in it masked, so an error can
-// name it.
+// redactURL returns repo without the user name and password in it, either
+// of which may be a token, so an error can name it.
 func redactURL(repo string) string {
 	u, err := neturl.Parse(repo)
 	if err != nil || u.User == nil {
 		return repo
 	}
-	return u.Redacted()
+	u.User = nil
+	return u.String()
 }
 
 // IsCloned checks if the repository has been cloned.

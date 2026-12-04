@@ -35,6 +35,9 @@ func TestExcludedPaths(t *testing.T) {
 		nil,
 	}
 	assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
+	sshGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host/srv/dags.git"}
+	scpProject := []*gitsync.Config{{Enabled: true, Repository: "git@host:/srv/dags.git", Path: "ops"}}
+	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, sshGlobal, scpProject))
 
 	// The paths are relative to the repository's root, whatever path
 	// git_sync syncs, and a project syncing the whole repository leaves
