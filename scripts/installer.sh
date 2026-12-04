@@ -97,9 +97,6 @@ declare -a UNINSTALL_COPILOT_FILES=()
 declare -a UNINSTALL_SERVICE_SCOPES=()
 UNINSTALL_MAC_SERVICE=0
 UNINSTALL_MULTIPLE_INSTALLS_CONFIRMED=0
-# The package manager that manages Dagu on this host, found by uninstall
-# discovery. Its system service and the Dagu data are left to it.
-UNINSTALL_PACKAGE_MANAGER=""
 
 usage() {
     cat <<'EOF'
@@ -785,50 +782,10 @@ resolve_service_path() {
     fi
 }
 
-# executable_owner prints the package manager that installed the dagu
-# executable at path, from the install-owner marker that the .deb and .rpm
-# packages put next to it, and fails when none did.
-executable_owner() {
-    local dir
-    dir="$(dirname "$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")")"
-    [[ -f "${dir}/install-owner" ]] && cat "${dir}/install-owner"
-}
-
-# package_manager prints the package manager that manages Dagu on this host,
-# and fails when none does. dpkg still owns a removed package's config file
-# until it is purged.
-package_manager() {
-    local status
-    [[ "$OS" == "linux" ]] || return 1
-    status="$(dpkg-query -W -f='${Status}' dagu 2>/dev/null)" || status=""
-    if [[ -n "$status" && "$status" != *" not-installed" ]]; then
-        printf 'apt\n'
-    elif rpm -q --quiet dagu 2>/dev/null; then
-        printf 'dnf\n'
-    else
-        return 1
-    fi
-}
-
-# validate_install_targets allows one Dagu install per host. Beside a package,
-# a second install would take over its system service or contend for its port,
-# and the package refuses to install beside the script's system service.
-validate_install_targets() {
-    local manager removal
-    manager="$(package_manager)" || return 0
-    removal="dnf remove dagu"
-    [[ "$manager" == "apt" ]] && removal="apt purge dagu"
-    ui_error "${manager} manages Dagu on this host. Update it with ${manager}, or run '${removal}' to install with this script."
-    exit 1
-}
-
 add_uninstall_install_path() {
     local item="$1"
     local existing
     [[ -z "$item" ]] && return 0
-    if executable_owner "$item" >/dev/null; then
-        return 0
-    fi
     for existing in "${UNINSTALL_INSTALL_PATHS[@]:-}"; do
         [[ "$existing" == "$item" ]] && return 0
     done
@@ -839,8 +796,6 @@ add_uninstall_dagu_home() {
     local item="$1"
     local existing
     [[ -z "$item" ]] && return 0
-    # The package's configuration can point its service at any directory.
-    [[ -n "$UNINSTALL_PACKAGE_MANAGER" ]] && return 0
     for existing in "${UNINSTALL_DAGU_HOMES[@]:-}"; do
         [[ "$existing" == "$item" ]] && return 0
     done
@@ -1255,11 +1210,7 @@ discover_uninstall_artifacts() {
     UNINSTALL_MAC_SERVICE=0
 
     if [[ "$OS" == "linux" ]]; then
-        if UNINSTALL_PACKAGE_MANAGER="$(package_manager)"; then
-            ui_warn "${UNINSTALL_PACKAGE_MANAGER} manages Dagu on this host, so its system service and the Dagu data are kept. Remove it with ${UNINSTALL_PACKAGE_MANAGER}."
-        else
-            discover_linux_uninstall_scope "system"
-        fi
+        discover_linux_uninstall_scope "system"
         discover_linux_uninstall_scope "user"
     else
         discover_mac_uninstall
@@ -1562,7 +1513,7 @@ print_uninstall_summary() {
         ui_kv "Removed service" "$( [[ "$UNINSTALL_MAC_SERVICE" == "1" ]] && printf 'user LaunchAgent' || printf 'none' )"
     fi
     ui_kv "PATH cleanup" "$( [[ ${#UNINSTALL_PATH_PROFILES[@]} -gt 0 ]] && join_with_comma "${UNINSTALL_PATH_PROFILES[@]}" || printf 'none' )"
-    ui_kv "Data directory" "$( [[ "$PURGE_DATA" == "1" && ${#UNINSTALL_DAGU_HOMES[@]} -gt 0 ]] && printf 'removed' || printf 'kept' )"
+    ui_kv "Data directory" "$( [[ "$PURGE_DATA" == "1" ]] && printf 'removed' || printf 'kept' )"
     ui_kv "AI skill" "$( [[ "$REMOVE_SKILL" == "1" ]] && printf 'removed where found' || printf 'kept' )"
 }
 
@@ -2216,7 +2167,6 @@ main() {
     run_install_wizard
     configure_defaults
     validate_admin_bootstrap
-    validate_install_targets
     show_install_plan
 
     if [[ "$DRY_RUN" == "1" ]]; then
