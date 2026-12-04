@@ -148,6 +148,11 @@ nfpms:
     deb:
       predepends:
         - passwd
+    # dnf installs only signed packages from the package repository. The
+    # release workflow provides the key; without it the .rpm is unsigned.
+    rpm:
+      signature:
+        key_file: '{{ envOrDefault "RPM_SIGNING_KEY_FILE" "" }}'
     overrides:
       deb:
         scripts:
