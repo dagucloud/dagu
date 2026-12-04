@@ -266,6 +266,10 @@ function CursorSearchFeed<T extends SearchPageResult>({
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
             ...workspaceQuery,
+            // The DAG and Wiki pages open the default project's items, so
+            // the page searches that project alone. Servers with projects
+            // off ignore the parameter.
+            project: 'default',
           },
         },
       };

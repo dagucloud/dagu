@@ -236,11 +236,14 @@ func libraryConfig(cfg *config.Config, runs *persisfile.ProjectStores) *config.C
 
 // libraryAPIOptions returns the options that give a project's API the run
 // logs and artifacts of the library runs that runs records. The project's
-// settings stay those of the project.
+// settings stay those of the project. Library DAGs are not scheduled, so
+// the API keeps no backfills, and never shows a project DAG's of the same
+// name.
 func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
 	return []apiv1.APIOption{
 		apiv1.WithRunDirs(runs.Paths.LogDir, runs.Paths.ArtifactDir),
 		apiv1.WithArtifactRepository(runs.ArtifactRepository),
+		apiv1.WithBackfillStore(nil),
 	}
 }
 

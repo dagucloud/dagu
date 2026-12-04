@@ -90,12 +90,14 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	server, adminToken := setupLibraryServer(t)
 	writeLibraryRun(t, server, "infra", "lib-1")
 
-	resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library=true", api.ExecuteDAGJSONRequestBody{}).
-		WithBearerToken(adminToken).Send(t)
-	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "does not take the library parameter")
+	for _, value := range []string{"true", "false"} {
+		resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library="+value, api.ExecuteDAGJSONRequestBody{}).
+			WithBearerToken(adminToken).Send(t)
+		require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), value)
+		assert.Contains(t, errorMessage(t, resp), "does not take the library parameter")
+	}
 
-	resp = projectGet(t, server, adminToken, "/api/v1/dags/etl?project=infra&library=maybe")
+	resp := projectGet(t, server, adminToken, "/api/v1/dags/etl?project=infra&library=maybe")
 	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 
 	viewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
