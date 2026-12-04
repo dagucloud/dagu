@@ -2002,8 +2002,9 @@ write_service_files() {
             remove_bootstrap_file
         fi
         # Back up only here: later rewrites of the plist add or remove the
-        # bootstrap password, and a backup of those would keep it on disk.
-        if [[ -f "${SERVICE_PLIST_FILE}" ]]; then
+        # bootstrap password, and a backup of those would keep it on disk. A
+        # plist a failed run left with the password is not backed up either.
+        if [[ -f "${SERVICE_PLIST_FILE}" ]] && ! grep -q INITIAL_ADMIN_PASSWORD "${SERVICE_PLIST_FILE}"; then
             cp "${SERVICE_PLIST_FILE}" "${SERVICE_PLIST_FILE}.$(date +%Y%m%d%H%M%S).bak"
         fi
         write_mac_plist
