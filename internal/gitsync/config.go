@@ -115,30 +115,11 @@ func (c *Config) GetAuthorEmail() string {
 	return "dagu@localhost"
 }
 
-// SharedPath returns the path, relative to c.Path, of the files of c's
-// repository that other syncs too: "." when other syncs all of them. It
-// reports false when other syncs another repository or none of c's files.
-// Branches are not compared.
-func (c *Config) SharedPath(other *Config) (string, bool) {
-	if c.Repository == "" || repositoryKey(c.Repository) != repositoryKey(other.Repository) {
-		return "", false
-	}
-	mine, theirs := cleanRepoPath(c.Path), cleanRepoPath(other.Path)
-	switch {
-	case mine == theirs, theirs == ".", strings.HasPrefix(mine, theirs+"/"):
-		return ".", true
-	case mine == ".":
-		return theirs, true
-	case strings.HasPrefix(theirs, mine+"/"):
-		return strings.TrimPrefix(theirs, mine+"/"), true
-	}
-	return "", false
-}
-
-// ExcludedPaths returns the paths, relative to global.Path, that global,
-// the git sync of paths.dags_dir, leaves out while projects are on:
-// paths.projects_dir when it lies inside paths.dags_dir, and each path of
-// global's repository that an enabled sync of projects syncs too.
+// ExcludedPaths returns the paths, relative to the repository's root, that
+// global, the git sync of paths.dags_dir, leaves out while projects are on:
+// paths.projects_dir when it lies inside paths.dags_dir, and the path that
+// each enabled sync of projects syncs of global's repository. Repository
+// URLs are compared after normalization; branches are not compared.
 func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
 	if !cfg.ProjectsEnabled {
 		return nil
@@ -147,15 +128,15 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 	if cfg.Paths.ProjectsDir != "" && cfg.Paths.DAGsDir != "" {
 		rel, err := filepath.Rel(resolvedPath(cfg.Paths.DAGsDir), resolvedPath(cfg.Paths.ProjectsDir))
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			excluded = append(excluded, filepath.ToSlash(rel))
+			excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), filepath.ToSlash(rel))))
 		}
 	}
 	for _, project := range projects {
-		if project == nil || !project.Enabled {
+		if project == nil || !project.Enabled || global.Repository == "" {
 			continue
 		}
-		if shared, ok := global.SharedPath(project); ok {
-			excluded = append(excluded, shared)
+		if repositoryKey(global.Repository) == repositoryKey(project.Repository) {
+			excluded = append(excluded, cleanRepoPath(project.Path))
 		}
 	}
 	return excluded

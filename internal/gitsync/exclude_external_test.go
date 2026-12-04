@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 
@@ -19,65 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 )
 
-func TestSharedPath(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		global     gitsync.Config
-		project    gitsync.Config
-		wantPath   string
-		wantShared bool
-	}{
-		{
-			name:       "ProjectPathInsideRoot",
-			global:     gitsync.Config{Repository: "github.com/acme/dags"},
-			project:    gitsync.Config{Repository: "https://github.com/acme/dags.git", Path: "teams/ops/"},
-			wantPath:   "teams/ops",
-			wantShared: true,
-		},
-		{
-			name:       "ProjectPathInsideGlobalPath",
-			global:     gitsync.Config{Repository: "git@github.com:acme/dags.git", Path: "teams"},
-			project:    gitsync.Config{Repository: "github.com/acme/dags", Path: "teams/ops"},
-			wantPath:   "ops",
-			wantShared: true,
-		},
-		{
-			name:       "SamePath",
-			global:     gitsync.Config{Repository: "github.com/acme/dags", Path: "teams"},
-			project:    gitsync.Config{Repository: "github.com/acme/dags", Path: "/teams"},
-			wantPath:   ".",
-			wantShared: true,
-		},
-		{
-			name:       "ProjectSyncsAbove",
-			global:     gitsync.Config{Repository: "github.com/acme/dags", Path: "teams/ops"},
-			project:    gitsync.Config{Repository: "github.com/acme/dags", Path: "teams"},
-			wantPath:   ".",
-			wantShared: true,
-		},
-		{
-			name:    "SiblingPaths",
-			global:  gitsync.Config{Repository: "github.com/acme/dags", Path: "teams/ops"},
-			project: gitsync.Config{Repository: "github.com/acme/dags", Path: "teams/opsx"},
-		},
-		{
-			name:    "OtherRepository",
-			global:  gitsync.Config{Repository: "github.com/acme/dags"},
-			project: gitsync.Config{Repository: "github.com/acme/other", Path: "ops"},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, shared := tc.global.SharedPath(&tc.project)
-			assert.Equal(t, tc.wantShared, shared)
-			assert.Equal(t, tc.wantPath, got)
-		})
-	}
-}
-
 func TestExcludedPaths(t *testing.T) {
 	t.Parallel()
 
@@ -87,12 +29,19 @@ func TestExcludedPaths(t *testing.T) {
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 	projects := []*gitsync.Config{
-		{Enabled: true, Repository: "github.com/acme/dags", Path: "ops"},
+		{Enabled: true, Repository: "https://github.com/acme/dags.git", Path: "/ops/"},
 		{Enabled: false, Repository: "github.com/acme/dags", Path: "billing"},
 		{Enabled: true, Repository: "github.com/acme/other", Path: "sales"},
 		nil,
 	}
 	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+
+	// The paths are relative to the repository's root, whatever path
+	// git_sync syncs, and a project syncing the whole repository leaves
+	// none of it to git_sync.
+	teams := &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git", Path: "teams"}
+	whole := slices.Concat(projects, []*gitsync.Config{{Enabled: true, Repository: "github.com/acme/dags"}})
+	assert.Equal(t, []string{"teams/projects", "ops", "."}, gitsync.ExcludedPaths(cfg, teams, whole))
 
 	// A DAG directory reached through a link still holds the projects.
 	if runtime.GOOS != "windows" {

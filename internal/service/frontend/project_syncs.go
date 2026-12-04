@@ -55,6 +55,8 @@ type projectSyncs struct {
 	stopped  bool
 	retrying bool
 	quit     chan struct{}
+	// synced closes once stop has ended every project's sync.
+	synced chan struct{}
 	// cancel ends ctx, which the syncs and retries run with, on stop.
 	cancel context.CancelFunc
 	// starts runs git_sync's start and the retries, and draining the
@@ -85,6 +87,7 @@ func newProjectSyncs(ctx context.Context, cfg *config.Config, stores *persisfile
 		running:  make(map[string]*projectSync),
 		settings: make(map[string]*gitsync.Config),
 		quit:     make(chan struct{}),
+		synced:   make(chan struct{}),
 	}
 }
 
@@ -128,6 +131,9 @@ func (p *projectSyncs) heard(projects []project.Project) {
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
+		// The release is recorded once heard returns, so it waits until
+		// stop has ended every sync.
+		<-p.synced
 		return
 	}
 	var gone []*projectSync
@@ -194,6 +200,7 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		p.mu.Lock()
 		if p.stopped {
 			p.mu.Unlock()
+			<-p.synced
 			return
 		}
 		if settings == nil && err != nil {
@@ -309,9 +316,13 @@ func (p *projectSyncs) stop() {
 	// A pull in flight, git_sync's startup pull included, ends at once.
 	p.cancel()
 	p.mu.Lock()
-	if !p.stopped {
-		close(p.quit)
+	if p.stopped {
+		p.mu.Unlock()
+		<-p.synced
+		p.starts.Wait()
+		return
 	}
+	close(p.quit)
 	p.stopped = true
 	running := make([]*projectSync, 0, len(p.running))
 	for _, r := range p.running {
@@ -323,6 +334,8 @@ func (p *projectSyncs) stop() {
 		r.stop()
 	}
 	p.draining.Wait()
+	close(p.synced)
+	// A retry may be following the cache, which waits for synced.
 	p.starts.Wait()
 }
 

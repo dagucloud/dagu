@@ -215,7 +215,8 @@ type serviceImpl struct {
 
 // WithExcludedPaths makes the service leave out the paths that excluded
 // returns for the service's configuration: slash-separated paths relative
-// to Config.Path, matched without regard to case, "." for all of them. A
+// to the repository's root, matched without regard to case, "." for the
+// whole repository. A
 // pull writes and deletes nothing under them, and nothing is published,
 // deleted, or moved there; their items leave the sync state while their
 // local files stay. excluded is called once per operation. While it
@@ -230,9 +231,17 @@ func WithExcludedPaths(excluded func(cfg *Config) ([]string, error)) ServiceOpti
 // Config.Path, lies under a path that the service leaves out. The caller
 // holds mu and the paths.
 func (s *serviceImpl) isExcluded(relPath string) bool {
-	relPath = strings.ToLower(relPath)
+	return s.isRepoPathExcluded(path.Join(cleanRepoPath(s.cfg.Path), relPath))
+}
+
+// isRepoPathExcluded reports whether repoPath, a path relative to the
+// repository's root, lies under a path that the service leaves out. The
+// caller holds mu and the paths.
+func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
+	repoPath = strings.ToLower(cleanRepoPath(repoPath))
 	for _, dir := range s.excludedNow {
-		if dir == "." || strings.HasPrefix(relPath, strings.ToLower(dir)+"/") {
+		dir = strings.ToLower(dir)
+		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
 			return true
 		}
 	}
@@ -2396,8 +2405,13 @@ func (s *serviceImpl) fetchRemoteContent(itemID string, kind SyncItemKind, fileE
 }
 
 // GetConfig returns the current configuration.
+// It is a copy, so a caller that changes it changes nothing until
+// UpdateConfig.
 func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
-	return s.cfg, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := *s.cfg
+	return &cfg, nil
 }
 
 // UpdateConfig updates the configuration.
@@ -3270,11 +3284,7 @@ func (s *serviceImpl) safeItemRepoPath(itemID string, kind SyncItemKind, extensi
 	if s.excludedErr != nil {
 		return "", s.excludedErr
 	}
-	relPath := repoPath
-	if s.cfg != nil && s.cfg.Path != "" {
-		relPath = strings.TrimPrefix(repoPath, cleanRepoPath(s.cfg.Path)+"/")
-	}
-	if s.isExcluded(relPath) {
+	if s.isRepoPathExcluded(repoPath) {
 		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "lies in a path this git sync leaves out"}
 	}
 	return repoPath, nil

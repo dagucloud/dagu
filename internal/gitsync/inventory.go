@@ -137,14 +137,5 @@ func sameInventories(stored []inventory.Stored, want []inventory.Inventory) (boo
 // the service leaves out, so another sync owns it. The caller holds mu and
 // the paths.
 func (s *serviceImpl) inventoryExcluded() bool {
-	inventory := cleanRepoPath(s.cfg.InventoryPath)
-	root := cleanRepoPath(s.cfg.Path)
-	if root != "." {
-		rel, ok := strings.CutPrefix(inventory, root+"/")
-		if !ok {
-			return false
-		}
-		inventory = rel
-	}
-	return s.isExcluded(inventory)
+	return s.isRepoPathExcluded(s.cfg.InventoryPath)
 }
