@@ -198,7 +198,7 @@ func TestWatchRemembersFilesAcrossRestarts(t *testing.T) {
 }
 
 // A scheduler with no DAG that watches a folder reads no saved ledger; it
-// reads them once a DAG starts watching one.
+// reads them once a DAG starts watching one, until a read succeeds.
 func TestWatchLoadsLedgersOnceADAGWatches(t *testing.T) {
 	t.Parallel()
 
@@ -210,19 +210,32 @@ func TestWatchLoadsLedgersOnceADAGWatches(t *testing.T) {
 	f.read()
 	assert.Zero(t, watchStore.loads)
 
+	// A failed read is tried again before any folder is read, so the
+	// files already there are not taken for new arrivals.
 	f.entry.DAG.Watch = watch
-	f.read()
+	watchStore.fail = true
 	f.read()
 	assert.Equal(t, 1, watchStore.loads)
+	assert.NotContains(t, f.watcher.readAt, "inbox", "no folder is read without its ledger")
+	watchStore.fail = false
+	f.read()
+	f.read()
+	assert.Equal(t, 2, watchStore.loads)
+	assert.Contains(t, f.watcher.readAt, "inbox")
 }
 
 type countingWatchStore struct {
 	schedulerstate.WatchStore
 	loads int
+	// fail makes LoadWatch fail.
+	fail bool
 }
 
 func (s *countingWatchStore) LoadWatch(ctx context.Context) (map[string]schedulerstate.WatchLedger, error) {
 	s.loads++
+	if s.fail {
+		return nil, assert.AnError
+	}
 	return s.WatchStore.LoadWatch(ctx)
 }
 

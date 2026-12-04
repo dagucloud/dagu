@@ -70,9 +70,11 @@ type folderWatcher struct {
 	cfg folderWatcherConfig
 
 	mu sync.Mutex
-	// loaded reports that the saved ledgers were read.
-	loaded  bool
-	ledgers map[string]schedulerstate.WatchLedger
+	// loaded reports that the saved ledgers were read, and loadFailed that
+	// a failure to read them was logged.
+	loaded     bool
+	loadFailed bool
+	ledgers    map[string]schedulerstate.WatchLedger
 	// pending are the files seen once, by DAG, waiting to hold still.
 	pending map[string]map[string]schedulerstate.FileMark
 	// readAt is when each DAG's folder was last read.
@@ -113,21 +115,27 @@ func (w *folderWatcher) Start(ctx context.Context) {
 }
 
 // load reads the saved ledgers, once a DAG first watches a folder, so a
-// scheduler with no such DAG reads nothing.
-func (w *folderWatcher) load(ctx context.Context) {
+// scheduler with no such DAG reads nothing. It reports whether they are
+// read. A read that fails is tried again at the next tick, since a folder
+// read without its ledger would take the files that arrived for files
+// already there.
+func (w *folderWatcher) load(ctx context.Context) bool {
 	if w.loaded {
-		return
+		return true
+	}
+	if w.cfg.Store != nil {
+		ledgers, err := w.cfg.Store.LoadWatch(ctx)
+		if err != nil {
+			if !w.loadFailed {
+				w.loadFailed = true
+				logger.Error(ctx, "Failed to load watched folders; trying again", tag.Error(err))
+			}
+			return false
+		}
+		w.ledgers = ledgers
 	}
 	w.loaded = true
-	if w.cfg.Store == nil {
-		return
-	}
-	ledgers, err := w.cfg.Store.LoadWatch(ctx)
-	if err != nil {
-		logger.Error(ctx, "Failed to load watched folders; watching them as new", tag.Error(err))
-		return
-	}
-	w.ledgers = ledgers
+	return true
 }
 
 // tick reads every watched folder that is due.
@@ -138,7 +146,9 @@ func (w *folderWatcher) tick(ctx context.Context) {
 		if entry.DAG == nil || entry.DAG.Watch == nil {
 			continue
 		}
-		w.load(ctx)
+		if !w.load(ctx) {
+			return
+		}
 		if last, ok := w.readAt[entry.DAG.Name]; ok && now.Sub(last) < entry.DAG.Watch.Interval {
 			continue
 		}
