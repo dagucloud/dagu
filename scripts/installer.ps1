@@ -917,19 +917,25 @@ function Test-IsAdmin {
     return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# A single-quoted PowerShell literal keeps every character of a value.
+function ConvertTo-PsLiteral {
+    param([string]$Value)
+    return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
+}
+
 function Get-ForwardArgs {
     $argsList = @()
-    if ($Version) { $argsList += @("-Version", $Version) }
-    if ($InstallDir) { $argsList += @("-InstallDir", $InstallDir) }
-    if ($Service) { $argsList += @("-Service", $Service) }
-    if ($ServiceScope) { $argsList += @("-ServiceScope", $ServiceScope) }
-    if ($HostAddress) { $argsList += @("-HostAddress", $HostAddress) }
-    if ($Port) { $argsList += @("-Port", $Port) }
-    if ($CoordinatorPort) { $argsList += @("-CoordinatorPort", $CoordinatorPort) }
-    foreach ($dir in $SkillsDir) { $argsList += @("-SkillsDir", $dir) }
-    if ($AdminUsername) { $argsList += @("-AdminUsername", $AdminUsername) }
-    if ($AdminPassword) { $argsList += @("-AdminPassword", $AdminPassword) }
-    if ($OpenBrowser) { $argsList += @("-OpenBrowser", $OpenBrowser) }
+    if ($Version) { $argsList += @("-Version", (ConvertTo-PsLiteral $Version)) }
+    if ($InstallDir) { $argsList += @("-InstallDir", (ConvertTo-PsLiteral $InstallDir)) }
+    if ($Service) { $argsList += @("-Service", (ConvertTo-PsLiteral $Service)) }
+    if ($ServiceScope) { $argsList += @("-ServiceScope", (ConvertTo-PsLiteral $ServiceScope)) }
+    if ($HostAddress) { $argsList += @("-HostAddress", (ConvertTo-PsLiteral $HostAddress)) }
+    if ($Port) { $argsList += @("-Port", (ConvertTo-PsLiteral $Port)) }
+    if ($CoordinatorPort) { $argsList += @("-CoordinatorPort", (ConvertTo-PsLiteral $CoordinatorPort)) }
+    if ($SkillsDir.Count -gt 0) { $argsList += @("-SkillsDir", (($SkillsDir | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ",")) }
+    if ($AdminUsername) { $argsList += @("-AdminUsername", (ConvertTo-PsLiteral $AdminUsername)) }
+    if ($AdminPassword) { $argsList += @("-AdminPassword", (ConvertTo-PsLiteral $AdminPassword)) }
+    if ($OpenBrowser) { $argsList += @("-OpenBrowser", (ConvertTo-PsLiteral $OpenBrowser)) }
     if ($ServiceOnly) { $argsList += "-ServiceOnly" }
     if ($Uninstall) { $argsList += "-Uninstall" }
     if ($PurgeData) { $argsList += "-PurgeData" }
@@ -938,6 +944,17 @@ function Get-ForwardArgs {
     if ($DryRun) { $argsList += "-DryRun" }
     if ($VerboseMode) { $argsList += "-VerboseMode" }
     return $argsList
+}
+
+# Start-Process joins its arguments with spaces, which would split a path
+# such as C:\Program Files\Dagu, so the arguments travel as literals inside
+# an encoded command instead.
+function Start-ElevatedInstaller {
+    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
+    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
+    $command = "& $(ConvertTo-PsLiteral $tmpScript) $((Get-ForwardArgs) -join ' ')"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process -Verb RunAs powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" | Out-Null
 }
 
 function Ensure-ElevatedForService {
@@ -959,10 +976,7 @@ function Ensure-ElevatedForService {
         return
     }
 
-    $argsList = Get-ForwardArgs
-    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
-    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
-    Start-Process -Verb RunAs powershell -ArgumentList (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmpScript) + $argsList) | Out-Null
+    Start-ElevatedInstaller
     exit 0
 }
 
@@ -1001,10 +1015,7 @@ function Ensure-ElevatedForUninstall {
         throw "Windows uninstall requires elevation for the detected service or machine-scoped install."
     }
 
-    $argsList = Get-ForwardArgs
-    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
-    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
-    Start-Process -Verb RunAs powershell -ArgumentList (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmpScript) + $argsList) | Out-Null
+    Start-ElevatedInstaller
     exit 0
 }
 
