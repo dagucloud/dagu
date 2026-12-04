@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -23,6 +25,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
@@ -161,15 +164,51 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
-		webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
-		if err != nil {
-			logger.Warn(ctx, "The project's public webhook URLs are not relayed because its webhook store is unavailable",
-				slog.String("project", p.Name), tag.Error(err))
-		} else {
-			deps.Webhooks = webhooks
-		}
+		deps.Webhooks = &openingWebhooks{open: func() (publicwebhook.Webhooks, error) {
+			webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
+			return webhooks, err
+		}}
 	}
 	return deps, nil
+}
+
+// openingWebhooks opens a project's webhook store when first read, and
+// again at each read until it opens, so a store that fails to open for a
+// while reads as unreadable rather than as a project with no webhooks.
+type openingWebhooks struct {
+	open func() (publicwebhook.Webhooks, error)
+
+	mu     sync.Mutex
+	opened publicwebhook.Webhooks
+}
+
+func (w *openingWebhooks) store() (publicwebhook.Webhooks, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.opened == nil {
+		opened, err := w.open()
+		if err != nil {
+			return nil, fmt.Errorf("open the webhook store: %w", err)
+		}
+		w.opened = opened
+	}
+	return w.opened, nil
+}
+
+func (w *openingWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListComplete(ctx)
+}
+
+func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetByID(ctx, id)
 }
 
 // projectLeases shows a scheduler the leases of its own project's runs

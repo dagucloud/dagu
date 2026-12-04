@@ -69,6 +69,10 @@ type Runs interface {
 // ErrInvalidRun marks a run the DAG or the delivery cannot start.
 var ErrInvalidRun = errors.New("the run cannot start")
 
+// ErrUnavailable marks a delivery whose webhook's project cannot take it
+// now; it waits at the relay.
+var ErrUnavailable = errors.New("the webhook's project cannot take the delivery now")
+
 // errNoHooksAllowed means the ticket allows none of the public URLs, which
 // connecting again soon does not change.
 var errNoHooksAllowed = errors.New("the plan allows no public URLs")
@@ -402,7 +406,11 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		return cloudrelay.OutcomeFailed
 	}
 	dag, err := s.cfg.Runs.DAG(ctx, wh)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		record(OutcomeWaiting, "", err.Error())
+		return cloudrelay.OutcomeRetry(storageRetry)
+	case err != nil:
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}

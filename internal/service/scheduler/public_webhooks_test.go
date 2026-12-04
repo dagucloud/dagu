@@ -7,7 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,8 +124,18 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	assert.Equal(t, 1, queued)
 
 	unit.scheduler.endRelay()
-	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, dag, "delivery-2", ""), auth.ErrWebhookNotFound,
-		"a stopping unit takes no more deliveries")
+	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, dag, "delivery-2", ""), publicwebhook.ErrUnavailable,
+		"a stopping unit takes no more deliveries; they wait at the relay")
+
+	// A registered project whose unit stopped, here for its missing DAG
+	// directory, keeps its URLs, and its deliveries wait.
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
+	require.Eventually(t, func() bool { return !f.units.isRunning(weather.ID) }, 5*time.Second, 10*time.Millisecond)
+	all, err = every.ListComplete(context.Background())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all)
+	_, err = every.GetByID(context.Background(), "w1")
+	assert.ErrorIs(t, err, publicwebhook.ErrUnavailable)
 
 	deleting := weather
 	deleting.Deleting = true
@@ -183,4 +196,22 @@ func TestPublicWebhookEventsInTheWebhooksProject(t *testing.T) {
 	assert.Equal(t, source.Service, got.Service)
 	_, _, ok = eventstore.FromContext(inProjectEvents(ctx, &Scheduler{}))
 	assert.False(t, ok, "a project without an event store records none in another")
+}
+
+// Stopping the relay waits until it has stopped, so it sends no set after
+// the units start stopping, and no relay starts after it.
+func TestEndRelayConnectionWaitsForTheRelay(t *testing.T) {
+	t.Parallel()
+	s := &Scheduler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	require.True(t, s.holdRelay(cancel))
+	var ended atomic.Bool
+	go func() {
+		<-ctx.Done()
+		ended.Store(true)
+		s.relayStopped.Done()
+	}()
+	s.endRelayConnection()
+	assert.True(t, ended.Load())
+	assert.False(t, s.holdRelay(func() {}))
 }

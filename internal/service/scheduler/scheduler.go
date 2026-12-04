@@ -146,9 +146,15 @@ type Scheduler struct {
 	// webhooks are the webhooks of the scheduler's project, nil when it
 	// keeps none. A unit's are relayed by the scheduler it runs in, which
 	// queues a delivery's run under relayMu while relayDone is unset.
-	webhooks      publicwebhook.Webhooks
-	relayMu       sync.RWMutex
-	relayDone     bool
+	webhooks  publicwebhook.Webhooks
+	relayMu   sync.RWMutex
+	relayDone bool
+	// stopRelay ends the relay connection the scheduler holds, and
+	// relayStopped waits for it; once relayEnded is set none starts.
+	// s.lock guards stopRelay and relayEnded.
+	stopRelay     context.CancelFunc
+	relayStopped  sync.WaitGroup
+	relayEnded    bool
 	folderWatcher *folderWatcher // Starts runs for files arriving in watched folders
 	// admission, while closed, holds every tick and every queued run; nil
 	// admits them.
@@ -1119,6 +1125,12 @@ func (s *Scheduler) startPublicWebhooks(ctx context.Context) {
 	if s.publicWebhooks == nil {
 		return
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !s.holdRelay(cancel) {
+		return
+	}
+	defer s.relayStopped.Done()
 	// The relay drops what waits for a URL its first set leaves out, so the
 	// set waits for the units that start with the scheduler.
 	if s.units != nil {
@@ -1131,6 +1143,32 @@ func (s *Scheduler) startPublicWebhooks(ctx context.Context) {
 		}
 	}
 	s.publicWebhooks.Run(ctx)
+}
+
+// holdRelay records how to stop the relay, unless it was ended, and
+// reports whether the relay may run.
+func (s *Scheduler) holdRelay(cancel context.CancelFunc) bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.relayEnded {
+		return false
+	}
+	s.stopRelay = cancel
+	s.relayStopped.Add(1)
+	return true
+}
+
+// endRelayConnection stops the relay and waits until it has, so no set it
+// sends leaves out a unit being stopped.
+func (s *Scheduler) endRelayConnection() {
+	s.lock.Lock()
+	s.relayEnded = true
+	stop := s.stopRelay
+	s.lock.Unlock()
+	if stop != nil {
+		stop()
+	}
+	s.relayStopped.Wait()
 }
 
 func (s *Scheduler) startHeartbeat(ctx context.Context) {
@@ -1411,7 +1449,11 @@ func (s *Scheduler) State() State {
 func (s *Scheduler) Stop(ctx context.Context) {
 	s.stopOnce.Do(func() {
 		// Units dispatch runs only while the lock is held, so they stop
-		// first, while the lock is still renewed.
+		// first, while the lock is still renewed. The relay stops before
+		// them, so it sends no set that leaves their URLs out.
+		if s.units != nil {
+			s.endRelayConnection()
+		}
 		s.units.stop()
 
 		var wg sync.WaitGroup
