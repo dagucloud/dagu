@@ -246,8 +246,8 @@ func (s *splitDispatchTasks) CleanupAdmissions(ctx context.Context, staleThresho
 func newDispatchTaskStore(
 	cfg *config.Config,
 	backend *Backend,
-	leases *store.DAGRunLeaseStore,
-	activeRuns *store.ActiveDistributedRunStore,
+	leases dispatch.DAGRunLeaseStore,
+	activeRuns dispatch.ActiveDistributedRunStore,
 	bundles *workspacebundle.Store,
 ) dispatch.DispatchTaskStore {
 	open := func(collection string) *store.DispatchTaskStore {

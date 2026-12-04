@@ -109,6 +109,8 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 			dir:        filepath.Join(distributedDir, "projects"),
 			idPrefixes: []string{"pending/", "claims/", "admissions/"},
 		},
+		collectionProjectDAGRunLeases:          {dir: filepath.Join(distributedDir, "projects", "leases")},
+		collectionProjectActiveDistributedRuns: {dir: filepath.Join(distributedDir, "projects", "active-runs")},
 		persis.CollectionIncidentProviders: {
 			dir:        filepath.Join(paths.DataDir, incidentsDirName),
 			idPrefixes: incidentProviderIDPrefixes,

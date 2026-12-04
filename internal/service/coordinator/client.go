@@ -475,7 +475,7 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 			return err
 		}
 		if req.Projects {
-			if members, err = cli.servingMembers(members); err != nil {
+			if members, err = cli.servingMembers(members, false); err != nil {
 				return err
 			}
 		}
@@ -485,8 +485,10 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 			if err != nil {
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
 			}
-			if req.Projects && !resp.Projects {
-				return cli.refuseOlderCoordinator(ctx, member)
+			if req.Projects {
+				if err := cli.checkServesProjects(ctx, member, resp.Projects); err != nil {
+					return err
+				}
 			}
 
 			if resp.Task != nil {
@@ -1364,7 +1366,7 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 		return nil, heartbeatContextError(ctx, err)
 	}
 	if req.Projects {
-		if members, err = cli.servingMembers(members); err != nil {
+		if members, err = cli.servingMembers(members, false); err != nil {
 			return nil, err
 		}
 	}
@@ -1375,9 +1377,12 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 		if callErr != nil {
 			return fmt.Errorf("heartbeat failed: %w", callErr)
 		}
-		if req.Projects && !callResp.Projects {
-			// Its cancellations address the default project's runs.
-			return cli.refuseOlderCoordinator(ctx, member)
+		if req.Projects {
+			// An older coordinator's cancellations address the default
+			// project's runs.
+			if err := cli.checkServesProjects(ctx, member, callResp.Projects); err != nil {
+				return err
+			}
 		}
 		resp = callResp
 		return nil

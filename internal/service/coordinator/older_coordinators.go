@@ -28,12 +28,13 @@ const olderCoordinatorRecheck = 5 * time.Minute
 // while every coordinator it knows answered without projects.
 var errNoCoordinatorServesProjects = status.Error(codes.Unavailable, "no coordinator serves projects: every coordinator runs a Dagu version without projects, or has projects off")
 
-// olderCoordinators holds the coordinators a worker with projects on takes
-// no task from, each until its recheck. They are as many as the
-// coordinators.
+// olderCoordinators holds, for a client that knows its coordinators only
+// by address, which ones answered with projects and which without, each
+// refusal until its recheck. They are as many as the coordinators.
 type olderCoordinators struct {
-	mu    sync.Mutex
-	until map[string]time.Time
+	mu        sync.Mutex
+	until     map[string]time.Time
+	confirmed map[string]bool
 }
 
 // refuse records that the coordinator member answered without projects at
@@ -48,11 +49,25 @@ func (o *olderCoordinators) refuse(member serviceregistry.HostInfo, now time.Tim
 		o.until = make(map[string]time.Time)
 	}
 	o.until[key] = now.Add(olderCoordinatorRecheck)
+	delete(o.confirmed, key)
 	return first
 }
 
-// serving returns the members not refused at now.
-func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time.Time) []serviceregistry.HostInfo {
+// confirm records that the coordinator member answered with projects.
+func (o *olderCoordinators) confirm(member serviceregistry.HostInfo) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	key := coordinatorMemberKey(member)
+	if o.confirmed == nil {
+		o.confirmed = make(map[string]bool)
+	}
+	o.confirmed[key] = true
+	delete(o.until, key)
+}
+
+// serving returns the members not refused at now, and with confirmed only
+// those that answered with projects.
+func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time.Time, confirmed bool) []serviceregistry.HostInfo {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	serving := make([]serviceregistry.HostInfo, 0, len(members))
@@ -64,6 +79,9 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 			}
 			delete(o.until, key)
 		}
+		if confirmed && !o.confirmed[key] {
+			continue
+		}
 		serving = append(serving, member)
 	}
 	return serving
@@ -71,11 +89,12 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 
 // servingMembers returns the members that serve every project: those whose
 // registry entry says so, or, from a fixed list of addresses that says
-// nothing, those not refused. It fails when none is left.
-func (cli *clientImpl) servingMembers(members []serviceregistry.HostInfo) ([]serviceregistry.HostInfo, error) {
+// nothing, those not refused, and with confirmed only those that answered
+// a poll or heartbeat with projects. It fails when none is left.
+func (cli *clientImpl) servingMembers(members []serviceregistry.HostInfo, confirmed bool) ([]serviceregistry.HostInfo, error) {
 	var serving []serviceregistry.HostInfo
 	if _, fixed := cli.registry.(*StaticRegistry); fixed {
-		serving = cli.older.serving(members, time.Now())
+		serving = cli.older.serving(members, time.Now(), confirmed)
 	} else {
 		for _, member := range members {
 			if member.Projects {
@@ -91,13 +110,24 @@ func (cli *clientImpl) servingMembers(members []serviceregistry.HostInfo) ([]ser
 
 // projectMembers returns the members that may take a call addressing
 // scope. A coordinator without projects would look the run up among the
-// default project's, so another project's call goes only to members that
-// serve every project.
+// default project's, so another project's call goes only to members known
+// to serve every project.
 func (cli *clientImpl) projectMembers(members []serviceregistry.HostInfo, scope dispatch.ProjectScope) ([]serviceregistry.HostInfo, error) {
 	if scope == (dispatch.ProjectScope{}) {
 		return members, nil
 	}
-	return cli.servingMembers(members)
+	return cli.servingMembers(members, true)
+}
+
+// checkServesProjects records whether the coordinator member answered a
+// call of a client with projects on with projects, and refuses it when
+// not.
+func (cli *clientImpl) checkServesProjects(ctx context.Context, member serviceregistry.HostInfo, projects bool) error {
+	if projects {
+		cli.older.confirm(member)
+		return nil
+	}
+	return cli.refuseOlderCoordinator(ctx, member)
 }
 
 // refuseOlderCoordinator records and logs that the coordinator member

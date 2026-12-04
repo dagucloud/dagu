@@ -772,6 +772,42 @@ func TestClientSendsProjectCallsToProjectCoordinators(t *testing.T) {
 	assert.Equal(t, int32(1), olderCalls.Load())
 }
 
+// A client that knows its coordinators only by address sends a call for
+// another project only to one that has answered with projects.
+func TestClientSendsProjectCallsOnlyToConfirmedCoordinators(t *testing.T) {
+	t.Parallel()
+
+	var dispatched atomic.Int32
+	current := &mockCoordinatorService{
+		dispatchFunc: func(context.Context, *coordinatorv1.DispatchRequest) (*coordinatorv1.DispatchResponse, error) {
+			dispatched.Add(1)
+			return &coordinatorv1.DispatchResponse{}, nil
+		},
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{Projects: true}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, current))
+	require.NoError(t, err)
+	config := coordinator.DefaultConfig()
+	config.MaxRetries = 1
+	config.RetryInterval = time.Millisecond
+	client := coordinator.New(registry, config)
+	weather := dispatch.DispatchRequest{Task: &dispatch.DispatchTask{
+		Operation: dispatch.DispatchOperationStart, DAGRunID: "run-1", Target: "forecast",
+		Definition: "steps:\n  - run: \"true\"\n", Project: dispatch.ProjectScope{ID: "weather"},
+	}}
+
+	err = client.Dispatch(guardedContext(t), weather)
+	require.Equal(t, codes.Unavailable, status.Code(err), err)
+	assert.Zero(t, dispatched.Load())
+
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	require.NoError(t, err)
+	require.NoError(t, client.Dispatch(guardedContext(t), weather))
+	assert.Equal(t, int32(1), dispatched.Load())
+}
+
 // startMockServers serves each of services and returns their addresses.
 func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
 	t.Helper()

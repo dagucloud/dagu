@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
@@ -50,4 +51,38 @@ func TestProjectDispatchTasksHiddenFromOlderCoordinators(t *testing.T) {
 	found, err := current.DispatchTaskStore.HasProjectTask(ctx, "weather")
 	require.NoError(t, err)
 	assert.True(t, found)
+}
+
+// Another project's lease and active-run record are kept where a
+// coordinator without projects does not look, so it never finds the run
+// missing among the default project's runs and drops them.
+func TestProjectLeasesHiddenFromOlderCoordinators(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	paths := config.PathsConfig{DataDir: t.TempDir()}
+	current := file.NewServerStores(&config.Config{ProjectsEnabled: true, Paths: paths})
+	older := file.NewServerStores(&config.Config{Paths: paths})
+	weather := dispatch.ProjectScope{ID: "weather"}
+	require.NoError(t, current.DAGRunLeaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "key-weather", DAGRun: ir.NewDAGRunRef("forecast", "run-1"), AttemptID: "attempt-1",
+		WorkerID: "worker", Project: weather,
+	}))
+	require.NoError(t, current.ActiveDistributedRunStore.Upsert(ctx, dispatch.ActiveDistributedRun{
+		AttemptKey: "key-weather", DAGRun: ir.NewDAGRunRef("forecast", "run-1"), AttemptID: "attempt-1",
+		WorkerID: "worker", Project: weather,
+	}))
+
+	leases, err := older.DAGRunLeaseStore.ListAll(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, leases)
+	runs, err := older.ActiveDistributedRunStore.ListAll(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+
+	lease, err := current.DAGRunLeaseStore.Get(ctx, "key-weather")
+	require.NoError(t, err)
+	assert.Equal(t, weather, lease.Project)
+	require.NoError(t, current.DAGRunLeaseStore.Delete(ctx, "key-weather"))
+	_, err = current.DAGRunLeaseStore.Get(ctx, "key-weather")
+	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
 }

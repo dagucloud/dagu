@@ -67,8 +67,7 @@ type ServerStores struct {
 func NewServerStores(cfg *config.Config) *ServerStores {
 	backend := newServerBackend(cfg.Paths)
 	registry := fileserviceregistry.New(cfg.Paths.ServiceRegistryDir)
-	leases := store.NewDAGRunLeaseStore(backend.Collection(persis.CollectionDAGRunLeases))
-	activeRuns := store.NewActiveDistributedRunStore(backend.Collection(persis.CollectionActiveDistributedRuns))
+	leases, activeRuns := newLeaseStores(cfg, backend)
 	bundles := workspacebundle.NewStore(
 		workspacebundle.StoreDir(cfg.Paths.DataDir),
 		workspacebundle.DefaultLimits(),
