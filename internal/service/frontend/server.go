@@ -931,7 +931,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
 		base := allAPIOptions
-		settings := projectSettingServices{publicURL: resolvePublicURL, wiki: stores.ProjectWiki}
+		settings := projectSettingServices{
+			publicURL: resolvePublicURL,
+			wiki:      stores.ProjectWiki,
+			missing:   projectMissing(stores.ProjectLifecycle),
+		}
 		if srv.notificationService != nil {
 			settings.notifications = newNotificationService
 		}

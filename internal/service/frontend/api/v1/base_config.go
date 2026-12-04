@@ -104,6 +104,9 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 	}
 
 	if err := a.baseConfigStore.UpdateSpec(ctx, []byte(request.Body.Spec)); err != nil {
+		if refusal, ok := errors.AsType[*Error](err); ok {
+			return nil, refusal
+		}
 		logger.Error(ctx, "Failed to save base config", tag.Error(err))
 		return nil, ErrFailedToSaveBaseConfig
 	}

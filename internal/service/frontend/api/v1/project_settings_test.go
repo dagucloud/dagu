@@ -239,22 +239,21 @@ func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
 	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
-// A project without its DAG directory, as when all its DAGs run in place,
-// reads no base config, and a write makes the directory for its base.yaml.
-func TestProjectParam_BaseConfigWithoutDAGDirectory(t *testing.T) {
+// A missing project, one with no DAG directory and no DAG running in place,
+// reads no base config, and a write is refused rather than bring its DAG
+// directory back.
+func TestProjectParam_BaseConfigOfMissingProject(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "inplace")
+	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "gone")
 	token := getAdminToken(t, server)
-	paths, err := server.Config.ProjectPaths("inplace")
+	paths, err := server.Config.ProjectPaths("gone")
 	require.NoError(t, err)
 	require.NoDirExists(t, paths.DAGsDir)
 
-	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=inplace"))
-	require.NoDirExists(t, paths.DAGsDir, "a read makes no DAG directory")
-
-	spec := "env:\n  - REGION: eu\n"
-	server.Client().Put("/api/v1/settings/base-config?project=inplace", api.UpdateBaseConfigJSONBody{Spec: spec}).
-		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	assert.Equal(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=inplace"))
-	assert.FileExists(t, filepath.Join(paths.DAGsDir, "base.yaml"))
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=gone"))
+	resp := server.Client().Put("/api/v1/settings/base-config?project=gone", api.UpdateBaseConfigJSONBody{Spec: "env: []\n"}).
+		WithBearerToken(token).Send(t)
+	assert.Equal(t, http.StatusConflict, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "project gone is missing")
+	assert.NoDirExists(t, paths.DAGsDir)
 }

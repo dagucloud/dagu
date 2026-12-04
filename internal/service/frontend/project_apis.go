@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,9 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -242,6 +245,8 @@ type projectSettingServices struct {
 	// wiki returns a project's wiki, or is nil when the server serves no
 	// wiki.
 	wiki func(project.Project) wiki.PageStore
+	// missing reports whether a project is missing.
+	missing func(context.Context, project.Project) (bool, error)
 }
 
 // options returns the options that give p's API the services of its own
@@ -272,7 +277,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		}
 		opts = append(opts, apiv1.WithIncidentService(incidents))
 	}
-	opts = append(opts, apiv1.WithBaseConfigStore(projectBaseConfigStore(stores)))
+	opts = append(opts, apiv1.WithBaseConfigStore(projectBaseConfigStore(p, stores, s.missing)))
 	var pages wiki.PageStore
 	if s.wiki != nil {
 		pages = s.wiki(p)
@@ -280,63 +285,87 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 	return append(opts, apiv1.WithWikiStore(pages))
 }
 
-// projectBaseConfigStore returns the base config of a project other than
-// the default one, or nil when the project has none.
-func projectBaseConfigStore(stores *persisfile.ProjectStores) dagsettings.BaseConfigStore {
+// projectBaseConfigStore returns the base config of p, a project other than
+// the default one, or nil when p has none. missing reports whether p is a
+// missing project.
+func projectBaseConfigStore(
+	p project.Project,
+	stores *persisfile.ProjectStores,
+	missing func(context.Context, project.Project) (bool, error),
+) dagsettings.BaseConfigStore {
 	file, _ := stores.BaseConfig()
 	if file == "" {
 		return nil
 	}
-	// Base config edits change every DAG of the project, so they signal the
-	// scheduler on other hosts as DAG edits do.
-	return &projectBaseConfig{file: file, onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump}
+	return &projectBaseConfig{
+		project: p,
+		file:    file,
+		// Base config edits change every DAG of the project, so they signal
+		// the scheduler on other hosts as DAG edits do.
+		onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump,
+		missing:  missing,
+	}
 }
 
-// projectBaseConfig is a project's base.yaml. A read never makes the
-// project's DAG directory, which a project whose DAGs all run in place may
-// lack; a write makes it, since base.yaml belongs there.
+// projectMissing returns what reports whether a project is missing, by the
+// state that lifecycle gives it. Without lifecycle, no project is missing.
+func projectMissing(lifecycle apiv1.ProjectLifecycle) func(context.Context, project.Project) (bool, error) {
+	return func(ctx context.Context, p project.Project) (bool, error) {
+		if lifecycle == nil {
+			return false, nil
+		}
+		state, err := lifecycle.State(ctx, p)
+		return state == api.ProjectStateMissing, err
+	}
+}
+
+// projectBaseConfig is a project's base.yaml in its DAG directory. A read
+// never makes that directory. A write makes it for a project whose DAGs all
+// run in place, which may lack it, and is refused for a missing project, so
+// a write never brings a missing project back.
 type projectBaseConfig struct {
+	project  project.Project
 	file     string
 	onChange func(context.Context)
+	missing  func(context.Context, project.Project) (bool, error)
 
-	mu    sync.Mutex
-	store *filebaseconfig.Store
+	// mu serializes writes, which open the store each time, so each sees
+	// the DAG directory as it is.
+	mu sync.Mutex
 }
 
-// open opens the store. Unless create is set, it fails with an error
-// wrapping os.ErrNotExist while the DAG directory is missing.
-func (b *projectBaseConfig) open(create bool) (*filebaseconfig.Store, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.store != nil {
-		return b.store, nil
-	}
-	if !create {
-		if _, err := os.Stat(filepath.Dir(b.file)); err != nil {
-			return nil, fmt.Errorf("the project's DAG directory: %w", err)
-		}
-	}
-	store, err := filebaseconfig.New(b.file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(b.onChange))
-	if err != nil {
-		return nil, err
-	}
-	b.store = store
-	return store, nil
-}
-
-func (b *projectBaseConfig) GetSpec(ctx context.Context) (string, error) {
-	store, err := b.open(false)
+func (b *projectBaseConfig) GetSpec(_ context.Context) (string, error) {
+	data, err := fileutil.ReadFile(b.file)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read the base config: %w", err)
 	}
-	return store.GetSpec(ctx)
+	return string(data), nil
 }
 
 func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
-	store, err := b.open(true)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, err := os.Stat(filepath.Dir(b.file))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		missing, err := b.missing(ctx, b.project)
+		if err != nil {
+			return err
+		}
+		if missing {
+			return &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeBadRequest,
+				Message:    fmt.Sprintf("project %s is missing: its DAG directory does not exist", b.project.Name),
+			}
+		}
+	case err != nil:
+		return fmt.Errorf("check the DAG directory: %w", err)
+	}
+	store, err := filebaseconfig.New(b.file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(b.onChange))
 	if err != nil {
 		return err
 	}
