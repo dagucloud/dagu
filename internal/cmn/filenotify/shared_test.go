@@ -172,6 +172,8 @@ type fakeBackend struct {
 	// block, when set, holds each Add until it closes; blocked hears of it.
 	block   chan struct{}
 	blocked chan struct{}
+	// onAdd, when set, is sent from the next Add before it returns.
+	onAdd *fsnotify.Event
 }
 
 func (f *fakeBackend) Events() <-chan fsnotify.Event { return f.events }
@@ -186,9 +188,20 @@ func (f *fakeBackend) Add(name string) error {
 		<-block
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.adds = append(f.adds, name)
-	return f.addErr
+	onAdd, err := f.onAdd, f.addErr
+	f.onAdd = nil
+	f.mu.Unlock()
+	if onAdd != nil {
+		f.events <- *onAdd
+	}
+	return err
+}
+
+func (f *fakeBackend) emitOnAdd(event fsnotify.Event) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onAdd = &event
 }
 
 func (f *fakeBackend) blockAdd(release chan struct{}) {
@@ -310,4 +323,17 @@ func TestSharedRoutesWhileAnAddWaits(t *testing.T) {
 	assert.Equal(t, filepath.Join("dags", "a.yaml"), receive(t, healthy.Events()).Name)
 	close(release)
 	require.NoError(t, receive(t, added))
+}
+
+// An event that comes as soon as a watch is added, such as the removal of
+// the directory, reaches the watcher that added it.
+func TestSharedRoutesEventsOfANewWatch(t *testing.T) {
+	t.Parallel()
+	backends := &fakeBackends{}
+	shared := NewShared(backends.open)
+	w := shared.Watcher()
+	t.Cleanup(func() { _ = w.Close() })
+	backends.opened[0].emitOnAdd(fsnotify.Event{Name: "dags", Op: fsnotify.Remove})
+	require.NoError(t, w.Add("dags"))
+	assert.Equal(t, fsnotify.Event{Name: "dags", Op: fsnotify.Remove}, receive(t, w.Events()))
 }

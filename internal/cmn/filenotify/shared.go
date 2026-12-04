@@ -165,14 +165,21 @@ func (w *sharedWatcher) Add(name string) error {
 		s.release(w, name)
 		held = false
 	}
-	if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
-		return err
+	if held {
+		if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+			return err
+		}
+		return nil
 	}
-	if !held {
-		s.mu.Lock()
-		w.reals[name] = real
-		s.holds[real] = append(s.holds[real], sharedHold{watcher: w, name: name})
-		s.mu.Unlock()
+	// The route goes up before the watch, so an event that comes as soon
+	// as the watch does, such as the directory's removal, reaches w.
+	s.mu.Lock()
+	w.reals[name] = real
+	s.holds[real] = append(s.holds[real], sharedHold{watcher: w, name: name})
+	s.mu.Unlock()
+	if err := s.base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+		s.dropHold(w, name, real)
+		return err
 	}
 	return nil
 }
@@ -221,23 +228,27 @@ func (w *sharedWatcher) Close() error {
 // release drops the hold of w on name. The caller holds s.opMu.
 func (s *Shared) release(w *sharedWatcher, name string) {
 	real, held := w.reals[name]
-	if !held {
-		return
+	if held && s.dropHold(w, name, real) {
+		_ = s.base.Remove(real)
 	}
+}
+
+// dropHold drops the hold of w on name, which resolved to real, and
+// reports whether no watcher holds real any longer. The caller holds
+// s.opMu.
+func (s *Shared) dropHold(w *sharedWatcher, name, real string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(w.reals, name)
 	holds := slices.DeleteFunc(s.holds[real], func(hold sharedHold) bool {
 		return hold.watcher == w && hold.name == name
 	})
 	if len(holds) > 0 {
 		s.holds[real] = holds
-	} else {
-		delete(s.holds, real)
+		return false
 	}
-	s.mu.Unlock()
-	if len(holds) == 0 {
-		_ = s.base.Remove(real)
-	}
+	delete(s.holds, real)
+	return true
 }
 
 // resolve returns the path name resolves to, or name when it cannot be
