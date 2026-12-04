@@ -185,6 +185,48 @@ func TestMapperMapProjects(t *testing.T) {
 	assert.True(t, mapper.WorkspaceAccessPolicyActive())
 }
 
+// A workspace_mappings entry names the v2 workspace exactly, and so reaches
+// the project migration made of it under another name: con, a Windows
+// device name, became con-2, and Ops became Ops-2 beside the workspace ops.
+func TestMapperMapsMigratedWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	registry := projectregistry.New(t.TempDir())
+	ids := make(map[string]string)
+	for ws, name := range map[string]string{"con": "con-2", "ops": "ops", "Ops": "Ops-2"} {
+		p, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: name, DisplayName: ws, MigratedFrom: ws})
+		require.NoError(t, err)
+		ids[ws] = p.ID
+	}
+	mapper, err := New(Config{
+		DefaultRole: auth.RoleViewer,
+		Projects:    registry,
+		ProjectMappings: map[string][]ProjectGrantConfig{
+			"devs":    {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
+			"ops":     {{Project: "ops", Role: auth.RoleManager}},
+			"by-name": {{Project: "CON-2", Role: auth.RoleManager}},
+		},
+		DefaultProjectAccess: DefaultWorkspaceAccessNone,
+	})
+	require.NoError(t, err)
+
+	result, err := mapper.Map(ctx, []string{"devs", "ops"})
+	require.NoError(t, err)
+	assert.Equal(t, sortedGrants(
+		auth.ProjectGrant{ProjectID: ids["con"], Role: auth.RoleDeveloper},
+		auth.ProjectGrant{ProjectID: ids["Ops"], Role: auth.RoleViewer},
+		auth.ProjectGrant{ProjectID: ids["ops"], Role: auth.RoleManager},
+	), result.ProjectGrants)
+	assert.Empty(t, result.UnknownProjects)
+
+	// Two names of one project keep the stronger role.
+	result, err = mapper.Map(ctx, []string{"devs", "by-name"})
+	require.NoError(t, err)
+	assert.Equal(t, sortedGrants(
+		auth.ProjectGrant{ProjectID: ids["con"], Role: auth.RoleManager},
+		auth.ProjectGrant{ProjectID: ids["Ops"], Role: auth.RoleViewer},
+	), result.ProjectGrants)
+}
+
 func TestMapperMapProjectsFallback(t *testing.T) {
 	registry, _ := newRegistry(t)
 

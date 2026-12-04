@@ -198,8 +198,8 @@ func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][
 func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 	var bestGlobal auth.Role
 	mergedGrants := make(map[string]auth.Role)
-	// projectGrants holds the strongest grant on each project, keyed by the
-	// lower-case name, since project names ignore case.
+	// projectGrants holds the strongest grant on each project name as
+	// written. Names that differ in case only meet when they resolve.
 	projectGrants := make(map[string]ProjectGrantConfig)
 	matchCount := 0
 
@@ -223,10 +223,9 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 		if grants, ok := m.projectMappings[group]; ok {
 			matched = true
 			for _, grant := range grants {
-				key := strings.ToLower(grant.Project)
-				current, exists := projectGrants[key]
+				current, exists := projectGrants[grant.Project]
 				if !exists || grant.Role.Outranks(current.Role) {
-					projectGrants[key] = grant
+					projectGrants[grant.Project] = grant
 				}
 			}
 		}
@@ -292,7 +291,10 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 }
 
 // resolveProjects returns the grants of named on registered projects, ordered
-// by project ID, and the sorted names of the projects the registry lacks.
+// by project ID, and the sorted names of the projects the registry lacks. A
+// name is first the exact name of the v2 workspace a project was migrated
+// from, as workspace_mappings names it, and else a project's name without
+// regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
@@ -302,20 +304,31 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 		return nil, nil, fmt.Errorf("list projects for group mappings: %w", err)
 	}
 	ids := make(map[string]string, len(projects))
+	migrated := make(map[string]string, len(projects))
 	for _, p := range projects {
 		ids[strings.ToLower(p.Name)] = p.ID
+		if p.MigratedFrom != "" {
+			migrated[p.MigratedFrom] = p.ID
+		}
 	}
-	var (
-		grants  []auth.ProjectGrant
-		unknown []string
-	)
-	for key, grant := range named {
-		id, ok := ids[key]
+	roles := make(map[string]auth.Role, len(named))
+	var unknown []string
+	for name, grant := range named {
+		id, ok := migrated[name]
+		if !ok {
+			id, ok = ids[strings.ToLower(name)]
+		}
 		if !ok {
 			unknown = append(unknown, grant.Project)
 			continue
 		}
-		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: grant.Role})
+		if current, exists := roles[id]; !exists || grant.Role.Outranks(current) {
+			roles[id] = grant.Role
+		}
+	}
+	var grants []auth.ProjectGrant
+	for id, role := range roles {
+		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role})
 	}
 	slices.SortFunc(grants, func(a, b auth.ProjectGrant) int { return strings.Compare(a.ProjectID, b.ProjectID) })
 	slices.Sort(unknown)
