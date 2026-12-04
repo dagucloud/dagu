@@ -3,7 +3,7 @@ import ConfirmModal from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { SelfUpgradeState } from '@/api/v1/schema';
-import { useConfig } from '@/contexts/ConfigContext';
+import { useConfig, type Config } from '@/contexts/ConfigContext';
 import { X } from 'lucide-react';
 import * as React from 'react';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -20,6 +20,17 @@ const UPGRADE_GUIDE_URL = 'https://docs.dagu.sh/server-admin/upgrades';
 const BANNER_CLASS =
   'bg-violet-50 dark:bg-[#1c1840] border-b border-violet-200 dark:border-[#3a3170] px-4 py-1.5 flex items-center justify-between gap-2 text-sm';
 const KEEP_RUNS_DOCS_URL = `${UPGRADE_GUIDE_URL}#keep-runs-across-restarts`;
+
+// Update notices for installs whose install-owner marker leaves updates to
+// the owner. Each names the owner's instruction in place of a command.
+const OWNER_UPDATE_NOTICES: Partial<Record<Config['installMethod'], string>> = {
+  desktop:
+    'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop',
+  'managed-copy':
+    'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop',
+  apt: 'Update available: v{current} → {latest} {guideLink} · Update with apt',
+  dnf: 'Update available: v{current} → {latest} {guideLink} · Update with dnf',
+};
 
 export function UpdateBanner() {
   const config = useConfig();
@@ -87,6 +98,7 @@ export function UpdateBanner() {
     );
   }
 
+  const ownerNotice = OWNER_UPDATE_NOTICES[config.installMethod];
   const values = {
     current: config.version,
     latest: config.latestVersion,
@@ -130,6 +142,8 @@ export function UpdateBanner() {
           text="Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}"
           values={values}
         />
+      ) : ownerNotice ? (
+        <I18nTemplate text={ownerNotice} values={values} />
       ) : config.upgradeCommand ? (
         <I18nTemplate
           text="Update available: v{current} → {latest} {guideLink} · Run {command} to update"

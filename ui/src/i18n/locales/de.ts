@@ -3233,6 +3233,12 @@ export const baseGerman = {
     'Update verfügbar: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
     'Update verfügbar: v{current} → {latest} {guideLink} · Container-Image auf {latest} aktualisieren',
+  'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop':
+    'Update verfügbar: v{current} → {latest} {guideLink} · In Dagu Desktop aktualisieren',
+  'Update available: v{current} → {latest} {guideLink} · Update with apt':
+    'Update verfügbar: v{current} → {latest} {guideLink} · Mit apt aktualisieren',
+  'Update available: v{current} → {latest} {guideLink} · Update with dnf':
+    'Update verfügbar: v{current} → {latest} {guideLink} · Mit dnf aktualisieren',
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update verfügbar: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Jetzt aktualisieren',
