@@ -1,0 +1,181 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package spec110_desktop_mode tests Spec 110 against a copy of DAGU_BIN in a
+// folder that holds the desktop-profile marker. DAGU_BIN must be built with
+// the dagu_desktop_test tag, as `make conformance` and CI build it: that
+// binary takes its Desktop folder from DAGU_TEST_DESKTOP_FOLDER, so the tests
+// never touch the Desktop folder of the user who runs them.
+package spec110_desktop_mode
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	markerName           = "desktop-profile"
+	settingsFileName     = "settings.json"
+	desktopFolderEnv     = "DAGU_TEST_DESKTOP_FOLDER"
+	ignoredVariableLine  = " is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile."
+	cannotReadSettingsAt = "Cannot read Dagu Desktop settings "
+)
+
+// desktopInstall is a desktop binary with a Desktop folder of its own.
+type desktopInstall struct {
+	// binary is the desktop binary.
+	binary string
+	// dagu runs the binary.
+	dagu *harness.Runner
+	// folder is the Desktop folder.
+	folder string
+	// env points the binary at folder.
+	env []string
+}
+
+// profile is the profile member of the settings file.
+type profile struct {
+	ConfigFile string            `json:"configFile,omitempty"`
+	Paths      map[string]string `json:"paths,omitempty"`
+}
+
+// shared is the desktop binary the tests of the package share, made once.
+var shared struct {
+	once sync.Once
+	// binary is the copy of DAGU_BIN next to the marker.
+	binary string
+	// failure says why the binary cannot be used, or is empty.
+	failure string
+}
+
+// installDir is the folder of the shared desktop binary. TestMain creates
+// it and removes it after the tests.
+var installDir string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "spec110-")
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	installDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// newDesktopInstall returns an install of the shared desktop binary with a
+// new Desktop folder.
+func newDesktopInstall(t *testing.T) *desktopInstall {
+	t.Helper()
+	shared.once.Do(func() {
+		binary := filepath.Join(installDir, filepath.Base(harness.Binary(t)))
+		if err := errors.Join(
+			copyExecutable(harness.Binary(t), binary),
+			os.WriteFile(filepath.Join(installDir, markerName), nil, 0o600),
+		); err != nil {
+			shared.failure = "making the desktop binary: " + err.Error()
+			return
+		}
+		shared.binary = binary
+		if !readsTestFolder(t, binary) {
+			shared.failure = "DAGU_BIN does not read " + desktopFolderEnv + ": build it with -tags dagu_desktop_test"
+		}
+	})
+	if shared.failure != "" {
+		t.Fatal(shared.failure)
+	}
+	return newInstall(t, shared.binary)
+}
+
+// readsTestFolder reports whether binary takes its Desktop folder from
+// DAGU_TEST_DESKTOP_FOLDER. A binary that does not reads the Desktop folder
+// of the user, which later parts of Spec 110 write.
+func readsTestFolder(t *testing.T, binary string) bool {
+	t.Helper()
+	probe := newInstall(t, binary)
+	probe.writeSettings(t, "{")
+	return strings.Contains(probe.run(t, nil, "config").Stderr(), cannotReadSettingsAt+probe.settingsFile())
+}
+
+// newInstall returns an install that runs binary with a new Desktop folder.
+func newInstall(t *testing.T, binary string) *desktopInstall {
+	t.Helper()
+	folder := t.TempDir()
+	return &desktopInstall{
+		binary: binary,
+		dagu:   harness.NewRunner(t).WithBinary(binary),
+		folder: folder,
+		env:    []string{desktopFolderEnv + "=" + folder},
+	}
+}
+
+// writeProfile writes a settings file that records p.
+func (d *desktopInstall) writeProfile(t *testing.T, p profile) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"profile": p})
+	require.NoError(t, err)
+	d.writeSettings(t, string(data))
+}
+
+func (d *desktopInstall) writeSettings(t *testing.T, content string) {
+	t.Helper()
+	writeFile(t, d.settingsFile(), content)
+}
+
+func (d *desktopInstall) settingsFile() string {
+	return filepath.Join(d.folder, settingsFileName)
+}
+
+func (d *desktopInstall) run(t *testing.T, env []string, args ...string) *harness.Result {
+	t.Helper()
+	return d.dagu.RunWithEnv(append(append([]string{}, env...), d.env...), args...)
+}
+
+// copyExecutable links src at dst, or copies it when src is on another
+// volume. A symbolic link would leave the binary in the folder of src.
+func copyExecutable(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	return errors.Join(copyErr, out.Close())
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// requireLine fails unless output holds a line that starts with label and
+// ends with value.
+func requireLine(t *testing.T, output, label, value string) {
+	t.Helper()
+	for line := range strings.Lines(output) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, label) && strings.HasSuffix(line, value) {
+			return
+		}
+	}
+	t.Fatalf("no %q line with %q; output:\n%s", label, value, output)
+}

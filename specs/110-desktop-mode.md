@@ -11,7 +11,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 
 | Sections | Part | Status |
 | --- | --- | --- |
-| [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Not implemented |
+| [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Not implemented |
 | [Lifeline](#lifeline) | D7 | Not implemented |
 | [Local Socket](#local-socket) | D8 | Not implemented |
@@ -194,7 +194,9 @@ With the desktop profile:
   config file, or its default.
 - `DAGU_HOME`, the `DAGU_*` variables of `paths.*` settings, the deprecated
   path variables, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` have no effect on
-  the profile. Defaults are those of an environment without them.
+  the profile. Defaults are those of an environment without them. The
+  processes that the desktop binary starts do not inherit those `DAGU_*`
+  variables.
 - The other `DAGU_*` variables apply as before this spec.
 
 When the environment sets a variable of the list above that, without the

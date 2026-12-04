@@ -387,12 +387,13 @@ jobs:
 
       # The binary and the conformance suite build without cgo, as releases
       # do. Their cache entries then do not depend on the runner's C
-      # compiler, so the E2E job on another runner image reuses them.
+      # compiler, so the E2E job on another runner image reuses them. The
+      # binary carries the test hooks the conformance suite needs.
       - name: Build
         env:
           CGO_ENABLED: "0"
         run: |
-          make bin LDFLAGS="${GO_LDFLAGS}"
+          make bin LDFLAGS="${GO_LDFLAGS}" GO_BUILD_TAGS=dagu_desktop_test
 
       - name: Wait for integration test images
         run: scripts/ci/pull-test-images.sh wait
@@ -568,7 +569,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p ./.local/bin
-          go build -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
+          go build -tags dagu_desktop_test -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
 
       # The tests close browsers and other processes on deadlines, which they
       # miss while the compiler holds every CPU, so the packages compile,
