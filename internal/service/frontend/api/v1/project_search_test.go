@@ -1,0 +1,89 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// dagSearchHits returns each result of every page of a DAG search from
+// path, as project/fileName, and the number of pages.
+func dagSearchHits(t *testing.T, server test.Server, token, path string) ([]string, int) {
+	t.Helper()
+	var hits []string
+	cursor := ""
+	for pages := 1; ; pages++ {
+		next := path
+		if cursor != "" {
+			next += "&cursor=" + url.QueryEscape(cursor)
+		}
+		var body api.DAGSearchFeedResponse
+		server.Client().Get(next).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+		for _, item := range body.Results {
+			require.NotNil(t, item.Project, item.FileName)
+			hits = append(hits, *item.Project+"/"+item.FileName)
+		}
+		if !body.HasMore {
+			return hits, pages
+		}
+		require.NotNil(t, body.NextCursor)
+		cursor = *body.NextCursor
+	}
+}
+
+// A DAG search that names no project reads every project the caller can
+// see and pages through them in project order. A page may end inside a
+// project, and the next one resumes there (Spec 102 "Search").
+func TestProjectParam_SearchAcrossProjects(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+
+	hits, pages := dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=2")
+	assert.Equal(t, []string{"default/cleanup", "infra/etl", "infra/report", "payments/etl"}, hits)
+	assert.Equal(t, 2, pages)
+
+	// A cursor resumes only the search that made it.
+	var first api.DAGSearchFeedResponse
+	server.Client().Get("/api/v1/search/dags?q=hello&limit=1").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &first)
+	require.NotNil(t, first.NextCursor)
+	resp := projectGet(t, server, adminToken, "/api/v1/search/wiki?q=hello&cursor="+url.QueryEscape(*first.NextCursor))
+	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+
+	hits, _ = dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&project=infra")
+	assert.Equal(t, []string{"infra/etl", "infra/report"}, hits)
+
+	viewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	hits, _ = dagSearchHits(t, server, viewer.Key, "/api/v1/search/dags?q=hello")
+	assert.Equal(t, []string{"payments/etl"}, hits)
+}
+
+// A Wiki search that names no project reads the wiki of every project the
+// caller can see.
+func TestProjectParam_WikiSearchAcrossProjects(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	for _, path := range []string{"/api/v1/wiki", "/api/v1/wiki?project=infra"} {
+		server.Client().Post(path, api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\nrestart steps\n"}).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	}
+
+	var body api.WikiPageSearchFeedResponse
+	server.Client().Get("/api/v1/search/wiki?q=restart").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	var hits []string
+	for _, item := range body.Results {
+		require.NotNil(t, item.Project)
+		hits = append(hits, *item.Project+"/"+item.Id)
+	}
+	assert.Equal(t, []string{"default/runbook", "infra/runbook"}, hits)
+}

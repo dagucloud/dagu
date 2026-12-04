@@ -1052,6 +1052,7 @@ paths:
         - $ref: "#/components/parameters/PerPage"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "name"
           in: "query"
@@ -1272,6 +1273,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2269,6 +2271,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: includeEphemeral
           in: query
@@ -2335,6 +2338,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -2516,6 +2520,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2796,6 +2801,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "q"
           in: "query"
           required: true
@@ -2840,6 +2846,7 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSearchSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "q"
           in: "query"
@@ -2884,6 +2891,7 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSearchSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/WikiPagePrefix"
         - name: "q"
@@ -2934,6 +2942,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "q"
           in: "query"
           required: true
@@ -2984,6 +2993,7 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "path"
           in: "query"
@@ -3281,6 +3291,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - name: "name"
@@ -3704,6 +3715,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -3735,6 +3747,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -3805,6 +3818,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4099,6 +4113,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "parentSubDAGRunId"
@@ -4172,6 +4187,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -4208,6 +4224,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4245,6 +4262,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactRecursive"
@@ -4278,6 +4296,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4311,6 +4330,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4350,6 +4370,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4638,6 +4659,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4660,6 +4682,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4698,6 +4721,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4757,6 +4781,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4821,6 +4846,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4854,6 +4880,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4887,6 +4914,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4930,6 +4958,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4967,6 +4996,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5001,6 +5031,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5041,6 +5072,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5090,6 +5122,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -5131,6 +5164,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -5179,6 +5213,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5555,6 +5590,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5598,6 +5634,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5642,6 +5679,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5684,6 +5722,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5727,6 +5766,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5766,6 +5806,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5805,6 +5846,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5850,6 +5892,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5894,6 +5937,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5943,6 +5987,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5991,6 +6036,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
@@ -6028,6 +6074,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6069,6 +6116,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6109,6 +6157,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6155,6 +6204,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6210,6 +6260,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6257,6 +6308,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6311,6 +6363,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -16089,6 +16142,22 @@ components:
         maxLength: 64
         pattern: "^[A-Za-z0-9_-]+$"
 
+    LibrarySelector:
+      name: library
+      in: query
+      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off."
+      required: false
+      schema:
+        type: string
+
+    ProjectSearchSelector:
+      name: project
+      in: query
+      description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
+      required: false
+      schema:
+        type: string
+
     ProjectSelector:
       name: project
       in: query
@@ -22807,6 +22876,9 @@ components:
         workspace:
           type: string
           description: "Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels."
+        project:
+          type: string
+          description: "Project the result belongs to. Set only while projects are on."
         hasMoreMatches:
           type: boolean
           description: "Whether additional snippets are available beyond the preview"
@@ -22859,6 +22931,9 @@ components:
         workspace:
           type: string
           description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
+        project:
+          type: string
+          description: "Project the result belongs to. Set only while projects are on."
         modifiedAt:
           type: string
           format: date-time

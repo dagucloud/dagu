@@ -41,59 +41,79 @@ import (
 )
 
 // projectAPIs keeps an API for each project other than the default one,
-// built on the stores that the cache holds for the project. An API lives as
-// long as those stores: a lookup drops the API of each project whose stores
-// the cache has released.
+// and a library API for each project, built on the stores that the cache
+// holds for the project. An API lives as long as those stores: a lookup
+// drops the API of each project whose stores the cache has released.
 type projectAPIs struct {
 	ctx    context.Context
 	stores *persisfile.ProjectStoreCache
 	// root is the default project's API.
-	root  func() *apiv1.API
-	build func(project.Project, *persisfile.ProjectStores) (*apiv1.API, error)
+	root func() *apiv1.API
+	// build builds the API of a project, or its library API when library
+	// is set.
+	build func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error)
 
 	// builds lets one lookup build a project's API while the others of the
 	// same project wait for it and those of other projects go on.
 	builds singleflight.Group
 	mu     sync.Mutex
-	apis   map[string]projectAPI
+	apis   map[projectAPIKey]projectAPI
+}
+
+// projectAPIKey names the API of a project, or its library API.
+type projectAPIKey struct {
+	id      string
+	library bool
 }
 
 type projectAPI struct {
-	stores *persisfile.ProjectStores
-	api    *apiv1.API
+	project project.Project
+	stores  *persisfile.ProjectStores
+	api     *apiv1.API
 }
 
 // get returns the API of p, and false while the cache holds no stores of
 // p.
 func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
-	if strings.EqualFold(proj.Name, project.DefaultName) {
+	if isDefaultProject(proj) {
 		return p.root(), true
 	}
-	stores, ok := p.stores.Get(proj.ID)
+	return p.lookup(proj, false)
+}
+
+// library returns the API of the library DAGs that run in p, and false
+// while the cache holds no stores of p.
+func (p *projectAPIs) library(proj project.Project) (*apiv1.API, bool) {
+	return p.lookup(proj, true)
+}
+
+func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bool) {
+	key := projectAPIKey{id: proj.ID, library: library}
+	stores, ok := p.open(proj)
 	if !ok {
 		return nil, false
 	}
-	if api, ok := p.kept(proj.ID, stores); ok {
+	if api, ok := p.kept(key, stores); ok {
 		return api, true
 	}
 	// The key names the stores too, so a lookup never joins a build on
 	// stores that the cache has since replaced.
-	key := fmt.Sprintf("%s\x00%p", proj.ID, stores)
-	built, err, _ := p.builds.Do(key, func() (any, error) {
-		if api, ok := p.kept(proj.ID, stores); ok {
+	build := fmt.Sprintf("%s\x00%t\x00%p", proj.ID, library, stores)
+	built, err, _ := p.builds.Do(build, func() (any, error) {
+		if api, ok := p.kept(key, stores); ok {
 			return api, nil
 		}
-		api, err := p.build(proj, stores)
+		api, err := p.build(proj, stores, library)
 		if err != nil {
 			return nil, err
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		// The cache may have released the stores while the API was built.
-		if current, ok := p.stores.Get(proj.ID); !ok || current != stores {
+		if current, ok := p.open(proj); !ok || current != stores {
 			return (*apiv1.API)(nil), nil
 		}
-		p.apis[proj.ID] = projectAPI{stores: stores, api: api}
+		p.apis[key] = projectAPI{project: proj, stores: stores, api: api}
 		return api, nil
 	})
 	if err != nil {
@@ -104,28 +124,39 @@ func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
 	return api, api != nil
 }
 
-// kept returns the API kept for the project with the given ID when it was
-// built on stores. It first drops the APIs of the projects whose stores the
-// cache has released.
-func (p *projectAPIs) kept(id string, stores *persisfile.ProjectStores) (*apiv1.API, bool) {
+// open returns the stores that the cache holds for p.
+func (p *projectAPIs) open(proj project.Project) (*persisfile.ProjectStores, bool) {
+	if isDefaultProject(proj) {
+		return p.stores.Default(), true
+	}
+	return p.stores.Get(proj.ID)
+}
+
+// kept returns the API kept for key when it was built on stores. It first
+// drops the APIs of the projects whose stores the cache has released.
+func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores) (*apiv1.API, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for other, kept := range p.apis {
-		if open, ok := p.stores.Get(other); !ok || open != kept.stores {
+		if open, ok := p.open(kept.project); !ok || open != kept.stores {
 			delete(p.apis, other)
 		}
 	}
-	kept, ok := p.apis[id]
+	kept, ok := p.apis[key]
 	if !ok || kept.stores != stores {
 		return nil, false
 	}
 	return kept.api, true
 }
 
+func isDefaultProject(p project.Project) bool {
+	return strings.EqualFold(p.Name, project.DefaultName)
+}
+
 // dags returns the DAG store of p, and false while the cache holds no
 // stores of p.
 func (p *projectAPIs) dags(proj project.Project) (*persis.DAGRepository, bool) {
-	if strings.EqualFold(proj.Name, project.DefaultName) {
+	if isDefaultProject(proj) {
 		return p.stores.Default().DAGRepository, true
 	}
 	stores, ok := p.stores.Get(proj.ID)
@@ -179,6 +210,35 @@ func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config
 	paths.LogDir = stores.Paths.LogDir
 	paths.ArtifactDir = stores.Paths.ArtifactDir
 	return &projectCfg
+}
+
+// libraryStores returns the library's DAG store and the stores that record
+// the runs of the library DAGs in the project of stores.
+func libraryStores(stores *persisfile.ProjectStores) (*persis.DAGRepository, *persisfile.ProjectStores, error) {
+	runs := stores.Library()
+	if runs == nil {
+		return nil, nil, errors.New("the project keeps no library runs")
+	}
+	dags, err := stores.LibraryDAGRepository()
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the library's DAG store: %w", err)
+	}
+	return dags, runs, nil
+}
+
+// libraryAPIOptions returns the options that give a project's API the run
+// logs and artifacts of the library runs that runs records. The project's
+// settings stay those of the project. Library DAGs are not scheduled, so
+// the API keeps no backfills, slots, or scheduler state, and never shows a
+// project DAG's of the same name.
+func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
+	return []apiv1.APIOption{
+		apiv1.WithRunDirs(runs.Paths.LogDir, runs.Paths.ArtifactDir),
+		apiv1.WithArtifactRepository(runs.ArtifactRepository),
+		apiv1.WithBackfillStore(nil),
+		apiv1.WithPeriodStore(nil),
+		apiv1.WithSchedulerStateStore(nil),
+	}
 }
 
 // projectAPIOptions returns the options of a project's API: base, the
@@ -394,13 +454,24 @@ func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Projec
 	return perProject.ForProject(p.ID)
 }
 
-// projectRunManager returns the manager of the runs of p.
-func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores) runtime.Manager {
-	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, runtime.WithManagerProject(p.Name))
+// projectRunManager returns the manager of the runs of p, or of the library
+// DAGs that run in p when library is set.
+func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, library bool) runtime.Manager {
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if library {
+		opts = append(opts, runtime.WithManagerLibrary())
+	}
+	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, opts...)
 }
 
-// projectCoordinator returns cc addressing the runs of p's own DAGs, so the
-// runs that p's API sends to workers, cancels, or reads are p's.
-func projectCoordinator(cc coordinator.Client, p project.Project) coordinator.Client {
-	return coordinator.InProject(cc, dispatch.ProjectScope{ID: p.ID})
+// projectCoordinator returns cc addressing the runs of p's own DAGs, or of
+// the library DAGs that run in p when library is set, so the runs that p's
+// API sends to workers, cancels, or reads are those.
+func projectCoordinator(cc coordinator.Client, p project.Project, library bool) coordinator.Client {
+	scope := dispatch.ProjectScope{ID: p.ID, Library: library}
+	if isDefaultProject(p) {
+		// The default project is addressed by no ID.
+		scope.ID = ""
+	}
+	return coordinator.InProject(cc, scope)
 }
