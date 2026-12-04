@@ -1,6 +1,0 @@
-{
-  "identifier": "remote",
-  "windows": ["main"],
-  "remote": { "urls": ["dagu://localhost/*", "https://dagu.localhost/*"] },
-  "permissions": ["core:default"]
-}
