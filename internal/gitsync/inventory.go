@@ -41,7 +41,7 @@ var errNoInventories = errors.New("inventory_path is set, but node inventories a
 // and replaces the inventories the file holds and deletes the others. It
 // reports whether it changed them. Without an inventory path it does nothing.
 func (s *serviceImpl) syncInventories(ctx context.Context) (bool, error) {
-	if s.cfg.InventoryPath == "" {
+	if s.cfg.InventoryPath == "" || s.inventoryExcluded() {
 		return false, nil
 	}
 	if s.inventories == nil {
@@ -131,4 +131,20 @@ func sameInventories(stored []inventory.Stored, want []inventory.Inventory) (boo
 		delete(have, key)
 	}
 	return true, nil
+}
+
+// inventoryExcluded reports whether the inventory file lies under a path
+// the service leaves out, so another sync owns it. The caller holds mu and
+// the paths.
+func (s *serviceImpl) inventoryExcluded() bool {
+	inventory := cleanRepoPath(s.cfg.InventoryPath)
+	root := cleanRepoPath(s.cfg.Path)
+	if root != "." {
+		rel, ok := strings.CutPrefix(inventory, root+"/")
+		if !ok {
+			return false
+		}
+		inventory = rel
+	}
+	return s.isExcluded(inventory)
 }

@@ -152,6 +152,7 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	// remote, and no item moves under the excluded path.
 	require.ErrorContains(t, svc.Delete(ctx, "ops/etl", "remove", true), "leaves out")
 	require.ErrorContains(t, svc.Move(ctx, "main", "ops/main", "move", true), "leaves out")
+	require.ErrorContains(t, svc.Discard(ctx, "ops/etl"), "leaves out")
 	require.ErrorContains(t, svc.Move(ctx, "main", "OPS/main", "move", true), "leaves out", "matched without regard to case")
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "ops/etl.yaml"))
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "main.yaml"))

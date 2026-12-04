@@ -55,6 +55,8 @@ type projectSyncs struct {
 	stopped  bool
 	retrying bool
 	quit     chan struct{}
+	// cancel ends ctx, which the syncs and retries run with, on stop.
+	cancel context.CancelFunc
 	// starts runs git_sync's start and the retries.
 	starts sync.WaitGroup
 }
@@ -72,8 +74,10 @@ type projectSync struct {
 // newProjectSyncs returns the git syncs of the projects that stores
 // holds. follow starts them.
 func newProjectSyncs(ctx context.Context, cfg *config.Config, stores *persisfile.ProjectStoreCache) *projectSyncs {
+	ctx, cancel := context.WithCancel(ctx)
 	return &projectSyncs{
 		ctx:      ctx,
+		cancel:   cancel,
 		cfg:      cfg,
 		stores:   stores,
 		running:  make(map[string]*projectSync),
@@ -142,7 +146,9 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		running.stop()
 	}
 
-	unknown := false
+	// The registry always lists the default project, so an empty list is
+	// one the cache could not read.
+	unknown := len(projects) == 0
 	for id, proj := range live {
 		stores, ok := p.stores.Get(id)
 		if !ok {
@@ -278,6 +284,8 @@ func (p *projectSyncs) startGlobal() {
 // stop stops every sync, git_sync's start included, and waits until they
 // have stopped.
 func (p *projectSyncs) stop() {
+	// A pull in flight, git_sync's startup pull included, ends at once.
+	p.cancel()
 	p.mu.Lock()
 	if !p.stopped {
 		close(p.quit)

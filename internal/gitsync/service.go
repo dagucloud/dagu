@@ -239,6 +239,19 @@ func (s *serviceImpl) isExcluded(relPath string) bool {
 	return false
 }
 
+// checkWritable returns an error when the service may not write the item
+// with the given ID: it lies under an excluded path, or the excluded paths
+// are unknown. The caller holds mu and the paths.
+func (s *serviceImpl) checkWritable(itemID string) error {
+	if s.excludedErr != nil {
+		return s.excludedErr
+	}
+	if s.isExcluded(itemID) {
+		return &InvalidDAGIDError{DAGID: itemID, Reason: "lies in a path this git sync leaves out"}
+	}
+	return nil
+}
+
 // holdExcluded fixes the paths the service leaves out until the returned
 // func is called. The caller holds mu.
 func (s *serviceImpl) holdExcluded() (release func()) {
@@ -1416,6 +1429,10 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 	dagState := state.Items[dagID]
 	if dagState == nil {
 		return &DAGNotFoundError{DAGID: dagID}
+	}
+
+	if err := s.checkWritable(dagID); err != nil {
+		return err
 	}
 
 	// Open repo
