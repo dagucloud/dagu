@@ -255,7 +255,7 @@ func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddleware
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			scope, ok := projectScopeFrom(ctx)
 			if !ok && searchesProjects[operationID] {
-				return next(ctx, w, r, request)
+				return next(context.WithValue(ctx, allProjectsSearchKey{}, true), w, r, request)
 			}
 			if !ok {
 				access, err := a.projectAccessFor(ctx, project.DefaultName)

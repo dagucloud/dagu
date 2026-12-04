@@ -58,11 +58,16 @@ type projectSearchPage[T any] struct {
 // results. ctx addresses the project.
 type projectSearch[T any] func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[T], error)
 
+// allProjectsSearchKey marks a REST search that names no project while
+// projects are on. Other callers of the search handlers, such as MCP,
+// carry no mark and search the default project.
+type allProjectsSearchKey struct{}
+
 // searchesAllProjects reports whether a search request reaches every
-// project the caller can see: projects are on and the request names none.
+// project the caller can see.
 func (a *API) searchesAllProjects(ctx context.Context) bool {
-	_, scoped := projectScopeFrom(ctx)
-	return a.projectRequests != nil && !scoped
+	all, _ := ctx.Value(allProjectsSearchKey{}).(bool)
+	return all && a.projectRequests != nil
 }
 
 // searchProjects returns up to limit results of search in the projects the
@@ -206,7 +211,8 @@ func searchProject[T any](
 		logger.Warn(ctx, "Skipped a project while searching: its stores are not open", tag.Name(access.Project.Name))
 		return projectSearchPage[T]{}, nil
 	}
-	page, err := search(withProjectScope(ctx, access), target, cursor, limit)
+	ctx = context.WithValue(withProjectScope(ctx, access), allProjectsSearchKey{}, false)
+	page, err := search(ctx, target, cursor, limit)
 	var apiErr *Error
 	if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest {
 		return projectSearchPage[T]{}, err

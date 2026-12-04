@@ -1008,7 +1008,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				opts = append(opts, libraryAPIOptions(runs)...)
 			}
 			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
-				projectRunManager(pcfg, p, runs), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
+				projectRunManager(pcfg, p, runs), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
 		}
 	}
 
