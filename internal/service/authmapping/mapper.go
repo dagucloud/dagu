@@ -280,6 +280,11 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
 	}
+	if m.workspaceNames && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
+		// v2 limited such a user to no workspace, which still showed it
+		// the DAGs without a workspace.
+		named = map[string]ProjectGrantConfig{project.DefaultName: {Project: project.DefaultName, Role: auth.RoleViewer}}
+	}
 	grants, unknown, err := m.resolveProjects(ctx, named)
 	if err != nil {
 		return Result{}, err

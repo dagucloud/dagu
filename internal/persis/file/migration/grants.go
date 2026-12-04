@@ -19,10 +19,11 @@ import (
 // workspaces a grant on the project of each workspace it had a role in,
 // with that role, and viewer on the default project, which holds the DAGs
 // without a workspace that v2 showed it. Project access reads such a user
-// or key as having no server-wide role. An account that has a project grant
-// already, or access limited to no workspace, was made or changed with
-// projects on, and keeps its grants as they are, so a second run changes
-// nothing.
+// or key as having no server-wide role. An account limited to no workspace,
+// as v2's OIDC mapping left a user that no group matched, gets viewer on the
+// default project alone. An account that has a project grant already was
+// made or changed with projects on, and keeps its grants as they are, so a
+// second run changes nothing.
 func grantWorkspaceRoles(
 	ctx context.Context, cfg *config.Config, server *persisfile.ServerStores,
 	registry *projectregistry.Registry, migrated []project.Project, held func() error,
@@ -33,10 +34,7 @@ func grantWorkspaceRoles(
 	}
 	var defaultID string
 	grantsOf := func(access *auth.WorkspaceAccess, grants []auth.ProjectGrant) ([]auth.ProjectGrant, bool, error) {
-		// v2 kept limited access only with a workspace grant. Access that
-		// is limited to no workspace was set with projects on.
-		normalized := auth.NormalizeWorkspaceAccess(access)
-		if len(grants) > 0 || normalized.All || len(normalized.Grants) == 0 {
+		if len(grants) > 0 || auth.NormalizeWorkspaceAccess(access).All {
 			return nil, false, nil
 		}
 		if defaultID == "" {
