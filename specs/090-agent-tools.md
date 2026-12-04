@@ -275,7 +275,9 @@ agent data.
 `params` is a map from an input name to a value. It is valid on an entry of
 `dags`.
 
-A value is fixed, unless it is an object whose only key is `from_ai`.
+A value is fixed, unless it is an object with the key `from_ai`. That object
+has no other key; an object deeper in a fixed value is fixed data, whatever
+its keys.
 Dagu resolves a fixed value when it builds the catalog. The schema that the
 model sees does not contain a fixed input. A model argument that names a
 fixed input gives an error result, as for each input that the schema does not
@@ -575,6 +577,8 @@ gives the path of the key.
   an object
 - an item of the deprecated list form of `tools` that is not the name of a DAG
 - an entry with no `name`, or an inline entry with no `name` or no `url`
+- an input of `params` with `from_ai` and another key. The error names the
+  input and the other key.
 - an entry of `mcp_servers` with both `connection` and `url`
 - two entries or tool steps that give the same tool name, a tool name above
   64 characters, two inline entries with the same `name`, or an inline entry
@@ -761,6 +765,7 @@ keys `dags` and `tools` of `agent.run` and its tool bridge.
 | `TestFixedInputIsHiddenAndApplied` | A fixed input of `params` is absent from the schema that the model sees and reaches the child run. A `from_ai` description replaces the description of the input. |
 | `TestModelArgumentForAFixedInputIsAnErrorResult` | A model argument that names a fixed input gives an error result, and no child run gets the value of the model. |
 | `TestValidateRejectsBadToolEntries` | `dagu validate` rejects a tool map on `chat.completion`, an item of the list form that is not a DAG name, the list form beside `dags`, an unknown key of an entry and an entry with no `name`, with the path of the key. |
+| `TestValidateRejectsAKeyBesideFromAI` | `dagu validate` rejects an input of `params` with `from_ai` and another key, with the path of the input and the other key, and without the value. |
 | `TestValidateAcceptsTheDeprecatedToolsList` | `dagu validate` accepts the list form of `tools` with exit code 0 and prints the deprecation warning. |
 | `TestValidateRejectsBadToolNames` | Two entries with one tool name, also after the character rule, and a tool name above 64 characters are validation errors that name the paths. |
 | `TestMaxToolsFailsTheStep` | A catalog above `max_tools` fails the step with the number and the limit, and the model gets no request. |

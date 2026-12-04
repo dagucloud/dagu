@@ -173,7 +173,7 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		"{A: {from_ai: true}}",
 		"{A: {from_ai: {}}}",
 		"{A: {from_ai: {description: Amount in euros}}}",
-		"{A: {from_ai: true, mode: strict}}",
+		"{A: {rule: {from_ai: true, mode: strict}}}",
 	} {
 		require.NoError(t, validate(params), params)
 	}
@@ -181,6 +181,8 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		"[A]",
 		"{' ': b}",
 		"{A: {from_ai: false}}",
+		"{A: {from_ai: true, mode: strict}}",
+		"{A: {from_ai: {description: d}, description: d}}",
 		"{A: {from_ai: yes please}}",
 		"{A: {from_ai: {descripton: d}}}", //nolint:misspell // the typo is the input under test
 		"{A: {from_ai: {description: ' '}}}",
