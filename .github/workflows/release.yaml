@@ -308,19 +308,20 @@ jobs:
           fi
           echo "Published ${asset} on ${RELEASE_TAG}"
 
-  # WinGet installs the Windows installer, so it follows every publish of it:
-  # a manual rebuild changes the installer's hash, which WinGet checks. Stable
-  # releases only, like Homebrew and Scoop. It runs apart from the jobs above,
-  # so a rejected WinGet submission does not fail the release.
+  # WinGet installs a copy of the Windows installer that winget.yaml uploads
+  # once per release, so it runs on the tag push alone and a manual rebuild
+  # leaves WinGet's copy as it was. Stable releases only, like Homebrew and
+  # Scoop. It runs apart from the jobs above, so a rejected WinGet submission
+  # does not fail the release.
   winget:
     needs: windows-installer
-    if: ${{ always() && needs.windows-installer.result == 'success' && !contains(inputs.tag || github.ref_name, '-') }}
-    # A called workflow can't hold more than its caller grants, and winget.yaml
-    # checks out the manifests.
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+    # A called workflow can't hold more than its caller grants. winget.yaml
+    # uploads the copy and checks out the manifests.
     permissions:
-      contents: read
+      contents: write
     uses: ./.github/workflows/winget.yaml
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ github.ref_name }}
     secrets:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
