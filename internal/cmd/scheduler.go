@@ -97,6 +97,9 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.projectStores.LibraryRuns()
+	if projects != nil {
+		deps.LibraryDAG = libraryDAG(ctx)
+	}
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
@@ -152,6 +155,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.WatchStore = stores.WatchStateStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
+	deps.LibraryDAG = libraryDAG(ctx)
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
@@ -161,6 +165,16 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 		}}
 	}
 	return deps, nil
+}
+
+// libraryDAG reports whether a DAG file is a library DAG, by the owner
+// the server records for it.
+func libraryDAG(ctx *Context) func(context.Context, string) (bool, error) {
+	owners := ctx.serverStores.DAGOwners()
+	return func(c context.Context, path string) (bool, error) {
+		owner, err := owners.Of(c, path)
+		return owner.Library, err
+	}
 }
 
 // openingWebhooks opens a project's webhook store when first read, and

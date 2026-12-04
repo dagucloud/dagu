@@ -130,9 +130,11 @@ type Scheduler struct {
 	// webhooks are the webhooks of the scheduler's project, nil when it
 	// keeps none. A unit's are relayed by the scheduler it runs in, which
 	// queues a delivery's run under relayMu while relayDone is unset.
-	webhooks  publicwebhook.Webhooks
-	relayMu   sync.RWMutex
-	relayDone bool
+	webhooks publicwebhook.Webhooks
+	// libraryDAG reports whether a DAG file is a library DAG.
+	libraryDAG func(ctx context.Context, path string) (bool, error)
+	relayMu    sync.RWMutex
+	relayDone  bool
 	// stopRelay ends the relay connection the scheduler holds, and
 	// relayStopped waits for it; once relayEnded is set none starts.
 	// s.lock guards stopRelay and relayEnded.
@@ -218,6 +220,9 @@ type Dependencies struct {
 	// OpenProject returns for it. Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// LibraryDAG reports whether a DAG file is a library DAG, which no
+	// public webhook URL reaches. Nil reports none.
+	LibraryDAG func(ctx context.Context, path string) (bool, error)
 	// InPlace records the files that run in place as each project's. A
 	// project with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
@@ -305,6 +310,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		}
 	}
 	scheduler.webhooks = deps.Webhooks
+	scheduler.libraryDAG = deps.LibraryDAG
 	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, deps.Webhooks, scheduler.webhookRuns())
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
