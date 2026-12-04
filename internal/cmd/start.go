@@ -54,7 +54,7 @@ instance with a unique DAG-run ID.
 Parameters after the "--" separator are passed as execution parameters (either positional or key=value pairs).
 With --params-stdin, piped or redirected stdin supplies the parameters
 (e.g. 'echo "P1=foo P2=bar" | dagu start --params-stdin my_dag'). Input is read
-until EOF, up to 1 MiB. Arguments after "--" and --params take precedence.
+until EOF, up to 4 MiB. Arguments after "--" and --params take precedence.
 Quote individual stdin values to preserve spaces; "" supplies an empty value.
 Empty or whitespace-only stdin uses DAG defaults.
 Without --params-stdin, stdin is left unread.

@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -1084,7 +1083,9 @@ steps:
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
-	t.Run("StartAndEnqueueRefuseParamsOverTheLimit", func(t *testing.T) {
+	// Params of up to 4 MiB are taken: six values of 512 KiB and seven of
+	// 16 KiB, with their names and quoting, must fit.
+	t.Run("TakesParamsUpToTheLimit", func(t *testing.T) {
 		t.Parallel()
 		spec := `
 params:
@@ -1093,23 +1094,43 @@ steps:
   - name: echo
     run: echo "test"
 `
-		dagName := "test_oversized_params_dag"
+		dagName := "test_params_limit_dag"
 
 		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 			Name: dagName,
 			Spec: &spec,
 		}).ExpectStatus(http.StatusCreated).Send(t)
 
-		params := fmt.Sprintf(`{"PAYLOAD":%q}`, strings.Repeat("x", launcher.MaxParamsSize))
+		const limit = 4 << 20
+		paramsOfSize := func(size int) (params, value string) {
+			value = strings.Repeat("x", size-len(`{"PAYLOAD":""}`))
+			return fmt.Sprintf(`{"PAYLOAD":%q}`, value), value
+		}
+
+		over, _ := paramsOfSize(limit + 1)
 		for _, path := range []string{"/start", "/enqueue"} {
 			resp := server.Client().Post("/api/v1/dags/"+dagName+path, api.ExecuteDAGJSONRequestBody{
-				Params: &params,
+				Params: &over,
 			}).ExpectStatus(http.StatusBadRequest).Send(t)
 
 			var errResp api.Error
 			resp.Unmarshal(t, &errResp)
 			require.Contains(t, errResp.Message, "params exceed", path)
 		}
+
+		atLimit, value := paramsOfSize(limit)
+		resp := server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
+			Params: &atLimit,
+		}).ExpectStatus(http.StatusOK).Send(t)
+
+		var enqResp api.EnqueueDAGDAGRun200JSONResponse
+		resp.Unmarshal(t, &enqResp)
+		var details api.GetDAGRunDetails200JSONResponse
+		require.Eventually(t, func() bool {
+			return getJSONWhenAvailable(t, server, fmt.Sprintf("/api/v1/dag-runs/%s/%s", dagName, enqResp.DagRunId), &details)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
+		require.NotNil(t, details.DagRunDetails.Params)
+		assert.Contains(t, *details.DagRunDetails.Params, value)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})

@@ -115,7 +115,7 @@ var (
 
 	paramsStdinFlag = commandLineFlag{
 		name:   "params-stdin",
-		usage:  "Read run parameters from piped or redirected stdin (up to 1 MiB; -- and --params take precedence)",
+		usage:  "Read run parameters from piped or redirected stdin (up to 4 MiB; -- and --params take precedence)",
 		isBool: true,
 	}
 

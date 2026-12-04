@@ -413,7 +413,9 @@ func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 }
 
 // MaxParamsSize is the most bytes of params a started or enqueued run takes.
-const MaxParamsSize = 1 << 20
+// It is sized for six values of 512 KiB and seven of 16 KiB, 3.1 MiB in all,
+// with room for their names and quoting.
+const MaxParamsSize = 4 << 20
 
 // CmdSpec describes a command to be executed with all its configuration.
 type CmdSpec struct {
