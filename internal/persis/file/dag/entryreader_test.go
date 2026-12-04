@@ -597,7 +597,7 @@ func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 }
 
 // A watch that fails to be added again after an overflow is tried again at
-// the next refresh.
+// the next refresh, and the one held is kept meanwhile.
 func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	dir := t.TempDir()
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
@@ -617,7 +617,7 @@ func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return watcher.count("add", dir) >= 3
 	}, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, 1, watcher.count("remove", dir), "the failed watch is let go")
+	assert.Zero(t, watcher.count("remove", dir), "the watch held is kept meanwhile")
 }
 
 // A refresh watches afresh each directory that resolves elsewhere, so a
@@ -663,6 +663,38 @@ func TestEntryReaderFollowsRepointedDirectory(t *testing.T) {
 	}
 }
 
+// A refresh whose Add waits long and fails, as on a watcher busy with a
+// stalled file system, adds no more watches until the next refresh, which
+// adds them all again.
+func TestEntryReaderStopsAddingOnAStalledWatcher(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "a"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "b"), 0o750))
+	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	repo := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true))
+	er := NewFileEntryReader(dir, repo, true, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	er.events = make(chan persis.DAGChangeEvent, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, er.Init(ctx))
+	go er.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		er.Stop()
+	})
+	initial := watcher.adds()
+
+	watcher.stallNextAdd(watchStallTime)
+	watcher.errors <- fsnotify.ErrEventOverflow
+	require.Eventually(t, func() bool { return watcher.adds() > initial }, 5*time.Second, 10*time.Millisecond)
+	// Past the stall, the refresh would have added the other watches.
+	time.Sleep(watchStallTime + 200*time.Millisecond)
+	assert.Equal(t, initial+1, watcher.adds(), "no Add follows a stalled one in the same refresh")
+
+	watcher.errors <- fsnotify.ErrEventOverflow
+	require.Eventually(t, func() bool { return watcher.adds() == 2*initial+1 }, 5*time.Second, 10*time.Millisecond)
+}
+
 // recordingWatcher records the watches added and removed; its events and
 // errors are what the test sends.
 type recordingWatcher struct {
@@ -671,8 +703,9 @@ type recordingWatcher struct {
 
 	mu    sync.Mutex
 	calls []string
-	// failing makes the next Add fail.
+	// failing makes the next Add fail, after stall.
 	failing bool
+	stall   time.Duration
 }
 
 func (w *recordingWatcher) Events() <-chan fsnotify.Event { return w.events }
@@ -688,9 +721,34 @@ func (w *recordingWatcher) record(op, name string) error {
 	w.calls = append(w.calls, op+" "+name)
 	if op == "add" && w.failing {
 		w.failing = false
+		stall := w.stall
+		w.stall = 0
+		w.mu.Unlock()
+		time.Sleep(stall)
+		w.mu.Lock()
 		return os.ErrNotExist
 	}
 	return nil
+}
+
+// stallNextAdd makes the next Add fail after waiting d.
+func (w *recordingWatcher) stallNextAdd(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failing, w.stall = true, d
+}
+
+// adds counts the Add calls.
+func (w *recordingWatcher) adds() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, call := range w.calls {
+		if strings.HasPrefix(call, "add ") {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *recordingWatcher) failNextAdd() {

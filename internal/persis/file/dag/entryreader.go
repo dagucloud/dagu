@@ -179,6 +179,9 @@ const (
 	// outside the watched directories, and kqueue reports nothing when a link
 	// is re-pointed under the same name.
 	defaultSymlinkPollInterval = 5 * time.Second
+	// watchStallTime is how long a failed Add must have waited for a
+	// refresh to add no more watches until the next one.
+	watchStallTime = time.Second
 	// minStampAge is how long before its load a file must have been last
 	// modified for a later load to trust an unchanged stamp. File systems
 	// record modification times in ticks of up to 2s, so a write in the same
@@ -717,11 +720,13 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		return
 	}
 	next := make(map[string]struct{}, len(dirs))
+	for _, dir := range dirs {
+		next[dir] = struct{}{}
+	}
 	rewatch := er.rewatch
 	er.rewatch = false
 	resolved := resolveDirs(dirs)
 	for _, dir := range dirs {
-		next[dir] = struct{}{}
 		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
 			if was == resolved[dir] {
 				continue
@@ -732,13 +737,16 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 			_ = er.watcher.Remove(dir)
 			delete(er.watchedDirs, dir)
 		}
+		started := time.Now()
 		if err := er.watcher.Add(dir); err != nil {
 			logger.Error(ctx, "Failed to watch DAG directory", tag.Dir(dir), tag.Error(err))
-			// A watch held from before is let go, and the next refresh
-			// that lists the directory tries again.
-			if _, held := er.watchedDirs[dir]; held {
-				_ = er.watcher.Remove(dir)
-				delete(er.watchedDirs, dir)
+			// The next refresh adds every watch again; a watch held from
+			// before is kept meanwhile. An Add that waited long, as on a
+			// watcher busy with a stalled file system, ends this pass, so
+			// one refresh waits at most that long.
+			er.rewatch = true
+			if time.Since(started) >= watchStallTime {
+				break
 			}
 			continue
 		}
