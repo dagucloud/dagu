@@ -78,9 +78,9 @@ type Mapper struct {
 	workspaceMappings map[string][]auth.WorkspaceGrant
 	// workspaceNames reports that the project mappings were read from
 	// workspace_mappings, whose names are v2 workspace names.
-	workspaceNames bool
-	projects          project.Registry
-	projectMappings   map[string][]ProjectGrantConfig
+	workspaceNames  bool
+	projects        project.Registry
+	projectMappings map[string][]ProjectGrantConfig
 	// defaultAccess is the default workspace access, or the default project
 	// access while project mapping is on.
 	defaultAccess string
