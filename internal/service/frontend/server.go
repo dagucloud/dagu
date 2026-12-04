@@ -524,11 +524,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	// and starts once the projects are known.
 	var projectGitSyncs *projectSyncs
 	if setup.ProjectStores != nil {
-		var globalCfg *gitsync.Config
-		if cfg.GitSync.Enabled {
-			globalCfg = gitsync.NewConfigFromGlobal(cfg.GitSync)
-		}
-		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores, globalCfg)
+		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
 	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
 	if syncSvc != nil {

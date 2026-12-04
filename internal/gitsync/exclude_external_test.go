@@ -5,6 +5,7 @@ package gitsync_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -117,16 +118,17 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		excluded []string
+		unknown  error
 	)
 	svc := gitsync.NewService(&gitsync.Config{
 		Enabled:     true,
 		Repository:  remotePath,
 		Branch:      "main",
 		PushEnabled: true,
-	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithExcludedPaths(func() []string {
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return excluded
+		return excluded, unknown
 	}))
 
 	_, err := svc.Pull(ctx)
@@ -134,13 +136,23 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	require.FileExists(t, filepath.Join(dagsDir, "ops", "etl.yaml"))
 
 	mu.Lock()
-	excluded = []string{"ops"}
+	excluded, unknown = []string{"ops"}, errors.New("settings unknown")
+	mu.Unlock()
+
+	// While the exclusions are unknown, nothing is pulled or written.
+	_, err = svc.Pull(ctx)
+	require.ErrorContains(t, err, "settings unknown")
+	require.ErrorContains(t, svc.Delete(ctx, "ops/etl", "remove", true), "settings unknown")
+
+	mu.Lock()
+	unknown = nil
 	mu.Unlock()
 
 	// While the state still lists it, the item cannot be deleted from the
 	// remote, and no item moves under the excluded path.
 	require.ErrorContains(t, svc.Delete(ctx, "ops/etl", "remove", true), "leaves out")
 	require.ErrorContains(t, svc.Move(ctx, "main", "ops/main", "move", true), "leaves out")
+	require.ErrorContains(t, svc.Move(ctx, "main", "OPS/main", "move", true), "leaves out", "matched without regard to case")
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "ops/etl.yaml"))
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "main.yaml"))
 

@@ -205,20 +205,22 @@ type serviceImpl struct {
 	inventories InventoryStore
 
 	// excluded returns the paths the service leaves out, or is nil.
-	excluded func() []string
-	// excludedNow holds excluded's paths while a pull or status check runs,
-	// so that all of its passes leave out the same paths. snapshot reports
-	// that it is set. mu guards both.
+	excluded func(cfg *Config) ([]string, error)
+	// excludedNow holds excluded's paths while an operation runs, so that
+	// all of its passes leave out the same paths, and excludedErr the
+	// error excluded returned. mu guards both.
 	excludedNow []string
-	snapshot    bool
+	excludedErr error
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
-// returns: slash-separated paths relative to Config.Path, "." for all of
-// them. A pull writes and deletes nothing under them, and their items leave
-// the sync state while their local files stay. excluded is called on each
-// pull and status check.
-func WithExcludedPaths(excluded func() []string) ServiceOption {
+// returns for the service's configuration: slash-separated paths relative
+// to Config.Path, matched without regard to case, "." for all of them. A
+// pull writes and deletes nothing under them, and nothing is published,
+// deleted, or moved there; their items leave the sync state while their
+// local files stay. excluded is called once per operation. While it
+// returns an error, pulls and every write to the repository fail with it.
+func WithExcludedPaths(excluded func(cfg *Config) ([]string, error)) ServiceOption {
 	return func(s *serviceImpl) {
 		s.excluded = excluded
 	}
@@ -226,17 +228,11 @@ func WithExcludedPaths(excluded func() []string) ServiceOption {
 
 // isExcluded reports whether relPath, an item ID or a path relative to
 // Config.Path, lies under a path that the service leaves out. The caller
-// holds mu.
+// holds mu and the paths.
 func (s *serviceImpl) isExcluded(relPath string) bool {
-	if s.excluded == nil {
-		return false
-	}
-	excluded := s.excludedNow
-	if !s.snapshot {
-		excluded = s.excluded()
-	}
-	for _, dir := range excluded {
-		if dir == "." || strings.HasPrefix(relPath, dir+"/") {
+	relPath = strings.ToLower(relPath)
+	for _, dir := range s.excludedNow {
+		if dir == "." || strings.HasPrefix(relPath, strings.ToLower(dir)+"/") {
 			return true
 		}
 	}
@@ -249,8 +245,12 @@ func (s *serviceImpl) holdExcluded() (release func()) {
 	if s.excluded == nil {
 		return func() {}
 	}
-	s.excludedNow, s.snapshot = s.excluded(), true
-	return func() { s.excludedNow, s.snapshot = nil, false }
+	s.excludedNow, s.excludedErr = s.excluded(s.cfg)
+	if s.excludedErr != nil {
+		s.excludedErr = fmt.Errorf("cannot tell which paths projects sync: %w", s.excludedErr)
+		s.excludedNow = nil
+	}
+	return func() { s.excludedNow, s.excludedErr = nil, nil }
 }
 
 // NewService creates a new Git sync service. Empty Wiki and calendar paths
@@ -290,6 +290,11 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	// Ensure repo is cloned and opened
 	if err := s.ensureRepoReady(ctx); err != nil {
@@ -1186,6 +1191,11 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1285,6 +1295,11 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -3234,6 +3249,9 @@ func (s *serviceImpl) safeItemRepoPath(itemID string, kind SyncItemKind, extensi
 	}
 	if s.isInventoryFile(repoPath) {
 		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "is the git sync inventory file, which Dagu never writes"}
+	}
+	if s.excludedErr != nil {
+		return "", s.excludedErr
 	}
 	relPath := repoPath
 	if s.cfg != nil && s.cfg.Path != "" {

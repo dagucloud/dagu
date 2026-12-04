@@ -5,6 +5,7 @@ package frontend
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -26,16 +27,15 @@ import (
 //	project's stores go      -> stop its service and wait for its pull,
 //	  (dropped, deleting)       before the cache records the release
 //
-// git_sync leaves out what the projects sync, so it starts only once the
-// cache has first reported the projects.
+// git_sync leaves out what the projects sync, so it refuses to pull or
+// write, and does not start, while the settings of a project are unknown.
 type projectSyncs struct {
 	ctx context.Context
 	cfg *config.Config
 	// stores is the cache whose changes projectSyncs follows.
 	stores *persisfile.ProjectStoreCache
-	// global is git_sync's service and globalCfg its settings, or nil.
-	global    gitsync.Service
-	globalCfg *gitsync.Config
+	// global is git_sync's service, or nil.
+	global gitsync.Service
 
 	mu sync.Mutex
 	// running holds the sync of each project whose stores are open, by
@@ -45,7 +45,10 @@ type projectSyncs struct {
 	// project not marked deleting, by project ID, kept while its stores
 	// are not open, so git_sync keeps leaving its path out. mu guards it.
 	settings map[string]*gitsync.Config
-	// globalStarted reports that git_sync has started. mu guards it.
+	// known reports that settings have been read of every project not
+	// marked deleting, and globalStarted that git_sync has started. mu
+	// guards them.
+	known         bool
 	globalStarted bool
 	// stopped reports that stop was called, and retrying that a retry is
 	// due. mu guards them. quit closes on stop.
@@ -67,21 +70,15 @@ type projectSync struct {
 }
 
 // newProjectSyncs returns the git syncs of the projects that stores
-// holds. globalCfg is git_sync's settings, or nil. follow starts them.
-func newProjectSyncs(
-	ctx context.Context,
-	cfg *config.Config,
-	stores *persisfile.ProjectStoreCache,
-	globalCfg *gitsync.Config,
-) *projectSyncs {
+// holds. follow starts them.
+func newProjectSyncs(ctx context.Context, cfg *config.Config, stores *persisfile.ProjectStoreCache) *projectSyncs {
 	return &projectSyncs{
-		ctx:       ctx,
-		cfg:       cfg,
-		stores:    stores,
-		globalCfg: globalCfg,
-		running:   make(map[string]*projectSync),
-		settings:  make(map[string]*gitsync.Config),
-		quit:      make(chan struct{}),
+		ctx:      ctx,
+		cfg:      cfg,
+		stores:   stores,
+		running:  make(map[string]*projectSync),
+		settings: make(map[string]*gitsync.Config),
+		quit:     make(chan struct{}),
 	}
 }
 
@@ -92,18 +89,23 @@ func (p *projectSyncs) follow(global gitsync.Service) {
 	p.stores.OnChange(p.heard)
 }
 
-// excluded returns the paths that git_sync leaves out.
-func (p *projectSyncs) excluded() []string {
-	if p.globalCfg == nil {
-		return nil
-	}
+// errSettingsUnknown reports that the git sync settings of a project have
+// not been read.
+var errSettingsUnknown = errors.New("the git sync settings of a project have not been read yet")
+
+// excluded returns the paths that git_sync, with settings global, leaves
+// out.
+func (p *projectSyncs) excluded(global *gitsync.Config) ([]string, error) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.known {
+		return nil, errSettingsUnknown
+	}
 	projects := make([]*gitsync.Config, 0, len(p.settings))
 	for _, settings := range p.settings {
 		projects = append(projects, settings)
 	}
-	p.mu.Unlock()
-	return gitsync.ExcludedPaths(p.cfg, p.globalCfg, projects)
+	return gitsync.ExcludedPaths(p.cfg, global, projects), nil
 }
 
 // heard follows projects, the registry's content. It returns once the
@@ -185,8 +187,10 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		p.mu.Unlock()
 	}
 
+	p.mu.Lock()
+	p.known = !unknown
+	p.mu.Unlock()
 	if unknown {
-		// git_sync waits until it knows what every project syncs.
 		p.retryLater()
 		return
 	}

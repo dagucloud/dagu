@@ -100,7 +100,7 @@ func TestProjectSyncs(t *testing.T) {
 	})
 
 	globalCfg := &gitsync.Config{Enabled: true, Repository: remote, Branch: "main", AutoSync: onStartup}
-	syncs := newProjectSyncs(ctx, cfg, cache, globalCfg)
+	syncs := newProjectSyncs(ctx, cfg, cache)
 	global := gitsync.NewService(globalCfg, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir,
 		gitsync.WithExcludedPaths(syncs.excluded))
 	syncs.follow(global)
@@ -128,7 +128,9 @@ func TestProjectSyncs(t *testing.T) {
 		_, kept := syncs.settings[ops.ID]
 		return !running && !kept
 	}, 10*time.Second, 20*time.Millisecond)
-	assert.Empty(t, syncs.excluded()[1:], "only paths.projects_dir stays left out")
+	excluded, err := syncs.excluded(globalCfg)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"projects"}, excluded, "only paths.projects_dir stays left out")
 }
 
 func fileExists(path string) bool {

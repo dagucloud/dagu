@@ -210,10 +210,13 @@ func (c *GitClient) checkOrigin() error {
 	if err != nil {
 		return fmt.Errorf("failed to read the clone's origin: %w", err)
 	}
-	urls := remote.Config().URLs
-	if len(urls) > 0 && repositoryKey(urls[0]) != repositoryKey(c.cfg.Repository) {
-		return fmt.Errorf("the clone at %s fetches from %v, not %s; remove the clone to sync the configured repository",
-			c.repoPath, urls, c.cfg.Repository)
+	// A fetch uses the first URL and a push the last, so each must be the
+	// configured repository as a clone would spell it.
+	for _, url := range remote.Config().URLs {
+		if url != c.cfg.Repository && url != c.normalizeRepoURL() {
+			return fmt.Errorf("the clone at %s uses %s, not %s; remove the clone to sync the configured repository",
+				c.repoPath, url, c.cfg.Repository)
+		}
 	}
 	return nil
 }
