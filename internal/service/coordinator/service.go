@@ -62,9 +62,6 @@ func NewService(
 	instanceID string,
 	configuredHost string,
 ) *Service {
-	if handler != nil {
-		handler.coordinators = registry
-	}
 	return &Service{
 		server:           server,
 		handler:          handler,
@@ -191,7 +188,6 @@ func (srv *Service) Start(ctx context.Context) (err error) {
 			Port:   port,
 			Status: serviceregistry.ServiceStatusActive, // Coordinator is active when serving
 		}
-		hostInfo.Projects = srv.handler.servesProjects()
 		if srv.peerCA != nil {
 			hostInfo.TLS = serviceregistry.TLSBuiltin
 			if observer, ok := srv.registry.(serviceregistry.RefreshObserver); ok {

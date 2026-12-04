@@ -84,10 +84,6 @@ type HostInfo struct {
 	// TLS is TLSBuiltin for a coordinator that serves built-in TLS, and empty
 	// otherwise.
 	TLS string
-	// Projects is set for a coordinator that has projects on and serves
-	// the tasks of every project. A coordinator of an earlier release
-	// leaves it unset.
-	Projects bool
 }
 
 // TLSBuiltin is the TLS of a coordinator that serves built-in TLS.

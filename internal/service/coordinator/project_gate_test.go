@@ -11,7 +11,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,38 +86,4 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 		defaultOnly[worker.WorkerId] = worker.DefaultProjectOnly
 	}
 	assert.Equal(t, map[string]bool{"older": true, "current": false}, defaultOnly)
-}
-
-// coordinatorMembers is a registry that lists fixed coordinators.
-type coordinatorMembers []serviceregistry.HostInfo
-
-func (m coordinatorMembers) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
-	return nil
-}
-func (m coordinatorMembers) Unregister(context.Context) {}
-func (m coordinatorMembers) GetServiceMembers(context.Context, serviceregistry.ServiceName) ([]serviceregistry.HostInfo, error) {
-	return m, nil
-}
-func (m coordinatorMembers) UpdateStatus(context.Context, serviceregistry.ServiceName, serviceregistry.ServiceStatus) error {
-	return nil
-}
-
-// While a coordinator without projects shares the stores, another
-// project's task is not queued, where that coordinator would claim it for
-// its workers; once every coordinator serves projects, it is.
-func TestHandlerRefusesProjectTasksBesideOlderCoordinator(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	h, dispatchTask := newProjectGateHandler(t)
-	_, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
-	require.NoError(t, err)
-
-	self := serviceregistry.HostInfo{ID: "self", Host: "10.0.0.1", Projects: true}
-	h.coordinators = coordinatorMembers{self, {ID: "older", Host: "10.0.0.2"}}
-	err = dispatchTask("run-1")
-	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "coordinator older on 10.0.0.2")
-
-	h.coordinators = coordinatorMembers{self}
-	require.NoError(t, dispatchTask("run-1"))
 }

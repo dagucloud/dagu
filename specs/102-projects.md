@@ -930,13 +930,11 @@ Rules:
   Each says why in its log, and the workers page shows it.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
-- While a coordinator older than v3.0 is registered in the same data
-  directory, a v3.0 coordinator takes no task of a project other than the
-  default project, since the older one would hand it to its workers as a
-  default-project task. Its log and the refusal name the older coordinator,
-  and a queued run stays in its queue. Tasks of other projects are kept
-  where a coordinator older than v3.0 does not read them, and no call for
-  another project's run goes to such a coordinator.
+- Every coordinator that shares a data directory has the same projects
+  setting, and while projects are on, every one of them is v3.0 or later.
+  A coordinator older than v3.0 sharing the data directory of one with
+  projects on is not supported: migration waits for such coordinators to
+  stop, and afterwards they read a layout that no longer exists.
 - The scheduler sends a project's scheduled and queued runs to workers as
   that project's. Queue limits count the runs on workers of each project's
   queue apart from another project's queue of the same name.

@@ -27,8 +27,6 @@ type instanceInfo struct {
 	ReleasedProjects []string `json:"releasedProjects,omitempty"`
 	// TLS is "builtin" for a coordinator that serves built-in TLS.
 	TLS string `json:"tls,omitempty"`
-	// Projects is set for a coordinator that serves every project's tasks.
-	Projects bool `json:"projects,omitempty"`
 }
 
 // instanceFilePath returns the file path for an instance

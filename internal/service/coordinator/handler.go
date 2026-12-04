@@ -41,7 +41,6 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
@@ -237,12 +236,6 @@ type Handler struct {
 	stops                     stopDeadlineState                  // The progress of each stop deadline
 	clock                     func() time.Time                   // The time removals and certificate heartbeats use
 	removalReread             time.Duration                      // How often the removals are reread
-	// coordinators lists the coordinators sharing the stores; nil when the
-	// handler serves without a registry.
-	coordinators serviceregistry.ServiceRegistry
-	// olderCoordinator is the ID of the coordinator without projects last
-	// logged as holding back other projects' tasks; guarded by mu.
-	olderCoordinator string
 
 	// Open attempts cache for status persistence
 	attemptsMu   sync.RWMutex
@@ -699,11 +692,6 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	ctx, err := h.inProjectOf(ctx, req.Task.GetProject())
 	if err != nil {
 		return nil, err
-	}
-	if scopeOf(ctx) != (dispatch.ProjectScope{}) {
-		if err := h.checkCoordinatorsServeProjects(ctx); err != nil {
-			return nil, err
-		}
 	}
 	admissionToken := strings.TrimSpace(req.AdmissionReservationToken)
 
