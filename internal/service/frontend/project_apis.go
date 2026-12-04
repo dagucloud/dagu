@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -319,6 +318,10 @@ func projectMissing(lifecycle apiv1.ProjectLifecycle) func(context.Context, proj
 	}
 }
 
+// baseConfigFileMode is the mode of a project's base.yaml, as of the
+// default project's.
+const baseConfigFileMode = 0o600
+
 // projectBaseConfig is a project's base.yaml in its DAG directory. A read
 // never makes that directory. A write makes it for a project whose DAGs all
 // run in place, which may lack it, and is refused for a missing project, so
@@ -348,7 +351,8 @@ func (b *projectBaseConfig) GetSpec(_ context.Context) (string, error) {
 func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, err := os.Stat(filepath.Dir(b.file))
+	dir := filepath.Dir(b.file)
+	_, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		missing, err := b.missing(ctx, b.project)
@@ -362,14 +366,19 @@ func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
 				Message:    fmt.Sprintf("project %s is missing: its DAG directory does not exist", b.project.Name),
 			}
 		}
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return fmt.Errorf("make the DAG directory: %w", err)
+		}
 	case err != nil:
 		return fmt.Errorf("check the DAG directory: %w", err)
 	}
-	store, err := filebaseconfig.New(b.file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(b.onChange))
-	if err != nil {
-		return err
+	// The write makes no directory, so a DAG directory removed since the
+	// check, as by a project delete, stays removed and the write fails.
+	if err := fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode); err != nil {
+		return fmt.Errorf("write the base config: %w", err)
 	}
-	return store.UpdateSpec(ctx, spec)
+	b.onChange(ctx)
+	return nil
 }
 
 // projectBackoff returns the part of backoff that holds the restart backoff
