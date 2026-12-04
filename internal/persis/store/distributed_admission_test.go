@@ -490,15 +490,7 @@ func TestDispatchAdmissionStore_CleanupKeepsTaskRequeuedDuringRead(t *testing.T)
 	t.Parallel()
 
 	ctx := context.Background()
-	backend := testutil.NewMemoryBackend()
-	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
-	s := store.NewDispatchTaskStore(col,
-		store.WithDispatchAdmissionLiveness(
-			store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
-			store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
-		),
-		store.WithDispatchReservationTTL(25*time.Millisecond),
-	)
+	s, col, _ := newHookedAdmissionStore(t)
 	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1)
 	result := reserveAdmission(ctx, s, req)
 	require.NoError(t, result.err)
@@ -549,15 +541,7 @@ func TestDispatchAdmissionStore_CleanupKeepsSlotTakenMeanwhile(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	backend := testutil.NewMemoryBackend()
-	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
-	s := store.NewDispatchTaskStore(col,
-		store.WithDispatchAdmissionLiveness(
-			store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
-			store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
-		),
-		store.WithDispatchReservationTTL(25*time.Millisecond),
-	)
+	s, col, _ := newHookedAdmissionStore(t)
 	stale := dispatchAdmissionRequest("queue-a", "attempt-key-stale", "attempt-stale", 1)
 	stale.StaleThreshold = 25 * time.Millisecond
 	result := reserveAdmission(ctx, s, stale)
@@ -581,4 +565,93 @@ func TestDispatchAdmissionStore_CleanupKeepsSlotTakenMeanwhile(t *testing.T) {
 	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", 25*time.Millisecond)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
+}
+
+// newHookedAdmissionStore returns a store whose reservations go stale after
+// 25ms, on a collection that runs a hook before it lists the claims.
+func newHookedAdmissionStore(t *testing.T) (*store.DispatchTaskStore, *beforeClaimsList, *store.DAGRunLeaseStore) {
+	t.Helper()
+	backend := testutil.NewMemoryBackend()
+	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
+	leases := store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases"))
+	s := store.NewDispatchTaskStore(col,
+		store.WithDispatchAdmissionLiveness(leases, store.NewActiveDistributedRunStore(backend.Collection("active_runs"))),
+		store.WithDispatchReservationTTL(25*time.Millisecond),
+	)
+	return s, col, leases
+}
+
+// A retry that reserves the same attempt again, while a cleanup weighs the
+// attempt's stale reservation, keeps its reservation and binds.
+func TestDispatchAdmissionStore_CleanupKeepsRetriedAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, col, _ := newHookedAdmissionStore(t)
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1)
+	req.StaleThreshold = 25 * time.Millisecond
+	first := reserveAdmission(ctx, s, req)
+	require.NoError(t, first.err)
+	require.True(t, first.decision.Reserved)
+	time.Sleep(50 * time.Millisecond)
+
+	var retry admissionReserveResult
+	col.hook = func() { retry = reserveAdmission(ctx, s, req) }
+	_, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", 25*time.Millisecond)
+	require.NoError(t, err)
+	require.NoError(t, retry.err)
+	require.True(t, retry.decision.Reserved)
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: retry.decision.ReservationToken,
+		Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+	}))
+}
+
+// A task dispatched without a reservation counts once while a worker takes
+// it: when its claim returns to the queue during the count, and while its
+// claim and lease both exist.
+func TestDispatchAdmissionStore_OccupancyCountsUnreservedTaskOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, col, leases := newHookedAdmissionStore(t)
+	require.NoError(t, s.Enqueue(ctx, dispatchAdmissionTask("queue-a", "attempt-key-a", "attempt-a")))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a", ClaimTimeout: time.Minute})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+
+	now := time.Now().UTC().UnixMilli()
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "attempt-key-a", DAGRun: ir.NewDAGRunRef("dag-a", "run-attempt-a"), AttemptID: "attempt-a",
+		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now,
+	}))
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "claimed and leased")
+	require.NoError(t, leases.Delete(ctx, "attempt-key-a"))
+
+	col.hook = func() { require.NoError(t, s.ReleaseClaim(ctx, claimed.ClaimToken)) }
+	count, err = s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "returned to the queue during the count")
+}
+
+// An unreadable admission attempt does not stop the count.
+func TestDispatchAdmissionStore_OccupancySkipsUnreadableAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	col := backend.Collection("dispatch_tasks")
+	s := store.NewDispatchTaskStore(col, store.WithDispatchAdmissionLiveness(
+		store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
+		store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
+	))
+	require.NoError(t, col.Put(ctx, &persis.Record{
+		ID: "admissions/attempts/broken", Data: []byte("{"), CreatedAt: time.Now().Add(-time.Hour), UpdatedAt: time.Now().Add(-time.Hour),
+	}))
+
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }

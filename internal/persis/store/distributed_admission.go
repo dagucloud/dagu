@@ -473,12 +473,16 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 	queueName string,
 	staleThreshold time.Duration,
 ) (int, error) {
+	// A task moves between pending and claims, and on to a lease, by
+	// writing the new record before it deletes the old one. Pending is read
+	// on both sides of the claims, and leases after them, so a move during
+	// the reads leaves the run in one of them; a run seen twice counts once
+	// by its attempt key.
 	seen := make(map[string]struct{})
-	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchPendingPrefix, staleThreshold); err != nil {
-		return 0, err
-	}
-	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchClaimsPrefix, staleThreshold); err != nil {
-		return 0, err
+	for _, prefix := range []string{dispatchPendingPrefix, dispatchClaimsPrefix, dispatchPendingPrefix} {
+		if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, prefix, staleThreshold); err != nil {
+			return 0, err
+		}
 	}
 
 	leases, err := s.admissionLeaseStore.ListByQueue(ctx, queueName)
@@ -493,7 +497,7 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 		if s.admissionAttemptExists(ctx, lease.AttemptKey) {
 			continue
 		}
-		seen[dispatchLegacyOccupancyKey("lease", lease.AttemptKey)] = struct{}{}
+		seen[dispatchLegacyOccupancyKey("attempt", lease.AttemptKey)] = struct{}{}
 	}
 	return len(seen), nil
 }
@@ -528,11 +532,11 @@ func (s *DispatchTaskStore) addLegacyDispatchRecords(
 			now.Sub(dispatchRecordTimestamp(payload.ClaimedAt, rec.UpdatedAt)) >= staleThreshold {
 			continue
 		}
-		key := payload.Task.AttemptKey
-		if key == "" {
-			key = rec.ID
+		if payload.Task.AttemptKey != "" {
+			seen[dispatchLegacyOccupancyKey("attempt", payload.Task.AttemptKey)] = struct{}{}
+		} else {
+			seen[dispatchLegacyOccupancyKey("record", payload.TaskFileName)] = struct{}{}
 		}
-		seen[dispatchLegacyOccupancyKey("dispatch", key)] = struct{}{}
 	}
 	return nil
 }
@@ -837,26 +841,24 @@ func (s *DispatchTaskStore) cleanupOrphanAdmissionSlots(
 			continue
 		}
 		attemptRec, err := s.col.Get(ctx, dispatchAdmissionAttemptRecordID(slot.AttemptKey))
-		if err != nil {
-			if errors.Is(err, persis.ErrNotFound) {
-				if err := s.deleteAdmissionRecordIfPresent(ctx, rec.ID); err != nil {
-					return err
-				}
+		switch {
+		case errors.Is(err, persis.ErrNotFound):
+		case err != nil:
+			return err
+		default:
+			attempt, err := dispatchAdmissionAttemptPayloadFromRecord(attemptRec)
+			if err != nil {
+				// An unreadable attempt is skipped, as CleanupAdmissions
+				// skips it, and keeps its slot.
 				continue
 			}
-			return err
-		}
-		attempt, err := dispatchAdmissionAttemptPayloadFromRecord(attemptRec)
-		if err != nil {
-			return err
-		}
-		if attempt.SlotID == rec.ID && attempt.ReservationToken == slot.ReservationToken {
-			continue
+			if attempt.SlotID == rec.ID && attempt.ReservationToken == slot.ReservationToken {
+				continue
+			}
 		}
 		// The slot is dropped only as read, so a reservation that took it
 		// meanwhile keeps it.
-		if err := s.col.CompareAndDelete(ctx, rec); err != nil &&
-			!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
+		if err := s.compareAndDeleteRecord(ctx, rec); err != nil {
 			return err
 		}
 	}
@@ -879,9 +881,37 @@ func (s *DispatchTaskStore) deleteAdmissionReservationRecords(
 		}
 	}
 	if attemptRecordID != "" {
-		if err := s.deleteAdmissionRecordIfPresent(ctx, attemptRecordID); err != nil {
+		if err := s.deleteAdmissionAttemptOf(ctx, attempt, attemptRecordID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// deleteAdmissionAttemptOf deletes the attempt record attemptRecordID while
+// it still holds the attempt's reservation. A retry of the same attempt may
+// have reserved again since, and its record stays.
+func (s *DispatchTaskStore) deleteAdmissionAttemptOf(ctx context.Context, attempt dispatchAdmissionAttemptPayload, attemptRecordID string) error {
+	rec, err := s.col.Get(ctx, attemptRecordID)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	current, err := dispatchAdmissionAttemptPayloadFromRecord(rec)
+	if err == nil && current.ReservationToken != attempt.ReservationToken {
+		return nil
+	}
+	return s.compareAndDeleteRecord(ctx, rec)
+}
+
+// compareAndDeleteRecord deletes rec as read; a record changed or gone
+// since is left alone.
+func (s *DispatchTaskStore) compareAndDeleteRecord(ctx context.Context, rec *persis.Record) error {
+	if err := s.col.CompareAndDelete(ctx, rec); err != nil &&
+		!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
+		return err
 	}
 	return nil
 }
@@ -901,11 +931,7 @@ func (s *DispatchTaskStore) deleteAdmissionSlotOf(ctx context.Context, attempt d
 	if err := persis.Decode(rec, &slot); err == nil && slot.ReservationToken != attempt.ReservationToken {
 		return nil
 	}
-	if err := s.col.CompareAndDelete(ctx, rec); err != nil &&
-		!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
-		return err
-	}
-	return nil
+	return s.compareAndDeleteRecord(ctx, rec)
 }
 
 func (s *DispatchTaskStore) deleteAdmissionRecordIfPresent(ctx context.Context, recordID string) error {
