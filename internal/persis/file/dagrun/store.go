@@ -302,11 +302,6 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, false, nil
 	}
 
-	if err := attempt.Open(ctx); err != nil {
-		return nil, false, fmt.Errorf("open attempt: %w", err)
-	}
-	defer func() { _ = attempt.Close(ctx) }()
-
 	if err := req.Mutate(status); err != nil {
 		return nil, false, err
 	}
@@ -317,6 +312,14 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err := root.Heartbeat(ctx); err != nil {
 		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
 	}
+	// The file is opened only to write, so a swap that changes nothing, or
+	// whose lock was lost, never rewrites, by compaction on close, a status
+	// that another process may own by then. Closing compacts the file before
+	// the lock is released.
+	if err := attempt.Open(ctx); err != nil {
+		return nil, false, fmt.Errorf("open attempt: %w", err)
+	}
+	defer func() { _ = attempt.Close(ctx) }()
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
 	}

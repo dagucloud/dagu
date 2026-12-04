@@ -5,6 +5,7 @@ package dagrun_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -208,6 +209,39 @@ func TestCompareAndSwapLatestAttemptStatusLeavesCachedStatusAlone(t *testing.T) 
 	reread, err := found.ReadStatus(ctx)
 	require.NoError(t, err)
 	require.Equal(t, ir.Aborted, reread.Status)
+}
+
+// A swap that changes nothing leaves the status file to the process that
+// writes it. A running attempt keeps appending to its file, and a compaction
+// by the swap could replace the file between that process's reads and
+// writes, losing what it wrote.
+func TestCompareAndSwapThatChangesNothingLeavesStatusFile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "cas-unchanged"}
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { _ = attempt.Close(ctx) })
+	status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), Status: ir.Waiting}
+	require.NoError(t, attempt.Write(ctx, status))
+	require.NoError(t, attempt.Write(ctx, status))
+	statusFile := findOnlyStatusFile(t, baseDir)
+	before, err := os.Stat(statusFile)
+	require.NoError(t, err)
+
+	errUnchanged := errors.New("nothing to change")
+	_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, ir.NewDAGRunRef(dag.Name, "run-1"), attempt.ID(), ir.Waiting,
+		func(*ir.DAGRunStatus) error { return errUnchanged }, persis.DAGRunCompareAndSwapOptions{})
+	require.ErrorIs(t, err, errUnchanged)
+	require.False(t, swapped)
+
+	after, err := os.Stat(statusFile)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "the swap replaced the status file")
 }
 
 func newFileRepository(baseDir string, options persis.DAGRunRepositoryOptions) *persis.DAGRunRepository {
