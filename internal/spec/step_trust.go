@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/spec/types"
 )
 
@@ -291,7 +293,8 @@ func agentFieldError(field ReferenceField, agentPath, name, secret string) error
 // Dagu reads refers to: the SSH login, smtp, mail_accounts, the mail
 // configurations, registry_auths, s3 and otel. These fields resolve with every
 // secret of the DAG (Spec 103, "Step scope"), so a worker resolves such a
-// secret when the run starts, not when a step starts.
+// secret when the run starts, not when a step starts. So does the model key of
+// an agent DAG, which the model call of the agent reads (Spec 032).
 func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
 	shared := sharedSecretNames(dag)
 	found := make(map[string]struct{})
@@ -310,7 +313,42 @@ func runStartSecrets(dag *ir.DAG, fields []ReferenceField) []string {
 	for _, value := range []any{dag.SMTP, dag.MailAccounts, dag.ErrorMail, dag.InfoMail, dag.WaitMail, dag.RegistryAuths, dag.S3, dag.OTel} {
 		eachString(reflect.ValueOf(value), add)
 	}
+	for _, name := range modelKeyNames(dag) {
+		if !strings.HasPrefix(name, "$") {
+			name = "${" + name + "}"
+		}
+		add(name)
+	}
 	return slices.Sorted(maps.Keys(found))
+}
+
+// modelKeyNames returns the variables that hold the model keys of an agent
+// DAG: the api_key_name of each model, or else the default variable of its
+// provider. A provider that resolves at run time may be any provider.
+func modelKeyNames(dag *ir.DAG) []string {
+	if !dag.IsAgent() || dag.LLM == nil {
+		return nil
+	}
+	var names []string
+	for _, model := range dag.LLM.GetModels() {
+		if name := cmp.Or(model.APIKeyName, dag.LLM.APIKeyName); name != "" {
+			names = append(names, name)
+			continue
+		}
+		providers := []llm.ProviderType{
+			llm.ProviderOpenAI, llm.ProviderAnthropic, llm.ProviderGemini,
+			llm.ProviderOpenRouter, llm.ProviderZAI, llm.ProviderOpenCode,
+		}
+		if provider, err := llm.ParseProviderType(model.Provider); err == nil {
+			providers = []llm.ProviderType{provider}
+		}
+		for _, provider := range providers {
+			if name := llm.DefaultAPIKeyEnvVar(provider); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // eachString calls visit with each string that v holds, in an exported field,

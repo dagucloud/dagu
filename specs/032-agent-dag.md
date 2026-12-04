@@ -360,7 +360,10 @@ scope:
   questions of `ask_user` resolve without secrets.
 - The model key is the variable that `api_key_name` names, or else the default
   variable of the provider. Only the code of Dagu that calls the model reads it.
-  An action gets it only when its own list names it.
+  An action gets it only when its own list names it. A registry secret that
+  holds it resolves when the run starts, also on a worker. When the provider is
+  a reference and `api_key_name` is not set, the default variable of each
+  provider is a model key.
 - Dagu masks the values of all secrets of the run, as in Spec 103.
 
 Without step scope, the agent and each action get every secret of the run.

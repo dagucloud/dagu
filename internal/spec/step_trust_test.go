@@ -1349,6 +1349,41 @@ steps:
 	}
 }
 
+// Spec 032, "Secrets": no step lists the model key of an agent DAG, since only
+// the model call reads it, so a worker resolves it when the run starts. The
+// model key is api_key_name, or else the default variable of the provider.
+func TestStepTrustAgentModelKey(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(`
+type: agent
+secrets:
+  - name: OPENAI_API_KEY
+    ref: prod/openai
+  - name: CLAUDE_KEY
+    ref: prod/claude
+  - name: GIT_TOKEN
+    ref: prod/git
+llm:
+  model:
+    - provider: openai
+      name: gpt-5
+    - provider: anthropic
+      name: claude-opus-5
+      api_key_name: CLAUDE_KEY
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+tasks:
+  - name: pushed
+    description: The branch is pushed.
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"CLAUDE_KEY", "OPENAI_API_KEY"}, dag.RunStartSecrets)
+	assert.True(t, dag.StepFetchesSecret("GIT_TOKEN"))
+}
+
 // A harness step that lists the secret of its remote definition may use it.
 func TestStepTrustHarnessListsSecret(t *testing.T) {
 	t.Parallel()

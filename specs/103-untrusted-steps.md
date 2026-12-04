@@ -7,8 +7,9 @@ Partially implemented.
 Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key, and
 the two phases of [Resolution](#resolution) on a worker. A registry secret that a DAG-level field
 that only Dagu reads refers to, such as the SSH login or `smtp`, resolves when the run starts, also
-on a worker. For a step of a child DAG that runs in the process of its parent, the coordinator
-checks that the attempt has no final status, but not the status of the step.
+on a worker, and so does the model key of a DAG of `type: agent`. For a step of a child DAG that
+runs in the process of its parent, the coordinator checks that the attempt has no final status, but
+not the status of the step.
 
 Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
@@ -167,7 +168,8 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - `registry_auths`, `s3` and `otel`
 
 In a DAG of `type: agent`, the agent that picks the actions gets no secret in a DAG with step
-scope. Only the code of Dagu that calls the model reads the model key. Each action gets the
+scope. Only the code of Dagu that calls the model reads the model key, so a secret that holds it
+resolves when the run starts, as a secret that the fields above refer to. Each action gets the
 secrets that its list names. See [Spec 032](032-agent-dag.md#secrets).
 
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
