@@ -63,8 +63,9 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 // The relay the scheduler holds takes the public webhooks of every project
 // it schedules, once the units that start with it have started, and a
 // delivery to a project's webhook queues the run in that project. A
-// project whose webhooks cannot be read keeps its URLs as last read; one
-// whose unit stops leaves the relay's set and takes no more deliveries.
+// project whose webhooks cannot be read keeps its URLs as last read, as
+// does one whose unit stops while the registry holds it; one the registry
+// drops leaves the relay's set.
 func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
@@ -144,9 +145,18 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	_, err = every.GetByID(context.Background(), "w1")
 	assert.ErrorIs(t, err, publicwebhook.ErrUnavailable)
 
+	// Marked deleting, which a delete may undo, the project keeps its URLs
+	// and its deliveries wait; dropped from the registry, it leaves the set.
 	deleting := weather
 	deleting.Deleting = true
 	f.registry.show(f.defaults, deleting)
+	all, err = every.ListComplete(context.Background())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all)
+	_, err = every.GetByID(context.Background(), "w1")
+	assert.ErrorIs(t, err, publicwebhook.ErrUnavailable)
+
+	f.registry.show(f.defaults)
 	all, err = every.ListComplete(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []*auth.Webhook{report}, all)
@@ -155,8 +165,9 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 }
 
 // A delivery to a project marked deleting queues nothing, even before the
-// relay's next read of the webhooks.
-func TestPublicWebhooksRefuseADeletingProject(t *testing.T) {
+// relay's next read of the webhooks; it waits, since the delete may be
+// refused.
+func TestPublicWebhooksHoldADeletingProject(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	forecast := &auth.Webhook{ID: "w1", DAGName: "forecast", Public: &auth.WebhookPublic{Token: "t2"}}
@@ -174,7 +185,7 @@ func TestPublicWebhooksRefuseADeletingProject(t *testing.T) {
 	deleting := weather
 	deleting.Deleting = true
 	f.registry.show(f.defaults, deleting)
-	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, &ir.DAG{Name: "forecast"}, "delivery-1", ""), auth.ErrWebhookNotFound)
+	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, &ir.DAG{Name: "forecast"}, "delivery-1", ""), publicwebhook.ErrUnavailable)
 }
 
 // A registered project whose unit has not run since the scheduler

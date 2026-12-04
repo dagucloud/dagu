@@ -144,10 +144,10 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 // project the scheduler schedules: its own and each running unit's.
 //
 // A registered project whose unit is not running now, as while it
-// restarts or its stores fail to open, keeps its URLs in the relay's set
-// as last read, and its deliveries wait at the relay. A project the
-// registry drops or marks deleting leaves the set, as does one missing
-// before its webhooks were read.
+// restarts, its stores fail to open, or it is marked deleting, which a
+// delete may undo, keeps its URLs in the relay's set as last read, and
+// its deliveries wait at the relay. A project the registry drops leaves
+// the set, as does one missing before its webhooks were read.
 type projectWebhooks struct {
 	root *Scheduler
 
@@ -218,7 +218,7 @@ func (p *projectWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, er
 		projectOf[wh.ID] = ""
 	}
 	for id, webhooks := range p.known {
-		if !p.root.units.wants(id) {
+		if _, registered := p.root.units.registration(id); !registered {
 			delete(p.known, id)
 			continue
 		}
@@ -254,8 +254,12 @@ func (p *projectWebhooks) ownerOf(ctx context.Context, id string) (*Scheduler, e
 	case ok && projectID == "":
 		return p.root, nil
 	case ok:
-		if !p.root.units.wants(projectID) {
+		switch r, registered := p.root.units.registration(projectID); {
+		case !registered:
 			return nil, auth.ErrWebhookNotFound
+		case r.deleting:
+			// The delete may still be refused, so the delivery waits.
+			return nil, publicwebhook.ErrUnavailable
 		}
 		if r, running := p.root.units.current()[projectID]; running && r.scheduler.webhooks != nil {
 			return r.scheduler, nil
