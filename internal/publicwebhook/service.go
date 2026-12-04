@@ -242,11 +242,13 @@ func (s *Service) connect(ctx context.Context, creds license.CloudCredentials) e
 					break
 				}
 				sent, first = signature, false
-				s.updateStatus(ctx, func(st *Status) {
-					st.LeftOut = leftOut
-					st.Holding = len(hooks) > 0
-				})
 			}
+			// The webhooks left out can change while the set does not, as
+			// when a URL is turned on past the plan's limit.
+			s.updateStatus(ctx, func(st *Status) {
+				st.LeftOut = leftOut
+				st.Holding = len(hooks) > 0
+			})
 			if len(hooks) == 0 {
 				cancel()
 				<-served

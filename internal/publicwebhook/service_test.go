@@ -464,6 +464,24 @@ func TestServiceKeepsToThePlan(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
+// A URL turned on past the plan's limit leaves the relay's set as it was,
+// and shows as left out.
+func TestServiceReportsLeftOutWithTheSetUnchanged(t *testing.T) {
+	h := newHarness(t, 1)
+	now := time.Now()
+	h.addWebhook(t, "older", &auth.WebhookPublic{Token: "t-older", CreatedAt: now})
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+
+	newer := h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
+	require.Eventually(t, func() bool {
+		left := h.status(t).LeftOut
+		return len(left) == 1 && left[0] == newer.ID
+	}, 5*time.Second, 10*time.Millisecond)
+	ws.none(t, "hooks", 100*time.Millisecond)
+}
+
 // A read that cannot account for every webhook never changes the relay's
 // set; turning every URL off empties the set and lets the connection go.
 func TestServiceSendsOnlyCompleteSets(t *testing.T) {
