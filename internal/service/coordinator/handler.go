@@ -575,6 +575,10 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 	if req.PollerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "poller_id is required")
 	}
+	if req.Projects && !h.servesProjects() {
+		// The worker takes no task from a coordinator without projects.
+		return &coordinatorv1.PollResponse{}, nil
+	}
 	if h.dispatchTaskStore == nil {
 		// Backward-compatible single-coordinator fallback for tests and legacy
 		// in-memory coordination paths.

@@ -51,6 +51,9 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 	}
 	for _, task := range tasks {
 		reason, gone, err := h.boundWorkerGone(ctx, task.BoundNode, now, grace)
+		if err == nil && !gone && task.Project != (dispatch.ProjectScope{}) {
+			reason, gone, err = h.boundWorkerWithoutProjects(ctx, task.BoundNode)
+		}
 		if err != nil {
 			logger.Warn(ctx, "Failed to tell whether a bound worker is gone",
 				tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.Error(err))
@@ -109,6 +112,35 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, now time.Tim
 		return fmt.Sprintf("worker node %q was removed before it took the run", node), true, nil
 	}
 	return fmt.Sprintf("worker node %q is offline and did not take the run within %s", node, grace), true, nil
+}
+
+// boundWorkerWithoutProjects reports whether the worker node's last
+// heartbeat says it has no projects, so it takes no task of another
+// project, and the run error that says why.
+func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (string, bool, error) {
+	var projects bool
+	if h.workerHeartbeatStore == nil {
+		h.mu.Lock()
+		info, ok := h.heartbeats[node]
+		h.mu.Unlock()
+		if !ok {
+			return "", false, nil
+		}
+		projects = info.projects
+	} else {
+		record, err := h.workerHeartbeatStore.Get(ctx, node)
+		if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		projects = record.Projects
+	}
+	if projects {
+		return "", false, nil
+	}
+	return fmt.Sprintf("worker node %q runs a Dagu version without projects, or has projects off, so it cannot take a run of another project", node), true, nil
 }
 
 // workerLastSeen returns when the worker sent its last heartbeat, as the
