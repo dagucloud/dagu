@@ -3,7 +3,7 @@
   "productName": "d4-probe",
   "version": "0.0.0",
   "identifier": "io.dagu.d4probe",
-  "build": { "frontendDist": "dist" },
+  "build": { "frontendDist": "web" },
   "app": {
     "withGlobalTauri": true,
     "windows": [],
