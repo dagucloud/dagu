@@ -250,8 +250,9 @@ A prototype service bundle, signed ad hoc and with the Developer ID
 certificate, was checked on GitHub-hosted macOS 15.8 (arm64 and x86_64)
 and 26.7 (arm64). Hosted macOS 13 and 14 runners are retired, and a runner
 can neither log in again nor approve a privacy prompt, so grants were
-written to the privacy database as an approval stores them, and the signed
-alpha repeats those parts by hand.
+written to the privacy database as an approval stores them. A real login on
+macOS 13, 14 and 15 is checked by hand before the service registration
+lands, and real approvals on the signed alpha.
 
 - **Registration:** the agent of the copy in `versions/<version>/` is
   enabled without approval and starts at once. launchd restarts it about
@@ -274,12 +275,13 @@ alpha repeats those parts by hand.
   enabled and on the copy after the app changes, and registering again
   restarts a job that was removed.
 - **Privacy grants:** macOS attributes every process the host starts,
-  `dagu` copies in `run-binaries/` included, to the service bundle, so the
-  prompt and System Settings name it, and a grant to the app or to `dagu`
-  has no effect. A grant is kept by bundle ID and designated requirement:
-  with the Developer ID signature it applied to the next version's copy in
-  a new folder, and with ad hoc signing it did not. A service that keeps
-  its bundle ID and team needs no separate signed helper.
+  `dagu` copies in `run-binaries/` included, to the service bundle: a
+  prompt is recorded under its bundle ID, and a grant to the app or to
+  `dagu` has no effect. A grant is kept by bundle ID and designated
+  requirement: with the Developer ID signature it applied to the next
+  version's copy in a new folder, and with ad hoc signing it did not. A
+  service that keeps its bundle ID and team should therefore need no
+  separate signed helper, which the signed alpha confirms.
 
 ### Admission and stop
 
