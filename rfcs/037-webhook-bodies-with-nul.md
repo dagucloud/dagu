@@ -2,48 +2,58 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-04
-- **Affected areas:** `runtime/agent` (the webhook payload rule)
+- **Affected areas:** `cmn/value` (the process environment of a scope) and
+  `runctx` (the params layer of a run's scope)
 
 ## Problem
 
 [#4581](https://github.com/dagucloud/dagu/issues/4581): a webhook body that
-contains a NUL byte fails its step. The step gets the body as the
-environment variable `WEBHOOK_PAYLOAD`, and no environment value can hold
-NUL, so the step's process cannot start. Only public webhook URLs pass such
+contains a NUL byte fails its step. The step's process gets the body as
+the environment variable `WEBHOOK_PAYLOAD`, and no environment value can
+hold NUL, so the process cannot start. Only public webhook URLs pass such
 a body. A local endpoint's body is JSON, which holds no raw NUL.
 
 ## Design
 
-The body stays a param, exactly as on main.
+The body stays a param, exactly as on main, and main's size rule stays as
+it is. Before the steps run, `webhookPayload`
+(`internal/runtime/agent/webhook_payload.go`) writes every webhook body to
+a private file named by `WEBHOOK_PAYLOAD_FILE`. When the `WEBHOOK_PAYLOAD=`
+entry is too large for one environment entry (`maxEnvEntry`), it also
+removes the body from the steps' params and from `DAG_PARAMS_JSON` and
+`DAGU_PARAMS_JSON`.
 
-Main already delivers an oversized body by file. Before the steps run, the
-agent calls `webhookPayload` (`internal/runtime/agent/webhook_payload.go`)
-on the run's params:
+### The export rule
 
-- For every run with a `WEBHOOK_PAYLOAD` param, it writes the value to a
-  private temporary file and sets `WEBHOOK_PAYLOAD_FILE` to its path.
-- When the `WEBHOOK_PAYLOAD=` entry is too large for one environment entry
-  (`maxEnvEntry`: 128 KiB on Linux and macOS, 32,767 characters on
-  Windows), it removes the param from the steps' params and the body from
-  `DAG_PARAMS_JSON` and `DAGU_PARAMS_JSON`.
+The fix adds one rule at the one point where a scope becomes a process
+environment: `EnvScope.ToSlice` (`internal/cmn/value/envscope.go`), the
+`KEY=value` list for `cmd.Env`. Every host process a step starts takes
+its environment from it: command and script steps, harness CLIs, and
+preconditions through `runtime.AllEnvs`, and command substitution
+directly.
 
-The fix widens that one predicate from "too large" to "cannot be an
-environment value": too large, or contains NUL.
+- When `runctx.NewContext` (`internal/runctx/context.go`) adds the run's
+  params to the scope, it marks the `WEBHOOK_PAYLOAD` entry.
+- `ToSlice` leaves out a marked entry whose value holds NUL. The name is
+  then absent from the list, and no value it shadows takes its place.
+- A same-named value from DAG `env`, step `env`, or a profile is a
+  separate entry and is exported as configured.
 
-```go
-if len(params[i]) >= maxEnvEntry() || strings.IndexByte(payload, 0) >= 0 {
-```
+Shell steps read the body from `WEBHOOK_PAYLOAD_FILE`. Nothing changes in
+process:
 
-A body with NUL then takes the oversized body's path. The step starts,
-reads the body from `WEBHOOK_PAYLOAD_FILE`, and has no `WEBHOOK_PAYLOAD`.
-The params JSON could carry NUL as `\u0000`, but the body leaves it too,
-as for an oversized body, so the variables agree. A body without NUL under
-the bound keeps `WEBHOOK_PAYLOAD` as today. The rule covers every run with
-a `WEBHOOK_PAYLOAD` param, as the size rule does today.
+- `$WEBHOOK_PAYLOAD` and `${params.WEBHOOK_PAYLOAD}` still resolve to the
+  body, so an HTTP step's `with.body: "$WEBHOOK_PAYLOAD"` still sends its
+  bytes.
+- `${params}`, `DAG_PARAMS_JSON`, and `DAGU_PARAMS_JSON` keep the body.
+  JSON text writes NUL as `\u0000` and never holds a raw NUL, so these
+  follow the size rule alone.
 
-### NUL round trip
+### Bytes
 
-Verified on main, the stored params carry NUL byte for byte to the file:
+The fix changes no bytes: it only decides whether one entry is exported.
+Verified on main, a body of valid UTF-8 with NUL reaches the file and
+the in-process value byte for byte:
 
 1. `intake.WebhookRuntimeParams` (`internal/intake/webhook.go`) writes
    the body with `strconv.Quote`, so NUL becomes the escape `\x00`.
@@ -57,32 +67,51 @@ Verified on main, the stored params carry NUL byte for byte to the file:
    locally in `restoreDAGFromStatus` (`internal/cmd/helper.go`), which
    quotes and parses them again as in steps 1 and 2, and on a worker from
    the status its task carries as JSON.
-5. `webhookPayload` writes the value with `os.WriteFile`, as bytes.
+5. `webhookPayload` writes the value with `os.WriteFile`, as bytes, and
+   runctx puts the same value in the scope.
 
-### Known limit
+A body that is not valid UTF-8 never reaches a webhook run on main. The
+relay frame carries the body as a JSON string, decoded into a Go string
+(`deliver`, `internal/cloudrelay/conn.go`), and a local endpoint's body
+is JSON. Both decodings replace an invalid byte with U+FFFD. The stored
+status would do the same: `encoding/json` writes invalid UTF-8 as U+FFFD,
+which alters any param on main and is out of scope.
 
-A param, DAG `env` value, or step field that copies the body, such as an
-`eval` or a derived param, copies the NUL and fails as an oversized copy
-does today. Read `WEBHOOK_PAYLOAD_FILE` instead.
+## Known limits
+
+- **Configured values follow normal precedence.** A DAG `env`, step
+  `env`, or profile value named `WEBHOOK_PAYLOAD`, or one that copies the
+  body, such as an `eval` or a derived param, is exported as configured
+  and fails on NUL as today; read `WEBHOOK_PAYLOAD_FILE` instead.
+- **Harness containers.** A harness step in a container takes the scope
+  as a map that in-process resolution also reads, so it still receives
+  the entry and fails on NUL as today; run that harness on the host.
+- **Older workers.** An older worker, or a downgraded server, still
+  exports the entry and fails the step as today; upgrade workers first.
 
 ## Out of scope
 
-These hold on main for any body, oversized ones included, and are filed:
+Each of these is a separate defect on main:
 
 - A body that ends in a backslash corrupts the run's params,
   [#4620](https://github.com/dagucloud/dagu/issues/4620).
 - `DAG_PARAMS_JSON` can outgrow an environment entry while
   `WEBHOOK_PAYLOAD` fits,
   [#4621](https://github.com/dagucloud/dagu/issues/4621).
+- A param that is not valid UTF-8 is altered by the stored status,
+  [#4623](https://github.com/dagucloud/dagu/issues/4623).
 - A crash between the queued status and the queue item loses a delivery,
   [#4580](https://github.com/dagucloud/dagu/issues/4580), the subject of
   [RFC 036](036-queue-admission-of-new-runs.md).
 
 ## Verification
 
-- Send a public webhook URL a body with NUL. The step starts,
-  `WEBHOOK_PAYLOAD_FILE` holds the exact bytes, `WEBHOOK_PAYLOAD` is
-  unset, and `DAG_PARAMS_JSON` lacks the body.
-- Retry that run, and run it on a worker. The file holds the same bytes.
-- Send a body without NUL under the bound. `WEBHOOK_PAYLOAD` and the
-  params JSON carry it as today.
+- Send a public webhook URL a body of valid UTF-8 with NUL, and dispatch
+  it from the queue. The shell step starts without `WEBHOOK_PAYLOAD`, and
+  `WEBHOOK_PAYLOAD_FILE` holds the exact bytes, locally, on a worker, and
+  after a retry from the stored status.
+- In the same run, an HTTP step with `with.body: "$WEBHOOK_PAYLOAD"`
+  sends the exact bytes. `DAG_PARAMS_JSON`, `DAGU_PARAMS_JSON`,
+  `${params}`, `WEBHOOK_HEADERS`, and the other params are as on main.
+- A DAG `env` value named `WEBHOOK_PAYLOAD` is exported as configured.
+- Bodies without NUL, small and oversized, behave as on main.
