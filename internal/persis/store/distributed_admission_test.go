@@ -240,7 +240,7 @@ func TestDispatchAdmissionStore_BindAndClaimConcurrently(t *testing.T) {
 	require.NotNil(t, claimed)
 	assert.Equal(t, req.AttemptKey, claimed.Task.AttemptKey)
 
-	outstanding, err := s.CountOutstandingByQueue(ctx, req.QueueName, time.Minute)
+	outstanding, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, req.QueueName, time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, outstanding)
 

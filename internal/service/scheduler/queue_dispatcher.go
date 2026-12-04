@@ -1990,7 +1990,7 @@ func (d *queueDispatcher) countOutstandingDispatchReservations(ctx context.Conte
 	if d.dispatchTaskStore == nil {
 		return 0, nil
 	}
-	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, queueName, d.leaseStaleThresholdOrDefault())
+	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, queueName, d.leaseStaleThresholdOrDefault())
 	if err != nil {
 		return 0, fmt.Errorf("list outstanding distributed dispatches for queue %q: %w", queueName, err)
 	}

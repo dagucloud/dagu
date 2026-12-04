@@ -1572,7 +1572,7 @@ func (s *queueConditionDispatchTaskStore) ListBundleDigests(context.Context) ([]
 	return nil, nil
 }
 
-func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, queueName string, _ time.Duration) (int, error) {
+func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, _ dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
 	if s.queueName == queueName && s.attemptKey != "" {
 		return 1, nil
 	}

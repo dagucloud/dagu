@@ -114,7 +114,10 @@ type DispatchTaskStore interface {
 	// [ErrDispatchTaskNotFound] when the claim is gone.
 	MarkClaimLeasing(ctx context.Context, claimToken string) error
 	ListBundleDigests(ctx context.Context) ([]string, error)
-	CountOutstandingByQueue(ctx context.Context, queueName string, claimTimeout time.Duration) (int, error)
+	// CountOutstandingByQueue counts the pending and claimed tasks of
+	// scope's runs in the queue queueName, or in every queue when it is
+	// empty.
+	CountOutstandingByQueue(ctx context.Context, scope ProjectScope, queueName string, claimTimeout time.Duration) (int, error)
 	HasOutstandingAttempt(ctx context.Context, attemptKey string, claimTimeout time.Duration) (bool, error)
 	// HasOutstandingAttemptUncached is HasOutstandingAttempt read from the
 	// shared records, so it sees tasks other coordinators queued since the
