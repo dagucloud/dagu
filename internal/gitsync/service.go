@@ -1135,7 +1135,9 @@ func (s *serviceImpl) reconcile(state *State) bool {
 	var toDelete []string
 
 	for dagID, dagState := range state.Items {
-		if s.isExcluded(dagID) {
+		// The item's file name counts too: a project may sync a directory
+		// named like it, such as ops.yaml/.
+		if s.isExcluded(dagID) || s.isExcluded(dagID+s.syncItemFileExtension(dagID, dagState)) {
 			// Another sync owns the item now; its file stays as it is.
 			toDelete = append(toDelete, dagID)
 			changed = true

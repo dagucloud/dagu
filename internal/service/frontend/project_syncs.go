@@ -175,6 +175,10 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		if _, read := p.settings[proj.ID]; proj.Deleting && !read {
 			unknown = true
 		}
+		// git_sync waits while the settings of a project new to it load.
+		if _, read := p.settings[proj.ID]; !read && !strings.EqualFold(proj.Name, project.DefaultName) {
+			p.known = false
+		}
 	}
 	p.mu.Unlock()
 	for id, proj := range live {
@@ -319,7 +323,6 @@ func (p *projectSyncs) stop() {
 	if p.stopped {
 		p.mu.Unlock()
 		<-p.synced
-		p.starts.Wait()
 		return
 	}
 	close(p.quit)
@@ -330,14 +333,36 @@ func (p *projectSyncs) stop() {
 	}
 	clear(p.running)
 	p.mu.Unlock()
-	for _, r := range running {
-		r.stop()
+	// A pull stalled where it does not heed its context, as in an SSH
+	// handshake, holds shutdown at most stopWait; the process then ends it.
+	deadline, cancel := context.WithTimeout(context.Background(), stopWait)
+	defer cancel()
+	wait := func(fn func()) {
+		done := make(chan struct{})
+		go func() {
+			fn()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-deadline.Done():
+			logger.Warn(p.ctx, "Git sync pulls did not end in time; stopping without them")
+		}
 	}
-	p.draining.Wait()
+	wait(func() {
+		for _, r := range running {
+			r.stop()
+		}
+		p.draining.Wait()
+	})
 	close(p.synced)
-	// A retry may be following the cache, which waits for synced.
-	p.starts.Wait()
+	// git_sync's startup pull, and a retry following the cache, which
+	// waits for synced.
+	wait(p.starts.Wait)
 }
+
+// stopWait bounds how long stop waits for the pulls in flight.
+const stopWait = 10 * time.Second
 
 // stop stops the sync and waits for its start and auto-sync loop to end.
 func (s *projectSync) stop() {
