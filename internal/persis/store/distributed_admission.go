@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -361,7 +363,10 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 	for _, rec := range recs {
 		payload, err := dispatchAdmissionAttemptPayloadFromRecord(rec)
 		if err != nil {
-			return err
+			// One unreadable attempt must not stop every queue's capacity
+			// check; it holds no slot this pass can find.
+			logger.Warn(ctx, "Skipping an unreadable dispatch admission attempt", tag.Error(err))
+			continue
 		}
 		updatedAt := dispatchRecordTimestamp(payload.UpdatedAt, rec.UpdatedAt)
 		if now.Sub(updatedAt) < staleThreshold {
@@ -448,9 +453,12 @@ func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 	nonAdmissionOccupancy int,
 	staleThreshold time.Duration,
 ) (int, error) {
-	slots, err := s.listDispatchAdmissionSlots(ctx, queueName)
-	if err != nil {
-		return 0, err
+	var slots map[string]dispatchAdmissionSlotPayload
+	if scope == (dispatch.ProjectScope{}) {
+		var err error
+		if slots, err = s.listDispatchAdmissionSlots(ctx, queueName); err != nil {
+			return 0, err
+		}
 	}
 	legacy, err := s.dispatchLegacyAdmissionOccupancy(ctx, scope, queueName, staleThreshold)
 	if err != nil {
@@ -845,7 +853,10 @@ func (s *DispatchTaskStore) cleanupOrphanAdmissionSlots(
 		if attempt.SlotID == rec.ID && attempt.ReservationToken == slot.ReservationToken {
 			continue
 		}
-		if err := s.deleteAdmissionRecordIfPresent(ctx, rec.ID); err != nil {
+		// The slot is dropped only as read, so a reservation that took it
+		// meanwhile keeps it.
+		if err := s.col.CompareAndDelete(ctx, rec); err != nil &&
+			!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
 			return err
 		}
 	}
@@ -858,7 +869,7 @@ func (s *DispatchTaskStore) deleteAdmissionReservationRecords(
 	attemptRecordID string,
 ) error {
 	if attempt.SlotID != "" {
-		if err := s.deleteAdmissionRecordIfPresent(ctx, attempt.SlotID); err != nil {
+		if err := s.deleteAdmissionSlotOf(ctx, attempt); err != nil {
 			return err
 		}
 	}
@@ -871,6 +882,28 @@ func (s *DispatchTaskStore) deleteAdmissionReservationRecords(
 		if err := s.deleteAdmissionRecordIfPresent(ctx, attemptRecordID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// deleteAdmissionSlotOf deletes the attempt's slot while the slot still
+// holds the attempt's reservation. Another reservation may have taken the
+// slot since, and its slot stays.
+func (s *DispatchTaskStore) deleteAdmissionSlotOf(ctx context.Context, attempt dispatchAdmissionAttemptPayload) error {
+	rec, err := s.col.Get(ctx, attempt.SlotID)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var slot dispatchAdmissionSlotPayload
+	if err := persis.Decode(rec, &slot); err == nil && slot.ReservationToken != attempt.ReservationToken {
+		return nil
+	}
+	if err := s.col.CompareAndDelete(ctx, rec); err != nil &&
+		!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
+		return err
 	}
 	return nil
 }

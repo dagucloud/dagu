@@ -541,3 +541,44 @@ func TestDispatchAdmissionStore_OccupancyKeepsProjectsApart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }
+
+// A cleanup that finds a reservation stale drops its slot only while the
+// slot is still that reservation's: another dispatch that took the freed
+// slot meanwhile, through another cleanup, keeps it.
+func TestDispatchAdmissionStore_CleanupKeepsSlotTakenMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
+	s := store.NewDispatchTaskStore(col,
+		store.WithDispatchAdmissionLiveness(
+			store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
+			store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
+		),
+		store.WithDispatchReservationTTL(25*time.Millisecond),
+	)
+	stale := dispatchAdmissionRequest("queue-a", "attempt-key-stale", "attempt-stale", 1)
+	stale.StaleThreshold = 25 * time.Millisecond
+	result := reserveAdmission(ctx, s, stale)
+	require.NoError(t, result.err)
+	require.True(t, result.decision.Reserved)
+	time.Sleep(50 * time.Millisecond)
+
+	// While this cleanup weighs the stale reservation, another dispatch's
+	// cleanup drops it, and that dispatch takes the freed slot.
+	col.hook = func() {
+		next := dispatchAdmissionRequest("queue-a", "attempt-key-next", "attempt-next", 1)
+		next.StaleThreshold = 25 * time.Millisecond
+		taken := reserveAdmission(ctx, s, next)
+		require.NoError(t, taken.err)
+		require.True(t, taken.decision.Reserved)
+		require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+			ReservationToken: taken.decision.ReservationToken,
+			Task:             dispatchAdmissionTask("queue-a", next.AttemptKey, next.AttemptID),
+		}))
+	}
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", 25*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
