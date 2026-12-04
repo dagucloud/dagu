@@ -57,15 +57,19 @@ jobs:
               --jq ".assets[] | select(.name == \"$1\") | .id"
           }
           if [ -z "$(asset_id "$asset")" ]; then
-            # A rebuild renames the installer aside for a moment, so retry.
+            # A rebuild renames the installer aside for a moment, so retry. A
+            # failed download can leave part of the file behind, so only a
+            # download that succeeded counts.
+            downloaded=""
             for _ in {1..6}; do
               if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
                 --pattern "$source" --dir "$RUNNER_TEMP" --clobber; then
+                downloaded=1
                 break
               fi
               sleep 10
             done
-            if [ ! -f "${RUNNER_TEMP}/${source}" ]; then
+            if [ -z "$downloaded" ]; then
               echo "::error::${source} could not be downloaded from ${RELEASE_TAG}"
               exit 1
             fi
