@@ -264,7 +264,7 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 	er.lock.Lock()
 	defer er.lock.Unlock()
 	er.watcher = er.newWatcher()
-	if err := er.addInitialWatches([]string{er.targetDir}); err != nil {
+	if err := er.addInitialWatches(ctx, []string{er.targetDir}); err != nil {
 		_ = er.watcher.Close()
 		return err
 	}
@@ -355,6 +355,10 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 	// that a slow re-read of a large registry cannot use it up.
 	var lastRefreshEnd time.Time
 	var deferredMarkerRefresh <-chan time.Time
+	// A watch Init could not add is added by a refresh at once.
+	if er.rewatch {
+		scheduleRefresh()
+	}
 	refreshAfterGap := func() {
 		if wait := er.markerRefreshGap - time.Since(lastRefreshEnd); wait > 0 {
 			deferredMarkerRefresh = time.After(wait)
@@ -624,7 +628,7 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 		er.lock.Unlock()
 		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
 	}
-	if err := er.addInitialWatches(scan.Dirs); err != nil {
+	if err := er.addInitialWatches(ctx, scan.Dirs); err != nil {
 		_ = er.watcher.Close()
 		er.lock.Unlock()
 		return err

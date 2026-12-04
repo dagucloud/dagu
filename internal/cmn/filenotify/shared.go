@@ -184,8 +184,9 @@ func (w *sharedWatcher) Add(name string) error {
 	}
 	base := s.base
 	old, held := w.reals[name]
+	rewatch := held && old == real
 	moved := held && old != real && s.dropHold(w, name, old)
-	if !held || old != real {
+	if !rewatch {
 		// The route goes up before the watch, so an event that comes as
 		// soon as the watch does, such as the directory's removal,
 		// reaches w.
@@ -197,6 +198,11 @@ func (w *sharedWatcher) Add(name string) error {
 		_ = base.Remove(old)
 	}
 	if err := base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+		if rewatch {
+			// The watch held from before is kept; the caller may try
+			// again.
+			return err
+		}
 		// A watch can fail part way, holding what it registered so far.
 		s.mu.Lock()
 		gone := s.dropHold(w, name, real)

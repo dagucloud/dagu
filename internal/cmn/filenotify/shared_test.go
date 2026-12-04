@@ -290,7 +290,7 @@ func TestSharedFollowsEachSpellingOfAWatcher(t *testing.T) {
 }
 
 // Adding a held path again reports the backend's failure, so the caller
-// tries again later.
+// tries again later, and keeps the watch held.
 func TestSharedReportsFailedRewatch(t *testing.T) {
 	t.Parallel()
 	backends := &fakeBackends{}
@@ -300,6 +300,11 @@ func TestSharedReportsFailedRewatch(t *testing.T) {
 	require.NoError(t, w.Add("dags"))
 	backends.opened[0].failAdd(os.ErrNotExist)
 	assert.ErrorIs(t, w.Add("dags"), os.ErrNotExist)
+
+	// The watch held from before is kept.
+	assert.Empty(t, backends.opened[0].removed())
+	backends.opened[0].events <- fsnotify.Event{Name: filepath.Join("dags", "a.yaml"), Op: fsnotify.Write}
+	assert.Equal(t, filepath.Join("dags", "a.yaml"), receive(t, w.Events()).Name)
 }
 
 // A watch that waits on a slow file system holds back no other watcher's

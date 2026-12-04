@@ -695,6 +695,25 @@ func TestEntryReaderStopsAddingOnAStalledWatcher(t *testing.T) {
 	require.Eventually(t, func() bool { return watcher.adds() == 2*initial+1 }, 5*time.Second, 10*time.Millisecond)
 }
 
+// A directory Init cannot watch, as while a shared watcher is busy, fails
+// no start; the first refresh, which comes at once, watches it.
+func TestEntryReaderWatchesAtFirstRefreshWhatInitCouldNot(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	watcher.failNextAdd()
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	er.events = make(chan persis.DAGChangeEvent, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, er.Init(ctx))
+	go er.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		er.Stop()
+	})
+	require.Eventually(t, func() bool { return watcher.count("add", dir) == 2 }, 5*time.Second, 10*time.Millisecond)
+}
+
 // recordingWatcher records the watches added and removed; its events and
 // errors are what the test sends.
 type recordingWatcher struct {
