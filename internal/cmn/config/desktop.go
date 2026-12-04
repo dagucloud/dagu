@@ -1,0 +1,282 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package config
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
+
+// desktopSettings returns the Dagu Desktop settings when the running
+// executable is a desktop binary, and nil for any other binary. A process
+// reads them once; tests replace it.
+var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
+	if !desktop.IsDesktopBinary() {
+		return nil, nil
+	}
+	settings, err := desktop.ReadSettings()
+	if err != nil {
+		return nil, err
+	}
+	return &settings, nil
+})
+
+// desktopProfile is the profile that Dagu Desktop records, as Load applies
+// it to a desktop binary run without --dagu-home or --config.
+type desktopProfile struct {
+	// settingsFile is the settings file that records the profile.
+	settingsFile string
+	// configFile is the absolute config file, or empty when none is recorded.
+	configFile string
+	// paths holds, by paths.* setting, the folders the profile sets.
+	paths map[string]string
+	// ambient holds, by name, the ignored variables the environment set.
+	ambient map[string]string
+	// homeDir is the home folder the defaults derive from.
+	homeDir string
+}
+
+// pathVariable is a variable that sets a paths.* setting.
+type pathVariable struct {
+	name    string
+	setting string
+}
+
+const (
+	homeVariable        = "DAGU_HOME"
+	xdgDataHomeVariable = "XDG_DATA_HOME"
+	ignoredVariableLine = "%s is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.\n"
+)
+
+// deprecatedPathVariables are the deprecated path variables that
+// loadLegacyEnv reads.
+var deprecatedPathVariables = []pathVariable{
+	{name: "DAGU__DATA", setting: "paths.data_dir"},
+	{name: "DAGU__SUSPEND_FLAGS_DIR", setting: "paths.suspend_flags_dir"},
+	{name: "DAGU__ADMIN_LOGS_DIR", setting: "paths.admin_logs_dir"},
+	{name: "DAGU__EVENT_STORE_DIR", setting: "paths.event_store_dir"},
+}
+
+// pathVariables returns the DAGU_* variables of paths.* settings, with
+// their deprecated names.
+func pathVariables() []pathVariable {
+	prefix := strings.ToUpper(AppSlug) + "_"
+	var variables []pathVariable
+	for _, b := range envBindings {
+		if strings.HasPrefix(b.key, "paths.") {
+			variables = append(variables, pathVariable{name: prefix + b.env, setting: b.key})
+		}
+	}
+	return append(variables, deprecatedPathVariables...)
+}
+
+// pathSettingValues returns the value of each paths.* setting in paths.
+func pathSettingValues(paths PathsConfig) map[string]string {
+	return map[string]string{
+		"paths.dags_dir":             paths.DAGsDir,
+		"paths.projects_dir":         paths.ProjectsDir,
+		"paths.alt_dags_dir":         paths.AltDAGsDir,
+		"paths.wiki_dir":             paths.WikiDir,
+		"paths.docs_dir":             paths.WikiDir,
+		"paths.executable":           paths.Executable,
+		"paths.log_dir":              paths.LogDir,
+		"paths.artifact_dir":         paths.ArtifactDir,
+		"paths.dag_state_dir":        paths.DAGStateDir,
+		"paths.data_dir":             paths.DataDir,
+		"paths.tools_dir":            paths.ToolsDir,
+		"paths.suspend_flags_dir":    paths.SuspendFlagsDir,
+		"paths.admin_logs_dir":       paths.AdminLogsDir,
+		"paths.event_store_dir":      paths.EventStoreDir,
+		"paths.base_config":          paths.BaseConfig,
+		"paths.calendars_dir":        paths.CalendarsDir,
+		"paths.dag_runs_dir":         paths.DAGRunsDir,
+		"paths.dag_run_work_dir":     paths.DAGRunWorkDir,
+		"paths.queue_dir":            paths.QueueDir,
+		"paths.proc_dir":             paths.ProcDir,
+		"paths.service_registry_dir": paths.ServiceRegistryDir,
+		"paths.users_dir":            paths.UsersDir,
+		"paths.api_keys_dir":         paths.APIKeysDir,
+		"paths.webhooks_dir":         paths.WebhooksDir,
+		"paths.contexts_dir":         paths.ContextsDir,
+		"paths.remote_nodes_dir":     paths.RemoteNodesDir,
+		"paths.workspaces_dir":       paths.WorkspacesDir,
+		"paths.views_dir":            paths.ViewsDir,
+	}
+}
+
+// defaultPathSettings returns the paths.* settings that default from the
+// folders of a Dagu home. Settings derived from the data folder, such as
+// paths.users_dir, follow paths.data_dir.
+func defaultPathSettings(paths Paths) map[string]string {
+	return map[string]string{
+		"paths.dags_dir":        paths.DAGsDir,
+		"paths.projects_dir":    paths.ProjectsDir,
+		"paths.data_dir":        paths.DataDir,
+		"paths.log_dir":         paths.LogsDir,
+		"paths.artifact_dir":    paths.ArtifactsDir,
+		"paths.admin_logs_dir":  paths.AdminLogsDir,
+		"paths.event_store_dir": paths.EventStoreDir,
+		"paths.base_config":     paths.BaseConfigFile,
+		"paths.calendars_dir":   paths.CalendarsDir,
+	}
+}
+
+// useDesktopProfile selects the desktop profile for a desktop binary run
+// without --dagu-home or --config whose settings file records one. It
+// removes DAGU_HOME and the path variables from the process environment, so
+// neither this process nor what it starts reads them, and records the ones
+// that were set.
+func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
+	if l.appHomeDir != "" || l.configFile != "" {
+		return nil
+	}
+	settings, err := desktopSettings()
+	if err != nil {
+		return err
+	}
+	if settings == nil || settings.Profile == nil {
+		return nil
+	}
+	profile := &desktopProfile{
+		settingsFile: settings.File,
+		configFile:   settings.Profile.ConfigFile,
+		paths:        make(map[string]string),
+		ambient:      make(map[string]string),
+		homeDir:      homeDir,
+	}
+	known := pathSettingValues(PathsConfig{})
+	for setting, path := range settings.Profile.Paths {
+		if _, ok := known[setting]; ok {
+			profile.paths[setting] = filepath.Clean(path)
+		}
+	}
+	names := []string{homeVariable}
+	for _, variable := range pathVariables() {
+		names = append(names, variable.name)
+	}
+	for _, name := range names {
+		if value := os.Getenv(name); value != "" {
+			profile.ambient[name] = value
+		}
+		if err := os.Unsetenv(name); err != nil {
+			return fmt.Errorf("unset %s: %w", name, err)
+		}
+	}
+	// The xdg package has read XDG_DATA_HOME already; Load replaces the data
+	// home it gives instead.
+	if value := os.Getenv(xdgDataHomeVariable); value != "" {
+		profile.ambient[xdgDataHomeVariable] = value
+	}
+	l.desktop = profile
+	return nil
+}
+
+// applyDesktopPaths gives each paths.* setting of the desktop profile its
+// folder, over the config file. A flag that sets the setting still wins.
+func (l *ConfigLoader) applyDesktopPaths() {
+	if l.desktop == nil {
+		return
+	}
+	for setting, path := range l.desktop.paths {
+		if _, ok := l.flags[setting]; !ok {
+			l.v.Set(setting, path)
+		}
+	}
+}
+
+// desktopOverrides reports whether the desktop profile sets setting over
+// the deprecated key legacyKey, which only a flag overrides.
+func (l *ConfigLoader) desktopOverrides(setting, legacyKey string) bool {
+	if l.desktop == nil {
+		return false
+	}
+	_, ok := l.desktop.paths[setting]
+	return ok && l.valueSource(legacyKey).Kind != SourceKindFlag
+}
+
+// warnIgnoredVariables prints a line to standard error for each variable
+// that the desktop profile ignored and that, without the profile, would give
+// a paths.* setting or the config file another value than cfg has.
+func (l *ConfigLoader) warnIgnoredVariables(cfg *Config) {
+	if l.desktop == nil {
+		return
+	}
+	out := l.stderr
+	if out == nil {
+		out = os.Stderr
+	}
+	for _, name := range slices.Sorted(maps.Keys(l.desktop.ambient)) {
+		if l.disagreesWithDesktop(name, l.desktop.ambient[name], cfg) {
+			_, _ = fmt.Fprintf(out, ignoredVariableLine, name)
+		}
+	}
+}
+
+func (l *ConfigLoader) disagreesWithDesktop(name, value string, cfg *Config) bool {
+	resolved := pathSettingValues(cfg.Paths)
+	setByVariable := make(map[string]bool)
+	for _, variable := range pathVariables() {
+		if variable.name == name {
+			return fileutil.ResolvePathOrBlank(value) != resolved[variable.setting]
+		}
+		if _, ok := l.desktop.ambient[variable.name]; ok {
+			setByVariable[variable.setting] = true
+		}
+	}
+	ambientConfig, defaults, ok := l.ambientDefaults(name, value)
+	if !ok {
+		return false
+	}
+	configFile := cfg.Paths.ConfigFileUsed
+	if configFile == "" {
+		configFile = cfg.Paths.DefaultConfigFile
+	}
+	if ambientConfig != "" && ambientConfig != configFile {
+		return true
+	}
+	// The variable gives only the settings that neither the config file nor
+	// a path variable sets.
+	for setting, path := range defaults {
+		if !l.v.InConfig(setting) && !setByVariable[setting] && path != resolved[setting] {
+			return true
+		}
+	}
+	return false
+}
+
+// ambientDefaults returns what DAGU_HOME or XDG_DATA_HOME would give without
+// the desktop profile: the config file, or empty when the variable does not
+// decide it, and the defaults of the paths.* settings it decides. It returns
+// false when the variable would not take effect.
+func (l *ConfigLoader) ambientDefaults(name, value string) (string, map[string]string, bool) {
+	switch name {
+	case homeVariable:
+		home, err := filepath.Abs(value)
+		if err != nil {
+			return "", nil, false
+		}
+		return filepath.Join(home, "config.yaml"), defaultPathSettings(setUnifiedPaths(home)), true
+	case xdgDataHomeVariable:
+		_, homeSet := l.desktop.ambient[homeVariable]
+		if homeSet || fileutil.FileExists(filepath.Join(l.desktop.homeDir, "."+AppSlug)) {
+			return "", nil, false
+		}
+		configHome := filepath.Join(l.desktop.homeDir, ".config")
+		configDir := filepath.Join(configHome, AppSlug)
+		given := defaultPathSettings(setXDGPaths(XDGConfig{DataHome: value, ConfigHome: configHome}, configDir))
+		without := defaultPathSettings(setXDGPaths(XDGConfig{DataHome: defaultDataHome(l.desktop.homeDir), ConfigHome: configHome}, configDir))
+		maps.DeleteFunc(given, func(setting, path string) bool { return path == without[setting] })
+		return "", given, true
+	default:
+		return "", nil, false
+	}
+}

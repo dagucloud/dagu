@@ -7,6 +7,8 @@ package config
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"golang.org/x/text/encoding/ianaindex"
@@ -53,4 +55,13 @@ func normalizeEncoding(name string) string {
 		return ""
 	}
 	return strings.ToLower(canonical)
+}
+
+// defaultDataHome returns the data home of an environment without
+// XDG_DATA_HOME, as the xdg package defaults it.
+func defaultDataHome(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support")
+	}
+	return filepath.Join(home, ".local", "share")
 }
