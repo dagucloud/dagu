@@ -4,10 +4,13 @@
 package gitsync
 
 import (
-	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing/transport"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
@@ -127,9 +130,11 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		return nil
 	}
 	var excluded []string
-	// paths.projects_dir is left out under each local folder git_sync
-	// writes that holds it: the DAG directory, and the wiki folder, which
-	// takes the repository's wiki/ or legacy docs/.
+	// paths.projects_dir, and each project directory linked from it, is
+	// left out under each local folder git_sync writes that holds it: the
+	// DAG directory, and the wiki folder, which takes the repository's
+	// wiki/ or legacy docs/.
+	projectDirs := projectDirs(cfg.Paths.ProjectsDir)
 	wikiDir := cfg.Paths.WikiDir
 	if wikiDir == "" {
 		wikiDir = filepath.Join(cfg.Paths.DAGsDir, "wiki")
@@ -141,12 +146,14 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		{cfg.Paths.DAGsDir, []string{"."}},
 		{wikiDir, []string{"wiki", "docs"}},
 	} {
-		rel, ok := projectsDirWithin(cfg.Paths.ProjectsDir, root.local)
-		if !ok {
-			continue
-		}
-		for _, dir := range root.repoDirs {
-			excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir, rel)))
+		for _, projectDir := range projectDirs {
+			rel, ok := projectsDirWithin(projectDir, root.local)
+			if !ok {
+				continue
+			}
+			for _, dir := range root.repoDirs {
+				excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir, rel)))
+			}
 		}
 	}
 	for _, project := range projects {
@@ -164,10 +171,33 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 	return excluded
 }
 
+// projectDirs returns projectsDir and each directory a symbolic link in it
+// leads to, as a project directory may lie elsewhere through a link.
+func projectDirs(projectsDir string) []string {
+	if projectsDir == "" {
+		return nil
+	}
+	dirs := []string{projectsDir}
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return dirs
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		if target, err := filepath.EvalSymlinks(filepath.Join(projectsDir, entry.Name())); err == nil {
+			dirs = append(dirs, target)
+		}
+	}
+	return dirs
+}
+
 // projectsDirWithin returns the slash path of projectsDir relative to
-// root, "." when they are one, and reports whether it lies inside root. Paths are compared after
-// resolving links and without regard to case, as a case-insensitive volume
-// may spell one directory two ways; exclusions match so anyway.
+// root, "." when they are one, and reports whether it lies inside root.
+// Paths are compared after resolving links and without regard to case, as
+// a case-insensitive volume may spell one directory two ways; exclusions
+// match so anyway.
 func projectsDirWithin(projectsDir, root string) (string, bool) {
 	if projectsDir == "" || root == "" {
 		return "", false
@@ -200,29 +230,28 @@ func resolvedPath(dir string) string {
 // repositoryKey returns repo spelled so that the spellings of one
 // repository's URL compare equal.
 func repositoryKey(repo string) string {
-	repo = strings.ToLower(strings.TrimSpace(repo))
-	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
-		// A clone takes a URL without a scheme as an HTTPS one.
+	repo = strings.TrimSpace(repo)
+	if !(&GitClient{}).isFullURL(repo) {
+		// A clone takes a URL it does not know as an HTTPS one.
 		repo = "https://" + repo
 	}
-	if u, err := url.Parse(repo); err == nil && u.Host != "" {
-		// A URL names host/org/repo; a port is kept only when it is not
-		// its scheme's default.
-		host := u.Hostname()
-		if port := u.Port(); port != "" && port != defaultPorts[u.Scheme] {
-			host += ":" + port
-		}
-		repo = host + u.Path
-	} else if rest, ok := strings.CutPrefix(repo, "git@"); ok {
-		// git@host:org/repo and git@host:/org/repo name host/org/repo.
-		host, repoPath, _ := strings.Cut(rest, ":")
-		repo = host + "/" + strings.TrimPrefix(repoPath, "/")
+	// The endpoint is read as go-git reads it for a clone, scp-like forms
+	// included, and names host[:port]/org/repo; a port is kept only when
+	// it is not its protocol's default.
+	ep, err := transport.NewEndpoint(repo)
+	if err != nil {
+		return strings.ToLower(repo)
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
+	host := ep.Host
+	if ep.Port != 0 && ep.Port != defaultPorts[ep.Protocol] {
+		host += ":" + strconv.Itoa(ep.Port)
+	}
+	repoPath := strings.TrimSuffix(strings.Trim(ep.Path, "/"), ".git")
+	return strings.ToLower(host + "/" + repoPath)
 }
 
-// defaultPorts holds the port each URL scheme uses when it names none.
-var defaultPorts = map[string]string{"https": "443", "http": "80", "ssh": "22"}
+// defaultPorts holds the port each protocol uses when a URL names none.
+var defaultPorts = map[string]int{"https": 443, "http": 80, "ssh": 22}
 
 // cleanRepoPath returns p, a path in a repository, cleaned and relative to
 // the repository's root, which it spells ".".

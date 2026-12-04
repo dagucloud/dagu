@@ -48,6 +48,20 @@ func TestExcludedPaths(t *testing.T) {
 	sshGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host/srv/dags.git"}
 	scpProject := []*gitsync.Config{{Enabled: true, Repository: "git@host:/srv/dags.git", Path: "ops"}}
 	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, sshGlobal, scpProject))
+	portGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host:2222/srv/dags.git"}
+	portProject := []*gitsync.Config{{Enabled: true, Repository: "git@host:2222:/srv/dags.git", Path: "ops"}}
+	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, portGlobal, portProject))
+
+	// A project directory linked from projects_dir into the DAG directory
+	// is left out where it lies.
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "dags", "ops"), 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "linked"), 0o750))
+		require.NoError(t, os.Symlink(filepath.Join(root, "dags", "ops"), filepath.Join(root, "linked", "ops")))
+		cfg.Paths.ProjectsDir = filepath.Join(root, "linked")
+		assert.Equal(t, []string{"ops"}, gitsync.ExcludedPaths(cfg, global, nil))
+		cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	}
 
 	// The paths are relative to the repository's root, whatever path
 	// git_sync syncs, and a project syncing the whole repository leaves
