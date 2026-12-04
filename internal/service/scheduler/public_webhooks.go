@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,8 +88,18 @@ type webhookRuns struct {
 	dagExecutor      *DAGExecutor
 }
 
+// DAG loads the DAG wh starts. A webhook never reaches a library DAG, as
+// a webhook URL does not: one the name finds outside the project's DAG
+// directory is not found.
 func (r *webhookRuns) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error) {
-	return r.dagRepository.GetDetails(ctx, wh.DAGName, persis.DAGLoadOptions{})
+	dag, err := r.dagRepository.GetDetails(ctx, wh.DAGName, persis.DAGLoadOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if r.config.ProjectsEnabled && dag.Location != "" && !inDir(r.scope.dagsDir, dag.Location) {
+		return nil, fmt.Errorf("%w: %s is a library DAG", persis.ErrDAGNotFound, dag.Location)
+	}
+	return dag, nil
 }
 
 func (r *webhookRuns) Queued(ctx context.Context, _ *auth.Webhook, dag *ir.DAG) (int, error) {
@@ -152,7 +164,7 @@ func newProjectWebhooks(root *Scheduler) *projectWebhooks {
 // holds.
 func (p *projectWebhooks) running() map[string]*Scheduler {
 	running := make(map[string]*Scheduler)
-	for id, r := range p.root.units.snapshot() {
+	for id, r := range p.root.units.current() {
 		if r.scheduler.webhooks != nil {
 			running[id] = r.scheduler
 		}
@@ -235,7 +247,7 @@ func (p *projectWebhooks) ownerOf(ctx context.Context, id string) (*Scheduler, e
 	case ok && projectID == "":
 		return p.root, nil
 	case ok:
-		if r, running := p.root.units.snapshot()[projectID]; running && r.scheduler.webhooks != nil {
+		if r, running := p.root.units.current()[projectID]; running && r.scheduler.webhooks != nil {
 			return r.scheduler, nil
 		}
 		return nil, publicwebhook.ErrUnavailable
@@ -306,4 +318,19 @@ func (s *Scheduler) endRelay() {
 	s.relayMu.Lock()
 	defer s.relayMu.Unlock()
 	s.relayDone = true
+}
+
+// inDir reports whether path lies in dir, also through symlinks on either.
+func inDir(dir, path string) bool {
+	within := func(dir, path string) bool {
+		rel, err := filepath.Rel(dir, path)
+		return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	resolve := func(path string) string {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return real
+		}
+		return path
+	}
+	return within(dir, path) || within(resolve(dir), resolve(path))
 }
