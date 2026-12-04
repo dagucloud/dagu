@@ -178,21 +178,21 @@ func isDAGDir(dir, name string) bool {
 }
 
 // artifactUnit returns, relative to artifactDir, the artifact directory of
-// the run of status at path: YYYY/MM/DD/<run> as artifacts are kept by date,
-// or <DAG>/<run> as before. It returns "" for any other path, which a DAG
-// set and which stays.
+// the run of status at path: .../YYYY/MM/DD/<run> as artifacts are kept by
+// date, or .../<DAG>/<run> as before, also inside an artifact directory the
+// DAG set. It returns "" for any other path, which stays.
 func artifactUnit(artifactDir, path string, status *ir.DAGRunStatus) string {
 	rel, ok := within(artifactDir, path)
 	if !ok {
 		return ""
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	n := len(parts)
 	switch {
-	case len(parts) == 4 && legacyArtifactYear.MatchString(parts[0]):
-		if strings.HasSuffix(parts[3], artifactpath.RunSuffix(status.DAGRunID)) {
-			return rel
-		}
-	case len(parts) == 2 && isDAGDir(parts[0], status.Name) && strings.Contains(parts[1], status.DAGRunID):
+	case n >= 4 && legacyArtifactYear.MatchString(parts[n-4]) &&
+		strings.HasSuffix(parts[n-1], artifactpath.RunSuffix(status.DAGRunID)):
+		return rel
+	case n >= 2 && isDAGDir(parts[n-2], status.Name) && strings.Contains(parts[n-1], status.DAGRunID):
 		return rel
 	}
 	return ""

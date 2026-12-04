@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -182,7 +183,7 @@ type storedSecret struct {
 // profile defaults, which layers maps to ws, take the refs of to's own
 // profile defaults. When a profile's secret in to that no profile of to
 // points at, by inUse, holds the ref, the secret is written under the ref
-// with migratedRefSuffix. It returns, by the ID of each secret it read, the
+// with the first free suffix -v2, -v3, and so on. It returns, by the ID of each secret it read, the
 // ID of the secret in to that stands for it.
 func moveSecrets(
 	ctx context.Context, from, to persis.Collection, ws string, layers, inUse map[string]string, held func() error,
@@ -216,10 +217,11 @@ func moveSecrets(
 			// and a DAG may still read it. The profile's secret keeps the
 			// value v2 used under a ref of its own; profiles find it by ID.
 			alternate := *s.Secret
-			alternate.Ref += migratedRefSuffix
-			if taken, ok := refs[alternate.Ref]; ok {
-				ids[s.Secret.ID] = taken
-				return nil
+			for n := 2; ; n++ {
+				alternate.Ref = s.Secret.Ref + "-v" + strconv.Itoa(n)
+				if _, ok := refs[alternate.Ref]; !ok {
+					break
+				}
 			}
 			s = storedSecret{Secret: &alternate, Versions: s.Versions}
 		}
@@ -259,10 +261,6 @@ func moveSecrets(
 	}
 	return ids, nil
 }
-
-// migratedRefSuffix ends the ref of a profile's secret that migration
-// writes beside another secret of the profile ref.
-const migratedRefSuffix = "-v2"
 
 // isProfileSecretRef reports whether ref is the ref a profile entry's secret
 // takes.

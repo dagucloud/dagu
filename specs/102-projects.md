@@ -1242,7 +1242,10 @@ Rules:
   `project_mappings` names the project of exactly that name, else the
   project of that name without regard to case.
 - Each group in `workspace_mappings` also gives `viewer` on the default
-  project, as v2 showed DAGs without a workspace to its users.
+  project, as v2 showed DAGs without a workspace to its users. `default`
+  always names the default project.
+- While `workspace_mappings` is read, a matched global role applies in
+  every project in place of the mapped grants, as on v2.
 
 #### Names of Migrated Projects
 
