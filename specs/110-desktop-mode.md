@@ -299,7 +299,12 @@ The start lock orders the starts, stops, and discovery of one profile.
   [discovery records](#discovery-records), and again at exit while it
   closes its listeners and removes its records. It holds it at no other
   time.
-- A socket server takes the start lock before the profile lock.
+- A socket server takes the start lock before the profile lock. Under the
+  start lock, before it opens a listener, the desktop service exits with
+  code 1 and `Another Dagu serves this profile (process <pid>)` when a
+  private discovery record of its profile names a process that runs, so a
+  server that started after the app's decision is not joined by a second
+  one.
 - A process that reads discovery records to decide whether to start a
   server, such as the app's startup decision, holds the start lock while it
   reads and decides.
@@ -434,10 +439,12 @@ server-sent events, the terminal, and the MCP endpoint.
   user can create or connect to the socket.
 - A client of this spec, such as the [MCP bridge](#mcp-bridge), connects
   only when the runtime folder is private, and on macOS and Linux only to a
-  server whose effective user ID equals its own. It reads
-  `GET <api>/health`, with the `apiPath` of the
-  [profile report](#profile-report), and checks that `profileId` is its own
-  profile ID before it sends anything else.
+  server whose effective user ID equals its own. It takes the paths of the
+  server from the private [discovery record](#discovery-records) of its
+  profile that names `localSocket: true`, since the server's environment
+  may set `api_base_path` or `base_path` otherwise than the client's. It
+  reads `GET <apiPath>/health` without a credential and checks that
+  `profileId` is its own profile ID before it sends anything else.
 
 #### Server Checks
 
@@ -659,7 +666,9 @@ Rules:
   without a credential acts as that user, with the per-request reads, the
   stream checks, and the generation of [Desktop User](#desktop-user). When
   no enabled user has that name, such a request gets `401`.
-- Without `server.local_socket_user`, a socket request needs a credential.
+- Without `server.local_socket_user`, a socket request without a
+  credential is handled as one over TCP: health answers, and other routes
+  need a credential.
 - `server.local_socket_user` without `server.local_socket: true` has no
   effect.
 - Nothing else of this spec changes for such a server: its TCP listeners,
@@ -714,6 +723,7 @@ records, once it listens:
   "pid": 4242,
   "startedAt": "2026-12-04T09:00:00Z",
   "url": "http://127.0.0.1:8080",
+  "basePath": "",
   "apiPath": "/api/v1",
   "localSocket": true,
   "coordinator": "127.0.0.1:50055"
@@ -725,7 +735,7 @@ records, once it listens:
 | `host` | The host name |
 | `pid`, `startedAt` | The process ID and the time the process started, so a reader can tell a reused process ID apart |
 | `url` | As on the [report pipe](#report-pipe), or `null` without a TCP listener |
-| `apiPath` | `<api>` of the server, on TCP and on the socket |
+| `basePath`, `apiPath` | `base_path` and `<api>` of the server, on TCP and on the socket |
 | `localSocket` | Whether it serves the local socket |
 | `coordinator` | The address of the coordinator the process runs. Absent when it runs none |
 
@@ -807,8 +817,10 @@ cannot be recovered. One key always gives one fingerprint.
     `Store key missing for <data folder>: set the key that encrypted it in DAGU_ENCRYPTION_KEY or <key file>`
   - with a key of another fingerprint, exits with code 1 and
     `Store key for <data folder> differs from the one Dagu Desktop recorded`
-- Without a fingerprint for its data folder, it resolves the key as before
-  this spec, and generates one when there is none.
+- Without a fingerprint for its data folder, it generates a key only when
+  there is none and no store of the data folder holds a value encrypted
+  with a store key. With encrypted values and no key, it exits with code 1
+  and the `Store key missing` message above, before it opens any store.
 - The desktop service reports the fingerprint of the key it uses, also one
   it generated, on the [report pipe](#report-pipe), so the host records it
   at the first start of the data folder, and from then on a lost key stops
@@ -859,10 +871,11 @@ A page that the Dagu Desktop window loads is in a desktop session.
 
 - The page loads the user from `GET <api>/auth/me` and opens streams
   without a token. It stores no token and sets no cookie.
-- Every request of the page after its first, stream and terminal opens
-  included, carries `Dagu-Desktop-Generation` with the value of the first
-  response it got, until it reloads. So a page open across a restart or a
-  new binding gets the `401` of [Generation](#generation).
+- The page sends `GET <api>/auth/me` before any other API request, and
+  pins the `Dagu-Desktop-Generation` of its response. Every later API
+  request of the page, stream and terminal opens included, carries that
+  value until the page reloads. So a page open across a restart or a new
+  binding gets the `401` of [Generation](#generation).
 - The page shows no Sign out, no password change, and no remote-node
   selection. Password changes and remote nodes are available in the
   browser.
@@ -887,7 +900,12 @@ endpoint of the server that serves the local socket of its profile.
   [Peer Checks](#peer-checks). It never uses TCP, so whatever holds the TCP
   port never sees the key.
 - It sends each JSON-RPC message that it reads from standard input, one
-  per line, as `POST <base path>/mcp` with `Authorization: Bearer <key>`.
+  per line, as `POST <basePath>/mcp` with `Authorization: Bearer <key>`,
+  where `basePath` comes from the discovery record.
+- It passes the client's protocol revision through: each request carries
+  `Mcp-Protocol-Version` with the revision the client uses, as its
+  messages state it, so the server serves the bridge as it serves that
+  client over HTTP, with or without a session.
   It writes each JSON-RPC message of the response, a JSON body or an event
   stream, to standard output, one per line.
 - It keeps the `Mcp-Session-Id` the server assigns and sends it on later
@@ -1030,7 +1048,7 @@ Other operating systems run no such check.
 | `POST <api>/desktop/setup` or `bind` over TCP, outside the desktop service, or without builtin authentication | `404` |
 | A setup or bind that fails | `400`, `401`, or `403`, as [Setup and Bind](#setup-and-bind) states |
 | `POST <api>/auth/setup` in the desktop service | `403` |
-| A missing or different store key, with a recorded fingerprint | Exits with code 1 before it opens any store |
+| A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
 | State that needs a migration, in the desktop CLI | Exits with code 1, changing nothing |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
