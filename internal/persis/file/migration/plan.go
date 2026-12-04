@@ -27,6 +27,7 @@ func versionPlanner(cfg *config.Config, sameFileSystem func(a, b string) (bool, 
 	planners := map[int]func(context.Context) ([]move, error){
 		2: stateMovePlanner(cfg),
 		3: workspaceMovePlanner(cfg, sameFileSystem),
+		4: workspaceSettingsPlanner(cfg),
 	}
 	return func(ctx context.Context, version int) ([]move, error) {
 		plan, ok := planners[version]
