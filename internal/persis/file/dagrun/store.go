@@ -37,6 +37,10 @@ type Store struct {
 	cache           *fileutil.Cache[*ir.DAGRunStatus]
 	retryCandidates retryCandidateCache
 	listTuning      statusListTuning
+
+	// beforeQueuedRunVisible, when set by tests, runs after a queued run's
+	// creation renewed the lock and before the run moves into place.
+	beforeQueuedRunVisible func()
 }
 
 // StoreOption configures filesystem DAG-run storage.
@@ -355,6 +359,11 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		}
 		run = r
 	} else {
+		// A creation that lost the lock to this one must not make a run
+		// visible after the duplicate check.
+		if err := dataRoot.abandonStagedRuns(); err != nil {
+			return nil, err
+		}
 		// Check if the dag-run already exists. A failed lookup must not count as
 		// "no such run", or a scheduler could start a slot twice.
 		existingRun, err := dataRoot.FindByDAGRunID(ctx, req.DAGRunID)
@@ -407,12 +416,8 @@ func (store *Store) createQueuedRun(ctx context.Context, dataRoot *DataRoot, ts 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create run: %w", err)
 	}
-	moved := false
-	defer func() {
-		if !moved {
-			_ = fileutil.RemoveAll(staged.baseDir)
-		}
-	}()
+	// Once the run has moved into place, this removes only its empty parent.
+	defer func() { _ = fileutil.RemoveAll(filepath.Dir(staged.baseDir)) }()
 	attempt, err := staged.CreateAttempt(ctx, ts, nil, attemptID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
@@ -434,9 +439,15 @@ func (store *Store) createQueuedRun(ctx context.Context, dataRoot *DataRoot, ts 
 	}
 	// Nothing renews the lock while the status is written. Past its stale
 	// threshold another process may hold it; renewing first fails once
-	// ownership is lost.
+	// ownership is lost. A duplicate check, or a lookup by creation time,
+	// that takes the lock over after this renewal abandons the staged runs
+	// before it can find this run absent, so the rename below either precedes
+	// that check or fails.
 	if err := dataRoot.Heartbeat(ctx); err != nil {
 		return nil, fmt.Errorf("lock for dag-run %s was lost before the run became visible: %w", req.DAGRunID, err)
+	}
+	if store.beforeQueuedRunVisible != nil {
+		store.beforeQueuedRunVisible()
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", filepath.Dir(dir), err)
@@ -444,7 +455,6 @@ func (store *Store) createQueuedRun(ctx context.Context, dataRoot *DataRoot, ts 
 	if err := fileutil.Rename(staged.baseDir, dir); err != nil {
 		return nil, fmt.Errorf("failed to move run into place: %w", err)
 	}
-	moved = true
 	// The write in staging could not name the run as the DAG's latest.
 	if err := updateLatestAttemptPointer(ctx, created.file); err != nil {
 		logger.Warn(ctx, "Failed to update DAG-run latest attempt pointer", tag.Error(err))

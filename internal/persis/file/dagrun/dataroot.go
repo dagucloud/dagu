@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/google/uuid"
 )
 
 // LockStaleThreshold is how long the lock shared by every run of a DAG
@@ -40,6 +41,10 @@ const LockStaleThreshold = 30 * time.Second
 // stagingDirName names the directory among a DAG's runs where a new run is
 // assembled before it moves into place. No lookup reads it.
 const stagingDirName = ".staging"
+
+// abandonedDirName names the directory among a DAG's runs where staged runs
+// are moved to be deleted.
+const abandonedDirName = ".abandoned"
 
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
@@ -298,18 +303,15 @@ func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun,
 }
 
 // stageDAGRun creates an empty run directory where no lookup reads, and
-// returns it with the directory the run takes once complete. It first clears
-// what earlier creations left staged, so the caller must hold the lock.
+// returns it with the directory the run takes once complete. The staged
+// directory is the only entry of its parent, which is unique to this call and
+// is what the caller removes if the run never moves into place.
 func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, string, error) {
 	final, err := dr.dagRunDir(ts, dagRunID)
 	if err != nil {
 		return nil, "", err
 	}
-	staging := filepath.Join(dr.dagRunsDir, stagingDirName)
-	if err := fileutil.RemoveAll(staging); err != nil {
-		return nil, "", fmt.Errorf("failed to clear %s: %w", staging, err)
-	}
-	dir := filepath.Join(staging, filepath.Base(final))
+	dir := filepath.Join(dr.dagRunsDir, stagingDirName, uuid.NewString(), filepath.Base(final))
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, "", fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
@@ -317,13 +319,46 @@ func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, 
 	return run, final, err
 }
 
+// abandonStagedRuns puts every staged run out of reach of the creation that
+// staged it, then deletes it. A creation makes its run visible with one rename
+// out of the staging directory after it last confirms that it holds the lock,
+// so once that directory has moved, a creation that has lost the lock to the
+// caller can no longer make its run visible. The caller must hold the lock.
+func (dr *DataRoot) abandonStagedRuns() error {
+	staging := filepath.Join(dr.dagRunsDir, stagingDirName)
+	if _, err := os.Lstat(staging); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	abandoned := filepath.Join(dr.dagRunsDir, abandonedDirName)
+	if err := os.MkdirAll(abandoned, 0750); err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", abandoned, err)
+	}
+	if err := fileutil.Rename(staging, filepath.Join(abandoned, uuid.NewString())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to abandon staged runs: %w", err)
+	}
+	// Deleting in place could race a rename out of the staging directory and
+	// make a partly deleted run visible. What moved here is out of reach, and
+	// what fails to delete now goes with the next call.
+	_ = fileutil.RemoveAll(abandoned)
+	return nil
+}
+
 // findCreatedDAGRun returns the run with dagRunID created at ts, without a
-// search of the run history.
+// search of the run history. Before it reports the run absent, it abandons
+// the staged runs, so a creation that lost the lock cannot make the run
+// visible afterwards. The caller must hold the lock.
 func (dr *DataRoot) findCreatedDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
 	dir, err := dr.dagRunDir(ts, dagRunID)
 	if err != nil {
 		return nil, err
 	}
+	if run, err := dr.dagRunAt(dir); run != nil || err != nil {
+		return run, err
+	}
+	if err := dr.abandonStagedRuns(); err != nil {
+		return nil, err
+	}
+	// A creation may have moved the run into place before its staging moved.
 	if run, err := dr.dagRunAt(dir); run != nil || err != nil {
 		return run, err
 	}

@@ -262,7 +262,8 @@ type DAGRunCompareAndSwapOptions struct {
 	ExpectedAttemptKey string
 	// CreatedAt, when set, is when the root run was created, which locates it
 	// without a search of the DAG's run history. A root run absent there is
-	// reported with dagrun.ErrDAGRunIDNotFound.
+	// reported with dagrun.ErrDAGRunIDNotFound, and from then on no creation
+	// that began earlier can make it visible.
 	CreatedAt time.Time
 }
 
