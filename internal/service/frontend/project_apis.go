@@ -246,32 +246,38 @@ type projectSettingServices struct {
 
 // options returns the options that give p's API the services of its own
 // settings in place of the default project's.
-func (s projectSettingServices) options(p project.Project, stores *persisfile.ProjectStores) ([]apiv1.APIOption, error) {
+func (s projectSettingServices) options(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) []apiv1.APIOption {
 	var opts []apiv1.APIOption
+	// A store that fails to open leaves only its own paths unavailable, and
+	// never falls back to the default project's service.
 	if s.notifications != nil {
-		store, err := stores.NotificationStore()
-		if err != nil {
-			return nil, fmt.Errorf("open the notification store: %w", err)
+		var notifications apiv1.NotificationService
+		if store, err := stores.NotificationStore(); err != nil {
+			logger.Warn(ctx, "Failed to open a project's notification store", tag.Name(p.Name), tag.Error(err))
+		} else {
+			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
+			svc.SetPublicURLResolver(s.publicURL)
+			notifications = svc
 		}
-		svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
-		svc.SetPublicURLResolver(s.publicURL)
-		opts = append(opts, apiv1.WithNotificationService(svc))
+		opts = append(opts, apiv1.WithNotificationService(notifications))
 	}
 	if s.incidents != nil {
-		store, err := stores.IncidentStore()
-		if err != nil {
-			return nil, fmt.Errorf("open the incident store: %w", err)
+		var incidents apiv1.IncidentService
+		if store, err := stores.IncidentStore(); err != nil {
+			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
+		} else {
+			svc := s.incidents(store)
+			svc.SetPublicURLResolver(s.publicURL)
+			incidents = svc
 		}
-		svc := s.incidents(store)
-		svc.SetPublicURLResolver(s.publicURL)
-		opts = append(opts, apiv1.WithIncidentService(svc))
+		opts = append(opts, apiv1.WithIncidentService(incidents))
 	}
 	opts = append(opts, apiv1.WithBaseConfigStore(projectBaseConfigStore(stores)))
 	var pages wiki.PageStore
 	if s.wiki != nil {
 		pages = s.wiki(p)
 	}
-	return append(opts, apiv1.WithWikiStore(pages)), nil
+	return append(opts, apiv1.WithWikiStore(pages))
 }
 
 // projectBaseConfigStore returns the base config of a project other than

@@ -944,11 +944,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, err
 			}
-			settingOpts, err := settings.options(p, stores)
-			if err != nil {
-				return nil, err
-			}
-			opts = append(opts, settingOpts...)
+			opts = append(opts, settings.options(ctx, p, stores)...)
 			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
 			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
 				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil

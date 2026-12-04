@@ -216,3 +216,25 @@ func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "project infra")
 }
+
+// A webhook is never made for a library DAG, which no webhook URL reaches,
+// and a project's secret takes no workspace, which its runs never read.
+func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
+	t.Parallel()
+	library := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(library, "shared.yaml"), []byte(projectTestDAG), 0o600))
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Paths.AltDAGsDir = library
+	})
+
+	server.Client().Post("/api/v1/dags/shared/webhook?project=infra", nil).WithBearerToken(token).
+		ExpectStatus(http.StatusNotFound).Send(t)
+
+	value, workspace := "v", "ops"
+	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+		Ref:          "scoped",
+		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
+		Value:        &value,
+		Workspace:    &workspace,
+	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+}

@@ -99,8 +99,12 @@ func (a *API) CreateDAGWebhook(ctx context.Context, request api.CreateDAGWebhook
 		return nil, err
 	}
 
-	// Check if DAG exists
-	if _, err := a.dagRepository.GetDetails(ctx, string(request.FileName), persis.DAGLoadOptions{}); err != nil {
+	// Check if DAG exists. No webhook URL reaches a library DAG.
+	dag, err := a.dagRepository.GetDetails(ctx, string(request.FileName), persis.DAGLoadOptions{})
+	if err == nil {
+		err = a.refuseLibraryDAG(ctx, dag)
+	}
+	if err != nil {
 		if errors.Is(err, persis.ErrDAGNotFound) {
 			return nil, &Error{
 				HTTPStatus: http.StatusNotFound,
