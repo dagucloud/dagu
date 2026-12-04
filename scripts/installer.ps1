@@ -1120,7 +1120,11 @@ function Install-WinSWWrapper {
         return
     }
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Invoke-Download -Url (Get-WinSWDownloadUrl) -OutFile $ServiceWrapperExe
+    # Download first, so a failed download leaves a running service running.
+    $download = "$ServiceWrapperExe.download"
+    Invoke-Download -Url (Get-WinSWDownloadUrl) -OutFile $download
+    Stop-RunningService
+    Move-Item -Path $download -Destination $ServiceWrapperExe -Force
     Write-Success "Downloaded the Windows service wrapper"
 }
 
@@ -1247,11 +1251,12 @@ function Install-WindowsService {
     if ($Service -ne "yes") {
         return
     }
-    Stop-RunningService
     Install-WinSWWrapper
     # Back up only here: the later rewrite that drops the bootstrap password
-    # would otherwise leave a backup that still holds it.
-    if (-not $DryRun -and (Test-Path $ServiceConfigXml)) {
+    # would otherwise leave a backup that still holds it. A file a failed run
+    # left with the password is not backed up either.
+    if (-not $DryRun -and (Test-Path $ServiceConfigXml) -and
+        -not (Select-String -LiteralPath $ServiceConfigXml -Pattern "INITIAL_ADMIN_PASSWORD" -SimpleMatch -Quiet)) {
         Copy-Item $ServiceConfigXml "$ServiceConfigXml.$((Get-Date).ToString('yyyyMMddHHmmss')).bak"
     }
     $newDataDir = -not (Test-Path -LiteralPath $DaguHome)
