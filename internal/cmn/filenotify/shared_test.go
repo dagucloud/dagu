@@ -135,6 +135,13 @@ func TestSharedRoutesEventsOfAliasedDirectory(t *testing.T) {
 	backends.opened[0].events <- fsnotify.Event{Name: filepath.Join(link, "base.yaml"), Op: fsnotify.Write}
 	assert.Equal(t, filepath.Join(link, "base.yaml"), receive(t, viaLink.Events()).Name)
 	assert.Equal(t, filepath.Join(real, "base.yaml"), receive(t, viaReal.Events()).Name)
+
+	// inotify ends the watch of every spelling with the removal of one, so
+	// the spelling still held is watched again.
+	added := backends.opened[0].added()
+	require.NoError(t, viaLink.Close())
+	assert.Equal(t, []string{link}, backends.opened[0].removed())
+	assert.Equal(t, append(added, real), backends.opened[0].added())
 }
 
 func receive[T any](t *testing.T, ch <-chan T) T {

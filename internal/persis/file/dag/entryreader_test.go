@@ -565,6 +565,65 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 	assert.Empty(t, sim)
 }
 
+// After the watcher drops events, which may have removed a directory made
+// again since, the reader watches its directories afresh.
+func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	er.events = make(chan persis.DAGChangeEvent, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, er.Init(ctx))
+	go er.Start(ctx)
+	t.Cleanup(func() {
+		cancel()
+		er.Stop()
+	})
+	require.Equal(t, 1, watcher.count("add", dir))
+
+	watcher.errors <- fsnotify.ErrEventOverflow
+	require.Eventually(t, func() bool {
+		return watcher.count("remove", dir) == 1 && watcher.count("add", dir) == 2
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// recordingWatcher records the watches added and removed; its events and
+// errors are what the test sends.
+type recordingWatcher struct {
+	events chan fsnotify.Event
+	errors chan error
+
+	mu    sync.Mutex
+	calls []string
+}
+
+func (w *recordingWatcher) Events() <-chan fsnotify.Event { return w.events }
+func (w *recordingWatcher) Errors() <-chan error          { return w.errors }
+func (w *recordingWatcher) Close() error                  { return nil }
+
+func (w *recordingWatcher) Add(name string) error    { return w.record("add", name) }
+func (w *recordingWatcher) Remove(name string) error { return w.record("remove", name) }
+
+func (w *recordingWatcher) record(op, name string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, op+" "+name)
+	return nil
+}
+
+func (w *recordingWatcher) count(op, name string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, call := range w.calls {
+		if call == op+" "+name {
+			n++
+		}
+	}
+	return n
+}
+
 // A test file beside a DAG is not loaded at start, and creating or changing
 // one reloads nothing, even when it holds a valid DAG. The add of a later DAG
 // shows that the watcher handled the earlier events.

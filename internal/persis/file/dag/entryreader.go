@@ -425,8 +425,14 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			}
 			logger.Error(ctx, "Watcher error", tag.Error(err))
 			// Dropped events may have named DAG files, so the directory is
-			// read again rather than at the next resync.
+			// read again rather than at the next resync. They may also have
+			// removed a directory that was made again since, whose watch is
+			// gone, so every directory is watched afresh by that read.
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				for dir := range er.watchedDirs {
+					_ = er.watcher.Remove(dir)
+					delete(er.watchedDirs, dir)
+				}
 				scheduleRefresh()
 			}
 		}

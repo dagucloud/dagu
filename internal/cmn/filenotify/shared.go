@@ -276,12 +276,18 @@ func (s *Shared) release(w *sharedWatcher, name string) {
 	delete(s.holders, name)
 	real := s.reals[name]
 	delete(s.reals, name)
-	if aliases := slices.DeleteFunc(s.aliases[real], func(alias string) bool { return alias == name }); len(aliases) > 0 {
+	aliases := slices.DeleteFunc(s.aliases[real], func(alias string) bool { return alias == name })
+	if len(aliases) > 0 {
 		s.aliases[real] = aliases
 	} else {
 		delete(s.aliases, real)
 	}
 	_ = s.base.Remove(name)
+	// inotify keeps one watch for every spelling of a directory, so the
+	// removal also ended the watch of the spellings still held.
+	for _, alias := range aliases {
+		_ = s.base.Add(alias)
+	}
 }
 
 // sendError hands err to w unless its queue is full. The caller holds the
