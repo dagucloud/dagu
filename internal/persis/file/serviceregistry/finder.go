@@ -160,6 +160,7 @@ func (f *finder) processInstanceFile(ctx context.Context, path string) *servicer
 		StartedAt:        instance.StartedAt,
 		ReleasedProjects: instance.ReleasedProjects,
 		TLS:              instance.TLS,
+		Projects:         instance.Projects,
 	}
 }
 

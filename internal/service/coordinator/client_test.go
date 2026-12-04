@@ -687,6 +687,50 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
+// A worker with projects on takes no task from a coordinator that answers
+// without projects, and polls it no more; a poll without projects, as with
+// projects off, takes its task as before.
+func TestClientPollSkipsOlderCoordinators(t *testing.T) {
+	t.Parallel()
+
+	var olderPolls atomic.Int32
+	older := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			olderPolls.Add(1)
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-older"}}, nil
+		},
+	}
+	current := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Projects: true}, nil
+		},
+	}
+	var members []serviceregistry.HostInfo
+	for i, service := range []*mockCoordinatorService{older, current} {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		host, port := parseHostPort(addr)
+		members = append(members, serviceregistry.HostInfo{ID: fmt.Sprintf("coordinator-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive})
+	}
+	client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
+	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
+	policy.MaxRetries = 3
+
+	for range 5 {
+		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+		require.NoError(t, err)
+		assert.Equal(t, "from-current", task.GetDagRunId())
+	}
+	assert.LessOrEqual(t, olderPolls.Load(), int32(1))
+
+	olderOnly := coordinator.New(&mockServiceMonitor{members: members[:1]}, coordinator.DefaultConfig())
+	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+	require.Error(t, err)
+	task, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker"})
+	require.NoError(t, err)
+	assert.Equal(t, "from-older", task.GetDagRunId())
+}
+
 func TestClientGetWorkers(t *testing.T) {
 	t.Parallel()
 

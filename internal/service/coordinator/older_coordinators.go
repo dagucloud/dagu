@@ -1,0 +1,80 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+)
+
+// olderCoordinatorRecheck is how long a worker with projects on polls no
+// more a coordinator that answered a poll without projects. The coordinator
+// may be upgraded in place meanwhile.
+const olderCoordinatorRecheck = 5 * time.Minute
+
+// errNoCoordinatorServesProjects fails a poll of a worker with projects on
+// while every coordinator it knows answered without projects.
+var errNoCoordinatorServesProjects = errors.New("no coordinator serves projects: every coordinator runs a Dagu version without projects, or has projects off")
+
+// olderCoordinators holds the coordinators a worker with projects on takes
+// no task from, each until its recheck. They are as many as the
+// coordinators.
+type olderCoordinators struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+// refuse records that the coordinator member answered without projects at
+// now. It reports whether the coordinator was not refused already, so the
+// refusal is logged once per recheck.
+func (o *olderCoordinators) refuse(member serviceregistry.HostInfo, now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	key := coordinatorMemberKey(member)
+	first := !now.Before(o.until[key])
+	if o.until == nil {
+		o.until = make(map[string]time.Time)
+	}
+	o.until[key] = now.Add(olderCoordinatorRecheck)
+	return first
+}
+
+// serving returns the members not refused at now.
+func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time.Time) []serviceregistry.HostInfo {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	serving := make([]serviceregistry.HostInfo, 0, len(members))
+	for _, member := range members {
+		key := coordinatorMemberKey(member)
+		if until, ok := o.until[key]; ok {
+			if now.Before(until) {
+				continue
+			}
+			delete(o.until, key)
+		}
+		serving = append(serving, member)
+	}
+	return serving
+}
+
+// refuseOlderCoordinator records and logs that the coordinator member
+// answered the poll of a worker with projects on without projects. The task
+// it answered with, if any, is not run: its claim lapses and the task
+// returns to the queue.
+func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
+	if cli.older.refuse(member, time.Now()) {
+		logger.Warn(ctx, "Taking no task from a coordinator that runs a Dagu version without projects, or has projects off, since this worker has projects on; upgrade the coordinator",
+			slog.String("coordinator-id", member.ID),
+			tag.Host(member.Host),
+			tag.Port(member.Port))
+	}
+	return errors.New("coordinator " + member.ID + " does not serve projects")
+}

@@ -141,11 +141,19 @@ message PollRequest {
   // "http.request", and "secret". The worker claims only a task whose
   // connection_consumers it all runs.
   repeated string connection_consumers = 5;
+  // The worker has projects on and runs the tasks of every project. A
+  // worker that sends none claims only tasks of the default project's own
+  // DAGs.
+  bool projects = 6;
 }
 
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
+  // The coordinator has projects on and serves the tasks of every project.
+  // A worker with projects on takes no task from a coordinator that sends
+  // none.
+  bool projects = 2;
 }
 
 // Request message for dispatching a task.
@@ -323,6 +331,10 @@ message WorkerInfo {
   string invite_id = 15;
   // True while the worker's certificate is removing.
   bool removing = 16;
+  // True when the coordinator has projects on and the worker's last
+  // heartbeat did not say it has, so it gets only tasks of the default
+  // project's own DAGs.
+  bool default_project_only = 17;
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -358,6 +370,7 @@ message HeartbeatRequest {
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
+  bool projects = 10; // As PollRequest.projects
 }
 
 // A reading of the resources of the machine a worker runs on, or of its

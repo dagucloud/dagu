@@ -99,6 +99,7 @@ func (r *registry) Register(ctx context.Context, serviceName serviceregistry.Ser
 			StartedAt:        time.Now(),
 			ReleasedProjects: r.releasedProjects,
 			TLS:              hostInfo.TLS,
+			Projects:         hostInfo.Projects,
 		},
 	}
 

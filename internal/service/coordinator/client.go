@@ -157,6 +157,9 @@ type clientImpl struct {
 
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
+
+	// older holds the coordinators a worker with projects on polls no more.
+	older olderCoordinators
 }
 
 type pinnedStateCoordinator struct {
@@ -468,11 +471,19 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 		if err != nil {
 			return err
 		}
+		if req.Projects {
+			if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+				return errNoCoordinatorServesProjects
+			}
+		}
 
 		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 			resp, err := client.client.Poll(ctx, req)
 			if err != nil {
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
+			}
+			if req.Projects && !resp.Projects {
+				return cli.refuseOlderCoordinator(ctx, member)
 			}
 
 			if resp.Task != nil {
@@ -1315,6 +1326,8 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
+	// Only a coordinator with projects on reports it.
+	worker.DefaultProjectOnly = worker.DefaultProjectOnly || other.DefaultProjectOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.
 	certificateRow := worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED ||

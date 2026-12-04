@@ -41,6 +41,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
@@ -68,6 +69,8 @@ type heartbeatInfo struct {
 	connectionConsumers []string
 	connection          peerConnection
 	environment         coordinatorv1.HostEnvironment
+	// projects is the heartbeat's projects flag.
+	projects bool
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -126,6 +129,7 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
+	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and every matching worker runs a Dagu version without projects, or has projects off; upgrade the matching workers", errNoMatchingWorkers)
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -233,6 +237,12 @@ type Handler struct {
 	stops                     stopDeadlineState                  // The progress of each stop deadline
 	clock                     func() time.Time                   // The time removals and certificate heartbeats use
 	removalReread             time.Duration                      // How often the removals are reread
+	// coordinators lists the coordinators sharing the stores; nil when the
+	// handler serves without a registry.
+	coordinators serviceregistry.ServiceRegistry
+	// olderCoordinator is the ID of the coordinator without projects last
+	// logged as holding back other projects' tasks; guarded by mu.
+	olderCoordinator string
 
 	// Open attempts cache for status persistence
 	attemptsMu   sync.RWMutex
@@ -596,7 +606,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			if task != nil {
 				task.WorkerId = req.WorkerId
 			}
-			return &coordinatorv1.PollResponse{Task: task}, nil
+			return &coordinatorv1.PollResponse{Task: task, Projects: h.servesProjects()}, nil
 		case <-ctx.Done():
 			h.mu.Lock()
 			delete(h.waitingPollers, req.PollerId)
@@ -636,6 +646,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			ClaimTimeout: h.staleLeaseThreshold,
 
 			ConnectionConsumers: consumers,
+			Projects:            req.Projects && h.servesProjects(),
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -663,7 +674,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				}
 				return nil, status.Error(codes.Internal, "failed to encode claimed task: "+err.Error())
 			}
-			return &coordinatorv1.PollResponse{Task: task}, nil
+			return &coordinatorv1.PollResponse{Task: task, Projects: h.servesProjects()}, nil
 		}
 
 		woke, err := h.waitForDispatchPollRetry(ctx, req.PollerId, observedGeneration, pollWait)
@@ -688,6 +699,11 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	ctx, err := h.inProjectOf(ctx, req.Task.GetProject())
 	if err != nil {
 		return nil, err
+	}
+	if scopeOf(ctx) != (dispatch.ProjectScope{}) {
+		if err := h.checkCoordinatorsServeProjects(ctx); err != nil {
+			return nil, err
+		}
 	}
 	admissionToken := strings.TrimSpace(req.AdmissionReservationToken)
 
@@ -793,7 +809,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		}
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
-		if errors.Is(shortfall, errNoConnectionWorkers) {
+		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -1901,8 +1917,10 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // errNoAvailableWorkers when there is none at all, errNoMatchingWorkers when
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that consumers reports the
-// task uses, nil when one can take it. consumers is called only in the
-// last case, so a dispatch that the other two refuse loads no definition.
+// task uses, errNoProjectWorkers when none of those runs another project's
+// task and the task is one, nil when one can take it. consumers is called
+// only once the first two pass, so a dispatch they refuse loads no
+// definition.
 func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, consumers func() []string) error {
 	if len(healthyWorkers) == 0 {
 		return errNoAvailableWorkers
@@ -1913,7 +1931,22 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, consumers()) {
 		return errNoConnectionWorkers
 	}
+	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) &&
+		!anyWorkerMatches(projectWorkers(healthyWorkers), task.WorkerSelector, task.TargetWorkerId, consumers()) {
+		return errNoProjectWorkers
+	}
 	return nil
+}
+
+// projectWorkers returns the workers that run the tasks of every project.
+func projectWorkers(workers []dispatch.WorkerHeartbeatRecord) []dispatch.WorkerHeartbeatRecord {
+	var projects []dispatch.WorkerHeartbeatRecord
+	for _, worker := range workers {
+		if worker.Projects {
+			projects = append(projects, worker)
+		}
+	}
+	return projects
 }
 
 // holdsDispatch reports whether a task with no healthy matching worker is
@@ -2205,6 +2238,8 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				Connection:      convert.WorkerConnectionToProto(hb.connection.kind),
 				PlaintextReason: hb.connection.plaintextReason,
 				Environment:     hb.environment,
+
+				DefaultProjectOnly: h.servesProjects() && !hb.projects,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
 				continue
@@ -2240,6 +2275,8 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			Connection:      convert.WorkerConnectionToProto(hb.Connection),
 			PlaintextReason: hb.PlaintextReason,
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
+
+			DefaultProjectOnly: h.servesProjects() && !hb.Projects,
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
 			continue
@@ -2322,15 +2359,19 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
 		connection:          connection,
 		environment:         req.Environment,
+		projects:            req.Projects,
 
 		host: req.Host,
 	}
 	var pass *certificatePass
 	h.mu.Lock()
+	// A worker is logged as getting only default-project tasks when it is
+	// first heard from, or stops saying it has projects.
+	prev := h.heartbeats[req.WorkerId]
+	newlyDefaultOnly := !req.Projects && (prev == nil || prev.projects)
 	if cert != nil {
 		info.certificateID = cert.Subject.CommonName
 		info.inviteID = certificateInviteID(cert)
-		prev := h.heartbeats[req.WorkerId]
 		if prev != nil && prev.certificateID == info.certificateID && prev.host == req.Host &&
 			prev.certificatePass != nil && receivedAt.Before(prev.certificatePass.recheckAt) {
 			info.certificatePass = prev.certificatePass
@@ -2359,6 +2400,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			Environment:         convert.ProtoToHostEnvironment(req.Environment),
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
+			Projects:            req.Projects,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2374,6 +2416,9 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		h.observeCertificateHeartbeat(ctx, cert, req, receivedAt, pass)
 	}
 	h.workerNodes.observe(ctx, req.WorkerId, req.Host, req.Labels, receivedAt)
+	if newlyDefaultOnly {
+		h.logDefaultOnlyWorker(ctx, req.WorkerId)
+	}
 	if h.dagRunLeaseStore == nil {
 		h.refreshLeasesFromHeartbeat(ctx, req.WorkerId, req.Stats, receivedAt)
 	}
@@ -2883,6 +2928,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 				LastHeartbeatAt: hb.lastHeartbeatAt.UnixMilli(),
 
 				ConnectionConsumers: hb.connectionConsumers,
+				Projects:            hb.projects,
 			})
 		}
 		h.mu.Unlock()
