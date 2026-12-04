@@ -89,3 +89,14 @@ func TestGitSyncStoreWithoutKey(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}))
 }
+
+// A repository URL that carries credentials is refused, since the URL is
+// stored in plain text.
+func TestGitSyncStoreRefusesURLCredentials(t *testing.T) {
+	t.Parallel()
+	s := store.NewGitSyncStore(file.NewCollection(t.TempDir()), newTestEncryptor(t))
+	for _, repo := range []string{"https://user:secret@github.com/acme/dags.git", "https://token@github.com/acme/dags.git"} {
+		require.Error(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: repo}), repo)
+	}
+	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git"}))
+}

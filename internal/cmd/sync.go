@@ -677,7 +677,8 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 	}
 	var syncs []*gitsync.Config
 	for _, p := range projects {
-		if p.Deleting || strings.EqualFold(p.Name, project.DefaultName) {
+		// A project marked deleting keeps its path out until it is gone.
+		if strings.EqualFold(p.Name, project.DefaultName) {
 			continue
 		}
 		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, p.Name)

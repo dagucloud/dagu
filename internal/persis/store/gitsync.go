@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
@@ -15,7 +17,10 @@ import (
 
 const gitSyncRecordID = "config"
 
-var errGitSyncNoEncryptor = errors.New("git sync store: the server's encryption key is unavailable")
+var (
+	errGitSyncNoEncryptor    = errors.New("git sync store: the server's encryption key is unavailable")
+	errGitSyncURLCredentials = errors.New("git sync store: the repository URL carries credentials; set them as the token instead")
+)
 
 // GitSyncStore keeps a project's git sync settings. Its token, SSH key, and
 // SSH key passphrase are stored encrypted with the server's key.
@@ -100,7 +105,13 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 
 // Save replaces the stored settings with cfg. SSHKeyPath is not stored: a
 // project's SSH key is kept in the store, not read from the server's disk.
+// It refuses an HTTP or HTTPS repository URL that carries credentials,
+// which would be stored in plain text.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
+	if u, err := url.Parse(cfg.Repository); err == nil && u.User != nil &&
+		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) {
+		return errGitSyncURLCredentials
+	}
 	rec := gitSyncRecord{
 		Enabled:           cfg.Enabled,
 		Repository:        cfg.Repository,

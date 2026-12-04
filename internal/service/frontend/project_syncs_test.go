@@ -138,6 +138,30 @@ func TestProjectSyncs(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond, "once the project is gone, only paths.projects_dir stays left out")
 }
 
+// git_sync refuses to work while the registry could not be read, or while
+// a project marked deleting has settings this process never read, as after
+// a restart during a delete.
+func TestProjectSyncsUnknownSettings(t *testing.T) {
+	cfg := &config.Config{ProjectsEnabled: true}
+	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
+	syncs := newProjectSyncs(context.Background(), cfg, cache)
+	t.Cleanup(syncs.stop)
+	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
+
+	syncs.heard(nil)
+	_, err := syncs.excluded(global)
+	require.ErrorIs(t, err, errSettingsUnknown)
+
+	defaults := project.Project{ID: "id-default", Name: project.DefaultName}
+	syncs.heard([]project.Project{defaults, {ID: "id-ops", Name: "ops", Deleting: true}})
+	_, err = syncs.excluded(global)
+	require.ErrorIs(t, err, errSettingsUnknown)
+
+	syncs.heard([]project.Project{defaults})
+	_, err = syncs.excluded(global)
+	require.NoError(t, err)
+}
+
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

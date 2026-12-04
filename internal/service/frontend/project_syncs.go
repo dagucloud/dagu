@@ -57,8 +57,10 @@ type projectSyncs struct {
 	quit     chan struct{}
 	// cancel ends ctx, which the syncs and retries run with, on stop.
 	cancel context.CancelFunc
-	// starts runs git_sync's start and the retries.
-	starts sync.WaitGroup
+	// starts runs git_sync's start and the retries, and draining the
+	// stops of the syncs heard drops.
+	starts   sync.WaitGroup
+	draining sync.WaitGroup
 }
 
 // projectSync is the git sync of one project.
@@ -136,6 +138,9 @@ func (p *projectSyncs) heard(projects []project.Project) {
 			delete(p.running, id)
 		}
 	}
+	// stop waits for these too, so a shutdown during the release does not
+	// end before their pulls do.
+	p.draining.Add(len(gone))
 	// A project marked deleting keeps its path out of git_sync until it
 	// leaves the registry, so neither the delete nor a refused one lets
 	// git_sync copy its files.
@@ -151,11 +156,21 @@ func (p *projectSyncs) heard(projects []project.Project) {
 	p.mu.Unlock()
 	for _, running := range gone {
 		running.stop()
+		p.draining.Done()
 	}
 
 	// The registry always lists the default project, so an empty list is
-	// one the cache could not read.
+	// one the cache could not read. A project marked deleting whose
+	// settings were never read, as after a restart, is unknown until it
+	// leaves the registry or its delete is refused.
 	unknown := len(projects) == 0
+	p.mu.Lock()
+	for _, proj := range projects {
+		if _, read := p.settings[proj.ID]; proj.Deleting && !read {
+			unknown = true
+		}
+	}
+	p.mu.Unlock()
 	for id, proj := range live {
 		stores, ok := p.stores.Get(id)
 		if !ok {
@@ -307,6 +322,7 @@ func (p *projectSyncs) stop() {
 	for _, r := range running {
 		r.stop()
 	}
+	p.draining.Wait()
 	p.starts.Wait()
 }
 
