@@ -23,7 +23,7 @@ import (
 const errNoServerAuth = "the certificate does not allow server authentication"
 
 // checkHandshake runs on conn the TLS handshake that the client's
-// connection runs: built-in TLS when plan has roots, and the TLS settings
+// connection runs: built-in TLS on a plan for it, and the TLS settings
 // otherwise. It then reads once, since TLS 1.3 refuses a client certificate
 // only after the client side of the handshake is done. It also reports
 // whether the client sent its certificate.
@@ -75,7 +75,7 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 	handshake := &TLSHandshake{
 		// A built-in TLS handshake verifies the chain itself, and does not
 		// complete without a match.
-		Verified:    len(state.VerifiedChains) > 0 || (!plan.h2c() && state.HandshakeComplete),
+		Verified:    len(state.VerifiedChains) > 0 || (plan.builtin() && state.HandshakeComplete),
 		Certificate: describeServerCertificate(state.PeerCertificates, state.VerifiedChains),
 	}
 	if err == nil {
@@ -103,7 +103,7 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 // handshakeConfig returns the TLS configuration of a connection on plan to
 // host, and the name the server certificate must carry.
 func handshakeConfig(config *Config, plan connectionPlan, host string) (*tls.Config, string, error) {
-	if !plan.h2c() {
+	if plan.builtin() {
 		tlsConfig := builtinTLSConfig(plan, host)
 		tlsConfig.NextProtos = []string{"h2"}
 		return tlsConfig, coordinatorCertName, nil
@@ -179,9 +179,9 @@ func verifyCoordinatorChain(certs []*x509.Certificate, roots *x509.CertPool) err
 }
 
 // fallbackFrom returns the source of the h2c the client falls back to after
-// a built-in TLS handshake on plan failed with err, or "" when it does not.
+// a TLS handshake on plan failed with err, or "" when it does not.
 func fallbackFrom(config *Config, plan connectionPlan, conn *handshakeConn, err error) string {
-	if plan.roots == nil {
+	if plan.h2c() {
 		return ""
 	}
 	return config.fallbackSource(plan, conn, err)
