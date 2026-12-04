@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -103,7 +104,11 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys, queued *Queu
 		return nil, err
 	}
 	paths = append(paths, artifacts...)
-	return append(paths, queued.moves(to, queued.byDAG[name])...), nil
+	records, err := queued.ofDAG(roots.runs.From, name)
+	if err != nil {
+		return nil, err
+	}
+	return append(paths, queued.moves(to, records)...), nil
 }
 
 // DAGFileStatePaths returns each file that holds state that the file name
@@ -259,6 +264,39 @@ func ReadQueueRecords(p config.ProjectPaths) (*QueueRecords, error) {
 		return nil, err
 	}
 	return queued, nil
+}
+
+// ofDAG returns the records of the runs that the directory of the runs of the
+// DAG called name in runsDir holds: those that name the DAG, and those that
+// name another DAG whose directory the file system resolves to the same one,
+// as one that ignores case does for a name that differs only in case.
+func (q *QueueRecords) ofDAG(runsDir, name string) ([]string, error) {
+	dirOf := func(name string) (os.FileInfo, error) {
+		info, err := os.Stat(filepath.Join(runsDir, filedagrun.DAGDirName(runsDir, name)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return info, err
+	}
+	dir, err := dirOf(name)
+	if err != nil {
+		return nil, err
+	}
+	var rels []string
+	for _, other := range slices.Sorted(maps.Keys(q.byDAG)) {
+		same := other == name
+		if !same && dir != nil {
+			otherDir, err := dirOf(other)
+			if err != nil {
+				return nil, err
+			}
+			same = otherDir != nil && os.SameFile(dir, otherDir)
+		}
+		if same {
+			rels = append(rels, q.byDAG[other]...)
+		}
+	}
+	return rels, nil
 }
 
 // moves pairs each of the records at rels with its place in the stores on to.

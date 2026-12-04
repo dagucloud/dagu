@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -169,6 +170,30 @@ func TestRunMovesQueueRecordsOnLinkedDisk(t *testing.T) {
 	items, admissions := in.queuedRuns(t, "billing", "shared")
 	assert.Equal(t, []string{"shared/run_published"}, items)
 	assert.Equal(t, []string{"shared/run_pending"}, admissions)
+}
+
+// A DAG renamed only in case keeps its runs, on a file system that ignores
+// case, in the directory of its former name. The queue records of those runs
+// name the former name and move with them.
+func TestRunMovesQueueRecordsOfDAGRenamedInCase(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(in.root, "data")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	in.writeFile(t, "dags/Report.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	in.writeRun(t, runs, "report", "run_published", []string{"workspace=billing"}, 1)
+	in.writeRun(t, runs, "report", "run_pending", []string{"workspace=billing"}, 1)
+	in.writeAdmissions(t,
+		[]queue.Admission{admissionOf("report", "report", "run_published")},
+		[]queue.Admission{admissionOf("report", "report", "run_pending")})
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	items, admissions := in.queuedRuns(t, "billing", "report")
+	assert.Equal(t, []string{"report/run_published"}, items)
+	assert.Equal(t, []string{"report/run_pending"}, admissions)
 }
 
 // admissionOf returns an admission of the run runID of the DAG name to the
