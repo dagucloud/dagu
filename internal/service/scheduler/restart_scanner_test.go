@@ -959,6 +959,26 @@ func TestRestartScannerIdlesWithoutWork(t *testing.T) {
 	assert.Greater(t, events.reads, reads)
 }
 
+// A backfill that opens while the reads resume, before the head of the
+// event store is taken, is woken with the others.
+func TestRestartScannerWakesBackfillOpenedOnResume(t *testing.T) {
+	t.Parallel()
+	h := newRestartHarness(t, serviceDAG("svc", ir.RestartPolicyAlways))
+	h.withEvents()
+	var ended []string
+	calls := 0
+	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
+	h.scanner.followed = func() []string {
+		calls++
+		if calls == 1 {
+			return nil
+		}
+		return []string{"etl"}
+	}
+	h.scan()
+	assert.Equal(t, []string{"etl"}, ended)
+}
+
 func TestRestartIsSchedulerManaged(t *testing.T) {
 	t.Parallel()
 	assert.True(t, isSchedulerManagedTriggerType(ir.TriggerTypeRestart))

@@ -279,8 +279,11 @@ func (s *RestartScanner) scan(ctx context.Context) {
 		resumed := !s.tailing
 		s.readEvents(ctx, now)
 		// A run may have ended while no event was read, so onRunEnd hears
-		// of every followed DAG once when the reads resume.
+		// once, when the reads resume, of every DAG followed by then.
 		if resumed && s.tailing && s.onRunEnd != nil {
+			if s.followed != nil {
+				followed = s.followed()
+			}
 			for _, name := range followed {
 				s.onRunEnd(name)
 			}
