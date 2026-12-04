@@ -925,10 +925,11 @@ func TestRestartScannerReportsRunEnds(t *testing.T) {
 
 // The scanner reads no event while no DAG has a restart policy and no
 // backfill follows run ends. Once one does, it starts at the head of the
-// event store, so the run ends of the idle time are not reported.
+// event store, and reports every DAG once in place of the run ends of the
+// idle time.
 func TestRestartScannerIdlesWithoutWork(t *testing.T) {
 	t.Parallel()
-	h := newRestartHarness(t)
+	h := newRestartHarness(t, &ir.DAG{Name: "etl"})
 	events := h.withEvents()
 	var ended []string
 	follows := false
@@ -941,11 +942,11 @@ func TestRestartScannerIdlesWithoutWork(t *testing.T) {
 	events.add("etl", ir.Succeeded)
 	follows = true
 	h.scan()
-	assert.Empty(t, ended, "an end from the idle time is not reported")
+	assert.Equal(t, []string{"etl"}, ended)
 
 	events.add("etl", ir.Failed)
 	h.scan()
-	assert.Equal(t, []string{"etl"}, ended)
+	assert.Equal(t, []string{"etl", "etl"}, ended)
 
 	follows = false
 	reads := events.reads

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -25,10 +26,15 @@ var errSharedWatcherClosed = errors.New("file watcher is closed")
 // inotify instance between them rather than one each.
 //
 // Each watcher it hands out receives the events of the paths it added: an
-// event names the added path or an entry of the added directory. Every
-// error goes to every watcher. A path stays watched while any watcher
-// holds it. The underlying watcher opens with the first watcher handed out
-// and closes with the last one.
+// event names the added path or an entry of the added directory, spelled
+// as that watcher added it, also when another watcher added the same
+// directory through a symlink. Every error goes to every watcher. A path
+// stays watched while any watcher holds it. The underlying watcher opens
+// with the first watcher handed out and closes with the last one.
+//
+// A watcher that falls behind, and every watcher when the underlying one
+// drops events, receives fsnotify.ErrEventOverflow, and its paths are
+// watched again, since a directory made again meanwhile lost its watch.
 type Shared struct {
 	newWatcher func() FileWatcher
 
@@ -39,12 +45,21 @@ type Shared struct {
 	stop chan struct{}
 	// holders maps each watched path to the watchers that hold it.
 	holders map[string][]*sharedWatcher
+	// reals maps each watched path to the path it resolves to, and aliases
+	// each resolved path to the watched paths that resolve to it.
+	reals   map[string]string
+	aliases map[string][]string
 	open    int
 }
 
 // NewShared returns a Shared whose underlying watcher newWatcher opens.
 func NewShared(newWatcher func() FileWatcher) *Shared {
-	return &Shared{newWatcher: newWatcher, holders: make(map[string][]*sharedWatcher)}
+	return &Shared{
+		newWatcher: newWatcher,
+		holders:    make(map[string][]*sharedWatcher),
+		reals:      make(map[string]string),
+		aliases:    make(map[string][]string),
+	}
 }
 
 // Watcher returns a new watcher that shares the underlying one.
@@ -82,24 +97,43 @@ func (s *Shared) loop(base FileWatcher, stop chan struct{}) {
 	}
 }
 
-// route hands event to the watchers that hold its path or its directory.
+// route hands event to the watchers that hold its path or its directory,
+// under any spelling of it.
 func (s *Shared) route(base FileWatcher, event fsnotify.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.base != base {
 		return
 	}
-	targets := slices.Clone(s.holders[event.Name])
-	for _, w := range s.holders[filepath.Dir(event.Name)] {
-		if !slices.Contains(targets, w) {
-			targets = append(targets, w)
+	targets := make(map[*sharedWatcher]fsnotify.Event)
+	for _, key := range []string{event.Name, filepath.Dir(event.Name)} {
+		real, ok := s.reals[key]
+		if !ok {
+			if key == event.Name {
+				continue
+			}
+			// The directory may be watched under another spelling only.
+			real = resolve(key)
+		}
+		for _, alias := range s.aliases[real] {
+			renamed := event
+			renamed.Name = alias + strings.TrimPrefix(event.Name, key)
+			for _, w := range s.holders[alias] {
+				if _, ok := targets[w]; !ok {
+					targets[w] = renamed
+				}
+			}
 		}
 	}
-	for _, w := range targets {
+	for w, event := range targets {
 		select {
 		case w.events <- event:
+			w.behind = false
 		default:
-			w.sendError(fsnotify.ErrEventOverflow)
+			if !w.behind {
+				w.behind = true
+				s.overflow(w)
+			}
 		}
 	}
 }
@@ -113,10 +147,36 @@ func (s *Shared) broadcast(base FileWatcher, err error) {
 	seen := make(map[*sharedWatcher]bool)
 	for _, holders := range s.holders {
 		for _, w := range holders {
-			if !seen[w] {
-				seen[w] = true
+			if seen[w] {
+				continue
+			}
+			seen[w] = true
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				s.overflow(w)
+			} else {
 				w.sendError(err)
 			}
+		}
+	}
+}
+
+// overflow tells w it lost events and watches its paths again. The caller
+// holds s.mu.
+func (s *Shared) overflow(w *sharedWatcher) {
+	// The overflow must arrive, so it takes the place of the oldest error
+	// when the queue is full.
+	select {
+	case w.errors <- fsnotify.ErrEventOverflow:
+	default:
+		select {
+		case <-w.errors:
+		default:
+		}
+		w.sendError(fsnotify.ErrEventOverflow)
+	}
+	for name, holders := range s.holders {
+		if slices.Contains(holders, w) {
+			_ = s.base.Add(name)
 		}
 	}
 }
@@ -128,6 +188,8 @@ type sharedWatcher struct {
 	events chan fsnotify.Event
 	errors chan error
 	closed bool
+	// behind reports that the watcher lost an event and was told so.
+	behind bool
 }
 
 var _ FileWatcher = (*sharedWatcher)(nil)
@@ -147,13 +209,17 @@ func (w *sharedWatcher) Add(name string) error {
 		return errSharedWatcherClosed
 	}
 	holders := s.holders[name]
-	held := slices.Contains(holders, w)
-	if held {
+	if slices.Contains(holders, w) {
 		_ = s.base.Add(name)
 		return nil
 	}
 	if err := s.base.Add(name); err != nil && !errors.Is(err, errWatchExists) {
 		return err
+	}
+	if len(holders) == 0 {
+		real := resolve(name)
+		s.reals[name] = real
+		s.aliases[real] = append(s.aliases[real], name)
 	}
 	s.holders[name] = append(holders, w)
 	return nil
@@ -208,6 +274,13 @@ func (s *Shared) release(w *sharedWatcher, name string) {
 		return
 	}
 	delete(s.holders, name)
+	real := s.reals[name]
+	delete(s.reals, name)
+	if aliases := slices.DeleteFunc(s.aliases[real], func(alias string) bool { return alias == name }); len(aliases) > 0 {
+		s.aliases[real] = aliases
+	} else {
+		delete(s.aliases, real)
+	}
 	_ = s.base.Remove(name)
 }
 
@@ -218,4 +291,13 @@ func (w *sharedWatcher) sendError(err error) {
 	case w.errors <- err:
 	default:
 	}
+}
+
+// resolve returns the path name resolves to, or name when it cannot be
+// resolved.
+func resolve(name string) string {
+	if real, err := filepath.EvalSymlinks(name); err == nil {
+		return real
+	}
+	return name
 }
