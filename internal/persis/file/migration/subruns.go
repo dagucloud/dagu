@@ -89,7 +89,7 @@ func v2RunHolders(ctx context.Context, cfg *config.Config) ([]config.ProjectPath
 // subRunDirs returns the directory of each sub-DAG run recorded in the run
 // directories under runsDir.
 func subRunDirs(runsDir string) ([]string, error) {
-	runs := filepath.Join(runsDir, "*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix+"*")
+	runs := filepath.Join(globEscape(runsDir), "*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix+"*")
 	var dirs []string
 	for _, pattern := range []string{
 		filepath.Join(runs, filedagrun.SubDAGRunsDir, "*"),
@@ -103,6 +103,14 @@ func subRunDirs(runsDir string) ([]string, error) {
 	}
 	return dirs, nil
 }
+
+// globEscape returns path as a pattern that matches path alone, on every
+// host: a bracket class holds each character a pattern reads as special.
+func globEscape(path string) string {
+	return globEscaper.Replace(path)
+}
+
+var globEscaper = strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
 
 // attemptStatuses returns the status of each attempt of the run in dir that
 // can be read.
