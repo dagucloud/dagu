@@ -149,7 +149,7 @@ func (a *API) ValidateDAGProfileUpdate(ctx context.Context, fileName, profileNam
 	if a.dagSettingsStore == nil {
 		return "", dagSettingsStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return "", err
 	}
 	if _, err := a.getDAGForSettings(ctx, fileName); err != nil {

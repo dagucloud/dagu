@@ -497,7 +497,7 @@ func (a *API) requireNotificationManagement(ctx context.Context) error {
 	if a.notificationService == nil {
 		return errNotificationManagementNotAvailable
 	}
-	return a.requireDeveloperOrAbove(ctx)
+	return a.requireDeveloperInScope(ctx)
 }
 
 // requireChannelManagement guards changing a notification channel or the

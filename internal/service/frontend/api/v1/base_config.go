@@ -61,7 +61,7 @@ func (a *API) GetBaseConfig(ctx context.Context, _ api.GetBaseConfigRequestObjec
 	if err := a.requireBaseConfigManagement(); err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 
@@ -87,7 +87,7 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 	if err := a.requireBaseConfigManagement(); err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {

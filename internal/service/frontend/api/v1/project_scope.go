@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
@@ -323,6 +324,45 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 	return target.Webhooks, nil
 }
 
+// webhookManager creates and changes the webhooks of one project's DAGs.
+type webhookManager interface {
+	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
+	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
+	ListWebhooks(ctx context.Context) ([]*auth.Webhook, error)
+	DeleteWebhook(ctx context.Context, dagName string) error
+	RegenerateWebhookToken(ctx context.Context, dagName string) (*authservice.CreateWebhookResult, error)
+	ToggleWebhook(ctx context.Context, dagName string, enabled bool) (*auth.Webhook, error)
+	ConfigureWebhookProfiles(ctx context.Context, dagName string, allowedProfiles []string) (*auth.Webhook, error)
+	CreateWebhookProfileToken(ctx context.Context, dagName, name, profile, creatorID string) (*authservice.CreateWebhookResult, error)
+	RevokeWebhookProfileToken(ctx context.Context, dagName, tokenID string) (*auth.Webhook, error)
+	EnableWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*authservice.WebhookHMACSecretResult, error)
+	ConfigureWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*auth.Webhook, error)
+	RegenerateWebhookHMACSecret(ctx context.Context, dagName string) (*authservice.WebhookHMACSecretResult, error)
+	DisableWebhookHMAC(ctx context.Context, dagName string) (*auth.Webhook, error)
+}
+
+// webhookManagement checks that the caller may manage webhooks and returns
+// the manager of the webhooks of the API's project.
+func (a *API) webhookManagement(ctx context.Context) (webhookManager, error) {
+	if err := a.requireWebhookManagement(ctx); err != nil {
+		return nil, err
+	}
+	if !a.inOtherProject() {
+		return a.authService, nil
+	}
+	webhooks, err := a.dagWebhooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	store, ok := webhooks.(auth.WebhookStore)
+	if !ok {
+		return nil, errWebhookManagementDisabled
+	}
+	// The service is used only for the webhooks of store, which it hashes
+	// and encrypts as the server's auth service does.
+	return authservice.New(nil, authservice.Config{}, authservice.WithWebhookStore(store)), nil
+}
+
 // serviceWebhooks reaches the webhooks that the auth service keeps.
 type serviceWebhooks struct {
 	service AuthService
@@ -350,6 +390,22 @@ func (a *API) requireDeveloperInScope(ctx context.Context) error {
 // project a request addresses, and otherwise server-wide.
 func (a *API) requireOperatorInScope(ctx context.Context) error {
 	return a.requireRoleInScope(ctx, auth.Role.CanExecute, a.requireOperatorOrAbove)
+}
+
+// requireManagerInScope requires the manager role or above: in the project
+// a request addresses, and otherwise server-wide.
+func (a *API) requireManagerInScope(ctx context.Context) error {
+	return a.requireRoleInScope(ctx, auth.Role.CanManageAudit, a.requireManagerOrAbove)
+}
+
+// requireProfileDefaultsRole requires the role that changes the profile
+// defaults of the project a request addresses: developer or above in a
+// project other than the default one, and admin otherwise.
+func (a *API) requireProfileDefaultsRole(ctx context.Context) error {
+	if a.inOtherProject() {
+		return a.requireDeveloperInScope(ctx)
+	}
+	return a.requireAdmin(ctx)
 }
 
 // requireRoleInScope requires a role that allowed accepts in the project a

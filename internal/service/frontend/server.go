@@ -46,9 +46,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders" // Register LLM providers
+	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -739,8 +741,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithWorkerNodeStore(stores.WorkerNodes))
 	}
 
-	var notificationSvc *notificationservice.Service
-	if stores.Notification != nil && eventSvc != nil && stores.NotificationState != nil {
+	// Each project's API reads and changes the routes and policies in its
+	// own store through services built the same way.
+	notificationsAvailable := eventSvc != nil && stores.NotificationState != nil
+	newNotificationService := func(
+		store notification.Store,
+		dags *persis.DAGRepository,
+		runs *persis.DAGRunRepository,
+	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
@@ -749,9 +757,24 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
 		if cfg.Server.Permissions[config.PermissionWriteDAGs] && cfg.Server.Permissions[config.PermissionRunDAGs] {
-			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), dagRunRepository))
+			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), runs))
 		}
-		notificationSvc = notificationservice.New(stores.Notification, dr, notificationOpts...)
+		return notificationservice.New(store, dags, notificationOpts...)
+	}
+	newIncidentService := func(store incident.Store) *incidentservice.Service {
+		return incidentservice.New(
+			store,
+			incidentservice.WithIncidentsEnabled(func() bool {
+				return license.HasActiveLicense(licenseChecker)
+			}),
+			incidentservice.WithPublicURL(cfg.Server.PublicURL),
+			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+		)
+	}
+
+	var notificationSvc *notificationservice.Service
+	if stores.Notification != nil && notificationsAvailable {
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -759,14 +782,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = incidentservice.New(
-			stores.Incident,
-			incidentservice.WithIncidentsEnabled(func() bool {
-				return license.HasActiveLicense(licenseChecker)
-			}),
-			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-		)
+		incidentSvc = newIncidentService(stores.Incident)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -915,12 +931,24 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
 		base := allAPIOptions
+		settings := projectSettingServices{publicURL: resolvePublicURL, wiki: stores.ProjectWiki}
+		if srv.notificationService != nil {
+			settings.notifications = newNotificationService
+		}
+		if srv.incidentService != nil {
+			settings.incidents = newIncidentService
+		}
 		apis.build = func(p project.Project, stores *persisfile.ProjectStores) (*apiv1.API, error) {
 			pcfg := projectConfig(cfg, stores)
 			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
 			if err != nil {
 				return nil, err
 			}
+			settingOpts, err := settings.options(p, stores)
+			if err != nil {
+				return nil, err
+			}
+			opts = append(opts, settingOpts...)
 			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
 			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
 				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil

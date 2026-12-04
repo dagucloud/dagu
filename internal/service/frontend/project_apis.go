@@ -5,7 +5,10 @@ package frontend
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,16 +18,24 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
 // projectAPIs keeps an API for each project other than the default one,
@@ -216,6 +227,79 @@ func projectAPIOptions(
 		opts = append(opts, apiv1.WithEventService(eventstore.New(events)))
 	}
 	return opts, nil
+}
+
+// projectSettingServices builds what serves a project's notification routes,
+// incident policies, base config, and wiki.
+type projectSettingServices struct {
+	// notifications builds a notification service on a project's stores,
+	// or is nil when the server serves no notification routes.
+	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository) *notificationservice.Service
+	// incidents builds an incident service on a project's store, or is nil
+	// when the server serves no incident policies.
+	incidents func(incident.Store) *incidentservice.Service
+	publicURL func() string
+	// wiki returns a project's wiki, or is nil when the server serves no
+	// wiki.
+	wiki func(project.Project) wiki.PageStore
+}
+
+// options returns the options that give p's API the services of its own
+// settings in place of the default project's.
+func (s projectSettingServices) options(p project.Project, stores *persisfile.ProjectStores) ([]apiv1.APIOption, error) {
+	var opts []apiv1.APIOption
+	if s.notifications != nil {
+		store, err := stores.NotificationStore()
+		if err != nil {
+			return nil, fmt.Errorf("open the notification store: %w", err)
+		}
+		svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
+		svc.SetPublicURLResolver(s.publicURL)
+		opts = append(opts, apiv1.WithNotificationService(svc))
+	}
+	if s.incidents != nil {
+		store, err := stores.IncidentStore()
+		if err != nil {
+			return nil, fmt.Errorf("open the incident store: %w", err)
+		}
+		svc := s.incidents(store)
+		svc.SetPublicURLResolver(s.publicURL)
+		opts = append(opts, apiv1.WithIncidentService(svc))
+	}
+	baseConfig, err := projectBaseConfigStore(stores)
+	if err != nil {
+		return nil, err
+	}
+	opts = append(opts, apiv1.WithBaseConfigStore(baseConfig))
+	var pages wiki.PageStore
+	if s.wiki != nil {
+		pages = s.wiki(p)
+	}
+	return append(opts, apiv1.WithWikiStore(pages)), nil
+}
+
+// projectBaseConfigStore opens the base config of a project other than the
+// default one, or returns nil while its DAG directory is missing, since
+// opening the store would make that directory again.
+func projectBaseConfigStore(stores *persisfile.ProjectStores) (dagsettings.BaseConfigStore, error) {
+	file, _ := stores.BaseConfig()
+	if file == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(filepath.Dir(file)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("check the DAG directory: %w", err)
+	}
+	// Base config edits change every DAG of the project, so they signal the
+	// scheduler on other hosts as DAG edits do.
+	marker := filedag.NewChangeMarker(stores.DAGChangeMarkerPath())
+	store, err := filebaseconfig.New(file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(marker.Bump))
+	if err != nil {
+		return nil, fmt.Errorf("open the base config store: %w", err)
+	}
+	return store, nil
 }
 
 // projectBackoff returns the part of backoff that holds the restart backoff

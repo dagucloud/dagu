@@ -332,7 +332,7 @@ func (a *API) requireIncidentManagement(ctx context.Context) error {
 	if a.incidentService == nil {
 		return errIncidentManagementNotAvailable
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return err
 	}
 	return a.requireLicensedIncidentManagement()
