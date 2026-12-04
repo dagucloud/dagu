@@ -263,28 +263,34 @@ func moveSecrets(
 		return nil
 	}
 
-	// The workspace's own secrets go first and its ordinary ones before
-	// its profile secrets, so an ordinary secret keeps its ref.
-	var own, ownProfile, global []*persis.Record
+	// Ordinary secrets go before profile secrets, so an ordinary secret,
+	// which a DAG reads by ref, keeps its ref. The workspace's own go before
+	// the global ones of each kind, as v2 read the workspace's first.
+	var own, global, ownProfile, globalProfile []*persis.Record
 	byID := make(map[string]storedSecret, len(records))
 	for _, rec := range records {
 		s, err := decodeSecret(rec)
 		if err != nil {
 			continue
 		}
+		_, isProfile := layers[rec.ID]
 		if mine, ok := ownSecret(s, ws, layers); ok {
 			byID[rec.ID] = mine
-			if _, isProfile := layers[rec.ID]; isProfile {
+			if isProfile {
 				ownProfile = append(ownProfile, rec)
 			} else {
 				own = append(own, rec)
 			}
 		} else if layer, ok := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "") {
 			byID[rec.ID] = s
-			global = append(global, rec)
+			if isProfile {
+				globalProfile = append(globalProfile, rec)
+			} else {
+				global = append(global, rec)
+			}
 		}
 	}
-	for _, rec := range slices.Concat(own, ownProfile, global) {
+	for _, rec := range slices.Concat(own, global, ownProfile, globalProfile) {
 		if err := put(rec, byID[rec.ID]); err != nil {
 			return nil, err
 		}
