@@ -589,8 +589,10 @@ Rules:
 - The scheduler holds one Dagu Cloud relay connection for the public
   webhook URLs of every project it schedules. A delivery to a public URL
   queues its run in the project of the webhook that has the URL. A
-  project that is not scheduled, missing or marked deleting, has its
-  public URLs left out of the relay's set.
+  project deleted or marked deleting has its public URLs left out of the
+  relay's set. A registered project that is not scheduled for now, as
+  while it is missing, keeps them, and their deliveries wait at Dagu
+  Cloud.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.
