@@ -197,7 +197,7 @@ func (w *sharedWatcher) Add(name string) error {
 	if moved {
 		_ = base.Remove(old)
 	}
-	if err := base.Add(real); err != nil && !errors.Is(err, errWatchExists) {
+	if err := base.Add(real); err != nil {
 		if rewatch {
 			// The watch held from before is kept; the caller may try
 			// again.
