@@ -236,13 +236,16 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 - **Linux:** `KillMode=process` limits a stop to the host, which closes the
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
-- **Windows:** the host is a windowless GUI-subsystem executable. It starts
+- **Windows:** the host is a windowless GUI-subsystem executable. When the
+  task's job refuses breakaway, the host relaunches itself with Explorer
+  as its parent process, outside any job, and exits, which ends the
+  task's instance. It waits a bounded time for Explorer's shell window
+  first; if none appears it exits too, and the next repetition tries
+  again. A repetition that finds the host running exits. The host starts
   `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
   way, so ending the task cannot kill them. `start-all` admits work only
   when `IsProcessInJob` reports no job at all, else it reports "Run
-  isolation unavailable". Phase 0 tests the exact non-admin task on every
-  supported Windows version; where the task's job refuses breakaway, the
-  host relaunches itself through Explorer, outside any job.
+  isolation unavailable".
 
 #### macOS service check
 
@@ -283,6 +286,23 @@ a failure; real approvals are checked on the signed alpha.
   to the next version's copy in a new folder, and with ad hoc signing it
   did not. A service that keeps its bundle ID and team should therefore
   need no separate signed helper, which the signed alpha confirms.
+
+#### Windows service check
+
+The task (logon trigger with a five-minute repetition, `IgnoreNew`, no
+time limit) was run on demand on GitHub-hosted Windows Server 2022,
+Server 2025 and Windows 11 25H2 arm64. A runner cannot log in again, so
+the task ran as the runner's administrator; before D30, a check by hand
+covers a real logon of a standard user and Windows 10.
+
+- **Job:** the task's process shared a job without limits with the
+  session's other task processes. `CREATE_BREAKAWAY_FROM_JOB` failed with
+  `ERROR_ACCESS_DENIED`, and ending the task ended only the task's own
+  process.
+- **Relaunch:** a process started with Explorer as its parent was in no
+  job and survived ending the task. The desktop's `ShellExecute` failed
+  on Windows 11 arm64, and on Server 2025 it started the process in a job.
+- **Registration:** a standard user can register the task for itself.
 
 ### Admission and stop
 
@@ -333,7 +353,10 @@ token to a server it has not identified through the OS.
   folder and socket must be private to the user. On macOS and Linux both
   ends also check that the peer runs as the same OS account
   (`SO_PEERCRED`, `LOCAL_PEERCRED`); on Windows the private DACL is the
-  check, since only that account can create or connect to the socket. The
+  check, since only that account can create or connect to the socket.
+  Phase 0 (D3): Go and Rust connect on the hosted runners, and with the
+  folder's protected owner-only DACL, which the socket inherits, another
+  standard account and an elevated administrator get `WSAEACCES`. The
   app derives the socket path itself and checks the server's profile ID
   before forwarding anything.
 - The IP allowlist, host-name and CORS checks apply to TCP only; a socket
@@ -371,12 +394,24 @@ token to a server it has not identified through the OS.
 - **Transport:** the WebView loads the UI from Tauri's in-process custom
   protocol: `dagu://localhost` on macOS and Linux, and
   `https://dagu.localhost` on Windows, which WebView2 serves from the app.
-  The window opens on Windows only with a WebView2 runtime that intercepts
-  requests from every source (`ICoreWebView2_22`); a request that still
-  escaped would meet TLS for a name no other process holds a trusted
-  certificate for. The app's core forwards each request over the verified
-  socket; nothing listens on the network for the window, so no other
-  process can take its origin.
+  The window opens on Windows only with a WebView2 runtime that has
+  `ICoreWebView2_22`, which intercepts requests from pages, frames,
+  dedicated and shared workers, and service workers. Phase 0 (D3) found
+  requests that WebView2 still sends to `dagu.localhost:443`: WebSockets,
+  preconnects, a request the app has not answered when it exits, and on
+  runtimes 157 and 158 nested worker scripts and service worker update
+  checks. The app therefore starts WebView2 with a host resolver rule
+  that maps `dagu.localhost` to no address; with it, each of these failed
+  before any connection, even with a trusted certificate for that name,
+  and intercepted requests still worked. The window needs no network, so
+  WebView2 also runs without a proxy, which could otherwise take the name
+  unresolved. The app clears `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in
+  its own process and offers only the browser when a WebView2 policy sets
+  browser arguments for it, since either could replace these settings.
+  The UI uses no nested worker or service worker, and its streams use the
+  adapter. The app's core forwards each request over the verified socket;
+  nothing listens on the network for the window, so no other process can
+  take its origin.
 - **Streams:** server-sent events, the terminal and any other response the
   page reads as a stream, such as node test results, go through an adapter
   over Tauri IPC that relays the socket stream. Downloads, such as the
