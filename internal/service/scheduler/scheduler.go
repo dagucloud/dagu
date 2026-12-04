@@ -128,8 +128,11 @@ type Scheduler struct {
 	incidentMonitor   *chatbridge.NotificationMonitor
 	publicWebhooks    *publicwebhook.Service
 	// webhooks are the webhooks of the scheduler's project, nil when it
-	// keeps none. A unit's are relayed by the scheduler it runs in.
+	// keeps none. A unit's are relayed by the scheduler it runs in, which
+	// queues a delivery's run under relayMu while relayDone is unset.
 	webhooks      publicwebhook.Webhooks
+	relayMu       sync.RWMutex
+	relayDone     bool
 	folderWatcher *folderWatcher // Starts runs for files arriving in watched folders
 	// scope is the project the scheduler schedules.
 	scope scope
@@ -241,7 +244,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
 		if scheduler.publicWebhooks != nil {
-			every := projectWebhooks{root: scheduler}
+			every := newProjectWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
 		}
 	}
@@ -1075,6 +1078,17 @@ func (s *Scheduler) startIncidentMonitor(ctx context.Context) {
 func (s *Scheduler) startPublicWebhooks(ctx context.Context) {
 	if s.publicWebhooks == nil {
 		return
+	}
+	// The relay drops what waits for a URL its first set leaves out, so the
+	// set waits for the units that start with the scheduler.
+	if s.units != nil {
+		select {
+		case <-s.units.ready:
+		case <-ctx.Done():
+			return
+		case <-s.quit:
+			return
+		}
 	}
 	s.publicWebhooks.Run(ctx)
 }

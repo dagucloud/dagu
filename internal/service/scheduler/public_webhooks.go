@@ -7,12 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cloudrelay"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
@@ -118,11 +122,20 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 // project the scheduler schedules: its own and each running unit's.
 type projectWebhooks struct {
 	root *Scheduler
+
+	mu sync.Mutex
+	// known holds each unit's webhooks as last read, so a unit whose
+	// webhooks cannot be read keeps its URLs in the relay's set.
+	known map[*Scheduler][]*auth.Webhook
+}
+
+func newProjectWebhooks(root *Scheduler) *projectWebhooks {
+	return &projectWebhooks{root: root, known: make(map[*Scheduler][]*auth.Webhook)}
 }
 
 // owners returns the schedulers whose webhooks the relay holds, the root's
 // first.
-func (p projectWebhooks) owners() []*Scheduler {
+func (p *projectWebhooks) owners() []*Scheduler {
 	owners := []*Scheduler{p.root}
 	for _, r := range p.root.units.snapshot() {
 		if r.scheduler.webhooks != nil {
@@ -132,28 +145,39 @@ func (p projectWebhooks) owners() []*Scheduler {
 	return owners
 }
 
-// ListComplete returns the webhooks of every project, or an error when any
-// project's cannot be read, so the relay keeps its set.
-func (p projectWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
-	var all []*auth.Webhook
-	for _, owner := range p.owners() {
+// ListComplete returns the webhooks of every project. When the root's
+// cannot be read it fails, so the relay keeps its set; a unit whose
+// webhooks cannot be read contributes those it had when last read.
+func (p *projectWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
+	all, err := p.root.webhooks.ListComplete(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	known := make(map[*Scheduler][]*auth.Webhook)
+	for _, owner := range p.owners()[1:] {
 		webhooks, err := owner.webhooks.ListComplete(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("project %s: %w", owner.projectName(), err)
+			logger.Warn(ctx, "Public webhooks: a project's webhooks could not be read; the relay keeps its URLs as last read",
+				slog.String("project", owner.projectName()), tag.Error(err))
+			webhooks = p.known[owner]
 		}
+		known[owner] = webhooks
 		all = append(all, webhooks...)
 	}
+	p.known = known
 	return all, nil
 }
 
-func (p projectWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
+func (p *projectWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
 	wh, _, err := p.find(ctx, id)
 	return wh, err
 }
 
 // find returns the webhook with the given ID and the scheduler of its
 // project.
-func (p projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *Scheduler, error) {
+func (p *projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *Scheduler, error) {
 	for _, owner := range p.owners() {
 		wh, err := owner.webhooks.GetByID(ctx, id)
 		switch {
@@ -166,35 +190,48 @@ func (p projectWebhooks) find(ctx context.Context, id string) (*auth.Webhook, *S
 	return nil, nil, auth.ErrWebhookNotFound
 }
 
-// runs returns what queues the runs of wh's project.
-func (p projectWebhooks) runs(ctx context.Context, wh *auth.Webhook) (*webhookRuns, error) {
+// inProject runs fn with what queues the runs of wh's project, while that
+// project's scheduler serves deliveries: a unit that stops waits for fn,
+// so its project is released only once no delivery writes to it.
+func (p *projectWebhooks) inProject(ctx context.Context, wh *auth.Webhook, fn func(*webhookRuns) error) error {
 	_, owner, err := p.find(ctx, wh.ID)
 	if err != nil {
-		return nil, fmt.Errorf("find the project of the webhook: %w", err)
+		return fmt.Errorf("find the project of the webhook: %w", err)
 	}
-	return owner.webhookRuns(), nil
+	owner.relayMu.RLock()
+	defer owner.relayMu.RUnlock()
+	if owner.relayDone {
+		return fmt.Errorf("find the project of the webhook: %w", auth.ErrWebhookNotFound)
+	}
+	return fn(owner.webhookRuns())
 }
 
-func (p projectWebhooks) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error) {
-	runs, err := p.runs(ctx, wh)
-	if err != nil {
-		return nil, err
-	}
-	return runs.DAG(ctx, wh)
-}
-
-func (p projectWebhooks) Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error) {
-	runs, err := p.runs(ctx, wh)
-	if err != nil {
-		return 0, err
-	}
-	return runs.Queued(ctx, wh, dag)
-}
-
-func (p projectWebhooks) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error {
-	runs, err := p.runs(ctx, wh)
-	if err != nil {
+func (p *projectWebhooks) DAG(ctx context.Context, wh *auth.Webhook) (dag *ir.DAG, err error) {
+	err = p.inProject(ctx, wh, func(runs *webhookRuns) error {
+		dag, err = runs.DAG(ctx, wh)
 		return err
-	}
-	return runs.Enqueue(ctx, wh, dag, runID, params)
+	})
+	return dag, err
+}
+
+func (p *projectWebhooks) Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (queued int, err error) {
+	err = p.inProject(ctx, wh, func(runs *webhookRuns) error {
+		queued, err = runs.Queued(ctx, wh, dag)
+		return err
+	})
+	return queued, err
+}
+
+func (p *projectWebhooks) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error {
+	return p.inProject(ctx, wh, func(runs *webhookRuns) error {
+		return runs.Enqueue(ctx, wh, dag, runID, params)
+	})
+}
+
+// endRelay makes the scheduler serve no more deliveries, once those under
+// way have returned.
+func (s *Scheduler) endRelay() {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	s.relayDone = true
 }

@@ -451,7 +451,7 @@ func TestServiceDeliveryOutcomes(t *testing.T) {
 func TestServiceKeepsToThePlan(t *testing.T) {
 	h := newHarness(t, 1)
 	now := time.Now()
-	h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
+	newer := h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
 	older := h.addWebhook(t, "older", &auth.WebhookPublic{Token: "t-older", CreatedAt: now})
 	h.run(t)
 	ws := h.cloud.relay(t)
@@ -460,7 +460,7 @@ func TestServiceKeepsToThePlan(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"hook": hookOf(older), "digest": digestOf("t-older")}}, hooks["hooks"])
 	require.Eventually(t, func() bool {
 		left := h.status(t).LeftOut
-		return len(left) == 1 && left[0] == "newer"
+		return len(left) == 1 && left[0] == newer.ID
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
@@ -517,14 +517,14 @@ func TestServiceWaitsAfterARefusal(t *testing.T) {
 // once, which would loop on tickets and connections.
 func TestServiceWaitsWhenThePlanAllowsNoURLs(t *testing.T) {
 	h := newHarness(t, 0)
-	h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
+	nightly := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
 	h.run(t)
 	ws := h.cloud.relay(t)
 	assert.Equal(t, []any{}, ws.next(t, "hooks")["hooks"])
 	ws.waitClosed(t)
 
 	require.Eventually(t, func() bool { return h.status(t).Error == "The plan allows no public URLs." }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, []string{"nightly"}, h.status(t).LeftOut)
+	assert.Equal(t, []string{nightly.ID}, h.status(t).LeftOut)
 	time.Sleep(200 * time.Millisecond)
 	assert.Equal(t, int32(1), h.cloud.tickets.Load(), "the server waits before asking again")
 }

@@ -270,7 +270,7 @@ func isPublic(wh *auth.Webhook) bool {
 }
 
 // hookSet is the set of public URLs the relay holds: at most maxHooks, the
-// oldest first. It also returns the DAGs left out.
+// oldest first. It also returns the IDs of the webhooks left out.
 func hookSet(webhooks []*auth.Webhook, maxHooks int) ([]cloudrelay.Hook, []string) {
 	public := slices.DeleteFunc(slices.Clone(webhooks), func(wh *auth.Webhook) bool { return !isPublic(wh) })
 	slices.SortFunc(public, func(a, b *auth.Webhook) int {
@@ -280,7 +280,7 @@ func hookSet(webhooks []*auth.Webhook, maxHooks int) ([]cloudrelay.Hook, []strin
 	var leftOut []string
 	for _, wh := range public {
 		if len(hooks) >= maxHooks {
-			leftOut = append(leftOut, wh.DAGName)
+			leftOut = append(leftOut, wh.ID)
 			continue
 		}
 		hook := cloudrelay.Hook{ID: auth.WebhookHookID(wh.ID), Token: wh.Public.Token}

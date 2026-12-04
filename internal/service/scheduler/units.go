@@ -161,6 +161,10 @@ type projectUnits struct {
 
 	// changed wakes run when the registry changed.
 	changed chan struct{}
+	// ready closes once the first pass after the registry was heard has
+	// started the units it wants.
+	ready     chan struct{}
+	readyOnce sync.Once
 	// quit ends run; done closes when run has stopped every unit.
 	quit     chan struct{}
 	done     chan struct{}
@@ -217,6 +221,7 @@ func newProjectUnits(
 		open:    open,
 		recheck: missingCheckInterval,
 		changed: make(chan struct{}, 1),
+		ready:   make(chan struct{}),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 		running: make(map[string]*unit),
@@ -344,7 +349,10 @@ func (u *projectUnits) follow(ctx context.Context) {
 	projects := u.projects
 	u.mu.Unlock()
 	if projects != nil {
-		defer func() { u.recovery = 0 }()
+		defer func() {
+			u.recovery = 0
+			u.readyOnce.Do(func() { close(u.ready) })
+		}()
 	}
 
 	stores := make(map[string]*persisfile.ProjectStores)
@@ -589,7 +597,9 @@ func (u *projectUnits) stopUnit(id string) {
 // stopStarted stops a started unit and waits for its loops.
 func (u *projectUnits) stopStarted(r *unit) {
 	// The unit flushes its state as it stops, so stopping must not be cut
-	// short by the context that ended it.
+	// short by the context that ended it. It first lets the relay's
+	// deliveries to its project finish.
+	r.scheduler.endRelay()
 	stopCtx := context.WithoutCancel(r.ctx)
 	r.scheduler.Stop(stopCtx)
 	r.cancel()
