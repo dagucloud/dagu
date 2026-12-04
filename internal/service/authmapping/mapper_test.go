@@ -202,11 +202,12 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 		ids[ws] = p.ID
 	}
 	mappings := map[string][]ProjectGrantConfig{
-		"devs":    {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
-		"ops":     {{Project: "ops", Role: auth.RoleManager}},
-		"by-name": {{Project: "con-2", Role: auth.RoleManager}},
-		"stale":   {{Project: "OPS", Role: auth.RoleManager}},
-		"legacy":  {{Project: "billing", Role: auth.RoleOperator}},
+		"devs":        {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
+		"ops":         {{Project: "ops", Role: auth.RoleManager}},
+		"by-name":     {{Project: "con-2", Role: auth.RoleManager}},
+		"stale":       {{Project: "OPS", Role: auth.RoleManager}},
+		"native-case": {{Project: "CON-2", Role: auth.RoleViewer}},
+		"legacy":      {{Project: "billing", Role: auth.RoleOperator}},
 	}
 	native, err := New(Config{
 		DefaultRole: auth.RoleViewer, Projects: registry, ProjectMappings: mappings,
@@ -277,13 +278,17 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 	assert.Empty(t, result.ProjectGrants)
 	assert.Equal(t, []string{"OPS"}, result.UnknownProjects)
 
-	// Two names of one project keep the stronger role.
-	result, err = mapper.Map(ctx, []string{"devs", "by-name"})
+	// A workspace name names only the project made of it, never another
+	// project of that name.
+	result, err = mapper.Map(ctx, []string{"by-name"})
 	require.NoError(t, err)
-	assert.Equal(t, sortedGrants(
-		auth.ProjectGrant{ProjectID: ids["con"], Role: auth.RoleManager},
-		auth.ProjectGrant{ProjectID: ids["Ops"], Role: auth.RoleViewer},
-	), result.ProjectGrants)
+	assert.Empty(t, result.ProjectGrants)
+	assert.Equal(t, []string{"con-2"}, result.UnknownProjects)
+
+	// In project_mappings, two names of one project keep the stronger role.
+	result, err = native.Map(ctx, []string{"by-name", "native-case"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: ids["con"], Role: auth.RoleManager}}, result.ProjectGrants)
 }
 
 func TestMapperMapProjectsFallback(t *testing.T) {

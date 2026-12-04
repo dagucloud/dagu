@@ -305,8 +305,7 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 // by project ID, and the sorted names of the projects the registry lacks. A
 // name read from workspace_mappings is first the exact name of the v2
 // workspace a project was migrated from, so a renamed workspace keeps its
-// groups, and else a project's exact name, since v2 told workspace names
-// apart by case. Any other name is a project's exact name, and else a
+// groups, and no other project. Any other name is a project's exact name, and else a
 // project's name without regard to case.
 func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
@@ -339,9 +338,8 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 			// for a workspace an older release let take its name.
 			id, ok = folded[project.DefaultName]
 		case m.workspaceNames:
-			if id, ok = migrated[name]; !ok {
-				id, ok = exact[name]
-			}
+			// A v2 workspace name names only the project made of it.
+			id, ok = migrated[name]
 		default:
 			if id, ok = exact[name]; !ok {
 				id, ok = folded[strings.ToLower(name)]
