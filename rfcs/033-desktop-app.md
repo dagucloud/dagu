@@ -339,12 +339,14 @@ token to a server it has not identified through the OS.
   process can take its origin.
 - **Streams:** server-sent events, the terminal and any other response the
   page reads as a stream, such as node test results, go through an adapter
-  over Tauri IPC that relays the socket stream. The custom protocol cannot
-  stream: it answers with the whole response, so it holds a download in
-  memory, and on macOS and Linux it hands a redirect to the page
-  unfollowed. The core closes a page's streams when the page starts
-  loading and when its window closes; Tauri reports no error for messages
-  to a closed page, so nothing else ends an idle stream.
+  over Tauri IPC that relays the socket stream. Downloads, such as the
+  step-log archive, also leave the custom protocol: the core streams them
+  from the socket to the file the user picks. The custom protocol cannot
+  stream: it answers with the whole response, and on macOS and Linux it
+  hands a redirect to the page unfollowed. The core closes a stream when
+  the page closes or aborts it, when the page starts loading, and when its
+  window closes; Tauri reports no error for messages to a closed page, so
+  nothing else ends an idle stream.
 - **Request bodies:** the custom protocol carries string, `ArrayBuffer`
   and form-encoded bodies on every platform, but not `Blob`, `File` or
   `FormData` bodies: on macOS they arrive empty, and on Linux a `Blob`
