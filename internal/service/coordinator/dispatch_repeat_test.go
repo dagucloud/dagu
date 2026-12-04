@@ -465,7 +465,7 @@ func TestDispatchQueuedRepeatSurvivesOfflineBoundWorker(t *testing.T) {
 
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task()})
 	require.NoError(t, err)
-	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), "routed", 0)
+	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), dispatch.ProjectScope{}, "routed", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, queuedTasks)
 }
@@ -516,7 +516,7 @@ func TestDispatchRepeatAfterConcurrentHoldExpiry(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, ir.Failed, f.status(t, "run-expired").Status)
-	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), "routed", 0)
+	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), dispatch.ProjectScope{}, "routed", 0)
 	require.NoError(t, err)
 	assert.Zero(t, queuedTasks)
 }

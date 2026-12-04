@@ -107,6 +107,7 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -511,6 +512,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagRunLeaseStore:       p.dagRunLeaseStore,
 		dispatchTaskStore:      p.dispatchTaskStore,
 		dispatchAdmissionStore: p.dispatchAdmissionStore,
+		dispatchScope:          p.dispatchScope,
 		workerHeartbeatStore:   p.workerHeartbeatStore,
 		workerStaleAfter:       p.workerStaleAfter,
 		dagExecutor:            p.dagExecutor,

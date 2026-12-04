@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
 	"github.com/spf13/cobra"
@@ -116,9 +117,8 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 // unitDependencies returns the dependencies of the scheduler unit of
 // project p, from its stores and the stores every project shares. A unit
 // holds no public webhook URL: the webhooks are the default project's. Its
-// restart scanner sees the leases of its project's runs on workers, and
-// whether the coordinator still holds one of its runs for a worker; the unit
-// sends no run to a worker, so its queues read neither.
+// runs on workers go to the coordinator as p's, and it sees the leases of
+// p's runs alone, and the workers that run every project's tasks.
 func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
 		unitEventDedupeBytes(ctx))
@@ -140,7 +140,8 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
 	deps.ProcRepository = stores.ProcRepository
-	deps.CoordinatorClient = coordinatorClient
+	scope := dispatch.ProjectScope{ID: p.ID}
+	deps.CoordinatorClient = coordinator.InProject(coordinatorClient, scope)
 	deps.SchedulerStateStore = stores.SchedulerStateStore
 	deps.SchedulerPauseStore = server.SchedulerPauseStore
 	deps.RestartBackoffStore = server.RestartBackoffStore.ForProject(p.ID)
@@ -149,9 +150,39 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.WatchStore = stores.WatchStateStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
-	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
+	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
+	deps.WorkerHeartbeatStore = projectWorkers(server.WorkerHeartbeatStore)
 	return deps, nil
+}
+
+// projectHeartbeats shows a unit the workers that run the tasks of every
+// project alone: an older worker matching a run's selector never takes it.
+type projectHeartbeats struct {
+	dispatch.WorkerHeartbeatStore
+}
+
+// projectWorkers returns heartbeats listing only the workers that run every
+// project's tasks, or nil when there is no heartbeat store.
+func projectWorkers(heartbeats dispatch.WorkerHeartbeatStore) dispatch.WorkerHeartbeatStore {
+	if heartbeats == nil {
+		return nil
+	}
+	return projectHeartbeats{WorkerHeartbeatStore: heartbeats}
+}
+
+func (h projectHeartbeats) List(ctx context.Context) ([]dispatch.WorkerHeartbeatRecord, error) {
+	records, err := h.WorkerHeartbeatStore.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projects := make([]dispatch.WorkerHeartbeatRecord, 0, len(records))
+	for _, record := range records {
+		if record.Projects {
+			projects = append(projects, record)
+		}
+	}
+	return projects, nil
 }
 
 // projectLeases shows a scheduler the leases of its own project's runs

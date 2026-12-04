@@ -92,8 +92,8 @@ type dispatchTaskIndexEntry struct {
 	taskFileName string
 	queueName    string
 	attemptKey   string
-	// projectID is the ID of the project whose run the task starts.
-	projectID      string
+	// project is the project whose run the task starts.
+	project        dispatch.ProjectScope
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
@@ -314,6 +314,9 @@ func (idx *dispatchTaskIndex) candidatePendingIDs(claim dispatch.DispatchTaskCla
 		if !claimRunsConnections(claim, entry.needsConnectionTokens, entry.connectionConsumers) {
 			continue
 		}
+		if !claimRunsProject(claim, entry.project) {
+			continue
+		}
 		if !ir.MatchWorkerSelector(claim.Labels, entry.workerSelector) {
 			continue
 		}
@@ -375,7 +378,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
-		entry.projectID = payload.Task.Project.ID
+		entry.project = payload.Task.Project
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
@@ -415,6 +418,13 @@ func claimRunsConnections(claim dispatch.DispatchTaskClaim, declares bool, consu
 	return dispatch.RunsConnectionConsumers(claim.ConnectionConsumers, consumers)
 }
 
+// claimRunsProject reports whether claim's worker runs a task of the runs
+// scope addresses. A worker without projects runs only the default
+// project's own DAGs.
+func claimRunsProject(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectScope) bool {
+	return claim.Projects || scope == (dispatch.ProjectScope{})
+}
+
 // dispatchNoMatchKey identifies a claim's worker, label set, and the
 // connection consumers it runs in the no-match cache. Every field is
 // length-prefixed so boundaries stay unambiguous regardless of the bytes
@@ -433,7 +443,8 @@ func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.Grow(size)
+	b.Grow(size + 2)
+	b.WriteString(strconv.FormatBool(claim.Projects)[:1])
 	b.WriteString(strconv.Itoa(len(claim.ConnectionConsumers)))
 	b.WriteByte(':')
 	for _, consumer := range claim.ConnectionConsumers {
@@ -742,6 +753,10 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
+		if !claimRunsProject(claim, payload.Task.Project) {
+			s.index.addPending(rec, payload)
+			continue
+		}
 
 		var claimed *dispatch.ClaimedDispatchTask
 		var stale bool
@@ -916,11 +931,11 @@ func (s *DispatchTaskStore) ListBundleDigests(ctx context.Context) ([]string, er
 }
 
 // CountOutstandingByQueue returns the number of pending+claimed dispatch
-// records matching queueName. External store changes can be invisible until the
+// records of scope's runs matching queueName. External store changes can be invisible until the
 // lazy ID reconciliation interval elapses. A task transitioning between pending
 // and claim during the scan may be counted as both for a sub-millisecond window,
 // which only under-reports available capacity.
-func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueName string, _ time.Duration) (int, error) {
+func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -938,7 +953,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueNa
 		if !entry.hasTask {
 			continue
 		}
-		if queueName != "" && entry.queueName != queueName {
+		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -947,7 +962,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueNa
 		if !entry.hasTask {
 			continue
 		}
-		if queueName != "" && entry.queueName != queueName {
+		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -1024,7 +1039,7 @@ func (s *DispatchTaskStore) HasProjectTask(ctx context.Context, projectID string
 		}
 		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
 			for _, entry := range entries {
-				if entry.projectID == projectID {
+				if entry.project.ID == projectID {
 					return true, nil
 				}
 			}

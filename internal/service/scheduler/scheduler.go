@@ -290,13 +290,10 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes
-	// A unit sends no run to a worker, so its queues read no distributed
-	// state; only its restart scanner checks the runs on workers below.
-	if sc.project == "" {
-		scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
-		scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
-		scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
-	}
+	scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
+	scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
+	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
+	scheduler.queueProcessor.dispatchScope = dispatch.ProjectScope{ID: sc.projectID}
 	scheduler.queueProcessor.workerHeartbeatStore = deps.WorkerHeartbeatStore
 	if deps.WorkerStaleAfter != 0 {
 		scheduler.queueProcessor.workerStaleAfter = deps.WorkerStaleAfter
@@ -371,7 +368,6 @@ func newScheduler(
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
 		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
-		withDAGExecutorProject(sc.project),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
 

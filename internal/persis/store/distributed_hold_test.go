@@ -308,7 +308,7 @@ func TestDispatchTaskStore_HasProjectTask(t *testing.T) {
 	assert.True(t, has("ops"), "a held task of the project's library")
 	assert.False(t, has("billing"))
 
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}})
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Projects: true})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.True(t, has("ops"), "a claimed task")
