@@ -145,7 +145,7 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 	}
 	var excluded []string
 	if cfg.Paths.ProjectsDir != "" && cfg.Paths.DAGsDir != "" {
-		rel, err := filepath.Rel(cfg.Paths.DAGsDir, cfg.Paths.ProjectsDir)
+		rel, err := filepath.Rel(resolvedPath(cfg.Paths.DAGsDir), resolvedPath(cfg.Paths.ProjectsDir))
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 			excluded = append(excluded, filepath.ToSlash(rel))
 		}
@@ -159,6 +159,24 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		}
 	}
 	return excluded
+}
+
+// resolvedPath returns dir with the symbolic links of its longest existing
+// part resolved, so that a directory not made yet resolves as its parent.
+func resolvedPath(dir string) string {
+	dir = filepath.Clean(dir)
+	rest := ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return filepath.Join(dir, rest)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // repositoryKey returns repo spelled so that the spellings of one

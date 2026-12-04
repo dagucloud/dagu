@@ -6,7 +6,9 @@ package gitsync_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -91,6 +93,16 @@ func TestExcludedPaths(t *testing.T) {
 		nil,
 	}
 	assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+
+	// A DAG directory reached through a link still holds the projects.
+	if runtime.GOOS != "windows" {
+		realDir := filepath.Join(root, "real")
+		require.NoError(t, os.MkdirAll(realDir, 0o750))
+		require.NoError(t, os.Symlink(realDir, filepath.Join(root, "link")))
+		cfg.Paths.DAGsDir = filepath.Join(root, "link")
+		cfg.Paths.ProjectsDir = filepath.Join(realDir, "projects")
+		assert.Equal(t, []string{"projects", "ops"}, gitsync.ExcludedPaths(cfg, global, projects))
+	}
 
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
 	assert.Equal(t, []string{"ops"}, gitsync.ExcludedPaths(cfg, global, projects))

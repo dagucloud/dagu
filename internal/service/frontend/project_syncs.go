@@ -42,8 +42,8 @@ type projectSyncs struct {
 	// project ID, also when it has no git sync. mu guards it.
 	running map[string]*projectSync
 	// settings holds the git sync settings last read of each registered
-	// project not marked deleting, by project ID, kept while its stores
-	// are not open, so git_sync keeps leaving its path out. mu guards it.
+	// project, by project ID, kept while its stores are not open or it is
+	// marked deleting, so git_sync keeps leaving its path out. mu guards it.
 	settings map[string]*gitsync.Config
 	// known reports that settings have been read of every project not
 	// marked deleting, and globalStarted that git_sync has started. mu
@@ -136,8 +136,15 @@ func (p *projectSyncs) heard(projects []project.Project) {
 			delete(p.running, id)
 		}
 	}
+	// A project marked deleting keeps its path out of git_sync until it
+	// leaves the registry, so neither the delete nor a refused one lets
+	// git_sync copy its files.
+	registered := make(map[string]bool, len(projects))
+	for _, proj := range projects {
+		registered[proj.ID] = true
+	}
 	for id := range p.settings {
-		if _, wanted := live[id]; !wanted {
+		if !registered[id] {
 			delete(p.settings, id)
 		}
 	}

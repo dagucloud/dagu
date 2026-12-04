@@ -125,12 +125,17 @@ func TestProjectSyncs(t *testing.T) {
 		syncs.mu.Lock()
 		defer syncs.mu.Unlock()
 		_, running := syncs.running[ops.ID]
-		_, kept := syncs.settings[ops.ID]
-		return !running && !kept
+		return !running
 	}, 10*time.Second, 20*time.Millisecond)
 	excluded, err := syncs.excluded(globalCfg)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"projects"}, excluded, "only paths.projects_dir stays left out")
+	assert.Equal(t, []string{"projects", "ops"}, excluded, "a project marked deleting keeps its path out")
+
+	require.NoError(t, registry.Delete(ctx, ops.ID))
+	require.Eventually(t, func() bool {
+		excluded, err := syncs.excluded(globalCfg)
+		return err == nil && len(excluded) == 1 && excluded[0] == "projects"
+	}, 10*time.Second, 20*time.Millisecond, "once the project is gone, only paths.projects_dir stays left out")
 }
 
 func fileExists(path string) bool {
