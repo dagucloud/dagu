@@ -143,7 +143,10 @@ type Scheduler struct {
 	backfillSummaries chan *backfill.Record
 	incidentMonitor   *chatbridge.NotificationMonitor
 	publicWebhooks    *publicwebhook.Service
-	folderWatcher     *folderWatcher // Starts runs for files arriving in watched folders
+	// webhooks are the webhooks of the scheduler's project, nil when it
+	// keeps none. A unit's are relayed by the scheduler it runs in.
+	webhooks      publicwebhook.Webhooks
+	folderWatcher *folderWatcher // Starts runs for files arriving in watched folders
 	// admission, while closed, holds every tick and every queued run; nil
 	// admits them.
 	admission *intake.Gate
@@ -205,7 +208,9 @@ type Dependencies struct {
 	NewIncidentLease        func() chatbridge.Lease
 	LicenseManager          *license.Manager
 	// Webhooks, PublicWebhookStore, and CloudCredentials enable public
-	// webhook URLs; the feature is off unless all are set.
+	// webhook URLs; the feature is off unless all are set. A unit's
+	// Webhooks alone puts its project's public URLs in the relay of the
+	// scheduler it runs in.
 	Webhooks           publicwebhook.Webhooks
 	PublicWebhookStore publicwebhook.Store
 	CloudCredentials   func() (license.CloudCredentials, bool)
@@ -257,6 +262,10 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				}
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
+		if scheduler.publicWebhooks != nil {
+			every := projectWebhooks{root: scheduler}
+			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
+		}
 	}
 	return scheduler, nil
 }
@@ -309,7 +318,8 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs
 		}
 	}
-	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, scheduler)
+	scheduler.webhooks = deps.Webhooks
+	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, deps.Webhooks, scheduler.webhookRuns())
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes

@@ -53,16 +53,17 @@ type Webhooks interface {
 	GetByID(ctx context.Context, id string) (*auth.Webhook, error)
 }
 
-// Runs starts the runs deliveries ask for.
+// Runs starts the runs deliveries ask for, in the project of the webhook
+// that took the delivery.
 type Runs interface {
-	// DAG loads the DAG a webhook starts.
-	DAG(ctx context.Context, dagName string) (*ir.DAG, error)
-	// Queued counts the runs waiting on the DAG's queue.
-	Queued(ctx context.Context, dag *ir.DAG) (int, error)
-	// Enqueue queues a run of the DAG named runID with params. A run by that
-	// ID that already exists counts as queued. An error wrapping
+	// DAG loads the DAG wh starts.
+	DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error)
+	// Queued counts the runs waiting on the queue of wh's DAG.
+	Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error)
+	// Enqueue queues a run of wh's DAG named runID with params. A run by
+	// that ID that already exists counts as queued. An error wrapping
 	// ErrInvalidRun means waiting cannot make the run start.
-	Enqueue(ctx context.Context, dagName string, dag *ir.DAG, runID, params string) error
+	Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error
 }
 
 // ErrInvalidRun marks a run the DAG or the delivery cannot start.
@@ -398,12 +399,12 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", fmt.Sprintf("The body is larger than the %d bytes webhooks.max_payload_size allows.", limit))
 		return cloudrelay.OutcomeFailed
 	}
-	dag, err := s.cfg.Runs.DAG(ctx, dagName)
+	dag, err := s.cfg.Runs.DAG(ctx, wh)
 	if err != nil {
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}
-	queued, err := s.cfg.Runs.Queued(ctx, dag)
+	queued, err := s.cfg.Runs.Queued(ctx, wh, dag)
 	if err != nil {
 		record(OutcomeWaiting, "", err.Error())
 		return cloudrelay.OutcomeRetry(storageRetry)
@@ -421,7 +422,7 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}
-	err = s.cfg.Runs.Enqueue(ctx, dagName, dag, d.ID, intake.WebhookRuntimeParams(string(d.Body), headers))
+	err = s.cfg.Runs.Enqueue(ctx, wh, dag, d.ID, intake.WebhookRuntimeParams(string(d.Body), headers))
 	switch {
 	case errors.Is(err, ErrInvalidRun):
 		record(OutcomeFailed, "", err.Error())
