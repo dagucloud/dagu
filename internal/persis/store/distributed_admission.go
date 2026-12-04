@@ -377,6 +377,21 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 	return s.cleanupOrphanAdmissionSlots(ctx, staleThreshold, now)
 }
 
+// AdmissionOccupancy counts the dispatched runs of the queue queueName. A
+// run holds its admission slot from its reservation until it ends, across
+// its worker's claim and lease, so the count neither misses nor repeats a
+// run that changes hands meanwhile.
+func (s *DispatchTaskStore) AdmissionOccupancy(ctx context.Context, queueName string, staleThreshold time.Duration) (int, error) {
+	if err := s.validateAdmissionConfigured(); err != nil {
+		return 0, err
+	}
+	staleThreshold = normalizeDispatchReservationTTL(staleThreshold)
+	if err := s.CleanupAdmissions(ctx, staleThreshold); err != nil {
+		return 0, err
+	}
+	return s.dispatchAdmissionOccupancy(ctx, queueName, 0, staleThreshold)
+}
+
 func (s *DispatchTaskStore) validateAdmissionRequest(req dispatch.DispatchAdmissionRequest) error {
 	if err := s.validateAdmissionConfigured(); err != nil {
 		return err

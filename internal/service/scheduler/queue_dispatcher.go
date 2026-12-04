@@ -716,6 +716,21 @@ func (d *queueDispatcher) queueCapacity(
 		capacity.localAliveCount = localAliveCount
 	}
 
+	if d.dispatchAdmissionStore != nil {
+		// A dispatched run holds its admission slot from its reservation
+		// until it ends, so counting slots misses no run waiting for a
+		// worker and counts no run twice while a worker takes it.
+		occupancy, err := d.dispatchAdmissionStore.AdmissionOccupancy(ctx, queueName, d.leaseStaleThresholdOrDefault())
+		if err != nil {
+			logger.Error(ctx, "Failed to count distributed queue admissions", tag.Error(err), tag.Queue(queueName))
+			capacity.availability = queueDistributedStateUnavailable
+			capacity.err = fmt.Errorf("count distributed queue admissions: %w", err)
+			return capacity
+		}
+		capacity.distributedAliveCount = occupancy
+		return capacity
+	}
+
 	distributedAliveCount, err := d.countActiveDistributedRuns(ctx, queueName)
 	if err != nil {
 		logger.Error(ctx, "Failed to count distributed leases", tag.Error(err), tag.Queue(queueName))
@@ -725,9 +740,6 @@ func (d *queueDispatcher) queueCapacity(
 	}
 	capacity.distributedAliveCount = distributedAliveCount
 
-	// A dispatched run whose task waits for a worker holds its slot. Its
-	// admission's slot is not counted here as well: the task is counted until
-	// a worker takes it, and its lease after, so each run counts once.
 	outstandingDispatchCount, err := d.countOutstandingDispatchReservations(ctx, queueName)
 	if err != nil {
 		logger.Error(ctx, "Failed to count outstanding distributed dispatch reservations", tag.Error(err), tag.Queue(queueName))

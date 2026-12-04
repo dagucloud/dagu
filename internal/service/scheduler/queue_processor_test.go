@@ -608,23 +608,7 @@ func TestQueueProcessor_AdmittedDispatchHoldsSlotFromLocalRun(t *testing.T) {
 	f.withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold),
 		WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
 
-	reservation, err := admissionStore.ReserveAdmission(f.ctx, dispatch.DispatchAdmissionRequest{
-		QueueName:      f.dag.Name,
-		MaxConcurrency: 1,
-		AttemptKey:     "remote-attempt-key",
-		AttemptID:      "remote-attempt",
-		DAGRun:         ir.NewDAGRunRef(f.dag.Name, "run-remote"),
-		StaleThreshold: time.Minute,
-	})
-	require.NoError(t, err)
-	require.True(t, reservation.Reserved)
-	require.NoError(t, admissionStore.BindAdmission(f.ctx, dispatch.DispatchAdmissionBindRequest{
-		ReservationToken: reservation.ReservationToken,
-		Task: &dispatch.DispatchTask{
-			Operation: dispatch.DispatchOperationStart, DAGRunID: "run-remote", Target: f.dag.Name,
-			QueueName: f.dag.Name, AttemptID: "remote-attempt", AttemptKey: "remote-attempt-key",
-		},
-	}))
+	admitBound(t, f, admissionStore, "run-remote")
 	f.enqueueRuns(1)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
@@ -633,6 +617,60 @@ func TestQueueProcessor_AdmittedDispatchHoldsSlotFromLocalRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1, "the local run started beside the admitted dispatch")
 	assert.Contains(t, f.logs(), "Max concurrency reached")
+}
+
+// A dispatch another coordinator admits after this scheduler last read the
+// shared dispatch records still holds its slot: the count does not come
+// from a cache that is refreshed only now and then.
+func TestQueueProcessor_AdmissionFromAnotherCoordinatorHoldsSlot(t *testing.T) {
+	f := newQueueFixture(t).withDAG("other-admission-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold),
+		WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+	// The scheduler reads the queue's dispatch state once, as on an earlier
+	// pass.
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	other := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	admitBound(t, f, other, "run-remote")
+	f.enqueueRuns(1)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the local run started beside another coordinator's admitted dispatch")
+	assert.Contains(t, f.logs(), "Max concurrency reached")
+}
+
+// admitBound reserves the one slot of f's queue for the run runID through
+// admissions and binds its dispatch task, which waits for a worker.
+func admitBound(t *testing.T, f *queueFixture, admissions dispatch.DispatchAdmissionStore, runID string) {
+	t.Helper()
+	reservation, err := admissions.ReserveAdmission(f.ctx, dispatch.DispatchAdmissionRequest{
+		QueueName:      f.dag.Name,
+		MaxConcurrency: 1,
+		AttemptKey:     runID + "-key",
+		AttemptID:      runID + "-attempt",
+		DAGRun:         ir.NewDAGRunRef(f.dag.Name, runID),
+		StaleThreshold: time.Minute,
+	})
+	require.NoError(t, err)
+	require.True(t, reservation.Reserved)
+	require.NoError(t, admissions.BindAdmission(f.ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: reservation.ReservationToken,
+		Task: &dispatch.DispatchTask{
+			Operation: dispatch.DispatchOperationStart, DAGRunID: runID, Target: f.dag.Name,
+			QueueName: f.dag.Name, AttemptID: runID + "-attempt", AttemptKey: runID + "-key",
+		},
+	}))
 }
 
 func TestQueueProcessor_SelectRunnableQueueItemsSkipsOutstandingReservations(t *testing.T) {

@@ -420,3 +420,49 @@ func countRejectReason(results []admissionReserveResult, reason dispatch.Dispatc
 	}
 	return count
 }
+
+// An admitted run counts once in its queue's occupancy at every step of its
+// worker's handoff: while its task waits, while a worker claims it, once the
+// worker's lease is written beside the claim, and after the claim is gone.
+func TestDispatchAdmissionStore_OccupancyCountsRunOnceAcrossHandoff(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := newDispatchAdmissionTestStores(t)
+	s := stores.first
+	occupancy := func(step string) {
+		t.Helper()
+		count, err := s.AdmissionOccupancy(ctx, "queue-a", time.Minute)
+		require.NoError(t, err)
+		assert.Equal(t, 1, count, step)
+	}
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1)
+	result := reserveAdmission(ctx, s, req)
+	require.NoError(t, result.err)
+	require.True(t, result.decision.Reserved)
+	occupancy("reserved")
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: result.decision.ReservationToken,
+		Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+	}))
+	occupancy("waiting for a worker")
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a", ClaimTimeout: time.Minute})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	occupancy("claimed")
+	now := time.Now().UTC().UnixMilli()
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: req.AttemptKey, DAGRun: req.DAGRun, Root: req.DAGRun, AttemptID: req.AttemptID,
+		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now,
+	}))
+	occupancy("claimed and leased")
+	require.NoError(t, s.DeleteClaim(ctx, claimed.ClaimToken))
+	occupancy("leased")
+
+	require.NoError(t, s.FinalizeAdmissionAttempt(ctx, req.AttemptKey))
+	require.NoError(t, stores.leaseStore.Delete(ctx, req.AttemptKey))
+	count, err := s.AdmissionOccupancy(ctx, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Zero(t, count, "ended")
+}
