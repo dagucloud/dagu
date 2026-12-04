@@ -99,4 +99,5 @@ func TestGitSyncStoreRefusesURLCredentials(t *testing.T) {
 		require.Error(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: repo}), repo)
 	}
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git"}))
+	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: `C:\repos\dags`}), "a local path is no URL")
 }

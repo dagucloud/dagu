@@ -2489,10 +2489,10 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 
 	// Start periodic sync if interval > 0, unless Stop came during the
 	// initial sync.
-	if s.cfg.AutoSync.Enabled && s.cfg.AutoSync.Interval > 0 {
+	if interval := s.cfg.AutoSync.Interval; s.cfg.AutoSync.Enabled && interval > 0 {
 		s.loopMu.Lock()
 		if s.stopCh == stop && s.running {
-			s.loops.Go(func() { s.runAutoSync(ctx, stop) })
+			s.loops.Go(func() { s.runAutoSync(ctx, stop, time.Duration(interval)*time.Second) })
 		}
 		s.loopMu.Unlock()
 	}
@@ -2516,8 +2516,8 @@ func (s *serviceImpl) Stop() error {
 }
 
 // runAutoSync runs the auto-sync loop.
-func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}) {
-	ticker := time.NewTicker(time.Duration(s.cfg.AutoSync.Interval) * time.Second)
+func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
