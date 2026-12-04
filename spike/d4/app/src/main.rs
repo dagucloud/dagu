@@ -310,6 +310,11 @@ fn ws_send(streams: State<'_, Streams>, id: u32, data: String) -> Result<(), Str
 }
 
 #[tauri::command(async)]
+fn note(msg: String) {
+    log(&msg);
+}
+
+#[tauri::command(async)]
 fn stream_close(streams: State<'_, Streams>, id: u32) {
     streams.close(id);
 }
@@ -359,7 +364,6 @@ fn close_latency(stats: &Value, since: i64) -> Value {
         .into_iter()
         .flatten()
         .filter_map(|c| c["at"].as_i64())
-        .filter(|at| *at >= since)
         .max();
     json!(max.map(|at| (at - since) as f64 / 1000.0))
 }
@@ -445,7 +449,7 @@ fn main() {
                 on_window_destroyed(window.app_handle().clone());
             }
         })
-        .invoke_handler(tauri::generate_handler![sse_open, ws_open, ws_send, stream_close, phase])
+        .invoke_handler(tauri::generate_handler![sse_open, ws_open, ws_send, stream_close, note, phase])
         .setup(|app| {
             let handle = app.handle().clone();
             thread::spawn(move || {
@@ -456,11 +460,18 @@ fn main() {
                 thread::sleep(Duration::from_secs(5));
                 std::process::exit(3);
             });
+            let skip: Vec<String> = std::env::var("D4_SKIP")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            let script = format!("window.__d4skip = {};\n{PROBE_JS}", json!(skip));
             let url = if cfg!(windows) { "https://dagu.localhost/" } else { "dagu://localhost/" };
             let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::CustomProtocol(url.parse()?))
                 .title("D4 probe")
                 .inner_size(1280.0, 800.0)
-                .initialization_script(PROBE_JS);
+                .initialization_script(&script);
             #[cfg(windows)]
             let builder = builder.use_https_scheme(true);
             builder.build()?;

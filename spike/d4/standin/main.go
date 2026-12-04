@@ -135,6 +135,7 @@ func echo(w http.ResponseWriter, r *http.Request) {
 		"method":      r.Method,
 		"contentType": r.Header.Get("Content-Type"),
 		"query":       r.URL.RawQuery,
+		"now":         time.Now().UnixMicro(),
 	}
 	ct := r.Header.Get("Content-Type")
 	if len(ct) >= 19 && ct[:19] == "multipart/form-data" {

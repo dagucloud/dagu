@@ -37,7 +37,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb gdb
           dpkg -s libwebkit2gtk-4.1-0 | grep Version
       - name: Restore Cargo cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -78,40 +78,9 @@ jobs:
           esac
           ls -la
       - name: Run probe
-        run: |
-          T="$RUNNER_TEMP"
-          EXE=""
-          if [ "$RUNNER_OS" = Windows ]; then EXE=".exe"; fi
-          export DAGU_HOME="$T/dagu-home"
-          export DAGU_AUTH_MODE=none
-          "$T/dagu/dagu$EXE" start-all --port 8080 > "$T/dagu.log" 2>&1 &
-          for _ in $(seq 1 60); do
-            curl -sf http://127.0.0.1:8080/api/v1/health > /dev/null && break
-            sleep 1
-          done
-          curl -sf http://127.0.0.1:8080/api/v1/health
-          echo
-          export D4_SOCK="$T/d4.sock"
-          "$T/standin$EXE" -sock "$D4_SOCK" -upstream http://127.0.0.1:8080 > "$T/standin.log" 2>&1 &
-          sleep 2
-          export D4_OUT="$T/d4-result.json"
-          APP="spike/d4/app/target/release/d4-probe$EXE"
-          status=0
-          if [ "$RUNNER_OS" = Linux ]; then
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a "$APP" || status=$?
-          else
-            "$APP" || status=$?
-          fi
-          echo "probe exit: $status"
-          if [ -f "$D4_OUT" ]; then
-            {
-              echo "### ${{ matrix.os }} (exit $status)"
-              echo '```json'
-              cat "$D4_OUT"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          exit "$status"
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+        run: bash spike/d4/run.sh
       - name: Show logs
         if: always()
         run: |
@@ -123,6 +92,6 @@ jobs:
         with:
           name: d4-result-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/d4-result.json
+            ${{ runner.temp }}/d4-*.json
             ${{ runner.temp }}/standin.log
           if-no-files-found: ignore

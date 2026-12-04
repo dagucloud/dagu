@@ -27,6 +27,21 @@
     return b;
   };
   const stats = async () => (await fetch('/__probe/stats')).json();
+  const skip = new Set(window.__d4skip || []);
+  let note = () => {};
+
+  // Offset in microseconds from this page's clock to the server's, from the
+  // fastest of several round trips.
+  async function clockOffsetUs() {
+    let best = null;
+    for (let i = 0; i < 20; i++) {
+      const t0 = nowUs();
+      const j = await (await fetch('/__probe/echo?clock=' + i)).json();
+      const t1 = nowUs();
+      if (!best || t1 - t0 < best.rtt) best = { rtt: t1 - t0, offset: j.now - (t0 + t1) / 2 };
+    }
+    return best.offset;
+  }
 
   async function tauriCore() {
     for (let i = 0; i < 200 && !window.__TAURI__; i++) await sleep(50);
@@ -138,10 +153,16 @@
       ['PUT', 'bytes-1KiB', pattern(1024)],
       ['PATCH', 'bytes-1KiB', pattern(1024)],
       ['DELETE', 'bytes-1KiB', pattern(1024)],
+      ['PUT', 'file-256KiB', new File([pattern(256 << 10)], 'a.bin', { type: 'application/octet-stream' })],
     ];
     const out = {};
     for (const [method, name, body] of cases) {
       const key = method + ' ' + name;
+      if (skip.has(key)) {
+        out[key] = { skipped: true };
+        continue;
+      }
+      await note('body case ' + key);
       try {
         const bytes = body == null ? new Uint8Array(0) : new Uint8Array(await new Response(body).arrayBuffer());
         const r = await fetch('/__probe/echo', { method, body });
@@ -156,7 +177,9 @@
         out[key] = { ok: false, error: String(e) };
       }
     }
-    try {
+    if (skip.has('POST formdata-256KiB')) out['POST formdata-256KiB'] = { skipped: true };
+    else try {
+      await note('body case POST formdata-256KiB');
       const file = pattern(256 << 10);
       const fd = new FormData();
       fd.append('field', 'value');
@@ -171,7 +194,9 @@
     } catch (e) {
       out['POST formdata-256KiB'] = { ok: false, error: String(e) };
     }
-    try {
+    if (skip.has('POST readablestream')) out['POST readablestream'] = { skipped: true };
+    else try {
+      await note('body case POST readablestream');
       const rs = new ReadableStream({
         start(c) {
           c.enqueue(pattern(1024));
@@ -257,13 +282,16 @@
   async function sse(core) {
     const out = {};
     {
+      const offset = await clockOffsetUs();
+      out.clockOffsetUs = Math.round(offset);
       const lat = [];
       const s = openSse(core, '/__probe/sse?count=200&interval=20', (name, data) => {
-        if (name === 'message') lat.push((nowUs() - JSON.parse(data).t) / 1000);
+        if (name === 'message') lat.push((nowUs() + offset - JSON.parse(data).t) / 1000);
       });
       out.openStatus = await within(s.opened, 5000, 'sse open');
       out.endError = await within(s.ended, 30000, 'sse end');
       out.latencyMs = summarize(lat);
+      out.latencyFirst10Ms = lat.slice(0, 10).map(round);
     }
     {
       let got = 0;
@@ -364,6 +392,7 @@
       return;
     }
     const report = (name, data) => core.invoke('phase', { name, data });
+    note = (msg) => core.invoke('note', { msg });
     try {
       if (phase === 'ui') {
         const result = { ui: await uiLoad() };
