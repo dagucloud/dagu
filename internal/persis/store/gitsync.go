@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
@@ -110,16 +109,15 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 // which would be stored in plain text.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	repo := cfg.Repository
-	// A local path, C:\repo on Windows included, is no URL.
-	isLocal := filepath.IsAbs(repo) || filepath.VolumeName(repo) != "" || (len(repo) > 1 && repo[1] == ':')
-	if !isLocal && !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
+	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
 		// A clone takes a URL without a scheme as an HTTPS one.
 		repo = "https://" + repo
 	}
 	u, parseErr := url.Parse(repo)
 	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
-	if isHTTP && (parseErr != nil || u.User != nil) {
-		// A URL that does not parse may still carry credentials.
+	// Credentials need an @; a URL that does not parse, such as a local
+	// Windows path taken as one, carries none without it.
+	if isHTTP && ((parseErr == nil && u.User != nil) || (parseErr != nil && strings.Contains(repo, "@"))) {
 		return errGitSyncURLCredentials
 	}
 	rec := gitSyncRecord{
