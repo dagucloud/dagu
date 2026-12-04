@@ -122,7 +122,16 @@ func (a *API) DeleteIncidentProvider(ctx context.Context, request api.DeleteInci
 	if err := a.requireProviderManagement(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.incidentService.DeleteProvider(ctx, request.ProviderId); err != nil {
+	err := a.checkProjects(ctx, incidentmodel.ErrProviderInUse, func(ctx context.Context, target *API) error {
+		if target.incidentService == nil {
+			return errProjectSettingsUnreadable
+		}
+		return target.incidentService.CheckProviderUnused(ctx, request.ProviderId)
+	})
+	if err == nil {
+		err = a.incidentService.DeleteProvider(ctx, request.ProviderId)
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, incidentmodel.ErrProviderNotFound):
 			return nil, incidentNotFound(err.Error())
@@ -332,7 +341,7 @@ func (a *API) requireIncidentManagement(ctx context.Context) error {
 	if a.incidentService == nil {
 		return errIncidentManagementNotAvailable
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return err
 	}
 	return a.requireLicensedIncidentManagement()

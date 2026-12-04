@@ -80,6 +80,10 @@ func (s notificationServiceStub) DeleteChannel(context.Context, string) error {
 	return nil
 }
 
+func (s notificationServiceStub) CheckChannelUnused(context.Context, string) error {
+	return nil
+}
+
 func (s notificationServiceStub) SendTest(context.Context, string, string, eventstore.EventType, ...notificationservice.TestOption) ([]notificationservice.TestResult, error) {
 	return nil, nil
 }

@@ -14,8 +14,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
@@ -278,6 +281,53 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
 }
 
+// errProjectSettingsUnreadable is what a check of checkProjects returns when
+// a project's settings it needs did not open.
+var errProjectSettingsUnreadable = errors.New("the project's settings cannot be read")
+
+// checkProjects calls check with the API of each registered project while
+// projects are on, the default project's included, under strict reads. It
+// returns the first error that wraps inUse, naming its project. Any other
+// failure, as a record or a project's settings that cannot be read, fails
+// the check with 503 naming the project, since the check cannot tell that
+// the project does not use what it checks. A project being deleted counts,
+// since a refused delete keeps its settings.
+func (a *API) checkProjects(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
+	if a.projectRequests == nil || a.projectAPIs == nil {
+		return nil
+	}
+	ctx = persis.WithStrictReads(ctx)
+	// Every project counts, whatever the caller's role in it.
+	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
+	if err != nil {
+		return err
+	}
+	for _, access := range projects {
+		p := access.Project
+		target, ok := a, true
+		if !strings.EqualFold(p.Name, project.DefaultName) {
+			target, ok = a.projectAPIs(p)
+		}
+		err := errProjectSettingsUnreadable
+		if ok {
+			err = check(ctx, target)
+		}
+		switch {
+		case err == nil:
+		case errors.Is(err, inUse):
+			return fmt.Errorf("project %s: %w", p.Name, err)
+		default:
+			logger.Warn(ctx, "Failed to check a project's settings", tag.Name(p.Name), tag.Error(err))
+			return &Error{
+				HTTPStatus: http.StatusServiceUnavailable,
+				Code:       api.ErrorCodeInternalError,
+				Message:    fmt.Sprintf("project %s: its settings cannot be read", p.Name),
+			}
+		}
+	}
+	return nil
+}
+
 // hasDAG reports whether dags has a DAG called name. A DAG that cannot be
 // read counts, since its file exists.
 func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
@@ -323,6 +373,45 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 	return target.Webhooks, nil
 }
 
+// webhookManager creates and changes the webhooks of one project's DAGs.
+type webhookManager interface {
+	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
+	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
+	ListWebhooks(ctx context.Context) ([]*auth.Webhook, error)
+	DeleteWebhook(ctx context.Context, dagName string) error
+	RegenerateWebhookToken(ctx context.Context, dagName string) (*authservice.CreateWebhookResult, error)
+	ToggleWebhook(ctx context.Context, dagName string, enabled bool) (*auth.Webhook, error)
+	ConfigureWebhookProfiles(ctx context.Context, dagName string, allowedProfiles []string) (*auth.Webhook, error)
+	CreateWebhookProfileToken(ctx context.Context, dagName, name, profile, creatorID string) (*authservice.CreateWebhookResult, error)
+	RevokeWebhookProfileToken(ctx context.Context, dagName, tokenID string) (*auth.Webhook, error)
+	EnableWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*authservice.WebhookHMACSecretResult, error)
+	ConfigureWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*auth.Webhook, error)
+	RegenerateWebhookHMACSecret(ctx context.Context, dagName string) (*authservice.WebhookHMACSecretResult, error)
+	DisableWebhookHMAC(ctx context.Context, dagName string) (*auth.Webhook, error)
+}
+
+// webhookManagement checks that the caller may manage webhooks and returns
+// the manager of the webhooks of the API's project.
+func (a *API) webhookManagement(ctx context.Context) (webhookManager, error) {
+	if err := a.requireWebhookManagement(ctx); err != nil {
+		return nil, err
+	}
+	if !a.inOtherProject() {
+		return a.authService, nil
+	}
+	webhooks, err := a.dagWebhooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	store, ok := webhooks.(auth.WebhookStore)
+	if !ok {
+		return nil, errWebhookManagementDisabled
+	}
+	// The service is used only for the webhooks of store, which it hashes
+	// and encrypts as the server's auth service does.
+	return authservice.New(nil, authservice.Config{}, authservice.WithWebhookStore(store)), nil
+}
+
 // serviceWebhooks reaches the webhooks that the auth service keeps.
 type serviceWebhooks struct {
 	service AuthService
@@ -350,6 +439,22 @@ func (a *API) requireDeveloperInScope(ctx context.Context) error {
 // project a request addresses, and otherwise server-wide.
 func (a *API) requireOperatorInScope(ctx context.Context) error {
 	return a.requireRoleInScope(ctx, auth.Role.CanExecute, a.requireOperatorOrAbove)
+}
+
+// requireManagerInScope requires the manager role or above: in the project
+// a request addresses, and otherwise server-wide.
+func (a *API) requireManagerInScope(ctx context.Context) error {
+	return a.requireRoleInScope(ctx, auth.Role.CanManageAudit, a.requireManagerOrAbove)
+}
+
+// requireProfileDefaultsRole requires the role that changes the profile
+// defaults of the project a request addresses: developer or above in a
+// project other than the default one, and admin otherwise.
+func (a *API) requireProfileDefaultsRole(ctx context.Context) error {
+	if a.inOtherProject() {
+		return a.requireDeveloperInScope(ctx)
+	}
+	return a.requireAdmin(ctx)
 }
 
 // requireRoleInScope requires a role that allowed accepts in the project a

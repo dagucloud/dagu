@@ -75,6 +75,11 @@ type wikiWorkspaceVisibility struct {
 }
 
 func (a *API) knownWikiWorkspaceNames(ctx context.Context, required bool) (map[string]struct{}, error) {
+	// A project other than the default one has no v2 workspaces, so a
+	// directory of its wiki is an ordinary page directory.
+	if a.inOtherProject() {
+		return map[string]struct{}{}, nil
+	}
 	if a.workspaceStore == nil {
 		if required {
 			return nil, workspaceStoreUnavailable()
@@ -102,7 +107,8 @@ func (a *API) wikiWorkspaceVisibility(ctx context.Context) (wikiWorkspaceVisibil
 		return visibility, err
 	}
 	visibility.known = known
-	if a.authService == nil {
+	// In a project, the caller's role in the project covers its whole wiki.
+	if _, ok := projectScopeFrom(ctx); ok || a.authService == nil {
 		return visibility, nil
 	}
 	user, ok := auth.UserFromContext(ctx)
