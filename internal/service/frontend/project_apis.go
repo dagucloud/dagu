@@ -292,9 +292,9 @@ func projectBaseConfigStore(stores *persisfile.ProjectStores) dagsettings.BaseCo
 	return &projectBaseConfig{file: file, onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump}
 }
 
-// projectBaseConfig opens a project's base config store once the project's
-// DAG directory exists, since opening it would make that directory again.
-// Until then the project has no base config and a write fails.
+// projectBaseConfig is a project's base.yaml. A read never makes the
+// project's DAG directory, which a project whose DAGs all run in place may
+// lack; a write makes it, since base.yaml belongs there.
 type projectBaseConfig struct {
 	file     string
 	onChange func(context.Context)
@@ -303,14 +303,18 @@ type projectBaseConfig struct {
 	store *filebaseconfig.Store
 }
 
-func (b *projectBaseConfig) open() (*filebaseconfig.Store, error) {
+// open opens the store. Unless create is set, it fails with an error
+// wrapping os.ErrNotExist while the DAG directory is missing.
+func (b *projectBaseConfig) open(create bool) (*filebaseconfig.Store, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.store != nil {
 		return b.store, nil
 	}
-	if _, err := os.Stat(filepath.Dir(b.file)); err != nil {
-		return nil, fmt.Errorf("the project's DAG directory: %w", err)
+	if !create {
+		if _, err := os.Stat(filepath.Dir(b.file)); err != nil {
+			return nil, fmt.Errorf("the project's DAG directory: %w", err)
+		}
 	}
 	store, err := filebaseconfig.New(b.file, filebaseconfig.WithSkipDefault(true), filebaseconfig.WithOnChange(b.onChange))
 	if err != nil {
@@ -321,7 +325,7 @@ func (b *projectBaseConfig) open() (*filebaseconfig.Store, error) {
 }
 
 func (b *projectBaseConfig) GetSpec(ctx context.Context) (string, error) {
-	store, err := b.open()
+	store, err := b.open(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -332,7 +336,7 @@ func (b *projectBaseConfig) GetSpec(ctx context.Context) (string, error) {
 }
 
 func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
-	store, err := b.open()
+	store, err := b.open(true)
 	if err != nil {
 		return err
 	}

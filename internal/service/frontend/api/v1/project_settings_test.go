@@ -238,3 +238,23 @@ func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
 		Workspace:    &workspace,
 	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 }
+
+// A project without its DAG directory, as when all its DAGs run in place,
+// reads no base config, and a write makes the directory for its base.yaml.
+func TestProjectParam_BaseConfigWithoutDAGDirectory(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "inplace")
+	token := getAdminToken(t, server)
+	paths, err := server.Config.ProjectPaths("inplace")
+	require.NoError(t, err)
+	require.NoDirExists(t, paths.DAGsDir)
+
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=inplace"))
+	require.NoDirExists(t, paths.DAGsDir, "a read makes no DAG directory")
+
+	spec := "env:\n  - REGION: eu\n"
+	server.Client().Put("/api/v1/settings/base-config?project=inplace", api.UpdateBaseConfigJSONBody{Spec: spec}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=inplace"))
+	assert.FileExists(t, filepath.Join(paths.DAGsDir, "base.yaml"))
+}
