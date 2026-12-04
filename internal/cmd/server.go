@@ -145,7 +145,9 @@ func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectS
 		Status:    serviceregistry.ServiceStatusActive,
 		StartedAt: time.Now(),
 	}
-	if err := registry.Register(ctx, serviceregistry.ServiceNameServer, host); err != nil {
+	// The entry is renewed until unregister, not only until ctx ends, so it
+	// stays live while shutdown waits for the projects' pulls.
+	if err := registry.Register(context.WithoutCancel(ctx), serviceregistry.ServiceNameServer, host); err != nil {
 		return nil, fmt.Errorf("failed to register with service registry: %w", err)
 	}
 	return func() { registry.Unregister(context.WithoutCancel(ctx)) }, nil

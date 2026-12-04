@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -277,6 +278,13 @@ func (p *projectSyncs) read(stores *persisfile.ProjectStores) (*gitsync.Config, 
 // startLocked starts the sync of proj in the background. The caller holds
 // mu.
 func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config) {
+	// A missing DAG directory, such as one on a volume not mounted, is
+	// not made again by a pull.
+	if _, err := os.Stat(running.stores.Paths.DAGsDir); err != nil {
+		logger.Warn(p.ctx, "Not starting the git sync of a project whose DAG directory is missing",
+			slog.String("project", proj.Name), tag.Error(err))
+		return
+	}
 	var opts []gitsync.ServiceOption
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))

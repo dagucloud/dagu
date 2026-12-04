@@ -63,6 +63,8 @@ func TestProjectSyncs(t *testing.T) {
 	require.NoError(t, err)
 	opsPaths, err := cfg.ProjectPaths("ops")
 	require.NoError(t, err)
+	// A create makes the DAG directory; a sync makes none.
+	require.NoError(t, os.MkdirAll(opsPaths.DAGsDir, 0o750))
 
 	// The test's remote is a local path, which a clone does not take as a
 	// URL, so each clone is made beforehand where the sync keeps it.
