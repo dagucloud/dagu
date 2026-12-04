@@ -226,24 +226,18 @@ func libraryStores(stores *persisfile.ProjectStores) (*persis.DAGRepository, *pe
 	return dags, runs, nil
 }
 
-// libraryConfig returns cfg with the library's DAG directory and the run,
-// log, and artifact directories of the library runs that runs records.
-func libraryConfig(cfg *config.Config, runs *persisfile.ProjectStores) *config.Config {
-	libraryCfg := projectConfig(cfg, runs)
-	libraryCfg.Paths.DAGsDir = cfg.Paths.AltDAGsDir
-	return libraryCfg
-}
-
 // libraryAPIOptions returns the options that give a project's API the run
 // logs and artifacts of the library runs that runs records. The project's
 // settings stay those of the project. Library DAGs are not scheduled, so
-// the API keeps no backfills, and never shows a project DAG's of the same
-// name.
+// the API keeps no backfills, slots, or scheduler state, and never shows a
+// project DAG's of the same name.
 func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
 	return []apiv1.APIOption{
 		apiv1.WithRunDirs(runs.Paths.LogDir, runs.Paths.ArtifactDir),
 		apiv1.WithArtifactRepository(runs.ArtifactRepository),
 		apiv1.WithBackfillStore(nil),
+		apiv1.WithPeriodStore(nil),
+		apiv1.WithSchedulerStateStore(nil),
 	}
 }
 
@@ -460,9 +454,14 @@ func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Projec
 	return perProject.ForProject(p.ID)
 }
 
-// projectRunManager returns the manager of the runs of p.
-func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores) runtime.Manager {
-	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, runtime.WithManagerProject(p.Name))
+// projectRunManager returns the manager of the runs of p, or of the library
+// DAGs that run in p when library is set.
+func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, library bool) runtime.Manager {
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if library {
+		opts = append(opts, runtime.WithManagerLibrary())
+	}
+	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, opts...)
 }
 
 // projectCoordinator returns cc addressing the runs of p's own DAGs, or of

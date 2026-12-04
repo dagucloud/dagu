@@ -955,11 +955,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				if dags, runs, err = libraryStores(stores); err != nil {
 					return nil, err
 				}
-				pcfg = libraryConfig(cfg, runs)
+				pcfg = projectConfig(cfg, runs)
 				opts = append(opts, libraryAPIOptions(runs)...)
 			}
 			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
-				projectRunManager(pcfg, p, runs), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
+				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
 		}
 	}
 
