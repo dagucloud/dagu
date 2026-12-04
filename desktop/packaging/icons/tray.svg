@@ -1,0 +1,5 @@
+<!-- The DaguMark of ui/src/components/DaguMark.tsx in black, for a macOS template image. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <path d="M15 8.5C29.5 11 37.5 17 37.5 24C37.5 31 29.5 37 15 39.5" stroke="#000" stroke-width="9.5" stroke-linecap="round"/>
+  <circle cx="11.5" cy="24" r="5.4" fill="#000"/>
+</svg>

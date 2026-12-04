@@ -30,6 +30,7 @@ embedded engine API.
 - `api/v1/`: OpenAPI source and generated Go server types.
 - `proto/`: coordinator and index protobuf APIs.
 - `ui/`: React and TypeScript frontend.
+- `desktop/`: Dagu Desktop, the Tauri app of RFC 033.
 - `specs/`: normative behavior specifications.
 - `conformance/`: binary-level tests for those specifications.
 - `internal/intg/`: Go integration tests.
