@@ -899,6 +899,12 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
 
+	// Local files under an excluded path belong to another sync.
+	for itemID, itemState := range state.Items {
+		if itemState.Status == StatusUntracked && s.isExcluded(itemID+s.syncItemFileExtension(itemID, itemState)) {
+			delete(state.Items, itemID)
+		}
+	}
 	return nil
 }
 

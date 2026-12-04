@@ -39,6 +39,10 @@ func TestExcludedPaths(t *testing.T) {
 	// which both land there.
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "wiki", "projects")
 	assert.Equal(t, []string{"wiki/projects", "wiki/projects", "docs/projects"}, gitsync.ExcludedPaths(cfg, global, nil))
+	cfg.Paths.WikiDir = filepath.Join(root, "shared")
+	cfg.Paths.ProjectsDir = cfg.Paths.WikiDir
+	assert.Equal(t, []string{"wiki", "docs"}, gitsync.ExcludedPaths(cfg, global, nil), "a wiki folder that is projects_dir")
+	cfg.Paths.WikiDir = ""
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 
 	sshGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host/srv/dags.git"}
@@ -171,6 +175,29 @@ func TestPullRefusesCloneOfOtherRepository(t *testing.T) {
 	_, err := svc.Pull(ctx)
 	require.ErrorContains(t, err, "remove the clone")
 	assert.NoFileExists(t, filepath.Join(dagsDir, "old.yaml"))
+}
+
+// A local file under an excluded path is not listed as untracked.
+func TestStatusLeavesExcludedLocalFilesOut(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dagsDir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "main.yaml"), []byte("steps: []\n"), 0o600))
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: "github.com/acme/dags",
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"), gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) {
+		return []string{"."}, nil
+	}))
+
+	status, err := svc.GetStatus(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, status.Items)
+	_, err = svc.GetSyncItemStatus(context.Background(), "main")
+	require.Error(t, err)
 }
 
 // A legacy docs/ directory that a project owns does not stand beside wiki/

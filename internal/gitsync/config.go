@@ -165,7 +165,7 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 }
 
 // projectsDirWithin returns the slash path of projectsDir relative to
-// root, and reports whether it lies inside root. Paths are compared after
+// root, "." when they are one, and reports whether it lies inside root. Paths are compared after
 // resolving links and without regard to case, as a case-insensitive volume
 // may spell one directory two ways; exclusions match so anyway.
 func projectsDirWithin(projectsDir, root string) (string, bool) {
@@ -173,7 +173,7 @@ func projectsDirWithin(projectsDir, root string) (string, bool) {
 		return "", false
 	}
 	rel, err := filepath.Rel(strings.ToLower(resolvedPath(root)), strings.ToLower(resolvedPath(projectsDir)))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
