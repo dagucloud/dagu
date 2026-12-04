@@ -39,22 +39,11 @@ dagu status my-workflow.yaml
 ### Programmatic Usage
 
 ```javascript
-const { execute, getDaguPath } = require('@dagucloud/dagu');
+const { runBinary } = require('@dagucloud/dagu');
 
-// Get path to the binary
-const daguPath = getDaguPath();
-
-// Execute dagu commands
-const child = execute(['start', 'workflow.yaml']);
-
-// Or use async/await
-const { executeAsync } = require('@dagucloud/dagu');
-
-async function runWorkflow() {
-  const result = await executeAsync(['start', 'workflow.yaml']);
-  console.log('Exit code:', result.code);
-  console.log('Output:', result.stdout);
-}
+// Runs dagu with the current terminal and waits for it to finish.
+// If dagu fails, the current process exits with the same status.
+runBinary('start', 'workflow.yaml');
 ```
 
 ## Supported Platforms
@@ -64,8 +53,6 @@ This package provides pre-built binaries for:
 - **Linux**: x64, arm64, arm (v6/v7), ia32, ppc64le, s390x
 - **macOS**: x64 (Intel), arm64 (Apple Silicon)  
 - **Windows**: x64, ia32, arm64
-- **FreeBSD**: x64, arm64
-- **OpenBSD**: x64, arm64
 
 If your platform is not supported, please build from source: https://github.com/dagucloud/dagu#building-from-source
 
