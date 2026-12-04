@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -432,7 +433,7 @@ func TestDispatchAdmissionStore_OccupancyCountsRunOnceAcrossHandoff(t *testing.T
 	s := stores.first
 	occupancy := func(step string) {
 		t.Helper()
-		count, err := s.AdmissionOccupancy(ctx, "queue-a", time.Minute)
+		count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
 		require.NoError(t, err)
 		assert.Equal(t, 1, count, step)
 	}
@@ -462,7 +463,81 @@ func TestDispatchAdmissionStore_OccupancyCountsRunOnceAcrossHandoff(t *testing.T
 
 	require.NoError(t, s.FinalizeAdmissionAttempt(ctx, req.AttemptKey))
 	require.NoError(t, stores.leaseStore.Delete(ctx, req.AttemptKey))
-	count, err := s.AdmissionOccupancy(ctx, "queue-a", time.Minute)
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
 	require.NoError(t, err)
 	assert.Zero(t, count, "ended")
+}
+
+// beforeClaimsList runs hook once, before the first listing of the claims.
+type beforeClaimsList struct {
+	persis.Collection
+	hook func()
+}
+
+func (c *beforeClaimsList) List(ctx context.Context, q persis.ListQuery) (*persis.Page, error) {
+	if q.Prefix == "claims/" && c.hook != nil {
+		hook := c.hook
+		c.hook = nil
+		hook()
+	}
+	return c.Collection.List(ctx, q)
+}
+
+// A claimed task that returns to the queue while the cleanup reads the
+// claims keeps its reservation: the cleanup misses it among the claims, as
+// it is gone there, but finds it queued again, so the queue stays full.
+func TestDispatchAdmissionStore_CleanupKeepsTaskRequeuedDuringRead(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
+	s := store.NewDispatchTaskStore(col,
+		store.WithDispatchAdmissionLiveness(
+			store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
+			store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
+		),
+		store.WithDispatchReservationTTL(25*time.Millisecond),
+	)
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1)
+	result := reserveAdmission(ctx, s, req)
+	require.NoError(t, result.err)
+	require.True(t, result.decision.Reserved)
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: result.decision.ReservationToken,
+		Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+	}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a", ClaimTimeout: time.Minute})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	time.Sleep(50 * time.Millisecond)
+
+	col.hook = func() { require.NoError(t, s.ReleaseClaim(ctx, claimed.ClaimToken)) }
+	count, err := s.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", 25*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
+
+// Another project's tasks and leases do not fill a queue of the same name.
+func TestDispatchAdmissionStore_OccupancyKeepsProjectsApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := newDispatchAdmissionTestStores(t)
+	weather := dispatch.ProjectScope{ID: "weather"}
+	task := dispatchAdmissionTask("queue-a", "weather-pending", "weather-pending")
+	task.Project = weather
+	require.NoError(t, stores.first.Enqueue(ctx, task))
+	now := time.Now().UTC().UnixMilli()
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "weather-lease", DAGRun: ir.NewDAGRunRef("dag-a", "run-weather"), AttemptID: "weather-lease",
+		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now, Project: weather,
+	}))
+
+	count, err := stores.first.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	count, err = stores.first.AdmissionOccupancy(ctx, weather, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
 }

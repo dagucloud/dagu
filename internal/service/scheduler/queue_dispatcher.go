@@ -720,7 +720,7 @@ func (d *queueDispatcher) queueCapacity(
 		// A dispatched run holds its admission slot from its reservation
 		// until it ends, so counting slots misses no run waiting for a
 		// worker and counts no run twice while a worker takes it.
-		occupancy, err := d.dispatchAdmissionStore.AdmissionOccupancy(ctx, queueName, d.leaseStaleThresholdOrDefault())
+		occupancy, err := d.dispatchAdmissionStore.AdmissionOccupancy(ctx, dispatch.ProjectScope{}, queueName, d.leaseStaleThresholdOrDefault())
 		if err != nil {
 			logger.Error(ctx, "Failed to count distributed queue admissions", tag.Error(err), tag.Queue(queueName))
 			capacity.availability = queueDistributedStateUnavailable

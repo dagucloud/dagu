@@ -1539,7 +1539,7 @@ func (s *queueConditionAdmissionStore) CleanupAdmissions(context.Context, time.D
 	return nil
 }
 
-func (s *queueConditionAdmissionStore) AdmissionOccupancy(context.Context, string, time.Duration) (int, error) {
+func (s *queueConditionAdmissionStore) AdmissionOccupancy(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 

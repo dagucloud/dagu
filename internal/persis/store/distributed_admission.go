@@ -83,7 +83,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 		return nil, err
 	}
 
-	occupied, err := s.dispatchAdmissionOccupancy(ctx, req.QueueName, req.NonAdmissionOccupancy, staleThreshold)
+	occupied, err := s.dispatchAdmissionOccupancy(ctx, dispatch.ProjectScope{}, req.QueueName, req.NonAdmissionOccupancy, staleThreshold)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 			cleanupErr := s.deleteAdmissionRecordIfPresent(context.WithoutCancel(ctx), attemptID)
 			return nil, joinAdmissionCleanupError(err, cleanupErr)
 		}
-		legacyOccupancy, err := s.dispatchLegacyAdmissionOccupancy(ctx, req.QueueName, staleThreshold)
+		legacyOccupancy, err := s.dispatchLegacyAdmissionOccupancy(ctx, dispatch.ProjectScope{}, req.QueueName, staleThreshold)
 		if err != nil {
 			cleanupErr := s.deleteAdmissionRecordIfPresent(context.WithoutCancel(ctx), attemptID)
 			return nil, joinAdmissionCleanupError(err, cleanupErr)
@@ -248,7 +248,7 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 		}
 		if attemptPayload.State == dispatchAdmissionReserved &&
 			dispatchAdmissionAttemptExpired(attemptRec, attemptPayload, s.reservationTTL) {
-			evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL)
+			evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL, nil)
 			if err != nil {
 				return err
 			}
@@ -270,7 +270,7 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 			if attemptPayload.TaskFingerprint != taskFingerprint {
 				return dispatch.ErrDispatchAdmissionConflict
 			}
-			evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL)
+			evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL, nil)
 			if err != nil {
 				return err
 			}
@@ -313,7 +313,7 @@ func (s *DispatchTaskStore) ReleaseAdmissionToken(ctx context.Context, reservati
 		return err
 	}
 	if attemptPayload.State != dispatchAdmissionReserved {
-		evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL)
+		evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, attemptPayload, s.reservationTTL, nil)
 		if err != nil {
 			return err
 		}
@@ -354,6 +354,10 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 	if err != nil {
 		return err
 	}
+	// The claims are listed once for the pass. A listing older than a
+	// claim can miss it, so an attempt it finds no evidence for is checked
+	// again with a fresh listing before its reservation is dropped.
+	var claims *admissionClaims
 	for _, rec := range recs {
 		payload, err := dispatchAdmissionAttemptPayloadFromRecord(rec)
 		if err != nil {
@@ -363,7 +367,15 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 		if now.Sub(updatedAt) < staleThreshold {
 			continue
 		}
-		evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, payload, staleThreshold)
+		if claims == nil {
+			if claims, err = s.loadAdmissionClaims(ctx); err != nil {
+				return err
+			}
+		}
+		evidence, err := s.dispatchAdmissionHasExecutionEvidence(ctx, payload, staleThreshold, claims)
+		if err == nil && !evidence {
+			evidence, err = s.dispatchAdmissionHasExecutionEvidence(ctx, payload, staleThreshold, nil)
+		}
 		if err != nil {
 			return err
 		}
@@ -381,7 +393,7 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 // run holds its admission slot from its reservation until it ends, across
 // its worker's claim and lease, so the count neither misses nor repeats a
 // run that changes hands meanwhile.
-func (s *DispatchTaskStore) AdmissionOccupancy(ctx context.Context, queueName string, staleThreshold time.Duration) (int, error) {
+func (s *DispatchTaskStore) AdmissionOccupancy(ctx context.Context, scope dispatch.ProjectScope, queueName string, staleThreshold time.Duration) (int, error) {
 	if err := s.validateAdmissionConfigured(); err != nil {
 		return 0, err
 	}
@@ -389,7 +401,7 @@ func (s *DispatchTaskStore) AdmissionOccupancy(ctx context.Context, queueName st
 	if err := s.CleanupAdmissions(ctx, staleThreshold); err != nil {
 		return 0, err
 	}
-	return s.dispatchAdmissionOccupancy(ctx, queueName, 0, staleThreshold)
+	return s.dispatchAdmissionOccupancy(ctx, scope, queueName, 0, staleThreshold)
 }
 
 func (s *DispatchTaskStore) validateAdmissionRequest(req dispatch.DispatchAdmissionRequest) error {
@@ -424,8 +436,14 @@ func (s *DispatchTaskStore) validateAdmissionConfigured() error {
 	return nil
 }
 
+// dispatchAdmissionOccupancy counts the dispatched runs of scope's queue
+// queueName. Only the default project's own DAGs reserve admissions, so
+// the slots are theirs; tasks and leases admitted without a reservation are
+// counted for scope alone, since two projects' queues of the same name are
+// apart.
 func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 	ctx context.Context,
+	scope dispatch.ProjectScope,
 	queueName string,
 	nonAdmissionOccupancy int,
 	staleThreshold time.Duration,
@@ -434,7 +452,7 @@ func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 	if err != nil {
 		return 0, err
 	}
-	legacy, err := s.dispatchLegacyAdmissionOccupancy(ctx, queueName, staleThreshold)
+	legacy, err := s.dispatchLegacyAdmissionOccupancy(ctx, scope, queueName, staleThreshold)
 	if err != nil {
 		return 0, err
 	}
@@ -443,14 +461,15 @@ func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 
 func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 	ctx context.Context,
+	scope dispatch.ProjectScope,
 	queueName string,
 	staleThreshold time.Duration,
 ) (int, error) {
 	seen := make(map[string]struct{})
-	if err := s.addLegacyDispatchRecords(ctx, seen, queueName, dispatchPendingPrefix, staleThreshold); err != nil {
+	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchPendingPrefix, staleThreshold); err != nil {
 		return 0, err
 	}
-	if err := s.addLegacyDispatchRecords(ctx, seen, queueName, dispatchClaimsPrefix, staleThreshold); err != nil {
+	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchClaimsPrefix, staleThreshold); err != nil {
 		return 0, err
 	}
 
@@ -460,7 +479,7 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 	}
 	now := time.Now().UTC()
 	for _, lease := range leases {
-		if lease.AttemptKey == "" || !lease.IsFresh(now, staleThreshold) {
+		if lease.AttemptKey == "" || lease.Project != scope || !lease.IsFresh(now, staleThreshold) {
 			continue
 		}
 		if s.admissionAttemptExists(ctx, lease.AttemptKey) {
@@ -474,6 +493,7 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 func (s *DispatchTaskStore) addLegacyDispatchRecords(
 	ctx context.Context,
 	seen map[string]struct{},
+	scope dispatch.ProjectScope,
 	queueName string,
 	prefix string,
 	staleThreshold time.Duration,
@@ -488,7 +508,7 @@ func (s *DispatchTaskStore) addLegacyDispatchRecords(
 		if err != nil {
 			return err
 		}
-		if payload.Task == nil || payload.Task.QueueName != queueName {
+		if payload.Task == nil || payload.Task.QueueName != queueName || payload.Task.Project != scope {
 			continue
 		}
 		if payload.AdmissionReservationToken != "" {
@@ -664,22 +684,32 @@ func (s *DispatchTaskStore) markAdmissionAttemptBound(
 	return nil
 }
 
+// dispatchAdmissionHasExecutionEvidence reports whether the attempt's task
+// or run is still alive. claims, when not nil, is a listing of the claims to
+// use; nil lists them now. A task moving between pending and claims writes
+// the new record before it deletes the old one, so the pending record is
+// read on both sides of the claims: a move either way during the reads
+// leaves one of the three hits.
 func (s *DispatchTaskStore) dispatchAdmissionHasExecutionEvidence(
 	ctx context.Context,
 	attempt dispatchAdmissionAttemptPayload,
 	staleThreshold time.Duration,
+	claims *admissionClaims,
 ) (bool, error) {
-	if attempt.PendingRecordID != "" {
-		if _, err := s.col.Get(ctx, attempt.PendingRecordID); err == nil {
-			return true, nil
-		} else if !errors.Is(err, persis.ErrNotFound) {
+	pending, err := s.admissionPendingExists(ctx, attempt)
+	if err != nil || pending {
+		return pending, err
+	}
+	if claims == nil {
+		if claims, err = s.loadAdmissionClaims(ctx); err != nil {
 			return false, err
 		}
 	}
-
-	hasClaim, err := s.dispatchAdmissionHasClaim(ctx, attempt)
-	if err != nil || hasClaim {
-		return hasClaim, err
+	if claims.has(attempt) {
+		return true, nil
+	}
+	if pending, err = s.admissionPendingExists(ctx, attempt); err != nil || pending {
+		return pending, err
 	}
 
 	lease, err := s.admissionLeaseStore.Get(ctx, attempt.AttemptKey)
@@ -704,27 +734,58 @@ func (s *DispatchTaskStore) dispatchAdmissionHasExecutionEvidence(
 	}
 }
 
-func (s *DispatchTaskStore) dispatchAdmissionHasClaim(
-	ctx context.Context,
-	attempt dispatchAdmissionAttemptPayload,
-) (bool, error) {
-	recs, err := s.listDispatchRecords(ctx, dispatchClaimsPrefix)
-	if err != nil {
+// admissionPendingExists reports whether the attempt's pending task record
+// exists.
+func (s *DispatchTaskStore) admissionPendingExists(ctx context.Context, attempt dispatchAdmissionAttemptPayload) (bool, error) {
+	if attempt.PendingRecordID == "" {
+		return false, nil
+	}
+	_, err := s.col.Get(ctx, attempt.PendingRecordID)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, persis.ErrNotFound):
+		return false, nil
+	default:
 		return false, err
 	}
+}
+
+// admissionClaims is a listing of the claimed tasks, by reservation token
+// and attempt key.
+type admissionClaims struct {
+	tokens      map[string]struct{}
+	attemptKeys map[string]struct{}
+}
+
+func (s *DispatchTaskStore) loadAdmissionClaims(ctx context.Context) (*admissionClaims, error) {
+	recs, err := s.listDispatchRecords(ctx, dispatchClaimsPrefix)
+	if err != nil {
+		return nil, err
+	}
+	claims := &admissionClaims{tokens: make(map[string]struct{}), attemptKeys: make(map[string]struct{})}
 	for _, rec := range recs {
 		payload, err := dispatchTaskPayloadFromRecord(rec)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if payload.AdmissionReservationToken == attempt.ReservationToken {
-			return true, nil
+		if payload.AdmissionReservationToken != "" {
+			claims.tokens[payload.AdmissionReservationToken] = struct{}{}
 		}
-		if payload.Task != nil && payload.Task.AttemptKey != "" && payload.Task.AttemptKey == attempt.AttemptKey {
-			return true, nil
+		if payload.Task != nil && payload.Task.AttemptKey != "" {
+			claims.attemptKeys[payload.Task.AttemptKey] = struct{}{}
 		}
 	}
-	return false, nil
+	return claims, nil
+}
+
+// has reports whether a claim holds the attempt's task.
+func (c *admissionClaims) has(attempt dispatchAdmissionAttemptPayload) bool {
+	if _, ok := c.tokens[attempt.ReservationToken]; ok && attempt.ReservationToken != "" {
+		return true
+	}
+	_, ok := c.attemptKeys[attempt.AttemptKey]
+	return ok && attempt.AttemptKey != ""
 }
 
 func (s *DispatchTaskStore) listDispatchAdmissionSlots(
