@@ -6,6 +6,8 @@
 
 mod service;
 mod startup;
+#[cfg(unix)]
+mod tools;
 mod tray;
 mod window;
 

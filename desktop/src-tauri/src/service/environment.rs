@@ -7,7 +7,7 @@
 //! the user and system variables of the registry.
 
 #[cfg(unix)]
-pub(crate) use unix::login_environment;
+pub(crate) use unix::{login_environment, login_shell};
 #[cfg(windows)]
 pub(crate) use windows::login_environment;
 
@@ -40,14 +40,18 @@ mod unix {
     const END: &[u8] = b"__DAGU_DESKTOP_ENVIRONMENT_END__";
 
     /// Returns the environment that an interactive login shell of the user
-    /// sets: the shell of `SHELL`, or of the account database when `SHELL`
-    /// is not an absolute path.
+    /// sets.
     pub(crate) fn login_environment() -> io::Result<Vec<(OsString, OsString)>> {
-        let shell = std::env::var_os("SHELL")
+        read(&login_shell()?, &account_home()?)
+    }
+
+    /// Returns the login shell of the user: the shell of `SHELL`, or of the
+    /// account database when `SHELL` is not an absolute path.
+    pub(crate) fn login_shell() -> io::Result<PathBuf> {
+        std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|shell| shell.is_absolute())
-            .map_or_else(account_shell, Ok)?;
-        read(&shell, &account_home()?)
+            .map_or_else(account_shell, Ok)
     }
 
     /// Runs shell as an interactive login shell in home, in a session of its

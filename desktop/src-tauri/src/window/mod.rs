@@ -106,6 +106,10 @@ pub(crate) fn run(hidden: bool) {
             tray::settings::change_browser_password,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
+            #[cfg(unix)]
+            crate::tools::cli::install_cli,
+            #[cfg(unix)]
+            crate::tools::mcp::set_up_mcp_client,
         ])
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
@@ -123,6 +127,8 @@ pub(crate) fn run(hidden: bool) {
                 show(app.handle());
             }
             startup::begin(app.handle());
+            #[cfg(unix)]
+            thread::spawn(crate::tools::refresh);
             Ok(())
         })
         .build(tauri::generate_context!())

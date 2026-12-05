@@ -78,6 +78,13 @@ fn serve() -> io::Result<()> {
     Ok(())
 }
 
+/// Returns the `dagu` that the app bundles, beside its executable.
+pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe()
+        .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
+    Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
+}
+
 /// The settings file in the Desktop folder desktop.
 pub(crate) fn settings_file(desktop: &Path) -> PathBuf {
     desktop.join("settings.json")
@@ -138,7 +145,7 @@ fn lock_host(path: &Path) -> io::Result<Option<File>> {
 
 /// Writes data to path owner-only, whole or not at all, creating its folder
 /// owner-only when it is missing.
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         os::create_private_dir(folder)?;
     }

@@ -138,6 +138,10 @@ Desktop run Dagu".
 and offers to add it to the shell's `PATH`; the Windows installer offers
 "Add dagu to PATH". The desktop CLI follows the desktop profile. The app
 never replaces a `dagu` installed by another method.
+The link names `bin/dagu` in the Desktop folder, a copy of the app's
+`dagu` beside the `desktop-profile` marker and the `install-owner` marker
+`managed-copy`, which the app replaces when its `dagu` changes; MCP clients
+that the app sets up run the same copy.
 
 ### Updates
 
