@@ -6,6 +6,7 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"unsafe"
 
@@ -71,12 +72,14 @@ func checkOnlyOwnerWrites(dir string) error {
 	})
 }
 
+// readFolderSecurity reads the security of dir, a folder and not a link or
+// junction to one, and fails unless the user owns it.
 func readFolderSecurity(dir string) (*folderSecurity, error) {
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
+	if info.Mode().Type() != fs.ModeDir {
 		return nil, fmt.Errorf("%s is not a folder", dir)
 	}
 	token, err := windows.GetCurrentProcessToken().GetTokenUser()

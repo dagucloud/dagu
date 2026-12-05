@@ -346,6 +346,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	}
 
 	// Start server
+	webCtx := profile.webContext(serviceCtx, serviceStopTimeout)
 	wg.Go(func() {
 		// Give scheduler and coordinator a moment to start
 		time.Sleep(100 * time.Millisecond)
@@ -354,7 +355,7 @@ func runStartAll(ctx *Context, _ []string) error {
 			tag.Port(serviceCtx.Config.Server.Port),
 		)
 		serving.Store(true)
-		err := server.Serve(serviceCtx)
+		err := server.Serve(webCtx)
 		serving.Store(false)
 		if err != nil {
 			select {

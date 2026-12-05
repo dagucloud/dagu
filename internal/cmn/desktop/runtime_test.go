@@ -65,6 +65,22 @@ func TestOpenRuntimeFolderSharedDesktopFolder(t *testing.T) {
 	require.EqualError(t, err, "Runtime folder "+filepath.Join(folder, "run")+" must be private to this account")
 }
 
+// A runtime folder that is a link is refused, even to a private folder: the
+// folder that holds the target may let others replace it.
+func TestOpenRuntimeFolderLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symbolic link needs a privilege on Windows")
+	}
+	run := filepath.Join(useFolder(t), "run")
+	target := filepath.Join(t.TempDir(), "run")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	require.NoError(t, os.Symlink(target, run))
+
+	_, err := OpenRuntimeFolder()
+
+	require.EqualError(t, err, "Runtime folder "+run+" must be private to this account")
+}
+
 func TestLockProfile(t *testing.T) {
 	folder := openRuntimeFolder(t)
 	id, other := testProfileID("a"), testProfileID("b")

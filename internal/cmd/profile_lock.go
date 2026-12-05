@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
 )
 
 // profileHold is what a server holds on its profile in the runtime folder:
@@ -23,6 +24,9 @@ type profileHold struct {
 	folder  *desktop.RuntimeFolder
 	id      desktop.ProfileID
 	profile *fileutil.FileLock
+	// stopOnce makes the first stop take the start lock again, and the
+	// others wait for it.
+	stopOnce sync.Once
 
 	mu sync.Mutex
 	// start is the start lock while the hold has it.
@@ -91,26 +95,47 @@ func (h *profileHold) started() {
 }
 
 // stop takes the start lock again as the server begins to stop, waiting for
-// it until ctx ends.
+// it until ctx ends. Later calls return once the first is done.
 func (h *profileHold) stop(ctx context.Context) {
 	if h == nil {
 		return
 	}
-	h.mu.Lock()
-	h.stopping = true
-	held := h.start != nil
-	h.mu.Unlock()
-	if held {
-		return
+	h.stopOnce.Do(func() {
+		h.mu.Lock()
+		h.stopping = true
+		held := h.start != nil
+		h.mu.Unlock()
+		if held {
+			return
+		}
+		start, err := h.folder.LockStart(ctx, h.id)
+		if err != nil {
+			logger.Warn(ctx, "Stopping without the start lock of the profile", tag.Error(err))
+			return
+		}
+		h.mu.Lock()
+		h.start = start
+		h.mu.Unlock()
+	})
+}
+
+// webContext returns the context for the web server to serve with. It ends
+// after ctx ends, once stop has taken the start lock, so that the web
+// listener closes under the lock; the web server therefore leaves OS signals
+// to ctx. A nil hold returns ctx.
+func (h *profileHold) webContext(ctx context.Context, timeout time.Duration) context.Context {
+	if h == nil {
+		return ctx
 	}
-	start, err := h.folder.LockStart(ctx, h.id)
-	if err != nil {
-		logger.Warn(ctx, "Stopping without the start lock of the profile", tag.Error(err))
-		return
-	}
-	h.mu.Lock()
-	h.start = start
-	h.mu.Unlock()
+	web, cancel := context.WithCancelCause(signalctx.WithOSSignalsDisabled(context.WithoutCancel(ctx)))
+	go func() {
+		<-ctx.Done()
+		lockCtx, cancelLock := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		h.stop(lockCtx)
+		cancelLock()
+		cancel(context.Cause(ctx))
+	}()
+	return web
 }
 
 // closed releases the start lock once the web server, if it listened, has

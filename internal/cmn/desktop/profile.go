@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -75,6 +77,11 @@ func canonicalPath(path string) (string, error) {
 			if runtime.GOOS == "darwin" {
 				resolved = listedSpelling(resolved)
 			}
+			// EvalSymlinks keeps the server and share of a UNC path as
+			// given, and SMB ignores their letter case.
+			if volume := filepath.VolumeName(resolved); len(volume) > len(`C:`) {
+				resolved = strings.ToLower(volume) + resolved[len(volume):]
+			}
 			return filepath.Join(resolved, missing), nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -91,8 +98,8 @@ func canonicalPath(path string) (string, error) {
 
 // listedSpelling returns path, which exists and holds no symbolic link, with
 // each element spelled as its folder lists it. An element that differs from
-// the listing only in letter case names the same file on a case-insensitive
-// file system.
+// the listing only in letter case or Unicode normalization names the same
+// file on a case-insensitive file system such as APFS.
 func listedSpelling(path string) string {
 	parent := filepath.Dir(path)
 	if parent == path {
@@ -115,7 +122,7 @@ func listedSpelling(path string) string {
 		}
 	}
 	for _, entry := range entries {
-		if !strings.EqualFold(entry.Name(), name) {
+		if !strings.EqualFold(norm.NFC.String(entry.Name()), norm.NFC.String(name)) {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && os.SameFile(info, target) {

@@ -7,15 +7,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,10 +44,10 @@ func TestProfileLockRefusesSecondServer(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
-	first := install.startAll(t)
+	first := install.startAll(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
-	second := install.run(t, startAllEnv, startAllArgs(t)...)
+	second := install.run(t, startAllEnv, startAllArgs(harness.FreePort(t))...)
 
 	second.ExpectExitCode(1)
 	second.ExpectStderrContains(fmt.Sprintf("Another Dagu serves this profile (process %d)", first.PID()))
@@ -64,12 +67,12 @@ func TestProfileLockEndsWithHolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
-	first := install.startAll(t)
+	first := install.startAll(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
 	first.Kill()
 
-	waitForOutput(t, install.startAll(t), serverListening)
+	waitForOutput(t, install.startAll(t, harness.FreePort(t)), serverListening)
 }
 
 // TestProfilesShareDataFolder shows that servers on one data folder whose
@@ -79,10 +82,10 @@ func TestProfilesShareDataFolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
-	first := install.startAll(t)
+	first := install.startAll(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
-	second := install.startAll(t, "--dags="+filepath.Join(t.TempDir(), "other-dags"))
+	second := install.startAll(t, harness.FreePort(t), "--dags="+filepath.Join(t.TempDir(), "other-dags"))
 
 	waitForOutput(t, second, serverListening)
 }
@@ -98,10 +101,48 @@ func TestRuntimeFolderNotPrivate(t *testing.T) {
 	require.NoError(t, os.Mkdir(run, 0o750))
 	require.NoError(t, os.Chmod(run, 0o750))
 
-	result := install.run(t, startAllEnv, startAllArgs(t)...)
+	result := install.run(t, startAllEnv, startAllArgs(harness.FreePort(t))...)
 
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains("Runtime folder " + run + " must be private to this account")
+}
+
+// TestStartLockOrdersStop shows a stopping server keeping its web listener
+// open while another process holds the start lock, and stopping once the
+// lock is free.
+func TestStartLockOrdersStop(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the test stops the server with SIGTERM")
+	}
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	port := harness.FreePort(t)
+	server := install.startAll(t, port)
+	waitForOutput(t, server, serverListening)
+	// The server releases the start lock just after it logs that it listens.
+	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")
+	var lock *fileutil.FileLock
+	require.Eventually(t, func() bool {
+		var err error
+		lock, err = fileutil.TryLockFile(t.Context(), startLock, 0o600)
+		return err == nil
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
+	process, err := os.FindProcess(server.PID())
+	require.NoError(t, err)
+
+	require.NoError(t, process.Signal(syscall.SIGTERM))
+
+	time.Sleep(time.Second)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
+	require.NoError(t, err, "the listener closed while another process held the start lock")
+	require.NoError(t, conn.Close())
+	require.NoError(t, lock.Unlock())
+	select {
+	case <-server.Done():
+	case <-time.After(harness.WaitTimeout(t)):
+		t.Fatal("the server did not stop once the start lock was free")
+	}
 }
 
 // TestStartAllWithoutMarker shows a start-all of a binary without the marker
@@ -110,7 +151,7 @@ func TestStartAllWithoutMarker(t *testing.T) {
 	t.Parallel()
 	install := newInstall(t, harness.Binary(t))
 
-	waitForOutput(t, install.startAll(t), serverListening)
+	waitForOutput(t, install.startAll(t, harness.FreePort(t)), serverListening)
 
 	assert.NoDirExists(t, filepath.Join(install.folder, runtimeFolder))
 }
@@ -119,15 +160,14 @@ func TestStartAllWithoutMarker(t *testing.T) {
 // would share.
 var startAllEnv = []string{"DAGU_COORDINATOR_ENABLED=false"}
 
-func startAllArgs(t *testing.T, args ...string) []string {
-	t.Helper()
-	return append([]string{"start-all", "--port=" + strconv.Itoa(harness.FreePort(t))}, args...)
+func startAllArgs(port int, args ...string) []string {
+	return append([]string{"start-all", "--port=" + strconv.Itoa(port)}, args...)
 }
 
-// startAll starts start-all of the install on a free port.
-func (d *desktopInstall) startAll(t *testing.T, args ...string) *harness.Process {
+// startAll starts start-all of the install with its web server on port.
+func (d *desktopInstall) startAll(t *testing.T, port int, args ...string) *harness.Process {
 	t.Helper()
-	process := d.dagu.StartWithEnv(append(append([]string{}, startAllEnv...), d.env...), startAllArgs(t, args...)...)
+	process := d.dagu.StartWithEnv(append(append([]string{}, startAllEnv...), d.env...), startAllArgs(port, args...)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			process.Stop()

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestNewProfileID(t *testing.T) {
@@ -86,6 +87,29 @@ func TestNewProfileIDFoldsCase(t *testing.T) {
 	upper.UsersDir = filepath.Join(root, "data", "users")
 
 	requireSameProfile(t, paths, upper)
+}
+
+// On a file system that also ignores Unicode normalization, such as APFS,
+// composed and decomposed spellings of a folder give one ID.
+func TestNewProfileIDFoldsNormalization(t *testing.T) {
+	root := resolvedTempDir(t)
+	composed := filepath.Join(root, norm.NFC.String("Café"))
+	require.NoError(t, os.Mkdir(composed, 0o700))
+	decomposed := filepath.Join(root, norm.NFD.String("Café"))
+	if _, err := os.Stat(decomposed); err != nil {
+		t.Skip("the file system tells Unicode normalizations apart")
+	}
+	paths := ProfilePaths{
+		DataDir:    composed,
+		DAGsDir:    filepath.Join(root, "dags"),
+		UsersDir:   filepath.Join(composed, "users"),
+		ConfigFile: filepath.Join(root, "config.yaml"),
+	}
+	other := paths
+	other.DataDir = decomposed
+	other.UsersDir = filepath.Join(decomposed, "users")
+
+	requireSameProfile(t, paths, other)
 }
 
 func requireSameProfile(t *testing.T, a, b ProfilePaths) {
