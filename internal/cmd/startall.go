@@ -205,6 +205,11 @@ func runStartAll(ctx *Context, _ []string) error {
 		if peerCA, err = prepareCoordinatorPeerCA(serviceCtx, ctx.Config); err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", err)
 		}
+		// The clients of the desktop coordinator verify it against the
+		// published certificate alone.
+		if ctx.desktopCoordinator != nil && peerCA.failed != nil {
+			return fmt.Errorf("failed to initialize coordinator: cannot publish the peer CA certificate to %s", ctx.Config.Core.Peer.PublishedCAFile)
+		}
 	}
 	servicesStarting := false
 	defer func() {
@@ -305,7 +310,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	} else {
 		logger.Info(serviceCtx, "Coordinator disabled via configuration")
 	}
-	logPeerTransport(serviceCtx, "start-all", ctx.Config)
+	logPeerTransport(serviceCtx, "start-all", ctx.desktopCoordinator.clientConfig(ctx.Config))
 
 	// Persist monitor boundaries before any bundled service can emit DAG-run events.
 	if err := scheduler.BootstrapMonitors(serviceCtx); err != nil {

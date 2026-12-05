@@ -81,6 +81,9 @@ type Context struct {
 	instance serverInstance
 	profile  *profileHold
 	records  *serverRecords
+	// desktopCoordinator is the coordinator of the Dagu Desktop service
+	// that clients of this process reach, or nil.
+	desktopCoordinator *desktopCoordinator
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -170,6 +173,7 @@ func (c *Context) LogToFile(f *os.File) {
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
+	launcher.KeepCoordinator()
 	ctx := cmd.Context()
 	commandName := commandFamilyName(cmd)
 	scope := scopeForCommand(commandName)
@@ -290,16 +294,31 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 		}, nil
 	}
+	// A run that the desktop service launched reaches its coordinator, and
+	// the desktop CLI the one its private discovery record names.
+	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
+	if err != nil {
+		return nil, err
+	}
+	if desktopCoord == nil {
+		desktopCoord = recordedDesktopCoordinator(ctx, cmd, cfg)
+	}
 	// Only a local context calls the coordinator. start-all logs the line
 	// once its coordinator has published the CA certificate, dagu worker
 	// once it knows its credential, and dagu worker --check prints the line
 	// itself. dagu worker invite logs none, since its output is for the
 	// operator to copy.
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
-		logPeerTransport(ctx, commandName, cfg)
+		logPeerTransport(ctx, commandName, desktopCoord.clientConfig(cfg))
 	}
 	// Before any listener opens, the migration gate included, and before the
 	// scheduler takes its lock.
+	if commandName == "start-all" {
+		// A refused coordinator setting changes nothing.
+		if desktopCoord, err = prepareDesktopCoordinator(cfg); err != nil {
+			return nil, err
+		}
+	}
 	var (
 		instance serverInstance
 		profile  *profileHold
@@ -372,6 +391,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 			serverStores:        serverStores,
 			settings:            settings,
+			desktopCoordinator:  desktopCoord,
 			// Run stores are nil; worker execution reports runtime state to the coordinator.
 			// Status is pushed to coordinator, DAG definitions come from task payload
 		}, nil
@@ -415,7 +435,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	persistence := newPersistence(serverStores, projectStores)
+	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
 	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
 		projectManagerOptions(cfg, addressed)...)
 
@@ -493,6 +513,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		instance:            instance,
 		profile:             profile,
 		records:             records,
+		desktopCoordinator:  desktopCoord,
 	}, nil
 }
 
@@ -700,8 +721,13 @@ func (c *Context) NewCoordinatorClient() (coordinator.Client, error) {
 }
 
 // coordinatorEnabled reports the key coordinator.enabled, which run
-// commands read from the loader since they load no coordinator section.
+// commands read from the loader since they load no coordinator section. A
+// process that reaches the coordinator of the desktop service has one
+// while that coordinator is known, as the service runs none by default.
 func (c *Context) coordinatorEnabled() bool {
+	if c.desktopCoordinator != nil {
+		return c.desktopCoordinator.current() != nil
+	}
 	if c.configLoader == nil {
 		return c.Config.Coordinator.Enabled
 	}
@@ -711,13 +737,22 @@ func (c *Context) coordinatorEnabled() bool {
 // coordinatorClient creates a coordinator client using the global peer
 // configuration, whether or not this host enables a coordinator.
 func (c *Context) coordinatorClient() (coordinator.Client, error) {
-	clientConfig := coordinator.ConfigFromPeer(c.Config.Core.Peer)
+	clientConfig := coordinator.ConfigFromPeer(c.clientPeer())
 	clientConfig.WorkspaceBundleDir = workspacebundle.StoreDir(c.Config.Paths.DataDir)
 	clientConfig.LocalRegistry = c.Persistence.ServiceRegistry
 	if err := clientConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
 	return coordinator.InProject(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchProject()), nil
+}
+
+// clientPeer returns the peer settings of this process's clients of a
+// coordinator.
+func (c *Context) clientPeer() config.Peer {
+	if c.desktopCoordinator != nil {
+		return desktopClientPeer(c.Config.Core.Peer)
+	}
+	return c.Config.Core.Peer
 }
 
 // SubWorkflowRunnerFactory returns the runners of the sub-DAGs of a run that
@@ -736,7 +771,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		ProfileStore:       stores.ProfileStore,
 		ProfileResolver:    stores.subDAGProfileResolver(),
 		ServiceRegistry:    c.Persistence.ServiceRegistry,
-		PeerConfig:         c.Config.Core.Peer,
+		PeerConfig:         c.clientPeer(),
 		WorkspaceBundleDir: workspacebundle.StoreDir(c.Config.Paths.DataDir),
 		DefaultExecMode:    c.Config.DefaultExecMode,
 		WorkerID:           "local",

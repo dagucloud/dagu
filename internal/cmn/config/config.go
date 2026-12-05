@@ -49,7 +49,8 @@ type Config struct {
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
-	// found the value of each peer.* key and of coordinator.host.
+	// found the value of each peer.* key, coordinator.enabled, and
+	// coordinator.host.
 	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their project equivalents until v3.1.
