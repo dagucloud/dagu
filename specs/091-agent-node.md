@@ -16,12 +16,17 @@ The checks are:
   `connection` that is not a literal, a `connection` with no `model`, `adapter_missing` and
   `effort_unsupported`. `llm.connection` does not exist yet, so a step takes no connection from the
   `llm` block.
+- the keys `dags`, `tools` with the category `builtin`, and `skills` of the provider `claude`, as
+  [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
+  list form of `tools`, the category `builtin`, and the skills with their files and limits
 - a secret reference in `prompt` or `system`, through the step scope of
-  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step.
-- a reference to agent data in `prompt` or `system` ([Spec 104](104-agent-output.md))
+  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step. A
+  secret reference in a fixed input of a DAG tool, as for `chat.completion`.
+- a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
+  104](104-agent-output.md))
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
 
-The keys `dags`, `tools`, `skills` and `mcp_servers` give an error that names the key and says
+The key `mcp_servers` gives an error that names the key and says
 that this version does not support it yet. A step with
 `container` is refused. `dagu validate` prints every error of a step, and then one more error for
 each `agent.run` step: `agent.run is not supported by this version of Dagu yet`.

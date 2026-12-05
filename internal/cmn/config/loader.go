@@ -95,6 +95,8 @@ type ConfigLoader struct {
 	// withoutDesktop makes Load resolve as for a binary without the
 	// desktop-profile marker.
 	withoutDesktop bool
+	// desktopService is set for the desktop service.
+	desktopService bool
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -124,6 +126,14 @@ func WithAppHomeDir(dir string) ConfigLoaderOption {
 func WithFlags(flags map[string]string) ConfigLoaderOption {
 	return func(l *ConfigLoader) {
 		l.flags = flags
+	}
+}
+
+// WithDesktopService loads the configuration of the desktop service,
+// start-all with --lifeline=stdin, which is in desktop mode (Spec 110).
+func WithDesktopService() ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.desktopService = true
 	}
 }
 
@@ -518,7 +528,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
 	if !l.withoutDesktop {
-		if cfg.Desktop, err = desktopMode(cfg); err != nil {
+		if cfg.Desktop, err = l.desktopMode(cfg); err != nil {
 			return nil, err
 		}
 	}

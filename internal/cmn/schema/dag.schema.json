@@ -7256,6 +7256,51 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "agentRunToolMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "builtin": { "$ref": "#/definitions/agentRunBuiltinTools" }
+      },
+      "description": "The tool map of an agent.run step: the category builtin. Only the map form is valid: the list form of tools is for chat.completion."
+    },
+    "agentRunBuiltinTools": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "read": { "const": true, "description": "Read files of the workspace." },
+        "write": { "const": true, "description": "Write files of the workspace." },
+        "edit": { "const": true, "description": "Replace one exact text in a file." },
+        "search": { "const": true, "description": "Search files by content and by name." },
+        "shell": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["allow"],
+          "properties": {
+            "allow": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
+              "description": "Command patterns. A pattern is a command prefix. A final ' *' means any arguments."
+            },
+            "deny": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
+              "description": "Command patterns that never run, also when allow matches."
+            }
+          },
+          "description": "The shell tool, limited to the command patterns of allow."
+        }
+      },
+      "description": "The neutral built-in tools of an agent: Read, Write, Edit, Search and Shell. Dagu maps them to the tools of the CLI."
+    },
+    "agentRunCommandPattern": {
+      "type": "string",
+      "pattern": "\\S",
+      "not": { "pattern": "^\\s*\\*\\s*$" },
+      "description": "A command prefix of the shell tool. A pattern that is empty or * is not valid, also with spaces around it."
+    },
     "agentRunActionConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -7286,6 +7331,20 @@
           "enum": ["low", "medium", "high", "xhigh", "max"],
           "description": "Effort level of the model. The provider pi accepts low to xhigh."
         },
+        "dags": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/toolDAGEntry" },
+          "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run. The provider claude only."
+        },
+        "tools": {
+          "$ref": "#/definitions/agentRunToolMap",
+          "description": "Other tools of the agent: a map with the category builtin. The provider claude only."
+        },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills (skills/<name>/SKILL.md). Dagu mounts them as files for the attempt, and the CLI reads them with its tool Skill. The provider claude only."
+        },
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step. The provider claude only." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. The provider claude only." }
       },
@@ -7304,6 +7363,9 @@
             "not": {
               "anyOf": [
                 { "required": ["system"] },
+                { "required": ["dags"] },
+                { "required": ["tools"] },
+                { "required": ["skills"] },
                 { "required": ["max_tool_iterations"] },
                 { "required": ["max_tool_calls"] }
               ]

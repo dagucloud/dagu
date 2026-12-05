@@ -17,12 +17,17 @@ import (
 )
 
 // desktopSettings returns the Dagu Desktop settings when the running
-// executable is a desktop binary, and nil for any other binary. A process
-// reads them once; tests replace it.
-var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
-	if !desktop.IsDesktopBinary() {
+// executable is a desktop binary, or when service is set for the desktop
+// service, and nil otherwise. Tests replace it.
+var desktopSettings = func(service bool) (*desktop.Settings, error) {
+	if !service && !desktop.IsDesktopBinary() {
 		return nil, nil
 	}
+	return readDesktopSettings()
+}
+
+// readDesktopSettings reads the settings file once per process.
+var readDesktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 	settings, err := desktop.ReadSettings()
 	if err != nil {
 		return nil, err
@@ -33,6 +38,9 @@ var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 // DesktopMode holds what a process in desktop mode reads from the Dagu
 // Desktop settings for its configuration.
 type DesktopMode struct {
+	// Service is set in the desktop service, start-all with
+	// --lifeline=stdin, which is in desktop mode on any binary.
+	Service bool
 	// StoreKeyFingerprint is the fingerprint of the store key that Dagu
 	// Desktop records for Paths.DataDir, or empty when it records none.
 	StoreKeyFingerprint string
@@ -185,7 +193,7 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	if l.run != nil || l.appHomeDir != "" || l.configFile != "" || l.withoutDesktop {
 		return nil
 	}
-	settings, err := desktopSettings()
+	settings, err := desktopSettings(false)
 	if err != nil {
 		return err
 	}
@@ -229,14 +237,17 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	return nil
 }
 
-// desktopMode returns, for a desktop binary, what it reads from the Dagu
-// Desktop settings for cfg, and nil for any other binary.
-func desktopMode(cfg *Config) (*DesktopMode, error) {
-	settings, err := desktopSettings()
+// desktopMode returns, for a process in desktop mode, what it reads from
+// the Dagu Desktop settings for cfg, and nil for any other process.
+func (l *ConfigLoader) desktopMode(cfg *Config) (*DesktopMode, error) {
+	settings, err := desktopSettings(l.desktopService)
 	if err != nil || settings == nil {
 		return nil, err
 	}
-	return &DesktopMode{StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir)}, nil
+	return &DesktopMode{
+		Service:             l.desktopService,
+		StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir),
+	}, nil
 }
 
 // applyDesktopPaths gives each paths.* setting of the desktop profile its

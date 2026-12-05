@@ -36,6 +36,12 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	// A dry run admits nothing.
+	if !valueOf(request.Body.DryRun) {
+		if err := a.requireAdmission(); err != nil {
+			return nil, err
+		}
+	}
 	store, err := a.requireBackfillStore()
 	if err != nil {
 		return nil, err
@@ -394,6 +400,12 @@ func (a *API) CancelBackfill(ctx context.Context, request api.CancelBackfillRequ
 func (a *API) ResumeBackfill(ctx context.Context, request api.ResumeBackfillRequestObject) (api.ResumeBackfillResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
+	}
+	// A dry run admits nothing.
+	if request.Body == nil || !valueOf(request.Body.DryRun) {
+		if err := a.requireAdmission(); err != nil {
+			return nil, err
+		}
 	}
 	store, err := a.requireBackfillStore()
 	if err != nil {

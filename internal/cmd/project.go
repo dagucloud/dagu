@@ -250,7 +250,7 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	persistence := newPersistence(c.serverStores, stores)
+	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.project = p
 	clone.projectStores = stores

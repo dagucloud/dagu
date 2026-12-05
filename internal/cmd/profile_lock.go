@@ -48,7 +48,7 @@ type profileHold struct {
 // profile lock: a start-all in desktop mode, and a socket server, a
 // start-all or server with server.local_socket.
 func locksProfile(command string, cfg *config.Config) bool {
-	return command == "start-all" && desktop.IsDesktopBinary() || cfg.Server.LocalSocket
+	return command == "start-all" && cfg.Desktop != nil || cfg.Server.LocalSocket
 }
 
 // holdProfile takes the start lock of the profile id of cfg and, with
@@ -65,6 +65,7 @@ func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, 
 	if err != nil {
 		return nil, err
 	}
+	logger.Debug(ctx, "Taking the start lock of the profile", tag.ID(string(id)))
 	start, err := folder.LockStart(ctx, id)
 	if err != nil {
 		return nil, err

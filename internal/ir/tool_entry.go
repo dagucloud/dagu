@@ -13,7 +13,7 @@ const (
 	ToolEntryDAG ToolEntryKind = "dag"
 )
 
-// ToolEntry is one tool entry of a chat step.
+// ToolEntry is one tool entry of a chat or agent.run step.
 type ToolEntry struct {
 	Kind ToolEntryKind `json:"kind"`
 	// Name is the key name of the entry: the name of the DAG. The tool name
@@ -43,6 +43,24 @@ func (e ToolEntry) ToolName() string {
 			return '_'
 		}
 	}, e.Name)
+}
+
+// BuiltinTools is the neutral choice of the built-in tools of an agent.run
+// step (Spec 090, "The builtin category"). The CLI runs these tools itself.
+type BuiltinTools struct {
+	Read   bool `json:"read,omitempty"`
+	Write  bool `json:"write,omitempty"`
+	Edit   bool `json:"edit,omitempty"`
+	Search bool `json:"search,omitempty"`
+	// Shell is nil when the shell tool is not selected.
+	Shell *BuiltinShell `json:"shell,omitempty"`
+}
+
+// BuiltinShell holds the command patterns of the shell tool. A pattern is a
+// command prefix. A final " *" means any arguments.
+type BuiltinShell struct {
+	Allow []string `json:"allow"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 // ToolParam is the value of one input of a tool entry.

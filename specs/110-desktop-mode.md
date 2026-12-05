@@ -13,7 +13,8 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
-| [Lifeline](#lifeline) | D7 | Not implemented |
+| [Lifeline](#lifeline), [Closing the Lifeline](#closing-the-lifeline) | D7 | Implemented |
+| [Launch Record](#launch-record), [Report Pipe](#report-pipe) | D7 | Not implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
@@ -25,7 +26,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
-| [Coordinator](#coordinator) | D20 | Not implemented |
+| [Coordinator](#coordinator) | D20 | Implemented |
 | [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
 
 Until a part lands, its flags, keys, files, routes, and fields have no
@@ -963,8 +964,9 @@ In the desktop service:
 
 - `coordinator.enabled` is `false` unless it is set.
 - A coordinator that runs listens on a loopback address, as
-  [Service Overrides](#service-overrides) states, serves built-in TLS
-  only, and requires the peer token: it acts as with
+  [Service Overrides](#service-overrides) states, and advertises it
+  whatever `coordinator.advertise` says. It serves built-in TLS only and
+  requires the peer token: it acts as with
   `coordinator.require_tls: true` and `coordinator.require_token: true`
   ([Spec 108](108-peer-transport.md)).
 - With `peer.cert_file` or `peer.key_file` set, the service exits with
@@ -979,7 +981,9 @@ In the desktop service:
   send the peer token. They need no registry entry to select it.
 - Its address is in the discovery records. Workers on the same machine
   join with that address, the published CA certificate, and the peer
-  token of [Spec 108](108-peer-transport.md).
+  token of [Spec 108](108-peer-transport.md). The published CA
+  certificate is `coordinator/peer-ca.crt` in the data folder. The peer
+  token is `peer.token`, or without it `coordinator/peer-token` there.
 
 ### Windows Run Isolation
 

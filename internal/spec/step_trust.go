@@ -384,7 +384,8 @@ func eachString(v reflect.Value, visit func(string)) {
 // value into that text, so the value would run as code with the rights of the
 // worker. Only a plain $NAME that Dagu leaves to the shell stays valid. The
 // prompt and the system text of an agent.run step take no such reference in
-// any form, since the model reads them.
+// any form, since the model reads them, and neither do the fixed inputs of the
+// DAG tools in its with.dags.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
 	sources := make(map[string]string)
 	variables := make(map[string]string)
@@ -415,6 +416,9 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		advice := hint + " in a run that sh or bash runs on this host"
 		if field.agentText {
 			advice = "the prompt and the system text of agent.run take no data of an untrusted step"
+			if field.fixedToolInput {
+				advice = "a fixed input of a DAG tool of agent.run takes no data of an untrusted step"
+			}
 		}
 		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
 			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s",

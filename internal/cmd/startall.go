@@ -11,13 +11,14 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
@@ -101,6 +102,7 @@ var startAllFlags = []commandLineFlag{
 	peerSkipTLSVerifyFlag,
 	peerCACertFileFlag,
 	peerCAKeyFileFlag,
+	lifelineFlag,
 }
 
 // runStartAll starts the scheduler, web server, resource monitoring service, and optionally
@@ -108,7 +110,7 @@ var startAllFlags = []commandLineFlag{
 // It creates a signal-aware context, decides whether to enable the coordinator based on
 // coordinator host binding, waits for an error or termination signal, shuts down services
 // in order, and returns the first service error encountered (if any).
-func runStartAll(ctx *Context, _ []string) error {
+func runStartAll(ctx *Context, _ []string) (err error) {
 	if dagsDir, _ := ctx.Command.Flags().GetString("dags"); dagsDir != "" {
 		ctx.Config.Paths.DAGsDir = dagsDir
 	}
@@ -116,6 +118,18 @@ func runStartAll(ctx *Context, _ []string) error {
 	// Stop license manager on shutdown
 	if ctx.LicenseManager != nil {
 		defer ctx.LicenseManager.Stop()
+	}
+
+	// The desktop service closes admission before it stops, and leaves runs
+	// running, whatever signal_handling says (Spec 110).
+	desktopService := isDesktopService(ctx.Config)
+	var admission *intake.Gate
+	if desktopService {
+		admission = new(intake.Gate)
+		if handling := ctx.Config.SignalHandling; handling.EnablePropagation || handling.DrainTimeout > 0 {
+			logger.Info(ctx, "signal_handling is ignored: the Dagu Desktop service leaves runs running when it stops")
+		}
+		ctx.Config.SignalHandling = config.SignalHandlingConfig{}
 	}
 
 	// The services read the executable they launch runs with when they are
@@ -134,7 +148,24 @@ func runStartAll(ctx *Context, _ []string) error {
 	// This must be created BEFORE server initialization so auth provider init can be cancelled.
 	// SIGHUP and SIGQUIT end start-all as they end a standalone scheduler, so
 	// a closed terminal never leaves the server running without its scheduler.
-	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	var (
+		signalCtx context.Context
+		stop      context.CancelFunc
+	)
+	if desktopService {
+		// The desktop service has watched for its lifeline and the signals
+		// since it started; either stops it.
+		signalCtx, stop = closeAdmissionFirst(ctx.Context, ctx.stopping, admission), ctx.unwatchStop
+		// It stops cleanly also while its services start, whatever error
+		// the end of their context makes them return.
+		defer func() {
+			if stopRequested(signalCtx) {
+				err = nil
+			}
+		}()
+	} else {
+		signalCtx, stop = notifyShutdownContext(ctx.Context, shutdownSignals...)
+	}
 	defer stop()
 
 	// NewContext took the start lock, and the profile lock in desktop mode
@@ -205,6 +236,11 @@ func runStartAll(ctx *Context, _ []string) error {
 		if peerCA, err = prepareCoordinatorPeerCA(serviceCtx, ctx.Config); err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", err)
 		}
+		// The clients of the desktop coordinator verify it against the
+		// published certificate alone.
+		if ctx.desktopCoordinator != nil && peerCA.failed != nil {
+			return fmt.Errorf("failed to initialize coordinator: cannot publish the peer CA certificate to %s", ctx.Config.Core.Peer.PublishedCAFile)
+		}
 	}
 	servicesStarting := false
 	defer func() {
@@ -226,12 +262,14 @@ func runStartAll(ctx *Context, _ []string) error {
 	scheduler.DisableHealthServer()
 	scheduler.DisableSignalHandling()
 	scheduler.SetOpenCodeHost(openCodeHost)
+	scheduler.SetAdmission(admission)
 
 	// Initialize resource monitoring service
 	resourceService := resource.NewService(ctx.Config)
 
 	serverOpts := []frontend.ServerOption{
 		frontend.WithAPIOption(apiv1.WithOpenCodeHost(openCodeHost)),
+		frontend.WithAPIOption(apiv1.WithAdmission(admission)),
 		// The scheduler delivers DAG-run notifications and incidents.
 		frontend.WithoutNotificationMonitors(),
 		ctx.instance.apiOption(),
@@ -293,10 +331,12 @@ func runStartAll(ctx *Context, _ []string) error {
 		var err error
 		// The coordinator shares the server's inventory, so a change through
 		// the server reaches it at once.
-		coord, _, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, projects)
+		var handler *coordinator.Handler
+		coord, handler, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, projects)
 		if err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", withPortInUseHint(err, coordinatorPortInUseHint))
 		}
+		handler.SetAdmission(admission)
 		coord.DisableHealthServer()
 		coordinatorAddr = coord.Addr()
 		// The server and the scheduler dial this coordinator with the same
@@ -305,7 +345,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	} else {
 		logger.Info(serviceCtx, "Coordinator disabled via configuration")
 	}
-	logPeerTransport(serviceCtx, "start-all", ctx.Config)
+	logPeerTransport(serviceCtx, "start-all", ctx.desktopCoordinator.clientConfig(ctx.Config))
 
 	// Persist monitor boundaries before any bundled service can emit DAG-run events.
 	if err := scheduler.BootstrapMonitors(serviceCtx); err != nil {
@@ -386,7 +426,11 @@ func runStartAll(ctx *Context, _ []string) error {
 	var firstErr error
 	select {
 	case <-signalCtx.Done():
-		logger.Info(ctx, "Received shutdown signal", slog.Any("signal", signalCtx.Err()))
+		if errors.Is(context.Cause(signalCtx), errLifelineClosed) {
+			logger.Info(ctx, "Standard input closed; stopping and admitting no new runs")
+		} else {
+			logger.Info(ctx, "Received shutdown signal", slog.Any("signal", signalCtx.Err()))
+		}
 	case err := <-errCh:
 		// If the context was already canceled (e.g. by a signal), services returning
 		// context.Canceled is expected shutdown behavior, not a failure.

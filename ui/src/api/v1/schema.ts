@@ -32023,7 +32023,8 @@ export enum ErrorCode {
     conflict = "conflict",
     human_task_resume_failed = "human_task_resume_failed",
     payload_too_large = "payload_too_large",
-    call_not_found = "call_not_found"
+    call_not_found = "call_not_found",
+    admission_closed = "admission_closed"
 }
 export enum WebhookAuthMode {
     token_only = "token_only",
