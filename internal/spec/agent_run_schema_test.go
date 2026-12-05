@@ -47,7 +47,7 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		"required not listed": {map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{"a": map[string]any{}}, "required": []any{"b"},
-		}, `required names "b"`},
+		}, "output_schema.required[0]"},
 		"items":                 {closedWith(map[string]any{"items": openObject()}), "output_schema.properties.a.items"},
 		"prefixItems":           {closedWith(map[string]any{"prefixItems": []any{openObject()}}), "output_schema.properties.a.prefixItems[0]"},
 		"unevaluatedItems":      {closedWith(map[string]any{"unevaluatedItems": openObject()}), "output_schema.properties.a.unevaluatedItems"},

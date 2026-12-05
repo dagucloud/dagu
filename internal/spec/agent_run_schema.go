@@ -56,9 +56,14 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 			return fmt.Errorf("%s is an object schema and must set additionalProperties: false", path)
 		}
 		properties, _ := node["properties"].(map[string]any)
-		for _, name := range requiredNameList(node["required"]) {
+		required, _ := node["required"].([]any)
+		for i, item := range required {
+			name, ok := item.(string)
+			if !ok {
+				continue
+			}
 			if _, listed := properties[name]; !listed {
-				return fmt.Errorf("%s.required names %q, which is not listed under properties", path, name)
+				return fmt.Errorf("%s.required[%d] names a property that is not listed under properties", path, i)
 			}
 		}
 	}
@@ -132,18 +137,4 @@ func isObjectSchema(node map[string]any) bool {
 		}
 	}
 	return false
-}
-
-func requiredNameList(value any) []string {
-	list, ok := value.([]any)
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(list))
-	for _, item := range list {
-		if name, ok := item.(string); ok {
-			names = append(names, name)
-		}
-	}
-	return names
 }
