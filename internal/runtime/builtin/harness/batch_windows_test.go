@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,4 +167,50 @@ func decodeArgs(t *testing.T, stdout string) []string {
 	var args []string
 	require.NoError(t, json.Unmarshal([]byte(stdout), &args), "stdout: %s", stdout)
 	return args
+}
+
+func TestSkillProvisioningUsesOriginalWindowsNpxWrapper(t *testing.T) {
+	nodeDir := nodeDirForTest(t)
+	bin, pkg, workDir := t.TempDir(), t.TempDir(), t.TempDir()
+	shim := filepath.Join(bin, "npx.cmd")
+	target := filepath.Join(pkg, "npx.cmd")
+	// The same wrapper in both locations, but its package files live only
+	// beside the original wrapper, not in Aqua's flattened bin directory.
+	wrapper := []byte("@node \"%~dp0node_modules\\npm\\bin\\npx-cli.js\" %*\r\n")
+	require.NoError(t, os.WriteFile(shim, wrapper, 0o600))
+	require.NoError(t, os.WriteFile(target, wrapper, 0o600))
+	script := filepath.Join(pkg, "node_modules", "npm", "bin", "npx-cli.js")
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0o750))
+	require.NoError(t, os.WriteFile(script, []byte(
+		"const fs = require('node:fs');\n"+
+			"fs.mkdirSync('.agents/skills/implement', {recursive:true});\n"+
+			"fs.writeFileSync('.agents/skills/implement/SKILL.md', 'skill');\n"), 0o600))
+	manifestPath := filepath.Join(t.TempDir(), "manifest.json")
+	data, err := json.Marshal(dagutools.Manifest{Commands: map[string]dagutools.Command{
+		"npx": {Name: "npx", Package: "nodejs/node", Path: shim, TargetPath: target},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
+	dag := &ir.DAG{
+		WorkingDir: workDir,
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	ctx := newHarnessTestContext(t, dag, step,
+		"PATH="+strings.Join([]string{bin, nodeDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+		dagutools.EnvManifest+"="+manifestPath)
+	var stderr strings.Builder
+	e := &harnessExecutor{
+		step: step, workDir: workDir, stderr: &stderr,
+		skills: []ir.HarnessSkill{{Source: "owner/repo", Name: "implement"}},
+	}
+	require.NoError(t, e.provisionSkills(ctx, "opencode"), "%s", stderr.String())
+	require.FileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
 }

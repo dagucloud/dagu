@@ -1094,3 +1094,40 @@ func TestMailConfigReadsEverySecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "smtp-value", account.Password)
 }
+
+func TestInferredSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		WorkingDir: t.TempDir(),
+		Env:        []string{"PATH=/image/bin", "USER_VAR=user"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
+		runtime.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"))
+	skills := ir.Step{
+		Name: "local",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "harness",
+			Config: map[string]any{"skills": []map[string]any{
+				{"source": "owner/repo", "name": "implement"},
+			}},
+		},
+	}
+	local := runtime.NewEnv(ctx, skills)
+	require.Equal(t, "/worker/bin", local.UserEnvsMap()["PATH"])
+	require.Equal(t, "/worker/manifest.json", local.UserEnvsMap()["DAGU_TOOLS_MANIFEST"])
+
+	for _, step := range []ir.Step{
+		{Name: "other-harness", ExecutorConfig: ir.ExecutorConfig{Type: "harness"}, Container: &ir.Container{}},
+		{Name: "docker", ExecutorConfig: ir.ExecutorConfig{Type: "docker"}},
+		{Name: "ssh", ExecutorConfig: ir.ExecutorConfig{Type: "ssh"}},
+		{Name: "command", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+	} {
+		env := runtime.NewEnv(ctx, step)
+		require.Equal(t, "/image/bin", env.UserEnvsMap()["PATH"], step.Name)
+		require.NotContains(t, env.UserEnvsMap(), "DAGU_TOOLS_MANIFEST", step.Name)
+		require.Equal(t, "user", env.UserEnvsMap()["USER_VAR"], step.Name)
+	}
+}

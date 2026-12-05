@@ -657,7 +657,7 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
-	if dag.Tools.HasOnlyInferredHarnessSkills() {
+	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
 		options.HarnessSkillToolEnvs = make(map[string]string)
 		for key, value := range selectedEnvs {
 			if tools.IsManagedEnvKey(key) {
