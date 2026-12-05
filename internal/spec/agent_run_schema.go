@@ -60,7 +60,7 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 		for i, item := range required {
 			name, ok := item.(string)
 			if !ok {
-				continue
+				return fmt.Errorf("%s.required[%d] must be a property name", path, i)
 			}
 			if _, listed := properties[name]; !listed {
 				return fmt.Errorf("%s.required[%d] names a property that is not listed under properties", path, i)
