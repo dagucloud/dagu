@@ -81,9 +81,11 @@ jobs:
 
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
+        # The Tauri CLI bundles an appindicator library into the AppImage
+        # whenever any target of Cargo.toml enables the tray.
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev patchelf libayatana-appindicator3-dev
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
