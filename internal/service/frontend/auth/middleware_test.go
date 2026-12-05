@@ -5,6 +5,7 @@ package auth
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -564,4 +565,68 @@ func TestQueryTokenMiddleware(t *testing.T) {
 
 		assert.Empty(t, capture.authHeader)
 	})
+}
+
+// TestMiddleware_SocketUser shows a request on the local socket without a
+// credential acting as the socket user, or getting 401 when that user cannot
+// act. A request with a credential, even an invalid one, and a request over
+// TCP never act as it, while public paths answer whatever its state.
+func TestMiddleware_SocketUser(t *testing.T) {
+	bound := &auth.User{ID: "u1", Username: "alice", Role: auth.RoleViewer}
+	tokens := newMockTokenValidator()
+	tokens.AddUser("valid-token", &auth.User{ID: "u2", Username: "bob", Role: auth.RoleAdmin})
+	available := func(context.Context) (*auth.User, error) { return bound, nil }
+	gone := func(context.Context) (*auth.User, error) { return nil, auth.ErrUserNotFound }
+
+	tests := []struct {
+		name       string
+		socketUser SocketUser
+		socket     bool
+		path       string
+		header     string
+		wantStatus int
+		wantUser   string
+	}{
+		{name: "NoCredential", socketUser: available, socket: true, wantStatus: http.StatusOK, wantUser: "alice"},
+		{name: "TokenQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=valid-token", wantStatus: http.StatusUnauthorized},
+		{name: "ValidToken", socketUser: available, socket: true, header: "Bearer valid-token", wantStatus: http.StatusOK, wantUser: "bob"},
+		{name: "InvalidToken", socketUser: available, socket: true, header: "Bearer invalid", wantStatus: http.StatusUnauthorized},
+		{name: "OverTCP", socketUser: available, wantStatus: http.StatusUnauthorized},
+		{name: "UserGone", socketUser: gone, socket: true, wantStatus: http.StatusUnauthorized},
+		{name: "PublicPathUserGone", socketUser: gone, socket: true, path: "/api/v1/health", wantStatus: http.StatusOK},
+		{name: "NoSocketUser", socket: true, wantStatus: http.StatusUnauthorized},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			middleware := Middleware(Options{
+				AuthRequired: true,
+				JWTValidator: tokens,
+				PublicPaths:  []string{"/api/v1/health"},
+				SocketUser:   tt.socketUser,
+			})
+			handler := &testHandler{}
+			path := tt.path
+			if path == "" {
+				path = "/api/v1/dags"
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if tt.header != "" {
+				req.Header.Set("Authorization", tt.header)
+			}
+			if tt.socket {
+				req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: "dagu.sock", Net: "unix"}))
+			}
+			resp := httptest.NewRecorder()
+
+			middleware(handler).ServeHTTP(resp, req)
+
+			assert.Equal(t, tt.wantStatus, resp.Code)
+			if tt.wantUser == "" {
+				assert.Nil(t, handler.user)
+				return
+			}
+			require.NotNil(t, handler.user)
+			assert.Equal(t, tt.wantUser, handler.user.Username)
+		})
+	}
 }

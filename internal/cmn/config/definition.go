@@ -170,7 +170,8 @@ type IPAccessDef struct {
 
 // ServerDef holds the settings under server.
 type ServerDef struct {
-	LocalSocket *bool `mapstructure:"local_socket"`
+	LocalSocket     *bool  `mapstructure:"local_socket"`
+	LocalSocketUser string `mapstructure:"local_socket_user"`
 }
 
 // -----------------------------------------------------------------------------

@@ -174,6 +174,9 @@ type API struct {
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 	process              serverProcess // What health reports of the server process
+	// socketUser gives the user that a request on the local socket without
+	// a credential acts as, or is nil.
+	socketUser frontendauth.SocketUser
 }
 
 type processRepository interface {
@@ -297,6 +300,14 @@ type APIOption func(*API)
 func WithAuthService(as AuthService) APIOption {
 	return func(a *API) {
 		a.authService = as
+	}
+}
+
+// WithSocketUser makes a request on the local socket without a credential act
+// as the user that socketUser gives, under builtin authentication.
+func WithSocketUser(socketUser frontendauth.SocketUser) APIOption {
+	return func(a *API) {
+		a.socketUser = socketUser
 	}
 }
 
@@ -1072,6 +1083,7 @@ func (a *API) configureBuiltinAuth(authConfig config.Auth, opts *frontendauth.Op
 	if a.authService.HasAPIKeyStore() {
 		opts.APIKeyValidator = a.authService
 	}
+	opts.SocketUser = a.socketUser
 	return nil
 }
 
