@@ -798,6 +798,7 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok {
 		out.Message = apiErr.Message
 		out.Reason, _ = apiErr.Details["reason"].(string)
+		out.Details = apiErrorDetails(apiErr.Details)
 		switch apiErr.HTTPStatus {
 		case http.StatusUnauthorized:
 			out.Code = executeErrorUnauthenticated
@@ -825,6 +826,17 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 		out.Message = err.Error()
 	}
 	return out
+}
+
+// apiErrorDetails returns the details of an API error without its reason,
+// which the tool error carries on its own, or nil when none remain.
+func apiErrorDetails(details map[string]any) map[string]any {
+	rest := maps.Clone(details)
+	delete(rest, "reason")
+	if len(rest) == 0 {
+		return nil
+	}
+	return rest
 }
 
 func executeErrorResult(err *executeToolError) *mcpsdk.CallToolResult {

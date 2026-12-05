@@ -249,6 +249,20 @@ output holding the error object:
 and `details` are present when they apply, with `field` naming the single
 input field that caused an input failure, and `reason` the stable reason
 the REST API gives the failure, such as `no_coordinator` for `add_worker`.
+`details` also carries the other error details the REST API gives.
+
+A refused `start`, `enqueue`, or `stop` carries one of these reasons, so a
+client that chose its own `dagRunId` can tell its own earlier start from
+another run:
+
+| `reason` | Code | Condition |
+| --- | --- | --- |
+| `run_id_exists` | `conflict` | The DAG already has a run with the requested `dagRunId`, such as one an earlier call with that ID started. It takes precedence over the reasons below. |
+| `singleton_running` | `conflict` | `singleton` is set and the DAG has a running run. |
+| `singleton_queued` | `conflict` | `singleton` is set and the DAG has a queued run. |
+| `service_running` | `conflict` | The DAG sets `restart_policy` and another of its runs is active. |
+| `not_running` | `invalid_tool_input` | `stop` names a run that is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `details.status` holds the run's status label, such as `queued` or `succeeded`. |
+| `waiting_sub_run` | `invalid_tool_input` | `stop` names a waiting sub DAG-run. Its root DAG-run is the one to stop. |
 
 Common conditions map to codes as follows:
 
