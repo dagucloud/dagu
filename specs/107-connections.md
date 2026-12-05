@@ -594,11 +594,17 @@ What sets a provider apart beyond its grants is defined once, as the
 provider's traits: its token endpoint, whether its services are
 presets, whether each access token serves one resource, whether every
 token is bound to the connection's `resource`, whether a refresh sends
-scopes, and whether its MCP presets need the agent flag. The broker,
-the consumers, and admission ask a trait, never a provider's name.
+scopes, and whether its MCP presets need the agent flag. The token
+broker, `mcp.call`, `http.request`, mail, the `connection` secret
+provider, and [Admission Checks](#admission-checks) ask a trait for
+these. The rules on each provider's records in this table, such as
+which apps take endpoints, PKCE, or `token_auth` and which connections
+take a `resource`, still name the provider, as do the REST API's checks
+of `oauth2` and `mcp` requests and the UI's Google wizard.
 `GET /connection-providers` lists every provider in the order the UI
 offers them, with `available` false for one this server cannot connect
-yet, such as `microsoft`.
+yet, such as `microsoft`. A response without `available` comes from a
+server that lists only the providers it connects.
 
 | Provider | Grants | Rules |
 | --- | --- | --- |

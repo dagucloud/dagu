@@ -74,9 +74,9 @@ func (p Provider) Label() string {
 	return providerTraits[p].label
 }
 
-// UsesPresets reports whether the services of p's connections are presets
+// usesPresets reports whether the services of p's connections are presets
 // compiled into the binary.
-func (p Provider) UsesPresets() bool {
+func (p Provider) usesPresets() bool {
 	return providerTraits[p].presets
 }
 
@@ -98,9 +98,9 @@ func (p Provider) RefreshSendsScopes() bool {
 	return providerTraits[p].refreshScopes
 }
 
-// NeedsAgentFlag reports whether calling a preset's MCP server of p for a
+// needsAgentFlag reports whether calling a preset's MCP server of p for a
 // signed-in account needs an app with Agent set.
-func (p Provider) NeedsAgentFlag() bool {
+func (p Provider) needsAgentFlag() bool {
 	return providerTraits[p].agentFlag
 }
 

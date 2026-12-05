@@ -58,8 +58,8 @@ func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []
 			return fmt.Errorf("connection %q: %w", name, err)
 		}
 	}
-	if c.Provider == ProviderMCP && len(servers) > 0 {
-		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, ProviderMCP, strings.Join(servers, ", "))
+	if c.Provider.ResourceBound() && len(servers) > 0 {
+		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, c.Provider, strings.Join(servers, ", "))
 	}
 	var agentServer string
 	for _, server := range servers {
@@ -68,7 +68,7 @@ func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []
 		}
 		// A service of a provider with presets is called through mcp.call
 		// only when its preset names an MCP server.
-		if c.Provider.UsesPresets() {
+		if c.Provider.usesPresets() {
 			if p, ok := LookupPreset(c.Provider, server); !ok || p.MCPURL == "" {
 				return fmt.Errorf("connection %q: service %q has no MCP server", name, server)
 			}
@@ -111,7 +111,7 @@ func (c *Connection) admitURL(raw string) error {
 // that needs the agent flag, on a connection that signs in a user. A
 // service account needs no agent flag.
 func (c *Connection) needsAgent(service string) bool {
-	if !c.Provider.NeedsAgentFlag() || !c.Grant.signsInUser() {
+	if !c.Provider.needsAgentFlag() || !c.Grant.signsInUser() {
 		return false
 	}
 	p, ok := LookupPreset(c.Provider, service)
