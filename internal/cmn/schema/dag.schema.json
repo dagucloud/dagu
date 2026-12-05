@@ -3306,6 +3306,18 @@
         },
         {
           "if": {
+            "properties": { "action": { "const": "agent.run" } },
+            "required": ["action"]
+          },
+          "then": {
+            "required": ["with"],
+            "properties": {
+              "with": { "$ref": "#/definitions/agentRunActionConfig" }
+            }
+          }
+        },
+        {
+          "if": {
             "properties": { "action": { "const": "browser.extract" } },
             "required": ["action"]
           },
@@ -7231,6 +7243,48 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "agentRunActionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret must not appear in it. The step needs a prompt."
+        },
+        "system": {
+          "type": "string",
+          "description": "System text. Dagu adds it to the prompt of the CLI with --append-system-prompt."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^$]*$",
+          "description": "A built-in CLI provider (such as claude or codex) or a harnesses entry. A chat provider is not valid: use chat.completion. The value is a name, not a reference. The step needs a provider."
+        },
+        "model": { "type": "string", "minLength": 1, "description": "Model of a CLI provider other than claude. Model names do not translate between providers." },
+        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI, passed as --max-turns. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
+        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. A call over the limit gets an error result, and the attempt does not fail." }
+      },
+      "required": ["prompt", "provider"],
+      "if": {
+        "properties": { "provider": { "const": "claude" } },
+        "required": ["provider"]
+      },
+      "then": {
+        "not": { "required": ["model"] }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["system"] },
+            { "required": ["max_tool_iterations"] },
+            { "required": ["max_tool_calls"] }
+          ]
+        }
+      },
+      "description": "Configuration for action: agent.run. The action runs a CLI provider and compiles to harness.run. The step keys output_schema and timeout_sec apply to it. A CLI provider other than claude supports only model, prompt and the step key timeout_sec."
+    },
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
@@ -7424,6 +7478,7 @@
           "enum": [
             "a2a.get_task",
             "a2a.send",
+            "agent.run",
             "archive.create",
             "archive.extract",
             "archive.list",

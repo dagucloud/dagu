@@ -169,6 +169,19 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkContainer(path+".container", step.Container, base)
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
+	w.walkAgentRun(path, step.Agent, base)
+}
+
+// walkAgentRun adds the fields of an agent.run step that no other walker
+// reaches: the prompt and the system text.
+func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
+	if agent == nil {
+		return
+	}
+	promptPath := path + ".with.prompt"
+	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
+	systemPath := path + ".with.system"
+	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
 }
 
 func (w *referenceFieldWalker) walkStepCommands(path string, step ir.Step, base ReferenceField, command cmnvalue.CommandContext) {

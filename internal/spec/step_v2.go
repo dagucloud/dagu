@@ -69,6 +69,7 @@ var builtinActions = map[string]builtinAction{
 	"archive.list":        operationAction("archive", "list"),
 	"browser.extract":     {normalize: normalizeBrowserExtractAction},
 	"browser.run":         {executorType: ir.ExecutorTypeBrowser, normalize: normalizeBrowserRunAction},
+	"agent.run":           {normalize: normalizeAgentRunAction},
 	"chat.completion":     {executorType: "chat", normalize: normalizeChatAction},
 	"clickhouse.query":    {executorType: "clickhouse", normalize: normalizeClickHouseQueryAction},
 	"computer.extract":    {normalize: normalizeComputerExtractAction},

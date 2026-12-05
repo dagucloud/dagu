@@ -1403,6 +1403,11 @@ func validateHarnessStep(step ir.Step) error {
 }
 
 func validatePromptCommand(step ir.Step) error {
+	if step.Agent != nil {
+		// An agent.run step keeps its prompt in the compiled form, not in the
+		// command, so that no command substitution can run on it.
+		return nil
+	}
 	if len(step.Commands) > 1 {
 		return ir.NewValidationError("command", nil, fmt.Errorf("action %q supports only one command", "harness"))
 	}

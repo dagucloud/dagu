@@ -1,0 +1,310 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
+	t.Helper()
+	return spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir))
+}
+
+// loadAgentRunStep loads a DAG with one agent.run step whose with is the text.
+func loadAgentRunStep(t *testing.T, dir, with string) (*ir.DAG, error) {
+	t.Helper()
+	return loadAgentRun(t, dir, "steps:\n  - id: s\n    action: agent.run\n    with:\n      "+with+"\n")
+}
+
+// An agent.run step compiles to harness.run and keeps its compiled form.
+func TestAgentRunCompilesToHarness(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+params: [PATCH_ID]
+steps:
+  - id: review
+    action: agent.run
+    timeout_sec: 120
+    with:
+      provider: claude
+      prompt: "Review the patch ${PATCH_ID}."
+      system: Report only real defects.
+      max_tool_iterations: 20
+      max_tool_calls: 7
+`)
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	step := dag.Steps[0]
+
+	require.NotNil(t, step.Agent)
+	assert.Equal(t, "claude", step.Agent.Provider)
+	assert.Equal(t, "Review the patch ${PATCH_ID}.", step.Agent.Prompt)
+	assert.Equal(t, "Report only real defects.", step.Agent.System)
+	assert.Equal(t, 20, *step.Agent.MaxToolIterations)
+	assert.Equal(t, 7, step.Agent.MaxToolCalls)
+	assert.Equal(t, "harness", step.ExecutorConfig.Type)
+	assert.Equal(t, "claude", step.ExecutorConfig.Config["provider"])
+	assert.Equal(t, int64(120_000_000_000), int64(step.Timeout))
+	assert.Nil(t, step.LLM, "the step is not a chat step")
+}
+
+// A step with no key for the limits gets their defaults: 100 tool calls and no
+// limit of turns.
+func TestAgentRunDefaults(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello }")
+	require.NoError(t, err)
+	run := dag.Steps[0].Agent
+	assert.Equal(t, ir.DefaultAgentMaxToolCalls, run.MaxToolCalls)
+	assert.Equal(t, 100, run.MaxToolCalls)
+	assert.Nil(t, run.MaxToolIterations)
+}
+
+// The provider is a CLI provider: a built-in provider that is not a chat provider,
+// or a harnesses entry that is not ACP. A chat provider, an ACP provider, an
+// unknown provider, no provider and a value reference are validation errors. The
+// error of a chat provider tells the author to use chat.completion.
+func TestAgentRunProviderMustBeACLIProvider(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		with   string
+		errors []string
+	}{
+		{"CLI provider", "provider: claude", nil},
+		{"another CLI provider", "provider: codex", nil},
+		{"harnesses entry", "provider: my-cli", nil},
+		{"local is a chat provider", "provider: local\n      model: m", []string{"with.provider", `"local" is a chat provider`, "use chat.completion"}},
+		{"anthropic is a chat provider", "provider: anthropic\n      model: m", []string{"with.provider", `"anthropic" is a chat provider`, "use chat.completion"}},
+		{"gemini is a chat provider and a CLI provider", "provider: gemini", []string{"with.provider", `"gemini" is a chat provider`, "use chat.completion"}},
+		{"opencode is a chat provider and a CLI provider", "provider: opencode", []string{"with.provider", `"opencode" is a chat provider`, "use chat.completion"}},
+		{"no provider", "model: m", []string{"with.provider", "agent.run needs a provider; it names the CLI provider"}},
+		{"unknown provider", "provider: nowhere", []string{"with.provider", `"nowhere" is not a CLI provider`}},
+		{"acp provider", "provider: acp-agent", []string{"with.provider", "ACP"}},
+		{"value reference", "provider: ${PROVIDER}", []string{"with.provider", "must be a literal name, not a reference"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := loadAgentRun(t, t.TempDir(), `
+harnesses:
+  acp-agent:
+    protocol: acp
+    binary: codex-acp
+  my-cli:
+    binary: my-agent
+steps:
+  - id: s
+    action: agent.run
+    with:
+      prompt: hello
+      `+tc.with+`
+`)
+			if len(tc.errors) > 0 {
+				require.Error(t, err)
+				for _, part := range tc.errors {
+					assert.Contains(t, err.Error(), part)
+				}
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, dag.Steps[0].Agent)
+		})
+	}
+}
+
+// An unknown key and a key that the provider cannot run fail with a message that
+// names the key. An unknown key gets the same error as any other key that is not
+// in the closed with, also a key of another action.
+func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		with string
+		want []string
+	}{
+		{"unknown key", "provider: claude\n      bogus: 1", []string{"bogus", "unknown key"}},
+		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown key "messages" in agent.run`}},
+		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown key "fallback" in agent.run`}},
+		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown key "max_tools" in agent.run`}},
+		{"base_url", "provider: claude\n      base_url: http://localhost:1", []string{`unknown key "base_url" in agent.run`}},
+		{"max_tool_calls below 1", "provider: claude\n      max_tool_calls: 0", []string{"with.max_tool_calls", "max_tool_calls must be an integer of at least 1"}},
+		{"max_tool_iterations below 1", "provider: claude\n      max_tool_iterations: 0", []string{"with.max_tool_iterations", "at least 1"}},
+		{"max_turns is not a key", "provider: claude\n      max_turns: 3", []string{`unknown key "max_turns" in agent.run`, "max_tool_iterations"}},
+		{"other CLI provider with system", "provider: codex\n      system: be brief", []string{`key "system" is not supported by the provider "codex"`, "only model, prompt and timeout_sec"}},
+		{"other CLI provider with max_tool_calls", "provider: codex\n      max_tool_calls: 5", []string{`key "max_tool_calls" is not supported by the provider "codex"`}},
+		{"missing prompt", "provider: claude\n      prompt: \"\"", []string{"prompt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			text := "prompt: hello\n      " + tc.with
+			if tc.name == "missing prompt" {
+				text = tc.with
+			}
+			_, err := loadAgentRunStep(t, t.TempDir(), text)
+			require.Error(t, err)
+			for _, part := range tc.want {
+				assert.Contains(t, err.Error(), part)
+			}
+		})
+	}
+}
+
+// The key max_tool_iterations has the name and the range that chat.completion
+// has on main. A chat.completion step keeps it, and a step with an agent key
+// fails as on main: the key does not exist on that action.
+func TestChatCompletionKeepsMaxToolIterations(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      max_tool_iterations: 3
+`)
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].LLM.MaxToolIterations)
+	assert.Equal(t, 3, *dag.Steps[0].LLM.MaxToolIterations)
+	assert.Nil(t, dag.Steps[0].Agent, "a chat.completion step is not an agent.run step")
+
+	_, err = loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      agent: support
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "agent")
+}
+
+// A reference to a DAG secret in the prompt or the system text is an error, in
+// each form that Dagu expands. A dollar escaped with a backslash is not a
+// reference. A double dollar is: the second dollar starts a reference.
+func TestAgentRunRejectsASecretInThePrompt(t *testing.T) {
+	t.Parallel()
+
+	for _, reference := range []string{"${API_TOKEN}", "$API_TOKEN", "${env.API_TOKEN}", "${API_TOKEN:-none}", "$$API_TOKEN"} {
+		_, err := loadAgentRun(t, t.TempDir(), `
+secrets:
+  - name: API_TOKEN
+    provider: env
+    key: SOME_TOKEN
+steps:
+  - id: s
+    action: agent.run
+    with:
+      provider: claude
+      prompt: "use `+reference+` now"
+`)
+		require.Error(t, err, reference)
+		assert.Contains(t, err.Error(), "with.prompt", reference)
+		assert.Contains(t, err.Error(), "API_TOKEN", reference)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), `
+secrets:
+  - name: API_TOKEN
+    provider: env
+    key: SOME_TOKEN
+steps:
+  - id: s
+    action: agent.run
+    with:
+      provider: claude
+      prompt: 'the text \$API_TOKEN is not a reference; nor is $API_TOKEN_ID'
+`)
+	require.NoError(t, err)
+
+	for _, field := range []string{"prompt", "system"} {
+		_, err := loadAgentRun(t, t.TempDir(), `
+secrets:
+  - name: API_TOKEN
+    provider: env
+    key: SOME_TOKEN
+steps:
+  - id: s
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      `+field+`: "use ${API_TOKEN} now"
+`)
+		require.Error(t, err, field)
+		assert.Contains(t, err.Error(), "API_TOKEN")
+	}
+}
+
+// A reference in the prompt or the system text to an output of another step
+// makes that step a dependency.
+func TestAgentRunPromptReferencesInferDependencies(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: fetch
+    run: printf 'TITLE=hello\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: TITLE
+  - id: review
+    action: agent.run
+    with:
+      prompt: "Review ${steps.fetch.outputs.TITLE}."
+      provider: claude
+      system: "Context ${steps.fetch.outputs.TITLE}"
+`)
+	require.NoError(t, err)
+	review := dag.Steps[1]
+	require.NotEmpty(t, review.InferredDepends)
+	assert.Equal(t, "fetch", review.InferredDepends[0].Step)
+}
+
+// An agent.run step does not run in a container.
+func TestAgentRunRejectsAContainer(t *testing.T) {
+	t.Parallel()
+
+	_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: review
+    action: agent.run
+    container:
+      image: alpine
+    with: { provider: claude, prompt: hello }
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "container")
+	assert.Contains(t, err.Error(), "does not run in a container")
+}
+
+// No key of the with becomes a free flag of the CLI.
+func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, model: gpt-x, prompt: hello }")
+	require.NoError(t, err)
+	config := dag.Steps[0].ExecutorConfig.Config
+	assert.Equal(t, "codex", config["provider"])
+	assert.Equal(t, "gpt-x", config["model"])
+	for _, key := range []string{"max_tool_iterations", "max_tool_calls", "permission_mode", "prompt", "fallback"} {
+		assert.NotContains(t, config, key)
+	}
+}
