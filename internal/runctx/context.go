@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -58,6 +59,9 @@ type Context struct {
 	DAGLoader            DAGLoader
 	BaseEnv              *config.BaseEnv
 	EnvScope             *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	// HarnessSkillToolEnvs is worker-local tooling, intentionally excluded
+	// from the shared DAG scope and inherited/remote run environments.
+	HarnessSkillToolEnvs map[string]string
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
@@ -653,6 +657,15 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	if dag.Tools.HasOnlyInferredHarnessSkills() {
+		options.HarnessSkillToolEnvs = make(map[string]string)
+		for key, value := range selectedEnvs {
+			if tools.IsManagedEnvKey(key) {
+				options.HarnessSkillToolEnvs[key] = value
+				delete(selectedEnvs, key)
+			}
+		}
+	}
 	profileDefaults := stringutil.KeyValuesToMap(options.profileDefaults)
 	profileDefaultSecrets := stringutil.KeyValuesToMap(options.profileDefaultSec)
 	profileSelected := stringutil.KeyValuesToMap(options.profileSelected)

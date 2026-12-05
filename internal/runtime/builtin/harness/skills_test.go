@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +17,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/require"
 )
 
@@ -260,9 +263,19 @@ func TestCheckoutSkillCommit(t *testing.T) {
 	run("add", "SKILL.md")
 	run("commit", "--quiet", "-m", "different")
 
+	projectHead := run("rev-parse", "HEAD")
+	// These values would otherwise redirect init/fetch/checkout into the
+	// source project, changing its HEAD or index.
+	ctx = runtime.WithEnv(ctx, runtime.Env{Scope: cmnvalue.NewEnvScope(nil, true).WithEntries(map[string]string{
+		"GIT_DIR":              filepath.Join(repo, ".git"),
+		"GIT_WORK_TREE":        repo,
+		"GIT_INDEX_FILE":       filepath.Join(repo, ".git", "index"),
+		"GIT_OBJECT_DIRECTORY": filepath.Join(repo, ".git", "objects"),
+	}, cmnvalue.EnvSourceStepEnv)})
 	e := &harnessExecutor{}
 	checkout := t.TempDir()
 	require.NoError(t, e.checkoutSkillCommit(ctx, git, repo, sha, checkout))
+	require.Equal(t, projectHead, run("rev-parse", "HEAD"))
 	data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "pinned", string(data))
@@ -279,4 +292,39 @@ func TestCheckoutSkillCommit(t *testing.T) {
 	} else {
 		require.NoFileExists(t, filepath.Join(checkout, "SKILL.md"))
 	}
+}
+
+// Model a flattened Aqua toolset bin and an original Node package directory.
+// The installer must select the original wrapper even when the shim exists.
+func TestResolveSkillInstallerUsesPackageEntrypoint(t *testing.T) {
+	t.Parallel()
+	name := "npx"
+	if goruntime.GOOS == "windows" {
+		name += ".cmd"
+	}
+	bin, pkg := t.TempDir(), t.TempDir()
+	shim, target := filepath.Join(bin, name), filepath.Join(pkg, name)
+	require.NoError(t, os.WriteFile(shim, []byte("flattened shim"), 0o700))
+	require.NoError(t, os.WriteFile(target, []byte("original wrapper"), 0o700))
+	manifestPath := filepath.Join(t.TempDir(), "manifest.json")
+	manifest := dagutools.Manifest{Commands: map[string]dagutools.Command{
+		"npx": {Name: "npx", Package: "nodejs/node", Path: shim, TargetPath: target},
+	}}
+	data, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
+	got, err := resolveSkillInstaller(t.TempDir(), map[string]string{
+		"PATH": bin, dagutools.EnvManifest: manifestPath,
+	})
+	require.NoError(t, err)
+	require.Equal(t, target, got)
+}
+
+func TestSkillGitEnvironment(t *testing.T) {
+	t.Parallel()
+	input := []string{"PATH=/bin", "GIT_DIR=/project/.git", "GIT_WORK_TREE=/project", "GIT_COMMON_DIR=/project/.git",
+		"GIT_INDEX_FILE=/project/index", "GIT_OBJECT_DIRECTORY=/project/objects", "GIT_ALTERNATE_OBJECT_DIRECTORIES=/other",
+		"git_dir=/lowercase", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.worktree",
+		"GIT_CONFIG_VALUE_0=/project", "GIT_SSH_COMMAND=ssh"}
+	require.Equal(t, []string{"PATH=/bin", "GIT_SSH_COMMAND=ssh"}, skillGitEnvironment(input))
 }

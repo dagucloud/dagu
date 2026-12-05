@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 // Pin the installer independently of the skill source revision.
@@ -85,7 +86,7 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 	}
 
 	envs := runtime.AllEnvsMap(ctx)
-	npx, err := resolveBinaryPath("npx", workDir, envs)
+	npx, err := resolveSkillInstaller(workDir, envs)
 	if err != nil {
 		return fmt.Errorf("harness: resolve skills installer: %w", err)
 	}
@@ -101,6 +102,46 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 		}
 	}
 	return nil
+}
+
+// resolveSkillInstaller uses the actual Node package entrypoint, not the
+// flattened command shim. On Windows npx.cmd locates npm beside itself.
+func resolveSkillInstaller(workDir string, envs map[string]string) (string, error) {
+	if path := envs[dagutools.EnvManifest]; path != "" {
+		manifest, err := dagutools.ReadManifest(path)
+		if err != nil {
+			return "", err
+		}
+		npx, ok := manifest.Commands["npx"]
+		if !ok || npx.Package != "nodejs/node" || !filepath.IsAbs(npx.TargetPath) {
+			return "", errors.New("tool manifest does not contain the original Node.js npx entrypoint")
+		}
+		return resolveBinaryPath(npx.TargetPath, workDir, envs)
+	}
+	return resolveBinaryPath("npx", workDir, envs)
+}
+
+// skillGitEnvironment prevents Git commands (including the installer's Git
+// subprocesses) from operating on the workflow's repository rather than staging.
+func skillGitEnvironment(env []string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_QUARANTINE_PATH", "GIT_NAMESPACE", "GIT_PREFIX",
+			"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+			"GIT_REPLACE_REF_BASE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
+			continue
+		}
+		if strings.HasPrefix(strings.ToUpper(key), "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(strings.ToUpper(key), "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
 }
 
 func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent string, skill ir.HarnessSkill, envs map[string]string) error {
@@ -133,6 +174,13 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
 	cmd.Dir = staging
 	cmd.Env = runtime.AllEnvs(ctx)
+	// Preserve the installed Node/npm package layout for npx's children too.
+	cmd.Env = skillGitEnvironment(cmd.Environ())
+	pathValue := envs["PATH"]
+	if pathValue == "" {
+		pathValue = os.Getenv("PATH")
+	}
+	cmd.Env = append(cmd.Env, "PATH="+filepath.Dir(npx)+string(os.PathListSeparator)+pathValue)
 	// ManagedProcess owns cancellation of the whole process group.
 	cmd.Cancel = nil
 	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
@@ -170,6 +218,7 @@ func (e *harnessExecutor) checkoutSkillCommit(ctx context.Context, git, remote, 
 		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and full SHA are validated by the caller.
 		cmd.Dir = checkout
 		cmd.Env = runtime.AllEnvs(ctx)
+		cmd.Env = skillGitEnvironment(cmd.Environ())
 		cmd.Cancel = nil
 		return e.runSkillCommand(ctx, cmd, stdout)
 	}

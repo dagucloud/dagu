@@ -144,6 +144,14 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
 	}
+	// Only the trusted host-local harness step that declared skills gets
+	// the inferred tool environment. Other steps keep their original PATH.
+	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
+		step.Container == nil && step.Nodes == nil {
+		if skills, err := ir.ParseHarnessSkills(step.ExecutorConfig.Config["skills"]); err == nil && len(skills) > 0 {
+			scope = scope.WithEntries(rCtx.HarnessSkillToolEnvs, cmnvalue.EnvSourceDAGEnv)
+		}
+	}
 	scope = scope.WithEnvEntries(foreachParentEntries)
 	scope = scope.WithEntries(stepEnvs, cmnvalue.EnvSourceStepEnv)
 

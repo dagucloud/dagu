@@ -48,11 +48,8 @@ func ValidateDAGSupported(dag *ir.DAG) error {
 	// Skill provisioning consumes this inferred dependency only on host-local
 	// harness steps (validated by spec and runtime). Unrelated container/remote
 	// steps need not use it. Explicit DAG-wide tools retain the old restriction.
-	if len(dag.Tools.Packages) == 1 {
-		pkg := dag.Tools.Packages[0]
-		if pkg.InferredForHarnessSkills && pkg.Package == "nodejs/node" {
-			return nil
-		}
+	if dag.Tools.HasOnlyInferredHarnessSkills() {
+		return nil
 	}
 	for _, step := range dag.Steps {
 		if step.Container != nil {

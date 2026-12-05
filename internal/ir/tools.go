@@ -22,6 +22,16 @@ type ToolConfig struct {
 	Packages []ToolPackage `json:"packages,omitempty"`
 }
 
+// HasOnlyInferredHarnessSkills reports whether tools were added solely for
+// host-local skill provisioning, not explicitly declared by the workflow.
+func (cfg *ToolConfig) HasOnlyInferredHarnessSkills() bool {
+	if cfg == nil || len(cfg.Packages) != 1 {
+		return false
+	}
+	pkg := cfg.Packages[0]
+	return pkg.InferredForHarnessSkills && pkg.Package == "nodejs/node"
+}
+
 // ToolRegistry identifies the aqua registry used to resolve tool packages.
 type ToolRegistry struct {
 	Name      string `json:"name,omitempty"`
