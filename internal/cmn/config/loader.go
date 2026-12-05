@@ -1002,7 +1002,7 @@ func (l *ConfigLoader) loadServerFlags(cfg *Config, def Definition) {
 		if def.Server.LocalSocket != nil {
 			cfg.Server.LocalSocket = *def.Server.LocalSocket
 		}
-		cfg.Server.LocalSocketUser = strings.TrimSpace(def.Server.LocalSocketUser)
+		cfg.Server.LocalSocketUser = def.Server.LocalSocketUser
 	}
 }
 
