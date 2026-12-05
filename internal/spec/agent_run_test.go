@@ -319,6 +319,69 @@ steps:
 	assert.Contains(t, err.Error(), "does not run in a container")
 }
 
+// The closed schema rules are checked at load.
+func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		schema string
+		want   string
+	}{
+		{"open top level", "type: object\n      properties: { a: { type: string } }", "additionalProperties"},
+		{"open nested object", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: object, properties: { b: { type: string } } }", "additionalProperties"},
+		{"open array item", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: array, items: { type: object, properties: { b: { type: string } } } }", "additionalProperties"},
+		{"required not listed", "type: object\n      additionalProperties: false\n      properties: { a: { type: string } }\n      required: [b]", "required"},
+		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
+		{"not an object", "type: string", "type: object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      `+tc.schema+`
+    with: { provider: claude, prompt: hi }
+`)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// An output_schema above 100000 bytes is a validation error.
+func TestAgentRunOutputSchemaSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	big := "type: object\n      additionalProperties: false\n      properties:\n        a: { type: string, description: \"" + strings.Repeat("x", 100000) + "\" }"
+	_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      `+big+`
+    with: { provider: claude, prompt: hi }
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "above the limit of 100000 bytes")
+
+	_, err = loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        a: { type: string, description: "`+strings.Repeat("x", 90000)+`" }
+    with: { provider: claude, prompt: hi }
+`)
+	requireRefusedOnly(t, err, "a schema below the limit passes the checks")
+}
+
 // No key of the with becomes a free flag of the CLI.
 func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	t.Parallel()
@@ -503,17 +566,7 @@ func TestAgentRunKeysOfLaterVersions(t *testing.T) {
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
 	}
 
-	_, err := loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: s
-    action: agent.run
-    output_schema: { type: object, additionalProperties: false, properties: { a: { type: string } } }
-    with: { provider: claude, prompt: hello }
-`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `field 'output_schema': key "output_schema" of agent.run is not supported by this version of Dagu yet`)
-
-	_, err = loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
+	_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
 	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)

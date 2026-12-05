@@ -289,7 +289,13 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		}
 	}
 	if s.OutputSchema != nil && !otherProvider {
-		add(agentRunNotYet("output_schema", "output_schema"))
+		schema, ok := s.OutputSchema.(map[string]any)
+		if !ok {
+			add(ir.NewValidationError("output_schema", s.OutputSchema,
+				fmt.Errorf("output_schema must be an inline JSON Schema object")))
+		} else if err := validateAgentOutputSchema(schema); err != nil {
+			add(ir.NewValidationError("output_schema", nil, err))
+		}
 	}
 	if s.Container != nil {
 		add(ir.NewValidationError("container", nil, fmt.Errorf("an agent.run step does not run in a container")))
