@@ -3835,13 +3835,14 @@ func buildToolPackage(pkg toolPackage, seenCommands map[string]struct{}) (ir.Too
 	if err != nil {
 		return ir.ToolPackage{}, err
 	}
-	pkg.Name = name
-	pkg.Package = packageName
-	pkg.Version = version
-	pkg.Commands = commands
-	pkg.Registry = registry
-	pkg.Digest = digest
-	return ir.ToolPackage(pkg), nil
+	return ir.ToolPackage{
+		Name:     name,
+		Package:  packageName,
+		Version:  version,
+		Commands: commands,
+		Registry: registry,
+		Digest:   digest,
+	}, nil
 }
 
 func normalizeToolDigest(digest string) (string, error) {
