@@ -285,10 +285,11 @@ fn start_child(host: &Path, attributes: *mut c_void, parent: &HANDLE) -> io::Res
     startup.lpAttributeList = attributes;
     let application = wide_os(host.as_os_str());
     let mut command_line = relaunch_command_line(host);
-    let folder = wide_os(host.parent().unwrap_or(host).as_os_str());
     let mut process = PROCESS_INFORMATION::default();
     // SAFETY: the strings are NUL-terminated, command_line is writable, and
-    // startup and process outlive the call.
+    // startup and process outlive the call. The host keeps the working
+    // folder of this process, which the service and its runs inherit, so
+    // that none holds the copy's folder open.
     if unsafe {
         CreateProcessW(
             application.as_ptr(),
@@ -298,7 +299,7 @@ fn start_child(host: &Path, attributes: *mut c_void, parent: &HANDLE) -> io::Res
             0,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
             ptr::null(),
-            folder.as_ptr(),
+            ptr::null(),
             &startup.StartupInfo,
             &mut process,
         )
