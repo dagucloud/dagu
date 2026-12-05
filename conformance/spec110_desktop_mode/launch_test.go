@@ -66,18 +66,18 @@ func TestLaunchRecordAndReport(t *testing.T) {
 }
 
 // TestReportTCPInUse shows the desktop service whose TCP port is taken
-// reporting no URL and why, and serving on.
+// reporting no URL and why, and serving on its local socket.
 func TestReportTCPInUse(t *testing.T) {
 	t.Parallel()
 	skipWithoutExtraFiles(t)
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
 	port := harness.FreePort(t)
 	taken, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = taken.Close() })
 
-	service, lifeline, pipe := install.startReportingService(t, append(serverEnv(port), "DAGU_SERVER_LOCAL_SOCKET=true"))
+	service, lifeline, pipe := install.startReportingService(t, serverEnv(port))
 
 	report := decodeLaunchReport(t, readPipe(t, pipe))
 	assert.Nil(t, report.URL)
@@ -146,7 +146,7 @@ func (d *desktopInstall) startReportingService(t *testing.T, env []string, args 
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pipe.Close() })
 	args = append([]string{"start-all", "--lifeline=stdin", "--report-pipe=3"}, args...)
-	service := d.dagu.StartWithFiles(append(env, d.env...), lifelineReader, []*os.File{pipeWriter}, args...)
+	service := d.dagu.StartWithFiles(d.serviceEnv(env), lifelineReader, []*os.File{pipeWriter}, args...)
 	// The service holds its own ends.
 	require.NoError(t, lifelineReader.Close())
 	require.NoError(t, pipeWriter.Close())
