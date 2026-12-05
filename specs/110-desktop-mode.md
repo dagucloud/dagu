@@ -22,7 +22,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
-| [Migration Wait](#migration-wait) | D16 | Not implemented |
+| [Migration Wait](#migration-wait) | D16 | Implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Implemented |
 | [Coordinator](#coordinator) | D20 | Implemented |
@@ -892,6 +892,8 @@ Rules:
 
 - `waitingFor` names each running run as `<DAG name>:<run ID>`. Dagu
   Desktop shows `Update waiting for <n> runs`, where `<n>` is its length.
+- A running run is one whose process, or a sub-run's, runs on the host of
+  the service. A run on a worker holds back no migration.
 - The desktop CLI and runs in desktop mode never migrate. A command that
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`

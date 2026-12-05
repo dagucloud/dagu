@@ -109,6 +109,21 @@ func (h *profileHold) serverOptions() []frontend.ServerOption {
 	})}
 }
 
+// listenSocket opens the local socket of the profile for a socket server. It
+// returns nil for another server, and when the socket cannot listen, which
+// it logs as the web server does.
+func (h *profileHold) listenSocket(ctx context.Context) net.Listener {
+	if h == nil || !h.socket {
+		return nil
+	}
+	listener, err := h.folder.ListenSocket(ctx, h.id)
+	if err != nil {
+		logger.Warn(ctx, "Local socket unavailable: "+err.Error())
+		return nil
+	}
+	return listener
+}
+
 // holdStart takes the start lock of the profile id when the runtime folder
 // exists and follows its rules, waiting while another process holds it. It
 // creates no folder, so installs without Dagu Desktop see none, and a

@@ -70,6 +70,9 @@ const (
 	// phaseStoppingRuns cancels the runs whose process is live and waits
 	// for those processes to exit.
 	phaseStoppingRuns Phase = "stopping-runs"
+	// phaseWaitingForRuns waits, cancelling none, until no run's process is
+	// live.
+	phaseWaitingForRuns Phase = "waiting-for-runs"
 	// phaseMoving moves state.
 	phaseMoving Phase = "moving"
 	// phaseWaitingForSpace waits for free space to copy state to another
@@ -106,9 +109,7 @@ type Migrator struct {
 	lock     dirlock.DirLock
 	services serviceregistry.ServiceRegistry
 	mover    mover
-	// stopRuns cancels each run whose process is live, once per run, and
-	// returns the runs whose process has not exited yet.
-	stopRuns func(context.Context) ([]string, error)
+	runs     Runs
 	// planMoves returns the moves of a plan version. It runs once per
 	// version, under the lock, before the first move of that version.
 	planMoves func(ctx context.Context, version int) ([]move, error)
@@ -132,6 +133,37 @@ type Migrator struct {
 	progress Progress
 }
 
+// Runs is how a Migrator makes sure that no run's process is live before it
+// moves state.
+type Runs struct {
+	// live returns the runs whose process is live.
+	live  func(context.Context) ([]string, error)
+	phase Phase
+	// waiting is logged whenever the runs waited for change.
+	waiting string
+}
+
+// StopRuns cancels each run whose process is live and waits for those
+// processes to exit. stop cancels each such run, once per run, as dagu stop
+// does, and returns the runs whose process has not exited yet.
+func StopRuns(stop func(context.Context) ([]string, error)) Runs {
+	return Runs{
+		live:    stop,
+		phase:   phaseStoppingRuns,
+		waiting: "Waiting for cancelled runs to exit before migrating state to projects",
+	}
+}
+
+// AwaitRuns cancels no run: it waits until live, which returns the runs
+// whose process is live, returns none.
+func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
+	return Runs{
+		live:    live,
+		phase:   phaseWaitingForRuns,
+		waiting: "Waiting for runs to finish before migrating state to projects",
+	}
+}
+
 // move moves the file or directory From to To.
 type move struct {
 	From string `json:"from"`
@@ -141,14 +173,9 @@ type move struct {
 // New returns the Migrator of cfg's paths.data_dir. services lists the live
 // schedulers and coordinators, each of which is a v2 process while the
 // migration is not done, since a v3.0 process registers only after it.
-// Before it moves anything, the Migrator calls stopRuns until it returns no
-// run: stopRuns cancels each run whose process is live, as dagu stop does,
-// and returns the runs whose process has not exited yet.
-func New(
-	cfg *config.Config,
-	services serviceregistry.ServiceRegistry,
-	stopRuns func(context.Context) ([]string, error),
-) *Migrator {
+// Before it moves anything, the Migrator waits, as runs states, until no
+// run's process is live. A Migrator that only reports Done needs neither.
+func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs) *Migrator {
 	dir := filepath.Join(cfg.Paths.DataDir, dirName)
 	m := &Migrator{
 		journal: journal{dir: dir},
@@ -158,7 +185,7 @@ func New(
 		}),
 		services:  services,
 		mover:     newMover(),
-		stopRuns:  stopRuns,
+		runs:      runs,
 		pollTicks: newPollTicker,
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
@@ -444,25 +471,24 @@ func (m *Migrator) waitForV2(ctx context.Context, ticks <-chan time.Time, held f
 	}
 }
 
-// waitForRuns returns once no run's process is live, after it cancels each
-// such run, so no process writes the state while it moves.
+// waitForRuns returns once no run's process is live, so no process writes
+// the state while it moves.
 func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
 	var reported []string
 	for {
 		if err := held(); err != nil {
 			return err
 		}
-		live, err := m.stopRuns(ctx)
+		live, err := m.runs.live(ctx)
 		if err != nil {
-			return fmt.Errorf("cancel the runs whose process is live: %w", err)
+			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
 		if len(live) == 0 {
 			return nil
 		}
 		if !slices.Equal(live, reported) {
-			logger.Info(ctx, "Waiting for cancelled runs to exit before migrating state to projects",
-				slog.Any("runs", live))
-			if err := m.publishHeld(Progress{Phase: phaseStoppingRuns, WaitingFor: live}, held); err != nil {
+			logger.Info(ctx, m.runs.waiting, slog.Any("runs", live))
+			if err := m.publishHeld(Progress{Phase: m.runs.phase, WaitingFor: live}, held); err != nil {
 				return err
 			}
 			reported = live
