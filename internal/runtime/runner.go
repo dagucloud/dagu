@@ -2658,7 +2658,7 @@ func waitForExecution(ctx context.Context, duration time.Duration) bool {
 func NewPlanEnv(ctx context.Context, step ir.Step, plan *Plan) Env {
 	env := NewEnv(ctx, step)
 	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env
+	return withPromptProducerSteps(ctx, env, plan)
 }
 
 // NewPlanEnvWithError is NewPlanEnv with strict working_dir resolution. It
@@ -2669,7 +2669,7 @@ func NewPlanEnvWithError(ctx context.Context, step ir.Step, plan *Plan) (Env, er
 		return Env{}, err
 	}
 	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env, nil
+	return withPromptProducerSteps(ctx, env, plan), nil
 }
 
 func NewPlanEnvForNode(ctx context.Context, node *Node, plan *Plan) Env {

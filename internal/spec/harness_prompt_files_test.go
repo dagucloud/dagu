@@ -48,6 +48,11 @@ func TestHarnessPromptFilesValidation(t *testing.T) {
 		{"variable", "prompt_files: ['${FILE}']"},
 		{"cleaned tilde", "prompt_files: ['./~task.md']"},
 		{"cleaned space", "prompt_files: ['./ task.md']"},
+		{"git component", "prompt_files: ['.git/config']"},
+		{"git trailing dot", "prompt_files: ['.git./config']"},
+		{"git trailing space", "prompt_files: ['prompts/.GIT /config']"},
+		{"git trailing dots and spaces", "prompt_files: ['prompts/.GiT.. /config']"},
+		{"parent trailing space", "prompt_files: ['.. /task.md']"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

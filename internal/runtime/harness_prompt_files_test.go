@@ -297,3 +297,60 @@ func TestHarnessPromptFilesForeachProducerScope(t *testing.T) {
 	env.StepMap["record"] = cmnvalue.StepInfo{Stdout: "upstream"}
 	require.NoError(t, validateHarnessPromptDependencies(ctx, env, field, "${record.stdout}"))
 }
+
+func TestHarnessPromptFilesHandlerForeachProducerScope(t *testing.T) {
+	t.Parallel()
+	producer := ir.Step{
+		Name: "build", ID: "build",
+		Outputs: []ir.StepOutputDeclaration{{Name: "artifact", Path: "artifact.txt"}},
+	}
+	consumer := ir.Step{
+		Name: "review", ID: "review",
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	handler := ir.Step{
+		Name: "success",
+		Foreach: &ir.ForeachConfig{Steps: []ir.Step{consumer}},
+	}
+	for _, dagType := range []string{ir.TypeBuild, "graph"} {
+		t.Run(dagType, func(t *testing.T) {
+			t.Parallel()
+			dag := &ir.DAG{
+				Name: "test-dag", Type: dagType,
+				Steps: []ir.Step{producer},
+			}
+			ctx := NewContextForTest(context.Background(), dag, "run-1", "test.log")
+			top, err := NewPlan(producer)
+			require.NoError(t, err)
+			env, err := NewPlanEnvWithError(ctx, handler, top)
+			require.NoError(t, err)
+			disableDeclaredStepOutputs(&env)
+			require.Contains(t, env.promptProducerSteps, "build")
+			env.ForeachItem = "success[0]"
+			ctx = WithEnv(ctx, env)
+			body, err := NewPlan(consumer)
+			require.NoError(t, err)
+			child := NewPlanEnvForNode(ctx, body.GetNodeByName("review"), body)
+			require.Contains(t, child.promptProducerSteps, "build")
+			field := cmnvalue.Field{}
+			err = validateHarnessPromptDependencies(ctx, child, field, "${build.exitCode}")
+			if dagType == ir.TypeBuild {
+				require.ErrorContains(t, err, "unavailable on reuse")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestHarnessPromptDependencyReferenceScan(t *testing.T) {
+	t.Parallel()
+	field := cmnvalue.Field{}
+	refs := field.StepDependencyReferences(`\${escaped.stdout} ${steps.build.outputs.artifact} ${build.stdout} ${build.exitCode} ${other.value}`)
+	require.Equal(t, []cmnvalue.StepDependencyReference{
+		{StepName: "build"},
+		{StepName: "build", RuntimePath: ".stdout"},
+		{StepName: "build", RuntimePath: ".exitCode"},
+	}, refs)
+}

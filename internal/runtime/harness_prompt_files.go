@@ -124,10 +124,9 @@ func validateHarnessPromptDependencies(ctx context.Context, env Env, field cmnva
 		}
 		return nil
 	}
-	for _, ref := range field.StepOutputReferences(prompt) {
-		if err := check(ref.StepName); err != nil {
-			return err
-		}
+	refs := field.StepDependencyReferences(prompt)
+	if len(refs) == 0 {
+		return nil
 	}
 	// Legacy dotted references may resolve a JSON environment value instead
 	// of a step property. Consider only declarations in the current plan
@@ -142,12 +141,20 @@ func validateHarnessPromptDependencies(ctx context.Context, env Env, field cmnva
 		}
 	}
 	resolver := resolverWithoutNotices(env)
-	for id, step := range producers {
-		if !field.HasStepRuntimeOutputReference(prompt, id) {
+	for _, ref := range refs {
+		id := ref.StepName
+		if ref.RuntimePath == "" {
+			if err := check(id); err != nil {
+				return err
+			}
+			continue
+		}
+		step, visible := producers[id]
+		if !visible {
 			continue
 		}
 		if _, ok := env.StepMap[id]; !ok {
-			if resolver.HasUnresolvedStepRuntimeOutputReference(ctx, prompt, field, id) {
+			if !resolver.ResolvesLegacyStepReference(ctx, field, ref) {
 				return check(id)
 			}
 			continue
