@@ -305,15 +305,21 @@ type userRecord struct {
 	ID         string `json:"id"`
 	Role       string `json:"role"`
 	IsDisabled bool   `json:"is_disabled,omitempty"`
+	// Username is the username, or empty for the ID.
+	Username string `json:"-"`
 }
 
 func (u userRecord) write(t *testing.T, usersDir string) {
 	t.Helper()
+	username := u.Username
+	if username == "" {
+		username = u.ID
+	}
 	data, err := json.Marshal(struct {
 		userRecord
 		Username     string `json:"username"`
 		PasswordHash string `json:"password_hash"`
-	}{u, u.ID, "$2a$10$notarealbcrypthash"})
+	}{u, username, "$2a$10$notarealbcrypthash"})
 	require.NoError(t, err)
 	writeFile(t, filepath.Join(usersDir, u.ID+".json"), string(data))
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 )
 
 const (
@@ -21,7 +20,7 @@ const (
 	// offLoopbackFormat refuses a listener of the desktop service that is
 	// not on a loopback address, by its key and value.
 	offLoopbackFormat = "Dagu Desktop serves only on this computer: %s is %s"
-	// initialAdminIgnored is logged when the desktop service ignores
+	// initialAdminIgnored is the warning of the desktop service that ignores
 	// auth.builtin.initial_admin.
 	initialAdminIgnored = "auth.builtin.initial_admin is ignored: set up the administrator in Dagu Desktop"
 )
@@ -37,8 +36,8 @@ func (e desktopRefusal) Error() string {
 // applyDesktopService applies the service overrides of Spec 110 to cfg when
 // it is the configuration of the desktop service, and leaves it unchanged
 // otherwise. It refuses a profile that Dagu Desktop cannot run, and a web
-// server or tunnel that would serve beyond this computer, before any
-// listener opens.
+// server or tunnel that would serve beyond this computer, and creates
+// nothing. The warnings it adds to cfg are for the caller to log.
 func applyDesktopService(ctx context.Context, cfg *config.Config) error {
 	if cfg.Desktop == nil || !cfg.Desktop.Service {
 		return nil
@@ -63,7 +62,7 @@ func applyDesktopService(ctx context.Context, cfg *config.Config) error {
 
 	cfg.Server.Auth.Proxy.Enabled = false
 	if admin := cfg.Server.Auth.Builtin.InitialAdmin; admin.Username != "" || admin.Password != "" {
-		logger.Warn(ctx, initialAdminIgnored)
+		cfg.Warnings = append(cfg.Warnings, initialAdminIgnored)
 		cfg.Server.Auth.Builtin.InitialAdmin = config.InitialAdmin{}
 	}
 	// The window reaches the service only through the socket, and binds its
@@ -74,11 +73,11 @@ func applyDesktopService(ctx context.Context, cfg *config.Config) error {
 }
 
 // isLoopbackHost reports whether host is a loopback address: an IP address in
-// 127.0.0.0/8, ::1 with or without brackets, or the name localhost.
+// 127.0.0.0/8, ::1, or the name localhost.
 func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }

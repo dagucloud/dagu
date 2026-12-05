@@ -48,10 +48,11 @@ func TestApplyDesktopServiceListeners(t *testing.T) {
 }
 
 func TestIsLoopbackHost(t *testing.T) {
-	for _, host := range []string{"127.0.0.1", "127.1.2.3", "::1", "[::1]", "localhost", "LocalHost"} {
+	for _, host := range []string{"127.0.0.1", "127.1.2.3", "::1", "localhost", "LocalHost"} {
 		assert.True(t, isLoopbackHost(host), host)
 	}
-	for _, host := range []string{"", "0.0.0.0", "::", "192.168.1.10", "localhost.example.com", "128.0.0.1"} {
+	// A bracketed address does not bind as a host.
+	for _, host := range []string{"", "0.0.0.0", "::", "[::1]", "192.168.1.10", "localhost.example.com", "128.0.0.1"} {
 		assert.False(t, isLoopbackHost(host), host)
 	}
 }

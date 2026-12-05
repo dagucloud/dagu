@@ -47,6 +47,12 @@ func boundSocketUser(users authmodel.UserStore, username string) auth.SocketUser
 		if err != nil {
 			return nil, err
 		}
+		// The store finds the user through an index of this process, which
+		// another process sharing the users folder may have made stale by a
+		// rename.
+		if user.Username != username {
+			return nil, authmodel.ErrUserNotFound
+		}
 		if user.IsDisabled {
 			return nil, authmodel.ErrUserDisabled
 		}

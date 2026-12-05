@@ -20,8 +20,8 @@ import (
 // TestLocalSocketUser shows a socket server with server.local_socket_user:
 // a request on the socket without a credential acts as that user, with the
 // role it has at that moment, also for server-sent events and the terminal,
-// and gets 401 once the user is disabled. A request with a credential, and a
-// request over TCP, never act as it.
+// and gets 401 once the user is renamed or disabled. A request with a
+// credential, and a request over TCP, never act as it.
 func TestLocalSocketUser(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
@@ -65,6 +65,9 @@ func TestLocalSocketUser(t *testing.T) {
 	require.NoError(t, err)
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 
+	// Another process sharing the users folder renames the user.
+	userRecord{ID: "alice", Role: "admin", Username: "bob"}.write(t, p.usersDir)
+	assert.Equal(t, http.StatusUnauthorized, send(t, client, http.MethodGet, api+"/auth/me", "", nil, nil))
 	userRecord{ID: "alice", Role: "admin", IsDisabled: true}.write(t, p.usersDir)
 	assert.Equal(t, http.StatusUnauthorized, send(t, client, http.MethodGet, api+"/auth/me", "", nil, nil))
 	assert.Equal(t, http.StatusOK, send(t, client, http.MethodGet, api+"/health", "", nil, nil))

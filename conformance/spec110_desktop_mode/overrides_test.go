@@ -23,7 +23,7 @@ import (
 const initialAdminIgnored = "auth.builtin.initial_admin is ignored: set up the administrator in Dagu Desktop"
 
 // TestDesktopServiceRefuses shows the desktop service exiting with code 1,
-// having opened nothing, for a profile that Dagu Desktop cannot run and for
+// having created nothing, for a profile that Dagu Desktop cannot run and for
 // a listener that would serve beyond this computer.
 func TestDesktopServiceRefuses(t *testing.T) {
 	t.Parallel()
@@ -46,7 +46,7 @@ func TestDesktopServiceRefuses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			install := newDesktopInstall(t)
-			install.writeServerProfile(t)
+			p := install.writeServerProfile(t)
 			env := append(install.serverEnv(harness.FreePort(t)), tt.env...)
 
 			result := install.dagu.RunWithStdin(env, strings.NewReader(""), "start-all", "--lifeline=stdin")
@@ -54,6 +54,7 @@ func TestDesktopServiceRefuses(t *testing.T) {
 			result.ExpectExitCode(1)
 			result.ExpectStderrContains(tt.want)
 			assert.NoDirExists(t, filepath.Join(install.folder, runtimeFolder))
+			assert.NoDirExists(t, p.dataDir)
 		})
 	}
 }

@@ -583,14 +583,17 @@ func TestMiddleware_SocketUser(t *testing.T) {
 		socketUser SocketUser
 		socket     bool
 		path       string
-		header     string
+		// header is the Authorization header; nil sends none.
+		header     []string
 		wantStatus int
 		wantUser   string
 	}{
 		{name: "NoCredential", socketUser: available, socket: true, wantStatus: http.StatusOK, wantUser: "alice"},
 		{name: "TokenQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=valid-token", wantStatus: http.StatusUnauthorized},
-		{name: "ValidToken", socketUser: available, socket: true, header: "Bearer valid-token", wantStatus: http.StatusOK, wantUser: "bob"},
-		{name: "InvalidToken", socketUser: available, socket: true, header: "Bearer invalid", wantStatus: http.StatusUnauthorized},
+		{name: "EmptyTokenQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=", wantStatus: http.StatusUnauthorized},
+		{name: "EmptyAuthorization", socketUser: available, socket: true, header: []string{""}, wantStatus: http.StatusUnauthorized},
+		{name: "ValidToken", socketUser: available, socket: true, header: []string{"Bearer valid-token"}, wantStatus: http.StatusOK, wantUser: "bob"},
+		{name: "InvalidToken", socketUser: available, socket: true, header: []string{"Bearer invalid"}, wantStatus: http.StatusUnauthorized},
 		{name: "OverTCP", socketUser: available, wantStatus: http.StatusUnauthorized},
 		{name: "UserGone", socketUser: gone, socket: true, wantStatus: http.StatusUnauthorized},
 		{name: "PublicPathUserGone", socketUser: gone, socket: true, path: "/api/v1/health", wantStatus: http.StatusOK},
@@ -610,8 +613,8 @@ func TestMiddleware_SocketUser(t *testing.T) {
 				path = "/api/v1/dags"
 			}
 			req := httptest.NewRequest(http.MethodGet, path, nil)
-			if tt.header != "" {
-				req.Header.Set("Authorization", tt.header)
+			if tt.header != nil {
+				req.Header["Authorization"] = tt.header
 			}
 			if tt.socket {
 				req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: "dagu.sock", Net: "unix"}))

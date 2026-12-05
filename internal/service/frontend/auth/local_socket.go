@@ -25,9 +25,9 @@ func FromLocalSocket(r *http.Request) bool {
 
 // ActsAsSocketUser reports whether r acts as the user that socketUser gives:
 // it came on the local socket and carries no credential, neither an
-// Authorization header nor the token query parameter. A nil socketUser binds
-// no request.
+// Authorization header nor the token query parameter, even an empty one. A
+// nil socketUser binds no request.
 func ActsAsSocketUser(r *http.Request, socketUser SocketUser) bool {
 	return socketUser != nil && FromLocalSocket(r) &&
-		r.Header.Get("Authorization") == "" && r.URL.Query().Get("token") == ""
+		len(r.Header.Values("Authorization")) == 0 && !r.URL.Query().Has("token")
 }
