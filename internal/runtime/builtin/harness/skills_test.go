@@ -6,11 +6,17 @@ package harness
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,4 +115,46 @@ func TestPublishSkillRejectsPartialSource(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, publishSkill(ctx, workDir, source, ".agents", "implement"), context.Canceled)
 	require.NoFileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
+}
+
+// Test the actual managed-process path without fetching a skill or using npm.
+func TestSkillInstallerDiagnosticsAndStop(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell-based subprocess test")
+	}
+	t.Run("diagnostics go to stderr", func(t *testing.T) {
+		ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+		var stderr, stdout strings.Builder
+		e := &harnessExecutor{stdout: &stdout, stderr: &stderr}
+		cmd := exec.CommandContext(ctx, "sh", "-c", "echo installer-output; echo registry-failure >&2; exit 1")
+		cmd.Cancel = nil
+		err := e.runSkillInstaller(ctx, cmd)
+		require.Error(t, err)
+		require.Contains(t, stderr.String(), "registry-failure")
+		require.Contains(t, stderr.String(), "installer-output")
+		require.Empty(t, stdout.String())
+		require.Nil(t, e.process)
+	})
+	t.Run("force stop reaches installer", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{}), 10*time.Second)
+		defer cancel()
+		e := &harnessExecutor{}
+		cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60")
+		cmd.Cancel = nil
+		done := make(chan error, 1)
+		go func() { done <- e.runSkillInstaller(ctx, cmd) }()
+		require.Eventually(t, func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.process != nil
+		}, 3*time.Second, 10*time.Millisecond)
+		require.NoError(t, e.Stop(cmdutil.ForceTermination()))
+		select {
+		case err := <-done:
+			require.Error(t, err)
+			require.Nil(t, e.process)
+		case <-ctx.Done():
+			t.Fatal("installer did not stop promptly")
+		}
+	})
 }

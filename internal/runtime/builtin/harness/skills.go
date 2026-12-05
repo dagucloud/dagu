@@ -17,9 +17,9 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/executor"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
@@ -58,9 +58,22 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) || untrusted.FromContext(ctx) != nil {
 		return errors.New("harness: skills require trusted host-local execution")
 	}
-	if e.isStopRequested() {
+	// Stop must cancel the whole provisioning operation, even between
+	// subprocess exit and publishing the completed skill.
+	e.mu.Lock()
+	if e.stopRequested {
+		e.mu.Unlock()
 		return context.Canceled
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	e.skillCancel = cancel
+	e.mu.Unlock()
+	defer func() {
+		cancel()
+		e.mu.Lock()
+		e.skillCancel = nil
+		e.mu.Unlock()
+	}()
 	workDir, err := filepath.Abs(e.workDir)
 	if err != nil {
 		return err
@@ -210,6 +223,9 @@ func stagedSkillRoots(staging, name string) ([]string, error) {
 // publishSkill never overwrites an existing project skill. An identical
 // installation can be reused; a different revision needs an explicit cleanup.
 func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	agents := filepath.Join(workDir, agentRoot)
 	if err := ensureSkillDirectory(agents); err != nil {
 		return err
@@ -250,9 +266,9 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		return err
 	}
 
-	// Copy into a private sibling first; a crash cannot leave a partial
-	// directory at the actual skill name. The lock serializes publishers.
-	temp, err := os.MkdirTemp(root, ".dagu-skill-")
+	// Copy privately outside the discovery root first; a crash cannot
+	// leave a partial discoverable skill. The lock serializes publishers.
+	temp, err := os.MkdirTemp(agents, ".dagu-skill-")
 	if err != nil {
 		return err
 	}
@@ -299,35 +315,43 @@ func skillTree(root string) (map[string]skillFile, error) {
 		return nil, errors.New("skill root must be a real directory")
 	}
 	tree := make(map[string]skillFile)
-	fsys := os.DirFS(root)
-	err = fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
+	// Traverse with the retrying filesystem helpers on Windows.
+	var walk func(string) error
+	walk = func(rel string) error {
+		tree[rel] = skillFile{mode: fs.ModeDir}
+		entries, err := fileutil.ReadDir(filepath.Join(root, rel))
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			tree[path] = skillFile{mode: fs.ModeDir}
-			return nil
+		for _, entry := range entries {
+			path := filepath.Join(rel, entry.Name())
+			if entry.IsDir() {
+				if err := walk(path); err != nil {
+					return err
+				}
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("skill contains non-regular file %q", path)
+			}
+			file, err := fileutil.Open(filepath.Join(root, path))
+			if err != nil {
+				return err
+			}
+			hash := sha256.New()
+			_, readErr := io.Copy(hash, file)
+			if err := errors.Join(readErr, file.Close()); err != nil {
+				return err
+			}
+			var sum [sha256.Size]byte
+			copy(sum[:], hash.Sum(nil))
+			tree[path] = skillFile{hash: sum, mode: info.Mode().Perm() & 0o111}
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("skill contains non-regular file %q", path)
-		}
-		file, err := fileutil.Open(filepath.Join(root, filepath.FromSlash(path)))
-		if err != nil {
-			return err
-		}
-		hash := sha256.New()
-		_, readErr := io.Copy(hash, file)
-		if err := errors.Join(readErr, file.Close()); err != nil {
-			return err
-		}
-		var sum [sha256.Size]byte
-		copy(sum[:], hash.Sum(nil))
-		tree[path] = skillFile{hash: sum, mode: info.Mode().Perm() & 0o111}
 		return nil
-	})
-	return tree, err
+	}
+	return tree, walk(".")
 }
