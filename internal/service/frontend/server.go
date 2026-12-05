@@ -203,6 +203,9 @@ type Server struct {
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
 	notificationMonitorsDisabled bool
+
+	// listenLocalSocket opens the local socket, when the server serves one.
+	listenLocalSocket func(context.Context) (net.Listener, error)
 }
 
 // ServerOption is a functional option for configuring the Server.
@@ -1244,11 +1247,11 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(srv.config.Server.TLS != nil))
-	r.Use(ipAccessPolicy.middleware)
+	r.Use(tcpOnly(ipAccessPolicy.middleware))
 	setupPath := path.Join(apiV1BasePath, "auth/setup")
 	machineHostname, _ := os.Hostname()
 	hostNamePolicy := newHostPolicy(srv.config, setupPath, machineHostname, srv.tunnelHosts)
-	r.Use(hostNamePolicy.middleware)
+	r.Use(tcpOnly(hostNamePolicy.middleware))
 	crossOriginPolicy := corsPolicy{
 		allowedOrigins: srv.config.Server.CORSAllowedOrigins,
 		publicURL:      srv.config.Server.PublicURL,
@@ -1257,7 +1260,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	for _, warning := range crossOriginPolicy.originWarnings() {
 		logger.Warn(ctx, warning)
 	}
-	r.Use(crossOriginPolicy.middleware)
+	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
@@ -1316,6 +1319,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 		srv.projectSyncs.follow(global)
 	}
 
+	srv.startLocalSocket(ctx)
 	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
 	metrics.StartUptime(ctx)
 	logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
