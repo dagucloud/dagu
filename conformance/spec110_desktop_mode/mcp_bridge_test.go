@@ -41,7 +41,7 @@ var builtinAuthEnv = []string{
 // in a session that the bridge opens without the client seeing it.
 func TestMCPBridgeRelays(t *testing.T) {
 	t.Parallel()
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
 	port := harness.FreePort(t)
 	first := install.startSocketServer(t, "start-all", port, builtinAuthEnv...)
