@@ -15,7 +15,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
 | [Lifeline](#lifeline), with its [Launch Record](#launch-record) and [Report Pipe](#report-pipe), and `admission` of [Health](#health) | D7 | Implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
-| [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Not implemented |
+| [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) except its stream checks and generation, the runtime folder row of [Eligibility](#eligibility) | D11 | Implemented |
 | [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented |

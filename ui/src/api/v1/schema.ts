@@ -84,6 +84,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desktop/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the administrator and bind the desktop user
+         * @description Creates an administrator with the given password when the users folder holds no user,
+         *     and binds it as the desktop user. The desktop service serves it on the local socket
+         *     only, under builtin authentication; elsewhere it answers 404. It issues no token.
+         *
+         */
+        post: operations["desktopSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind an administrator as the desktop user
+         * @description Binds the enabled administrator with the given username and password as the desktop
+         *     user. The desktop service serves it on the local socket only, under builtin
+         *     authentication; elsewhere it answers 404. It issues no token.
+         *
+         */
+        post: operations["desktopBind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/me": {
         parameters: {
             query?: never;
@@ -10266,6 +10312,22 @@ export interface components {
             /** @description Admin password */
             password: string;
         };
+        /** @description The administrator to create or bind as the desktop user */
+        DesktopUserRequest: {
+            /** @description Username of the administrator */
+            username: string;
+            /** @description Password of the administrator */
+            password: string;
+        };
+        /** @description The binding of the desktop user, which Dagu Desktop records in its settings */
+        DesktopUserBinding: {
+            /** @description Identity of the user store */
+            storeId: string;
+            /** @description ID of the bound user */
+            userId: string;
+            /** @description Username of the bound user */
+            username: string;
+        };
         /** @description Request body for user login */
         LoginRequest: {
             /** @description User's username */
@@ -12210,6 +12272,135 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktopSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopUserRequest"];
+            };
+        };
+        responses: {
+            /** @description The administrator was created and bound */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopUserBinding"];
+                };
+            };
+            /** @description Invalid request, such as a weak password */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The users folder holds a user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not served here */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktopBind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopUserRequest"];
+            };
+        };
+        responses: {
+            /** @description The administrator was bound */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopUserBinding"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown username or wrong password */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The user is not an enabled administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not served here */
+            404: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -32031,7 +32222,8 @@ export enum ErrorCode {
     human_task_resume_failed = "human_task_resume_failed",
     payload_too_large = "payload_too_large",
     call_not_found = "call_not_found",
-    admission_closed = "admission_closed"
+    admission_closed = "admission_closed",
+    auth_desktop_session_changed = "auth.desktop_session_changed"
 }
 export enum WebhookAuthMode {
     token_only = "token_only",

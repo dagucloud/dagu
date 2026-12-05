@@ -19,8 +19,9 @@ import (
 
 // TestLocalSocketUser shows a socket server with server.local_socket_user:
 // a request on the socket without a credential acts as that user, with the
-// role it has at that moment, also for server-sent events and the terminal,
-// and gets 401 once the user is renamed or disabled. A request with a
+// role it has at that moment and the generation of the server, also for
+// server-sent events and the terminal, and gets 401 once the user is renamed
+// or disabled. A request with a
 // credential, and a request over TCP, never act as it.
 func TestLocalSocketUser(t *testing.T) {
 	t.Parallel()
@@ -55,6 +56,10 @@ func TestLocalSocketUser(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"), resp.Header.Get("Content-Type"))
+	assert.NotEmpty(t, resp.Header.Get(generationHeader))
+	status, body, _ := request(t, client, http.MethodGet, api+"/auth/me", http.Header{generationHeader: {"older"}}, nil)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Equal(t, "auth.desktop_session_changed", body["code"])
 
 	userRecord{ID: "alice", Role: "admin"}.write(t, p.usersDir)
 	assert.Equal(t, userView{Username: "alice", Role: "admin"}, socketViewer(t, client), "a new role applies at once")
