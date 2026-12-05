@@ -301,7 +301,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		return nil, err
 	}
 	if desktopCoord == nil {
-		desktopCoord = recordedDesktopCoordinator(ctx, cfg, commandName)
+		desktopCoord = recordedDesktopCoordinator(ctx, cmd, cfg)
 	}
 	// Only a local context calls the coordinator. start-all logs the line
 	// once its coordinator has published the CA certificate, dagu worker
@@ -720,8 +720,13 @@ func (c *Context) NewCoordinatorClient() (coordinator.Client, error) {
 }
 
 // coordinatorEnabled reports the key coordinator.enabled, which run
-// commands read from the loader since they load no coordinator section.
+// commands read from the loader since they load no coordinator section. A
+// process that reaches the coordinator of the desktop service has one
+// while that coordinator is known, as the service runs none by default.
 func (c *Context) coordinatorEnabled() bool {
+	if c.desktopCoordinator != nil {
+		return c.desktopCoordinator.current() != nil
+	}
 	if c.configLoader == nil {
 		return c.Config.Coordinator.Enabled
 	}

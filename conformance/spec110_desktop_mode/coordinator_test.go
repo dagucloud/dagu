@@ -38,14 +38,19 @@ const (
 	servingBuiltinTLSOnly = "Coordinator transport: built-in TLS only"
 	// coordinatorCertName is the name every coordinator certificate holds.
 	coordinatorCertName = "coordinator.dagu.invalid"
+	// remoteDAG names a DAG with a worker selector, remoteDAGSpec.
+	remoteDAG     = "remote"
+	remoteDAGSpec = "worker_selector:\n  gpu: \"true\"\nsteps:\n  - id: hello\n    run: echo hello\n"
 )
 
 // TestCoordinatorOffByDefault shows the desktop service running no
-// coordinator while coordinator.enabled is unset.
+// coordinator while coordinator.enabled is unset, and the desktop CLI running
+// a DAG with a worker selector on this host, as the service does.
 func TestCoordinatorOffByDefault(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
-	install.writeServerProfile(t)
+	p := install.writeServerProfile(t)
+	writeFile(t, filepath.Join(p.dagsDir, remoteDAG+".yaml"), remoteDAGSpec)
 	port := harness.FreePort(t)
 
 	server := install.dagu.StartWithEnv(append([]string{"DAGU_COORDINATOR_PORT=" + strconv.Itoa(port)}, install.env...),
@@ -54,6 +59,7 @@ func TestCoordinatorOffByDefault(t *testing.T) {
 	waitForOutput(t, server, serverListening, coordinatorDisabled)
 	_, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
 	assert.Error(t, err, "the coordinator port accepts connections")
+	install.run(t, nil, "start", remoteDAG).ExpectExitCode(0)
 }
 
 // TestCoordinatorBuiltinTLSOnly shows the coordinator that the desktop
@@ -111,8 +117,7 @@ func TestCoordinatorDesktopCLI(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
-	writeFile(t, filepath.Join(p.dagsDir, "remote.yaml"),
-		"worker_selector:\n  gpu: \"true\"\nsteps:\n  - id: hello\n    run: echo hello\n")
+	writeFile(t, filepath.Join(p.dagsDir, remoteDAG+".yaml"), remoteDAGSpec)
 	server := install.dagu.StartWithEnv(append([]string{
 		"DAGU_COORDINATOR_ENABLED=true",
 		"DAGU_COORDINATOR_PORT=" + strconv.Itoa(harness.FreePort(t)),
@@ -126,7 +131,7 @@ func TestCoordinatorDesktopCLI(t *testing.T) {
 		return err == nil && len(entries) > 0
 	}, harness.WaitTimeout(t), 50*time.Millisecond, "no private discovery record")
 
-	result := install.run(t, nil, "start", "remote")
+	result := install.run(t, nil, "start", remoteDAG)
 
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains("no available workers")

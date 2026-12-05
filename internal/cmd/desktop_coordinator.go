@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/discovery"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -109,10 +110,12 @@ func desktopCoordinatorAt(address string) (*desktopCoordinator, error) {
 // recordedDesktopCoordinator returns, for the desktop CLI, the coordinator
 // that a private discovery record of a server of the profile of cfg names,
 // read the first time a client needs it. It returns nil outside desktop
-// mode and for the commands that serve or launch runs, which find the
-// coordinator as other installs do.
-func recordedDesktopCoordinator(ctx context.Context, cfg *config.Config, command string) *desktopCoordinator {
-	if cfg.Desktop == nil || launchesRuns(command) || command == "coordinator" {
+// mode, for a profile that --dagu-home or --config names, with which a
+// desktop binary resolves as other binaries do, and for the commands that
+// serve or launch runs. Those find the coordinator as other installs do.
+func recordedDesktopCoordinator(ctx context.Context, cmd *cobra.Command, cfg *config.Config) *desktopCoordinator {
+	command := commandFamilyName(cmd)
+	if cfg.Desktop == nil || namesProfile(cmd) || launchesRuns(command) || command == "coordinator" {
 		return nil
 	}
 	return &desktopCoordinator{find: func() *serviceregistry.HostInfo {
@@ -122,6 +125,17 @@ func recordedDesktopCoordinator(ctx context.Context, cfg *config.Config, command
 		}
 		return member
 	}}
+}
+
+// namesProfile reports whether cmd names a profile with --dagu-home or
+// --config.
+func namesProfile(cmd *cobra.Command) bool {
+	for _, flag := range []string{"dagu-home", "config"} {
+		if value, err := cmd.Flags().GetString(flag); err == nil && value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // findRecordedCoordinator returns the coordinator that a private discovery
