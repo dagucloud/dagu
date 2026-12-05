@@ -401,6 +401,12 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	for _, yamlText := range []string{
 		"steps:\n  - action: agent.run\n    container: { image: " + secret + " }\n    with: { provider: claude, prompt: hello }\n",
 		"steps:\n  - action: agent.run\n    with: " + secret + "\n",
+		// A reusable build step has no runtime outputs on reuse, and the error
+		// of that check names the field, not its text.
+		"type: build\nworking_dir: .\nsteps:\n" +
+			"  - id: build\n    run: echo build\n    outputs:\n      - name: artifact\n        path: artifact.txt\n" +
+			"  - id: review\n    depends: [build]\n    action: agent.run\n" +
+			"    with: { provider: claude, prompt: \"Use ${build.stdout}; " + secret + "\", system: \"Use ${build.stdout}; " + secret + "\" }\n",
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), yamlText)
 		require.Error(t, err, yamlText)
