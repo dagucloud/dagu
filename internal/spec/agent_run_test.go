@@ -197,34 +197,46 @@ steps:
 }
 
 // A reference to a DAG secret in the prompt or the system text is an error, in
-// each form that Dagu expands. A dollar escaped with a backslash is not a
-// reference. A double dollar is: the second dollar starts a reference.
+// each form that Dagu expands: an agent.run step is untrusted, so the step
+// scope of Spec 103 gives it no secret. The process variable that an env
+// secret reads counts as the secret. A dollar escaped with a backslash is not
+// a reference.
 func TestAgentRunRejectsASecretInThePrompt(t *testing.T) {
 	t.Parallel()
 
-	for _, reference := range []string{"${API_TOKEN}", "$API_TOKEN", "${env.API_TOKEN}", "${API_TOKEN:-none}", "$$API_TOKEN"} {
-		_, err := loadAgentRun(t, t.TempDir(), `
+	const secrets = `
 secrets:
   - name: API_TOKEN
     provider: env
     key: SOME_TOKEN
+`
+	for _, tc := range []struct{ field, reference, what string }{
+		{"prompt", "${API_TOKEN}", `the secret "API_TOKEN"`},
+		{"prompt", "$API_TOKEN", `the secret "API_TOKEN"`},
+		{"prompt", "${env.API_TOKEN}", `the secret "API_TOKEN"`},
+		{"prompt", "${API_TOKEN:-none}", `the secret "API_TOKEN"`},
+		{"prompt", "${SOME_TOKEN}", `the variable "SOME_TOKEN", the source of the secret "API_TOKEN"`},
+		{"system", "${API_TOKEN}", `the secret "API_TOKEN"`},
+		{"system", "$SOME_TOKEN", `the variable "SOME_TOKEN", the source of the secret "API_TOKEN"`},
+	} {
+		with := "prompt: \"use " + tc.reference + " now\""
+		if tc.field == "system" {
+			with = "prompt: hello\n      system: \"use " + tc.reference + " now\""
+		}
+		_, err := loadAgentRun(t, t.TempDir(), secrets+`
 steps:
   - id: s
     action: agent.run
     with:
       provider: claude
-      prompt: "use `+reference+` now"
+      `+with+`
 `)
-		require.Error(t, err, reference)
-		assert.Contains(t, err.Error(), "with.prompt", reference)
-		assert.Contains(t, err.Error(), "API_TOKEN", reference)
+		require.Error(t, err, tc.reference)
+		assert.Contains(t, err.Error(), "steps[0].with."+tc.field, tc.reference)
+		assert.Contains(t, err.Error(), `step "s" refers to `+tc.what+`, which it does not get; an untrusted step gets no secret`, tc.reference)
 	}
 
-	_, err := loadAgentRun(t, t.TempDir(), `
-secrets:
-  - name: API_TOKEN
-    provider: env
-    key: SOME_TOKEN
+	_, err := loadAgentRun(t, t.TempDir(), secrets+`
 steps:
   - id: s
     action: agent.run
@@ -233,24 +245,6 @@ steps:
       prompt: 'the text \$API_TOKEN is not a reference; nor is $API_TOKEN_ID'
 `)
 	require.NoError(t, err)
-
-	for _, field := range []string{"prompt", "system"} {
-		_, err := loadAgentRun(t, t.TempDir(), `
-secrets:
-  - name: API_TOKEN
-    provider: env
-    key: SOME_TOKEN
-steps:
-  - id: s
-    action: agent.run
-    with:
-      provider: claude
-      prompt: hello
-      `+field+`: "use ${API_TOKEN} now"
-`)
-		require.Error(t, err, field)
-		assert.Contains(t, err.Error(), "API_TOKEN")
-	}
 }
 
 // A reference in the prompt or the system text to an output of another step

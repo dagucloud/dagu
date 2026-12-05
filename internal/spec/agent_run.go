@@ -310,24 +310,8 @@ type agentRunSettings struct {
 	maxToolCalls      int
 }
 
-// secretReferenceIn returns the name of the first DAG secret that text refers
-// to, in any form that Dagu expands, such as ${NAME:-word}.
-func secretReferenceIn(ctx stepBuildContext, text string) (string, bool) {
-	if ctx.dag == nil || len(ctx.dag.Secrets) == 0 {
-		return "", false
-	}
-	for _, name := range value.EnvReferenceNames(text) {
-		for _, secret := range ctx.dag.Secrets {
-			if secret.Name == name {
-				return name, true
-			}
-		}
-	}
-	return "", false
-}
-
 // readAgentRunSettings reads the keys of the with of the step.
-func readAgentRunSettings(ctx stepBuildContext, step agentRunSource) (*agentRunSettings, error) {
+func readAgentRunSettings(step agentRunSource) (*agentRunSettings, error) {
 	settings := &agentRunSettings{}
 
 	prompt, ok, err := step.str("prompt")
@@ -339,14 +323,6 @@ func readAgentRunSettings(ctx stepBuildContext, step agentRunSource) (*agentRunS
 	}
 	settings.prompt = prompt
 	settings.system, _, _ = step.text("system")
-
-	for _, key := range []string{"prompt", "system"} {
-		text, _ := step.raw[key].(string)
-		if secret, found := secretReferenceIn(ctx, text); found {
-			return nil, ir.NewValidationError(step.field(key), nil,
-				fmt.Errorf("%s references the DAG secret %q; a secret must not enter a prompt or a system text", key, secret))
-		}
-	}
 
 	if number, ok, _ := step.integer("max_tool_iterations", 1); ok {
 		settings.maxToolIterations = &number
@@ -379,7 +355,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	settings, err := readAgentRunSettings(ctx, stepSrc)
+	settings, err := readAgentRunSettings(stepSrc)
 	if err != nil {
 		return nil, nil, err
 	}

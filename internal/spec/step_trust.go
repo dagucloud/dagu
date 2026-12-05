@@ -655,8 +655,12 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 			}
 			reported[key] = struct{}{}
 			what := secretReference(name, secret)
+			hint := listSecretHint(field.OwnerStepPath, secret)
+			if ok && owner.IsUntrusted() {
+				hint = "an untrusted step gets no secret"
+			}
 			err := fmt.Errorf("step %q refers to %s, which it does not get; %s",
-				field.OwnerStepName, what, listSecretHint(field.OwnerStepPath, secret))
+				field.OwnerStepName, what, hint)
 			switch {
 			case isForeach && handedToBody(field.Path, field.OwnerStepPath):
 				err = fmt.Errorf("step %q passes %s to the steps of foreach.steps, which get no secret",
