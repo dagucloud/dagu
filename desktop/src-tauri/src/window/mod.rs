@@ -13,6 +13,9 @@
 //! Nothing listens on the network for the window. Pages may call only the
 //! commands of the stream adapter (`capabilities/window.json`), and reach
 //! other origins only through the default browser.
+//!
+//! This module also runs the app: the window, and the tray and Settings of
+//! [`crate::tray`].
 
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -30,10 +33,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
+use crate::tray;
 use policy::Destination;
-use socket::Locator;
+pub(crate) use policy::{ask, chose, open};
+pub(crate) use socket::{Locator, Report};
 use streams::Streams;
 
 /// The custom protocol that serves the window's pages.
@@ -52,20 +59,32 @@ const BRIDGE: &str = include_str!("bridge.js");
 const SIZE: (f64, f64) = (1280.0, 800.0);
 const MIN_SIZE: (f64, f64) = (800.0, 600.0);
 
-/// Numbers the windows, whose labels the capability of the stream adapter
-/// names.
+/// The start of the label of each window of Dagu, which the capability of
+/// the stream adapter names.
+const LABEL_PREFIX: &str = "dagu-";
+
+/// Numbers the windows of Dagu.
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
-/// Runs the app until the user closes its last window.
-pub(crate) fn run() {
+/// Runs the app until the user quits it from the tray, or closes its last
+/// window when it has no tray. With hidden, it starts in the tray without a
+/// window.
+pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
     let locator = Arc::new(Locator::open());
     let open_streams = Arc::new(Streams::default());
     let protocol_locator = Arc::clone(&locator);
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
-    tauri::Builder::default()
-        .manage(Arc::clone(&locator))
+    let app = tauri::Builder::default()
+        // A second start of the app shows the window of the first.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|arg| arg == tray::HIDDEN) {
+                let app = app.clone();
+                thread::spawn(move || show(&app));
+            }
+        }))
+        .manage(locator)
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
             let locator = Arc::clone(&protocol_locator);
@@ -76,6 +95,13 @@ pub(crate) fn run() {
             streams::open_web_socket,
             streams::send_web_socket,
             streams::close_stream,
+            tray::settings::read_settings,
+            tray::settings::save_port,
+            tray::settings::save_coordinator,
+            tray::settings::save_open_at_login,
+            tray::settings::show_peer_token,
+            tray::settings::show_browser_password,
+            tray::settings::change_browser_password,
         ])
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
@@ -88,14 +114,48 @@ pub(crate) fn run() {
             }
         })
         .setup(move |app| {
-            #[cfg(windows)]
-            webview2::open(app.handle(), &locator)?;
-            #[cfg(not(windows))]
-            open_window(app.handle(), WebviewUrl::CustomProtocol(start_url()), true)?;
+            // Without a tray, nothing but the window shows the app.
+            if !tray::setup(app.handle()) || !hidden {
+                show(app.handle());
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Dagu Desktop failed to start");
+    app.run(tray::on_run_event);
+}
+
+/// Shows the window of Dagu, and opens one when none is open.
+pub(crate) fn show(app: &AppHandle) {
+    tray::window_opening(app);
+    let open = app
+        .webview_windows()
+        .into_iter()
+        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window));
+    if let Some(window) = open {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    #[cfg(windows)]
+    let opened = webview2::open(app, &app.state::<Arc<Locator>>());
+    #[cfg(not(windows))]
+    let opened = open_window(app, WebviewUrl::CustomProtocol(start_url()), true).map(drop);
+    if let Err(err) = opened {
+        eprintln!("Dagu Desktop: cannot open the window: {err}");
+    }
+}
+
+/// Gives builder the WebView2 settings that every window of the app shares:
+/// WebView2 runs the windows of one data folder with one set of them.
+#[cfg(windows)]
+pub(crate) fn shared_settings(
+    builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    builder
+        .use_https_scheme(true)
+        .additional_browser_args(webview2::BROWSER_ARGUMENTS)
 }
 
 /// Returns the address that the window opens first.
@@ -113,7 +173,10 @@ fn is_window_url(url: &Url) -> bool {
 
 /// Opens a window of Dagu at url.
 fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result<WebviewWindow> {
-    let label = format!("dagu-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
+    let label = format!(
+        "{LABEL_PREFIX}{}",
+        NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+    );
     let origin = serde_json::to_string(ORIGIN).expect("a string is JSON");
     let (navigating, opening) = (app.clone(), app.clone());
     let builder = WebviewWindowBuilder::new(app, label, url)
@@ -151,9 +214,7 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
             NewWindowResponse::Deny
         });
     #[cfg(windows)]
-    let builder = builder
-        .use_https_scheme(true)
-        .additional_browser_args(webview2::BROWSER_ARGUMENTS);
+    let builder = shared_settings(builder);
     let window = builder.build()?;
     // WebKitGTK has settings for WebRTC and DNS prefetching; the window
     // needs neither.

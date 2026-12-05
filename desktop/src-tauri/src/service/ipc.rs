@@ -13,6 +13,7 @@
 //! ```
 
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -23,15 +24,18 @@ use super::supervisor::{Command, Status};
 
 /// The longest request line that the host reads.
 const MAX_REQUEST_SIZE: u64 = 4 << 10;
+/// The longest response line that the app reads.
+const MAX_RESPONSE_SIZE: u64 = 64 << 10;
 /// The pause after a failed accept, so that a lasting error does not spin.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+const NOT_RUNNING: &str = "The Dagu Desktop service is not running.";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Request {
     command: Command,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Response {
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<Status>,
@@ -92,6 +96,41 @@ fn answer(
     connection.write_all(&data)
 }
 
+/// Sends command to the host of the user, and returns the status that
+/// follows it, or why the host did not answer or refused.
+pub(crate) fn send(command: Command) -> Result<Status, String> {
+    let desktop = os::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    exchange(&desktop.join("run"), command)
+}
+
+/// Sends command to the host whose runtime folder is run.
+fn exchange(run: &Path, command: Command) -> Result<Status, String> {
+    let unreachable = |err: io::Error| match err.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => NOT_RUNNING.to_owned(),
+        _ => format!("Cannot reach the Dagu Desktop service: {err}"),
+    };
+    let mut connection = os::connect(run).map_err(unreachable)?;
+    let mut data = serde_json::to_vec(&Request { command }).map_err(|err| err.to_string())?;
+    data.push(b'\n');
+    connection.write_all(&data).map_err(unreachable)?;
+    let mut line = String::new();
+    BufReader::new(connection.take(MAX_RESPONSE_SIZE))
+        .read_line(&mut line)
+        .map_err(unreachable)?;
+    match serde_json::from_str::<Response>(&line) {
+        Ok(Response {
+            status: Some(status),
+            ..
+        }) => Ok(status),
+        Ok(Response {
+            error: Some(err), ..
+        }) => Err(err),
+        Ok(_) => Err("The Dagu Desktop service sent an empty answer.".to_owned()),
+        Err(err) => Err(format!("The Dagu Desktop service answered badly: {err}")),
+    }
+}
+
 /// Sends request to the host whose runtime folder is run, and returns its
 /// response.
 #[cfg(test)]
@@ -106,12 +145,14 @@ pub(super) fn request(run: &std::path::Path, request: &str) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::supervisor::State;
     use crate::service::testing::TestDir;
 
     #[test]
     fn serve_answers_requests() {
         let dir = TestDir::new();
         let run = dir.0.join("run");
+        assert_eq!(exchange(&run, Command::Status).unwrap_err(), NOT_RUNNING);
         let listener = os::listen(&run).unwrap();
         serve(listener, |command| match command {
             Command::Status => Ok(Status::default()),
@@ -124,6 +165,9 @@ mod tests {
             serde_json::json!({"status": {"state": "stopped", "url": null}})
         );
         assert_eq!(request(&run, r#"{"command": "stop"}"#)["error"], "refused");
+        let status = exchange(&run, Command::Status).unwrap();
+        assert_eq!(status.state, State::Stopped);
+        assert_eq!(exchange(&run, Command::Stop).unwrap_err(), "refused");
         let invalid = request(&run, "stop");
         assert!(
             invalid["error"]

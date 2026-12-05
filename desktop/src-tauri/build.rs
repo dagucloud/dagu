@@ -1,13 +1,22 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// The commands of the window's stream adapter. Pages may call only those
-/// that `capabilities/window.json` grants (RFC 033 §Desktop window).
+/// The commands of the app. Each window may call only those that its
+/// capability grants: the window of Dagu those of the stream adapter
+/// (`capabilities/window.json`, RFC 033 §Desktop window), and Settings its
+/// own (`capabilities/settings.json`).
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
     "send_web_socket",
     "close_stream",
+    "read_settings",
+    "save_port",
+    "save_coordinator",
+    "save_open_at_login",
+    "show_peer_token",
+    "show_browser_password",
+    "change_browser_password",
 ];
 
 fn main() {

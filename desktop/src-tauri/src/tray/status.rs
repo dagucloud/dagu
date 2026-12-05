@@ -1,0 +1,351 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the tray shows of Dagu: the states of the web UI and the scheduler,
+//! and the failures of RFC 033 §Failures, from what the host and the server
+//! report.
+
+use crate::service::{State, Status};
+use crate::window::Report;
+
+/// The health status of a server that waits to migrate its state.
+const MIGRATING: &str = "migrating";
+const ADMISSION_CLOSED: &str = "closed";
+
+/// The state of the web UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Web {
+    Ready,
+    Starting,
+    Stopping,
+    Stopped,
+    Failed,
+}
+
+/// The state of the scheduler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scheduler {
+    Active,
+    Starting,
+    Standby,
+    NotRunning,
+    /// The server does not answer on the local socket, so the app cannot
+    /// tell.
+    Unknown,
+}
+
+/// What the Stop or Start item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Control {
+    Start,
+    Stop,
+}
+
+/// What the tray and its menu show after a poll.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct View {
+    pub(super) web: Web,
+    pub(super) scheduler: Scheduler,
+    /// Lines that explain a failure or a wait.
+    pub(super) notices: Vec<String>,
+    /// The address a browser opens, while TCP listens.
+    pub(super) url: Option<String>,
+    /// Whether the web port failed, so that the menu offers Retry and
+    /// another port.
+    pub(super) port_failed: bool,
+    /// Stop or Start, or None while the host does not answer.
+    pub(super) control: Option<Control>,
+    pub(super) data_dir: Option<String>,
+}
+
+/// What a poll found.
+pub(super) struct Observation<'a> {
+    /// The status of the service, or why the host did not answer.
+    pub(super) host: Result<&'a Status, &'a str>,
+    /// The report of the server on the local socket, when one answered.
+    pub(super) server: Option<&'a Report>,
+    /// The saved port of the service.
+    pub(super) port: Option<u16>,
+    /// The program that holds the port, when TCP failed and it is known.
+    pub(super) holder: Option<&'a str>,
+    pub(super) data_dir: Option<&'a str>,
+}
+
+impl Default for View {
+    /// The view before the first poll.
+    fn default() -> Self {
+        Self {
+            web: Web::Starting,
+            scheduler: Scheduler::Unknown,
+            notices: Vec::new(),
+            url: None,
+            port_failed: false,
+            control: None,
+            data_dir: None,
+        }
+    }
+}
+
+impl Web {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Dagu is ready",
+            Self::Starting => "Dagu is starting",
+            Self::Stopping => "Dagu is stopping",
+            Self::Stopped => "Dagu is stopped",
+            Self::Failed => "Dagu failed",
+        }
+    }
+}
+
+impl Scheduler {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Active => "Scheduler: active",
+            Self::Starting => "Scheduler: starting",
+            Self::Standby => "Scheduler: on standby",
+            Self::NotRunning => "Scheduler: not running",
+            Self::Unknown => "Scheduler: unknown",
+        }
+    }
+}
+
+/// Returns what the tray shows for what a poll found.
+pub(super) fn describe(seen: &Observation<'_>) -> View {
+    let health = seen.server.map(|server| &server.health);
+    let migrating = health.is_some_and(|health| health.status.as_deref() == Some(MIGRATING));
+    let answered = match health {
+        Some(_) if migrating => Web::Starting,
+        Some(_) => Web::Ready,
+        None => Web::Stopped,
+    };
+    let mut notices = Vec::new();
+    let mut port_failed = false;
+    let (web, control, url) = match seen.host {
+        Ok(status) => {
+            let web = match status.state {
+                State::Stopped => Web::Stopped,
+                State::Stopping => Web::Stopping,
+                State::Failed => Web::Failed,
+                State::Starting => Web::Starting,
+                State::Running if health.is_some() => answered,
+                // Browsers still reach a server whose socket failed.
+                State::Running if status.socket_error.is_some() && status.url.is_some() => {
+                    Web::Ready
+                }
+                State::Running if status.socket_error.is_some() => Web::Failed,
+                State::Running => Web::Starting,
+            };
+            let control = match status.state {
+                State::Stopped | State::Stopping | State::Failed => Control::Start,
+                State::Starting | State::Running => Control::Stop,
+            };
+            if status.state == State::Failed {
+                notices.push("Dagu keeps stopping".to_owned());
+                notices.extend(status.message.clone());
+            }
+            if status.state == State::Running {
+                if let (None, Some(err)) = (&status.url, &status.tcp_error) {
+                    port_failed = true;
+                    notices.push(match (seen.port, seen.holder) {
+                        (Some(port), Some(holder)) => format!("Port {port} is in use by {holder}"),
+                        _ => format!("Browsers cannot reach Dagu: {err}"),
+                    });
+                }
+                if let Some(err) = &status.socket_error {
+                    notices.push(format!("The window cannot reach Dagu: {err}"));
+                }
+            }
+            (web, Some(control), status.url.clone())
+        }
+        Err(why) => {
+            if health.is_none() {
+                notices.push(why.to_owned());
+            }
+            (
+                answered,
+                None,
+                seen.server.and_then(|server| server.url.clone()),
+            )
+        }
+    };
+    let scheduler = match health {
+        Some(health) => match health.scheduler.as_deref() {
+            Some("active") => Scheduler::Active,
+            Some("starting") => Scheduler::Starting,
+            Some("standby") => Scheduler::Standby,
+            _ => Scheduler::NotRunning,
+        },
+        None => match web {
+            Web::Starting => Scheduler::Starting,
+            Web::Ready => Scheduler::Unknown,
+            Web::Stopping | Web::Stopped | Web::Failed => Scheduler::NotRunning,
+        },
+    };
+    if let Some(health) = health {
+        if scheduler == Scheduler::Standby {
+            notices.push(match &health.active_scheduler {
+                Some(host) => format!("The scheduler on {host} runs the schedules"),
+                None => "Another scheduler runs the schedules".to_owned(),
+            });
+        }
+        if migrating {
+            let runs = health
+                .migration
+                .as_ref()
+                .map_or(0, |migration| migration.waiting_for.len());
+            notices.push(match runs {
+                0 => "Dagu is updating its data".to_owned(),
+                1 => "Update waiting for 1 run".to_owned(),
+                runs => format!("Update waiting for {runs} runs"),
+            });
+        } else if web != Web::Stopping
+            && health.admission.as_deref() == Some(ADMISSION_CLOSED)
+            && let Some(reason) = &health.admission_reason
+        {
+            notices.push(format!("Dagu starts no runs: {reason}"));
+        }
+    }
+    View {
+        web,
+        scheduler,
+        notices,
+        url,
+        port_failed,
+        control,
+        data_dir: seen.data_dir.map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn host(status: Value) -> Status {
+        serde_json::from_value(status).unwrap()
+    }
+
+    fn server(health: Value) -> Report {
+        Report {
+            health: serde_json::from_value(health).unwrap(),
+            url: Some("http://127.0.0.1:8080".to_owned()),
+            coordinator: None,
+        }
+    }
+
+    fn running() -> Status {
+        host(json!({"state": "running", "url": "http://127.0.0.1:8080"}))
+    }
+
+    #[test]
+    fn describe_a_ready_service() {
+        let status = running();
+        let report = server(json!({"scheduler": "active", "admission": "open"}));
+
+        let view = describe(&Observation {
+            host: Ok(&status),
+            server: Some(&report),
+            port: Some(8080),
+            holder: None,
+            data_dir: Some("/data"),
+        });
+
+        assert_eq!(
+            view,
+            View {
+                web: Web::Ready,
+                scheduler: Scheduler::Active,
+                notices: Vec::new(),
+                url: Some("http://127.0.0.1:8080".to_owned()),
+                port_failed: false,
+                control: Some(Control::Stop),
+                data_dir: Some("/data".to_owned()),
+            }
+        );
+    }
+
+    // Each failure of RFC 033 §Failures that the tray reports, with the
+    // states and the notice it shows.
+    #[test]
+    fn describe_failures() {
+        let failed = host(
+            json!({"state": "failed", "url": null, "message": "Dagu exited (exit status: 1)"}),
+        );
+        let port_taken = host(json!({
+            "state": "running",
+            "url": null,
+            "tcpError": "listen tcp 127.0.0.1:8080: bind: address already in use"
+        }));
+        let running = running();
+        let standby = server(json!({"scheduler": "standby", "activeScheduler": "alice-mbp"}));
+        let migrating = server(json!({
+            "status": "migrating",
+            "admission": "closed",
+            "admissionReason": "Dagu is migrating state to projects; retry later",
+            "migration": {"waitingFor": ["a:1", "b:2", "c:3"]}
+        }));
+        let isolation = server(json!({
+            "scheduler": "active",
+            "admission": "closed",
+            "admissionReason": "Run isolation unavailable"
+        }));
+        let active = server(json!({"scheduler": "active"}));
+        let check = |host: &Status,
+                     server: Option<&Report>,
+                     holder: Option<&str>,
+                     states: (Web, Scheduler),
+                     notice: &str| {
+            let view = describe(&Observation {
+                host: Ok(host),
+                server,
+                port: Some(8080),
+                holder,
+                data_dir: None,
+            });
+
+            assert_eq!((view.web, view.scheduler), states, "{notice}");
+            assert!(
+                view.notices.iter().any(|line| line.starts_with(notice)),
+                "{notice}: {:?}",
+                view.notices
+            );
+        };
+
+        let stopped = (Web::Failed, Scheduler::NotRunning);
+        check(&failed, None, None, stopped, "Dagu keeps stopping");
+        let ready = (Web::Ready, Scheduler::Active);
+        let in_use = "Port 8080 is in use by nginx";
+        check(&port_taken, Some(&active), Some("nginx"), ready, in_use);
+        let no_tcp = "Browsers cannot reach Dagu: listen tcp";
+        check(&port_taken, Some(&active), None, ready, no_tcp);
+        let standby_on = "The scheduler on alice-mbp runs the schedules";
+        check(
+            &running,
+            Some(&standby),
+            None,
+            (Web::Ready, Scheduler::Standby),
+            standby_on,
+        );
+        let waiting = "Update waiting for 3 runs";
+        let starting = (Web::Starting, Scheduler::NotRunning);
+        check(&running, Some(&migrating), None, starting, waiting);
+        let no_runs = "Dagu starts no runs: Run isolation unavailable";
+        check(&running, Some(&isolation), None, ready, no_runs);
+
+        let unreachable = describe(&Observation {
+            host: Err("The Dagu Desktop service is not running."),
+            server: None,
+            port: None,
+            holder: None,
+            data_dir: None,
+        });
+        assert_eq!(unreachable.web, Web::Stopped);
+        assert_eq!(unreachable.control, None);
+        assert_eq!(
+            unreachable.notices,
+            ["The Dagu Desktop service is not running."]
+        );
+    }
+}
