@@ -473,8 +473,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 }
 
 // loadCommandConfig loads the configuration that cmd runs with, from its
-// --dagu-home and --config flags and the flags bound to configuration keys.
-func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Config, *config.ConfigLoader, error) {
+// --dagu-home and --config flags and the flags bound to configuration keys,
+// with the loader options opts.
+func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...config.ConfigLoaderOption) (*config.Config, *config.ConfigLoader, error) {
 	v := viper.New()
 	bindFlags(v, cmd, flags...)
 
@@ -503,6 +504,7 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Con
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
+	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
 	cfg, err := loader.Load()
