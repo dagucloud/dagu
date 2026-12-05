@@ -31,11 +31,20 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/google/uuid"
 )
 
 // LockStaleThreshold is how long the lock shared by every run of a DAG
 // outlives a holder that stopped renewing it, such as an interrupted command.
 const LockStaleThreshold = 30 * time.Second
+
+// stagingDirName names the directory among a DAG's runs where a new run is
+// assembled before it moves into place. No lookup reads it.
+const stagingDirName = ".staging"
+
+// abandonedDirName names the directory among a DAG's runs where staged runs
+// are moved to be deleted.
+const abandonedDirName = ".abandoned"
 
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
@@ -281,17 +290,86 @@ func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*
 // CreateDAGRun creates a new dag-run directory with the specified timestamp and ID.
 // The directory structure follows the pattern: year/month/day/run-YYYYMMDD_HHMMSS_dagRunID
 func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
-	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
-		return nil, fmt.Errorf("invalid dag-run ID: %w", err)
+	dir, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return nil, err
 	}
-	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
-	dir := filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName)
 
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
 	return newDAGRun(dir, dr.artifactDir, dr.paths)
+}
+
+// stageDAGRun creates an empty run directory where no lookup reads, and
+// returns it with the directory the run takes once complete. The staged
+// directory is the only entry of its parent, which is unique to this call and
+// is what the caller removes if the run never moves into place.
+func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, string, error) {
+	final, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return nil, "", err
+	}
+	dir := filepath.Join(dr.dagRunsDir, stagingDirName, uuid.NewString(), filepath.Base(final))
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return nil, "", fmt.Errorf("failed to create directory %s: %w", dir, err)
+	}
+	run, err := newDAGRun(dir, dr.artifactDir, dr.paths)
+	return run, final, err
+}
+
+// abandonStagedRuns puts every staged run out of reach of the creation that
+// staged it, then deletes it. A creation makes its run visible with one rename
+// out of the staging directory, so once that directory has moved, a creation
+// that lost the lock to the caller can no longer make its run visible. The
+// caller must hold the lock.
+func (dr *DataRoot) abandonStagedRuns() error {
+	staging := filepath.Join(dr.dagRunsDir, stagingDirName)
+	if _, err := os.Lstat(staging); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	abandoned := filepath.Join(dr.dagRunsDir, abandonedDirName)
+	if err := os.MkdirAll(abandoned, 0750); err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", abandoned, err)
+	}
+	if err := fileutil.Rename(staging, filepath.Join(abandoned, uuid.NewString())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to abandon staged runs: %w", err)
+	}
+	// Deleting in place could race a rename out of the staging directory and
+	// make a partly deleted run visible. What moved here is out of reach, and
+	// what fails to delete now goes with the next call.
+	_ = fileutil.RemoveAll(abandoned)
+	return nil
+}
+
+// createdDAGRunVisible reports whether the run with dagRunID created at ts
+// is visible, without a search of the run history. It abandons the staged
+// runs first, so a creation that lost the lock cannot make the run visible
+// after it reports false. The caller must hold the lock.
+func (dr *DataRoot) createdDAGRunVisible(ts persis.TimeInUTC, dagRunID string) (bool, error) {
+	dir, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return false, err
+	}
+	if err := dr.abandonStagedRuns(); err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (dr *DataRoot) dagRunDir(ts persis.TimeInUTC, dagRunID string) (string, error) {
+	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
+		return "", fmt.Errorf("invalid dag-run ID: %w", err)
+	}
+	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
+	return filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName), nil
 }
 
 // Exists checks if the dag-runs directory exists in the file system.

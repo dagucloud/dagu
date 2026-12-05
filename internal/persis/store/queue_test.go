@@ -69,6 +69,25 @@ func TestRetryAdmissionIdentity(t *testing.T) {
 	assert.Equal(t, identity, *items[0].(queue.RetryAdmissionItem).RetryAdmission())
 }
 
+// A new run's item names the attempt it admits as a run admission, which the
+// acknowledgement and match of a checkpoint retry's item do not read.
+func TestAdmissionItemNamesItsAttempt(t *testing.T) {
+	s := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	admission := queue.Admission{
+		Queue:      "main",
+		DAGRun:     queueRef("dag", "run"),
+		Identity:   queue.RetryAdmissionIdentity{ID: "admission-1", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:03.123Z"},
+		EnqueuedAt: time.Date(2026, 10, 22, 1, 2, 3, 123456789, time.UTC),
+	}
+	require.NoError(t, s.EnsureAdmissionItem(t.Context(), admission))
+
+	items, err := s.List(t.Context(), "main")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, &admission.Identity, items[0].(queue.RunAdmissionItem).RunAdmission())
+	assert.Nil(t, items[0].(queue.RetryAdmissionItem).RetryAdmission())
+}
+
 func queueRef(name, id string) ir.DAGRunRef {
 	return ir.NewDAGRunRef(name, id)
 }

@@ -119,6 +119,48 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 	}
 }
 
+// A late publication can put a run's item back after the run moved on to a
+// later queued generation of its attempt. The dispatcher drops that item
+// without dispatching the run, which the later generation's own item
+// dispatches.
+func TestLateAdmissionItemOfMovedOnRunIsDropped(t *testing.T) {
+	f := newQueueFixture(t).withDAG("late-admission", 1).
+		withProcessor(config.Queues{}).simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	dispatchStore := store.NewDispatchTaskStore(file.NewCollection(f.distributedDir), store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore))
+	f.processor.dispatchTaskStore, f.processor.dispatchAdmissionStore = dispatchStore, dispatchStore
+
+	now := time.Now()
+	var admission queuedomain.Admission
+	_, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, now, "run", persis.DAGRunCreateAttemptOptions{
+		QueuedStatus: func(_ context.Context, attemptID string) (ir.DAGRunStatus, error) {
+			status := ir.InitialStatus(f.dag)
+			status.DAGRunID, status.AttemptID, status.Status = "run", attemptID, ir.Queued
+			status.QueuedAt = now.UTC().Format(time.RFC3339Nano)
+			admission = queuedomain.NewAdmission(f.dag.Name, &status, now)
+			return status, nil
+		},
+	})
+	require.NoError(t, err)
+	_, swapped, err := f.dagRunRepository.CompareAndSwapLatestAttemptStatus(f.ctx, admission.DAGRun, admission.Identity.AttemptID, ir.Queued,
+		func(latest *ir.DAGRunStatus) error {
+			latest.QueuedAt = now.Add(time.Minute).UTC().Format(time.RFC3339Nano)
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+
+	require.NoError(t, f.queueStore.EnsureAdmissionItem(f.ctx, admission))
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	assert.Zero(t, dispatcher.callCount.Load())
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	assert.Empty(t, items)
+}
+
 type failedAdmissionAck struct{ testutil.DAGRunStoreStub }
 
 func (*failedAdmissionAck) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {

@@ -30,6 +30,10 @@ type DAGRunStore interface {
 	QueryStatuses(ctx context.Context, query DAGRunStatusQuery) (DAGRunStatusPage, error)
 	CompareAndSwapLatestAttemptStatus(ctx context.Context, req DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error)
 	FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error)
+	// CreatedRunVisible reports whether the root run ref created at createdAt
+	// is visible, without a search of the DAG's run history. Once it reports
+	// false, no creation of the run that began earlier can make it visible.
+	CreatedRunVisible(ctx context.Context, ref ir.DAGRunRef, createdAt time.Time) (bool, error)
 	// ListAttempts returns the visible attempts of a DAG run, newest first in
 	// the order the store created them, including attempts that hold no
 	// status yet.
@@ -91,6 +95,8 @@ type DAGRunCreateAttemptRequest struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// QueuedStatus is DAGRunCreateAttemptOptions.QueuedStatus.
+	QueuedStatus func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error)
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.
@@ -204,6 +210,12 @@ type DAGRunCreateAttemptOptions struct {
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
+	// QueuedStatus, for a new top-level run kept in the history, builds the
+	// queued status of its attempt from the attempt's ID, and the run becomes
+	// visible to readers only with that status in place. The store calls it
+	// under the lock every run of the DAG shares, after the duplicate check.
+	// An error from it, or from writing the status, leaves nothing created.
+	QueuedStatus func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error)
 }
 
 // DAGRunLatestAttemptOptions configures a latest-attempt lookup.

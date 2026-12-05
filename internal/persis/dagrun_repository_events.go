@@ -80,20 +80,26 @@ func (a *eventingAttempt) Write(ctx context.Context, status ir.DAGRunStatus) err
 	if err := a.Attempt.Write(ctx, status); err != nil {
 		return err
 	}
-	a.recordSlotRun(ctx, &status)
+	a.written(ctx, &status)
+	return nil
+}
+
+// written records a written status in the run's schedule slot and emits its
+// event. The caller holds a.mu, or has not shared the attempt yet.
+func (a *eventingAttempt) written(ctx context.Context, status *ir.DAGRunStatus) {
+	a.recordSlotRun(ctx, status)
 	if a.ephemeral || status.Ephemeral {
-		return nil
+		return
 	}
 	if _, _, ok := eventstore.FromContext(ctx); !ok {
-		return nil
+		return
 	}
 	a.lastEmittedEventType = emitStatusEvent(
 		ctx,
 		a.lastEmittedEventType,
-		&status,
+		status,
 		a.eventData(ctx),
 	)
-	return nil
 }
 
 func (a *eventingAttempt) Close(ctx context.Context) error {

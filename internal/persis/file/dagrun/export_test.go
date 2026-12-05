@@ -22,3 +22,9 @@ func RetryCandidateCacheSizeForTest(store *Store) int {
 
 	return len(store.retryCandidates.entries)
 }
+
+// SetBeforeQueuedRunVisibleForTest sets a function that runs before a queued
+// run moves into place.
+func SetBeforeQueuedRunVisibleForTest(store *Store, fn func()) {
+	store.beforeQueuedRunVisible = fn
+}

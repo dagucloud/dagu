@@ -815,8 +815,8 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		logger.Info(ctx, "Status is not queued, skipping", tag.Status(status.Status.String()))
 		return true
 	}
-	if !queuedomain.MatchesRetryAdmission(item, status) {
-		logger.Info(ctx, "Resume admission was superseded, discarding")
+	if !queuedomain.MatchesRetryAdmission(item, status) || !queuedomain.MatchesRunAdmission(item, status) {
+		logger.Info(ctx, "Queue admission was superseded, discarding")
 		return true
 	}
 

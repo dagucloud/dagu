@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -429,4 +430,31 @@ func TestFileCollectionListingIgnoresLockMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Records, 1)
 	assert.Equal(t, record.ID, page.Records[0].ID)
+}
+
+// A collection whose directory is a link, as a store's directory may be one
+// to another disk, lists its records as a plain directory does.
+func TestFileCollectionListsThroughLinkedDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symbolic links needs a privilege on Windows")
+	}
+	t.Parallel()
+
+	ctx := context.Background()
+	disk := filepath.Join(t.TempDir(), "disk")
+	require.NoError(t, os.MkdirAll(disk, 0o750))
+	root := filepath.Join(t.TempDir(), "queue")
+	require.NoError(t, os.Symlink(disk, root))
+	col := file.NewCollection(root)
+	now := time.Now().UTC()
+	require.NoError(t, col.Put(ctx, &persis.Record{ID: "shared/item", Data: []byte(`{"value":1}`), CreatedAt: now, UpdatedAt: now}))
+
+	ids, err := col.RecordIDs(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"shared/item"}, ids)
+
+	page, err := col.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	assert.Equal(t, "shared/item", page.Records[0].ID)
 }

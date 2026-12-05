@@ -628,11 +628,27 @@ func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
 		return err
 	}
 	for _, root := range roots {
-		if err := filepath.WalkDir(root, fn); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := walkDir(root, fn); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	return nil
+}
+
+// walkDir walks the tree at root as filepath.WalkDir does, and into root
+// itself when it is a link to a directory, as a store's directory may be one
+// to another disk. Links below root are not followed. fn sees each path
+// under root as given.
+func walkDir(root string, fn fs.WalkDirFunc) error {
+	// With a trailing separator, Lstat follows a link that root is, a
+	// junction on Windows too.
+	linked := root + string(filepath.Separator)
+	return filepath.WalkDir(linked, func(path string, entry fs.DirEntry, err error) error {
+		if path == linked {
+			path = root
+		}
+		return fn(path, entry, err)
+	})
 }
 
 func (c *Collection) walkRoots(prefix string) ([]string, error) {

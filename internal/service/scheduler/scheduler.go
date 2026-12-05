@@ -988,6 +988,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	})
 
 	wg.Go(func() {
+		s.startAdmissionRepair(ctx)
+	})
+
+	wg.Go(func() {
 		s.startRestartScanner(ctx)
 	})
 
