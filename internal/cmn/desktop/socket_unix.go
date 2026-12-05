@@ -56,8 +56,27 @@ func (l *peerListener) Accept() (net.Conn, error) {
 	}
 }
 
+// checkServerAccount fails unless the server of conn, a connection to the
+// socket at path, runs with the effective user ID of the process.
+func checkServerAccount(conn net.Conn, path string) error {
+	return checkServerUID(conn, path, os.Geteuid())
+}
+
+// checkServerUID fails with *SocketAccountError unless the server of conn
+// runs with the effective user ID uid.
+func checkServerUID(conn net.Conn, path string, uid int) error {
+	server, err := peerUID(conn)
+	if err != nil {
+		return err
+	}
+	if server != uid {
+		return &SocketAccountError{Path: path}
+	}
+	return nil
+}
+
 // peerUID returns the effective user ID of the peer of conn, as the OS
-// recorded it when the peer connected.
+// recorded it when the peer connected, or listened for a client.
 func peerUID(conn net.Conn) (int, error) {
 	sc, ok := conn.(syscall.Conn)
 	if !ok {
