@@ -597,7 +597,7 @@ func dataDirConfig(dataDir string) *config.Config {
 }
 
 // noLiveRuns stops no run, as in a data directory without live runs.
-func noLiveRuns(context.Context) ([]string, error) { return nil, nil }
+var noLiveRuns = StopRuns(func(context.Context) ([]string, error) { return nil, nil })
 
 // lastPlan plans moves for this release's version and none for the
 // versions before it.
