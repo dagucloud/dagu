@@ -33,8 +33,8 @@ func (e *DAGRunNotQueuedError) Error() string {
 // AbortQueuedDAGRun marks the latest visible queued attempt as aborted, hides it,
 // and removes the dag-run record only when no visible attempts remain. A run
 // that a restart policy queued stays visible instead, with a stop request, so
-// the dequeue counts as an operator stop. A retry-disabled run stays visible
-// too, without a stop request.
+// the dequeue counts as an operator stop. A queued retry and a retry-disabled
+// run stay visible too, without a stop request.
 func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef) error {
 	attempt, err := dagRunRepository.FindAttempt(ctx, dagRun)
 	if err != nil {
@@ -84,6 +84,13 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 	// A retry-disabled run keeps its only attempt as a readable aborted run,
 	// without a stop request.
 	if status.RetryDisabled {
+		return nil
+	}
+
+	// A retry is queued on the attempt that already ran, so that attempt holds
+	// the run's steps, logs, and outputs. It stays as a run whose retry was
+	// cancelled, which ir.DAGRunStatus.NeverStarted reports as started.
+	if status.TriggerType == ir.TriggerTypeRetry {
 		return nil
 	}
 

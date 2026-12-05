@@ -37,8 +37,8 @@ const (
 )
 
 // dequeueFixture serves the Dagu API over file stores holding one run in a
-// given status with an item in its queue. The run is written directly, so no
-// process runs.
+// given status, with an item in its queue while the run is active. The run is
+// written directly, so no process runs.
 type dequeueFixture struct {
 	svc     *Service
 	runs    *persis.DAGRunRepository
@@ -57,6 +57,9 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
 	cfg.Paths.QueueDir = filepath.Join(dataDir, "queue")
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	// A queue for the DAG makes a retry enqueue instead of launching a process.
+	cfg.Queues.Enabled = true
+	cfg.Queues.Config = []config.QueueConfig{{Name: dequeueDAGName, MaxActiveRuns: 1}}
 
 	runs := persisfile.NewDAGRunRepository(cfg)
 	procs := persisfile.NewProcRepository(cfg)
@@ -64,7 +67,7 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	api := frontendapi.New(dags, runs, queueStore, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 
-	dag, err := spec.LoadYAML(ctx, []byte("name: "+dequeueDAGName+"\nsteps:\n  - run: \"true\"\n"))
+	dag, err := spec.LoadYAML(ctx, []byte("name: "+dequeueDAGName+"\nsteps:\n  - name: main\n    run: \"true\"\n"))
 	require.NoError(t, err)
 	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), dequeueDAGRunID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -73,9 +76,16 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 	runStatus.DAGRunID = dequeueDAGRunID
 	runStatus.AttemptID = attempt.ID()
 	runStatus.Status = status
+	if status == ir.Failed {
+		runStatus.StartedAt = time.Now().UTC().Format(time.RFC3339)
+		runStatus.FinishedAt = runStatus.StartedAt
+		runStatus.Nodes[0].Status = ir.NodeFailed
+	}
 	require.NoError(t, attempt.Write(ctx, runStatus))
 	require.NoError(t, attempt.Close(ctx))
-	require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
+	if status.IsActive() {
+		require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
+	}
 
 	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dataDir: dataDir}
 }
@@ -84,9 +94,16 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 // the call failed and its structured output.
 func (f *dequeueFixture) dequeue(t *testing.T, ctx context.Context, dagRunID string) (bool, map[string]any) {
 	t.Helper()
+	return f.execute(t, ctx, executeActionDequeue, dagRunID)
+}
+
+// execute calls dagu_execute with action for dagRunID and returns whether
+// the call failed and its structured output.
+func (f *dequeueFixture) execute(t *testing.T, ctx context.Context, action, dagRunID string) (bool, map[string]any) {
+	t.Helper()
 
 	raw, err := json.Marshal(map[string]any{
-		"action":   executeActionDequeue,
+		"action":   action,
 		"name":     dequeueDAGName,
 		"dagRunId": dagRunID,
 	})
@@ -110,12 +127,17 @@ func (f *dequeueFixture) queueLen(t *testing.T) int {
 
 func (f *dequeueFixture) status(t *testing.T) ir.Status {
 	t.Helper()
+	return f.runStatus(t).Status
+}
+
+func (f *dequeueFixture) runStatus(t *testing.T) *ir.DAGRunStatus {
+	t.Helper()
 
 	attempt, err := f.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID))
 	require.NoError(t, err)
 	status, err := attempt.ReadStatus(context.Background())
 	require.NoError(t, err)
-	return status.Status
+	return status
 }
 
 // A run with no earlier attempt leaves run history once dequeued.
@@ -195,4 +217,27 @@ func TestDequeueHidesUnexpectedFailure(t *testing.T) {
 	require.Equal(t, executeErrorInternal, output["code"])
 	require.NotContains(t, output["message"], fixture.dataDir)
 	require.Equal(t, 1, fixture.queueLen(t))
+}
+
+// A retry is queued on the attempt that already ran, so dequeuing it must
+// keep that attempt and its steps.
+func TestDequeueQueuedRetryKeepsRunHistory(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Failed)
+	failed := fixture.runStatus(t)
+
+	retryFailed, output := fixture.execute(t, context.Background(), executeActionRetry, dequeueDAGRunID)
+	require.False(t, retryFailed, output)
+	require.Equal(t, ir.Queued, fixture.status(t))
+	require.Equal(t, 1, fixture.queueLen(t))
+
+	dequeueFailed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
+	require.False(t, dequeueFailed, output)
+	require.Equal(t, daguapi.StatusLabelAborted, output["statusLabel"])
+	require.Zero(t, fixture.queueLen(t))
+	status := fixture.runStatus(t)
+	require.Equal(t, failed.AttemptID, status.AttemptID)
+	require.Equal(t, ir.Aborted, status.Status)
+	require.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
 }
