@@ -104,6 +104,7 @@ pub(crate) fn run(hidden: bool) {
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
+            tray::settings::remove_app,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]

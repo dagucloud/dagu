@@ -24,12 +24,13 @@ pub(super) fn apply(enabled: bool) -> io::Result<()> {
     os::apply(&executable()?, enabled)
 }
 
-/// Returns the executable that the entry starts: the AppImage itself, not
-/// the copy it mounts, or the running executable.
+/// Returns the executable that the entry starts: for an AppImage, the stable
+/// link to the active version once there is one, else the AppImage itself,
+/// not the copy it mounts; otherwise the running executable.
 fn executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if let Some(image) = std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
-        return Ok(PathBuf::from(image));
+        return Ok(crate::service::systemd::launcher().unwrap_or_else(|| PathBuf::from(image)));
     }
     std::env::current_exe()
 }
@@ -121,20 +122,16 @@ mod os {
     #[cfg(not(target_os = "macos"))]
     pub(super) mod xdg {
         use std::io;
-        use std::path::{Path, PathBuf};
+        use std::path::Path;
 
-        use crate::service::account_home;
+        use crate::service::config_home;
         use crate::tray::HIDDEN;
 
         const ENTRY: &str = "dagu-desktop.desktop";
 
         /// Writes or removes the autostart entry of the desktop.
         pub(in super::super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|config| config.is_absolute())
-                .map_or_else(|| account_home().map(|home| home.join(".config")), Ok)?;
-            let path = config.join("autostart").join(ENTRY);
+            let path = config_home()?.join("autostart").join(ENTRY);
             super::write_or_remove(&path, &entry(executable), enabled)
         }
 

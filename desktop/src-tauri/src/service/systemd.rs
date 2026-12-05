@@ -1,0 +1,666 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Registration of the service with the systemd user manager on Linux
+//! (RFC 033 §Background service per OS).
+//!
+//! ```text
+//! package   /usr/lib/systemd/user/dagu-desktop.service
+//!             runs /usr/lib/dagu-desktop/dagu-desktop --service
+//! AppImage  <config>/systemd/user/dagu-desktop-appimage.service
+//!             runs <Desktop folder>/dagu-desktop.AppImage --service
+//!
+//! <Desktop folder>/
+//!   dagu-desktop.AppImage ----------> versions/<version>/dagu-desktop.AppImage
+//!   versions/<version>/dagu-desktop.AppImage   a copy of each version's image
+//! ```
+//!
+//! One installation owns the service of the user: the one whose unit is
+//! enabled. The app of the other leaves the service alone and offers to
+//! take it over. `KillMode=process` limits a stop to the host, which closes
+//! the lifeline, so runs in the unit's cgroup are never signaled. The
+//! settings file names the active version, whose copy the link names, so
+//! replacing or deleting the AppImage leaves the service as it is until a
+//! handoff moves the link. Without a user manager, the app starts the host
+//! itself, and the host ends with the app.
+
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, symlink};
+use std::os::unix::process::CommandExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+
+use serde_json::Value;
+
+use super::{FLAG, Registration, os, settings, settings_file, write_private};
+
+/// The unit that the packages install, and the one that the AppImage writes.
+const PACKAGE_UNIT: &str = "dagu-desktop.service";
+const APPIMAGE_UNIT: &str = "dagu-desktop-appimage.service";
+/// The folder of the app that the packages install (RFC 033 §Linux packages
+/// and repositories).
+const PACKAGE_FOLDER: &str = "/usr/lib/dagu-desktop";
+/// The name of each version's image, and of the link in the Desktop folder
+/// that names the active one.
+const IMAGE: &str = "dagu-desktop.AppImage";
+const IMAGE_MODE: u32 = 0o700;
+/// The folder of the copies in the Desktop folder.
+const VERSIONS: &str = "versions";
+/// The member of the settings file that names the active version.
+const ACTIVE_VERSION: &str = "activeVersion";
+/// The version of this app, which names its copy.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The variable in which the AppImage runtime names the image it runs.
+const APPIMAGE: &str = "APPIMAGE";
+
+/// An installation of the app.
+#[derive(Debug)]
+enum Installation {
+    /// The apt or dnf package.
+    Package,
+    /// An AppImage, the image at the path.
+    AppImage(PathBuf),
+}
+
+/// The folders that registration writes to.
+struct Places {
+    /// The Desktop folder, with the copies and the link.
+    desktop: PathBuf,
+    /// The folder of the user's units.
+    units: PathBuf,
+}
+
+/// The systemd user manager.
+trait Manager {
+    /// Runs `systemctl --user` with args, and returns why it failed.
+    fn systemctl(&self, args: &[&str]) -> Result<(), String>;
+
+    /// Reports whether a user manager answers.
+    fn answers(&self) -> bool {
+        self.systemctl(&["show", "--property=Version"]).is_ok()
+    }
+
+    /// Reports whether unit is enabled.
+    fn enabled(&self, unit: &str) -> bool {
+        self.systemctl(&["is-enabled", "--quiet", unit]).is_ok()
+    }
+}
+
+/// The user manager that `systemctl --user` reaches.
+struct Systemctl;
+
+impl Manager for Systemctl {
+    fn systemctl(&self, args: &[&str]) -> Result<(), String> {
+        let output = Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| format!("Cannot run systemctl: {err}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "systemctl --user {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+/// Registers the service of the running app with the systemd user manager
+/// and starts it, unless the other installation owns the service. Without a
+/// user manager, it starts the host as a child of the app, which ends with
+/// the app. It returns how the service runs.
+pub(crate) fn register() -> Result<Registration, String> {
+    let Some(installation) = Installation::current() else {
+        return Ok(Registration::Registered);
+    };
+    let registration = register_with(&installation, &places()?, &Systemctl, VERSION, false)?;
+    if registration == Registration::WhileOpen {
+        run_while_open()?;
+    }
+    Ok(registration)
+}
+
+/// Moves the service from the other installation to the running app.
+pub(crate) fn switch() -> Result<Registration, String> {
+    let installation =
+        Installation::current().ok_or("Only an installed Dagu Desktop runs the service.")?;
+    register_with(&installation, &places()?, &Systemctl, VERSION, true)
+}
+
+/// Reports whether the running app is an AppImage, which only Settings can
+/// remove (RFC 033 §Uninstall).
+pub(crate) fn removable() -> bool {
+    matches!(Installation::current(), Some(Installation::AppImage(_)))
+}
+
+/// Removes the service of the AppImage: it stops and disables the unit, and
+/// deletes it, the link, and every copy. Runs in progress keep running, and
+/// the data stays.
+pub(crate) fn remove() -> Result<(), String> {
+    remove_with(&places()?, &Systemctl)
+}
+
+/// Returns the link to the image of the active version, once there is one,
+/// which launchers run in place of an image that a handoff replaces.
+pub(crate) fn launcher() -> Option<PathBuf> {
+    let link = os::desktop_folder().ok()?.join(IMAGE);
+    link.is_file().then_some(link)
+}
+
+impl Installation {
+    /// Returns the installation of the running app, or None when neither a
+    /// package nor an AppImage installed it, as for a development build.
+    fn current() -> Option<Self> {
+        if let Some(image) = std::env::var_os(APPIMAGE)
+            .map(PathBuf::from)
+            .filter(|image| image.is_absolute())
+        {
+            return Some(Self::AppImage(image));
+        }
+        let executable = std::env::current_exe().ok()?;
+        executable
+            .starts_with(PACKAGE_FOLDER)
+            .then_some(Self::Package)
+    }
+
+    fn unit(&self) -> &'static str {
+        match self {
+            Self::Package => PACKAGE_UNIT,
+            Self::AppImage(_) => APPIMAGE_UNIT,
+        }
+    }
+
+    /// Returns the unit of the other installation, and its name for the user.
+    fn other(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Package => (APPIMAGE_UNIT, "the Dagu Desktop AppImage"),
+            Self::AppImage(_) => (PACKAGE_UNIT, "the Dagu Desktop package"),
+        }
+    }
+}
+
+fn places() -> Result<Places, String> {
+    let found = os::desktop_folder().and_then(|desktop| {
+        Ok(Places {
+            desktop,
+            units: os::config_home()?.join("systemd").join("user"),
+        })
+    });
+    found.map_err(|err| format!("Cannot find the folders of the service: {err}"))
+}
+
+/// Registers the service of installation, whose version is version, as
+/// register does, with the folders places and the user manager manager.
+/// With switching, it first stops and disables the unit of the other
+/// installation, when that one owns the service.
+fn register_with(
+    installation: &Installation,
+    places: &Places,
+    manager: &dyn Manager,
+    version: &str,
+    switching: bool,
+) -> Result<Registration, String> {
+    if !manager.answers() {
+        return Ok(Registration::WhileOpen);
+    }
+    let (other, owner) = installation.other();
+    if manager.enabled(other) {
+        if !switching {
+            return Ok(Registration::Other(owner));
+        }
+        // A host that finds another running exits without failing, and
+        // systemd does not start it again, so the other one stops first.
+        manager.systemctl(&["disable", "--now", other])?;
+    }
+    if let Installation::AppImage(image) = installation {
+        let owned = manager.enabled(APPIMAGE_UNIT);
+        install_image(image, &places.desktop, version, owned)
+            .map_err(|err| format!("Cannot copy Dagu Desktop: {err}"))?;
+        let path = places.units.join(APPIMAGE_UNIT);
+        let unit = unit(&places.desktop.join(IMAGE));
+        if !fs::read(&path).is_ok_and(|current| current == unit.as_bytes()) {
+            write_private(&path, unit.as_bytes())
+                .map_err(|err| format!("Cannot write {}: {err}", path.display()))?;
+            manager.systemctl(&["daemon-reload"])?;
+        }
+    }
+    manager.systemctl(&["enable", "--now", installation.unit()])?;
+    Ok(Registration::Registered)
+}
+
+/// Points the link in the Desktop folder desktop at the image of the active
+/// version. While the AppImage owns the service, the active version stays
+/// until a handoff; otherwise image, of version, becomes active, copied to
+/// `versions/<version>` unless that copy exists.
+fn install_image(image: &Path, desktop: &Path, version: &str, owned: bool) -> io::Result<()> {
+    let path = settings_file(desktop);
+    let versions = desktop.join(VERSIONS);
+    let kept = if owned { active_version(&path)? } else { None };
+    let active = match kept.filter(|kept| versions.join(kept).join(IMAGE).is_file()) {
+        Some(kept) => kept,
+        None => {
+            copy_image(image, &versions, version)?;
+            set_active_version(&path, Some(version))?;
+            version.to_owned()
+        }
+    };
+    link(desktop, &active)
+}
+
+/// Copies image to `<version>/` in versions, whole or not at all, unless
+/// that copy exists.
+fn copy_image(image: &Path, versions: &Path, version: &str) -> io::Result<()> {
+    let copy = versions.join(version);
+    if copy.exists() {
+        return Ok(());
+    }
+    os::create_private_dir(versions)?;
+    let temp = versions.join(format!(".{version}.{}.tmp", std::process::id()));
+    let made = fill_copy(image, &temp).and_then(|()| fs::rename(&temp, &copy));
+    if made.is_err() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    made
+}
+
+fn fill_copy(image: &Path, folder: &Path) -> io::Result<()> {
+    os::create_private_dir(folder)?;
+    let mut copy = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(IMAGE_MODE)
+        .open(folder.join(IMAGE))?;
+    io::copy(&mut File::open(image)?, &mut copy)?;
+    copy.sync_all()
+}
+
+/// Points the link in desktop at the image of version, replacing the link
+/// in one step.
+fn link(desktop: &Path, version: &str) -> io::Result<()> {
+    let target = Path::new(VERSIONS).join(version).join(IMAGE);
+    let link = desktop.join(IMAGE);
+    if fs::read_link(&link).is_ok_and(|current| current == target) {
+        return Ok(());
+    }
+    let temp = desktop.join(format!(".{IMAGE}.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temp);
+    symlink(&target, &temp)?;
+    fs::rename(&temp, &link).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
+/// Returns the unit that runs the host at executable as the service.
+fn unit(executable: &Path) -> String {
+    format!(
+        "[Unit]
+Description=Dagu Desktop service
+
+[Service]
+ExecStart={} {FLAG}
+# A stop ends only the host, which closes the lifeline of Dagu; runs keep
+# running.
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+",
+        quote(executable)
+    )
+}
+
+/// Quotes path for the command line of a unit, in which systemd expands `%`
+/// and `$` also between quotes.
+fn quote(path: &Path) -> String {
+    let mut quoted = String::from('"');
+    for c in path.to_string_lossy().chars() {
+        match c {
+            '"' | '\\' => {
+                quoted.push('\\');
+                quoted.push(c);
+            }
+            '%' => quoted.push_str("%%"),
+            '$' => quoted.push_str("$$"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Removes the service of the AppImage, as remove does, from places with
+/// the user manager manager.
+fn remove_with(places: &Places, manager: &dyn Manager) -> Result<(), String> {
+    let unit = places.units.join(APPIMAGE_UNIT);
+    let registered = unit.exists();
+    let answers = manager.answers();
+    if registered && answers {
+        manager.systemctl(&["disable", "--now", APPIMAGE_UNIT])?;
+    }
+    let removed = gone(fs::remove_file(&unit))
+        .and_then(|()| gone(fs::remove_file(places.desktop.join(IMAGE))))
+        .and_then(|()| gone(fs::remove_dir_all(places.desktop.join(VERSIONS))))
+        .and_then(|()| set_active_version(&settings_file(&places.desktop), None));
+    removed.map_err(|err| format!("Cannot remove Dagu Desktop: {err}"))?;
+    if registered && answers {
+        manager.systemctl(&["daemon-reload"])?;
+    }
+    Ok(())
+}
+
+/// Counts a path that is already gone as removed.
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    match removed {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Returns the active version that the settings file at path names, when
+/// it is one folder name.
+fn active_version(path: &Path) -> io::Result<Option<String>> {
+    let data = match fs::read(path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let settings: Value = serde_json::from_slice(&data)?;
+    Ok(settings
+        .get(ACTIVE_VERSION)
+        .and_then(Value::as_str)
+        .filter(|version| is_folder_name(version))
+        .map(str::to_owned))
+}
+
+/// Records version as the active version in the settings file at path, or
+/// with None, that none is.
+fn set_active_version(path: &Path, version: Option<&str>) -> io::Result<()> {
+    settings::update(path, |settings| match version {
+        Some(version) => {
+            let before = settings.insert(ACTIVE_VERSION.to_owned(), version.into());
+            before.as_ref().and_then(Value::as_str) != Some(version)
+        }
+        None => settings.remove(ACTIVE_VERSION).is_some(),
+    })
+}
+
+fn is_folder_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+/// Starts the host as a child of the app, and ends it when the app exits.
+fn run_while_open() -> Result<(), String> {
+    let executable = std::env::current_exe()
+        .map_err(|err| format!("Cannot find Dagu Desktop to start its service: {err}"))?;
+    let (started, result) = mpsc::channel();
+    // The OS signals the host when the thread that started it ends, so the
+    // thread waits for the host, which leaves it running until the app
+    // exits.
+    thread::spawn(move || {
+        let mut command = Command::new(executable);
+        command.arg(FLAG).stdin(Stdio::null());
+        // SAFETY: prctl is async-signal-safe and changes only the child.
+        unsafe {
+            command.pre_exec(|| {
+                let signal = libc::SIGTERM as libc::c_ulong;
+                if libc::prctl(libc::PR_SET_PDEATHSIG, signal) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        match command.spawn() {
+            Ok(mut host) => {
+                let _ = started.send(Ok(()));
+                let _ = host.wait();
+            }
+            Err(err) => {
+                let _ = started.send(Err(err));
+            }
+        }
+    });
+    result
+        .recv()
+        .unwrap_or_else(|_| Err(io::Error::other("the starting thread ended")))
+        .map_err(|err| format!("Cannot start the Dagu Desktop service: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    /// A user manager that records each command, with the units it enables.
+    struct Fake {
+        answers: bool,
+        enabled: RefCell<BTreeSet<String>>,
+        commands: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(enabled: &[&str]) -> Self {
+            Self {
+                answers: true,
+                enabled: RefCell::new(enabled.iter().map(|unit| (*unit).to_owned()).collect()),
+                commands: RefCell::default(),
+            }
+        }
+
+        /// Returns the commands since the last call.
+        fn commands(&self) -> Vec<String> {
+            self.commands.take()
+        }
+    }
+
+    impl Manager for Fake {
+        fn systemctl(&self, args: &[&str]) -> Result<(), String> {
+            self.commands.borrow_mut().push(args.join(" "));
+            let mut enabled = self.enabled.borrow_mut();
+            let done = match args {
+                ["show", ..] => self.answers,
+                ["is-enabled", "--quiet", unit] => enabled.contains(*unit),
+                ["enable", "--now", unit] => {
+                    enabled.insert((*unit).to_owned());
+                    true
+                }
+                ["disable", "--now", unit] => {
+                    enabled.remove(*unit);
+                    true
+                }
+                ["daemon-reload"] => true,
+                _ => false,
+            };
+            done.then_some(()).ok_or_else(|| "failed".to_owned())
+        }
+    }
+
+    fn fixture(dir: &TestDir) -> (Places, Installation) {
+        let image = dir.0.join("Downloads").join("Dagu Desktop.AppImage");
+        fs::create_dir_all(image.parent().unwrap()).unwrap();
+        fs::write(&image, "image-1").unwrap();
+        let places = Places {
+            desktop: dir.0.join("desktop"),
+            units: dir.0.join("config/systemd/user"),
+        };
+        (places, Installation::AppImage(image))
+    }
+
+    fn read_json(path: &Path) -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn register_runs_a_copy_of_the_image() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[]);
+
+        let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
+
+        assert_eq!(registered, Ok(Registration::Registered));
+        assert_eq!(
+            manager.commands(),
+            [
+                "show --property=Version",
+                "is-enabled --quiet dagu-desktop.service",
+                "is-enabled --quiet dagu-desktop-appimage.service",
+                "daemon-reload",
+                "enable --now dagu-desktop-appimage.service",
+            ]
+        );
+        let copy = places.desktop.join("versions/1.0.0").join(IMAGE);
+        assert_eq!(fs::read(&copy).unwrap(), b"image-1");
+        assert_eq!(
+            fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let link = places.desktop.join(IMAGE);
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new("versions/1.0.0").join(IMAGE)
+        );
+        // The settings file gains the version and nothing else.
+        assert_eq!(
+            read_json(&settings_file(&places.desktop)),
+            serde_json::json!({"activeVersion": "1.0.0"})
+        );
+        let unit = fs::read_to_string(places.units.join(APPIMAGE_UNIT)).unwrap();
+        assert!(
+            unit.contains(&format!("\nExecStart=\"{}\" --service\n", link.display())),
+            "{unit}"
+        );
+
+        // A later version leaves the owned service on the active copy until
+        // a handoff.
+        let registered = register_with(&appimage, &places, &manager, "1.1.0", false);
+
+        assert_eq!(registered, Ok(Registration::Registered));
+        assert!(!places.desktop.join("versions/1.1.0").exists());
+        assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.0.0"
+        );
+        assert_eq!(
+            manager.commands().last().map(String::as_str),
+            Some("enable --now dagu-desktop-appimage.service")
+        );
+    }
+
+    #[test]
+    fn register_leaves_the_service_of_the_other_installation() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[PACKAGE_UNIT]);
+
+        let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
+
+        assert_eq!(
+            registered,
+            Ok(Registration::Other("the Dagu Desktop package"))
+        );
+        assert!(!places.desktop.exists());
+        manager.commands();
+
+        let switched = register_with(&appimage, &places, &manager, "1.0.0", true);
+
+        assert_eq!(switched, Ok(Registration::Registered));
+        let commands = manager.commands();
+        let position = |command: &str| commands.iter().position(|run| run == command).unwrap();
+        assert!(
+            position("disable --now dagu-desktop.service")
+                < position("enable --now dagu-desktop-appimage.service"),
+            "{commands:?}"
+        );
+        assert_eq!(
+            *manager.enabled.borrow(),
+            BTreeSet::from([APPIMAGE_UNIT.to_owned()])
+        );
+
+        // The app of the package then finds the AppImage the owner.
+        let registered = register_with(&Installation::Package, &places, &manager, "1.0.0", false);
+        assert_eq!(
+            registered,
+            Ok(Registration::Other("the Dagu Desktop AppImage"))
+        );
+    }
+
+    #[test]
+    fn register_without_a_user_manager() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake {
+            answers: false,
+            ..Fake::new(&[])
+        };
+
+        let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
+
+        assert_eq!(registered, Ok(Registration::WhileOpen));
+        assert_eq!(manager.commands(), ["show --property=Version"]);
+        assert!(!places.desktop.exists());
+        assert!(!places.units.exists());
+    }
+
+    #[test]
+    fn remove_deletes_the_unit_and_the_copies() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[]);
+        register_with(&appimage, &places, &manager, "1.0.0", false).unwrap();
+        settings::update(&settings_file(&places.desktop), |settings| {
+            settings::set_port(settings, 8080);
+            true
+        })
+        .unwrap();
+        manager.commands();
+
+        remove_with(&places, &manager).unwrap();
+
+        assert_eq!(
+            manager.commands(),
+            [
+                "show --property=Version",
+                "disable --now dagu-desktop-appimage.service",
+                "daemon-reload",
+            ]
+        );
+        assert!(!places.units.join(APPIMAGE_UNIT).exists());
+        assert!(fs::symlink_metadata(places.desktop.join(IMAGE)).is_err());
+        assert!(!places.desktop.join(VERSIONS).exists());
+        assert_eq!(
+            read_json(&settings_file(&places.desktop)),
+            serde_json::json!({"port": 8080})
+        );
+    }
+
+    // The packages install the unit that the AppImage writes, with the
+    // host of the packages.
+    #[test]
+    fn package_unit_runs_the_package_host() {
+        let host = Path::new(PACKAGE_FOLDER).join("dagu-desktop");
+
+        assert_eq!(
+            include_str!("../../../packaging/linux/dagu-desktop.service"),
+            unit(&host)
+        );
+        assert_eq!(
+            quote(Path::new(r#"/home/a b/%h/$HOME/"q"\x"#)),
+            r#""/home/a b/%%h/$$HOME/\"q\"\\x""#
+        );
+    }
+}

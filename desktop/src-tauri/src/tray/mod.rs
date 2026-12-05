@@ -33,7 +33,7 @@ use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Sub
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
-use crate::service::{self, Command, State, Status};
+use crate::service::{self, Command, Registration, State, Status};
 use crate::window::{self, Locator, Report};
 pub(crate) use port::listens;
 use status::{Control, Observation, View};
@@ -62,6 +62,7 @@ const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
+const SWITCH: &str = "switch";
 const SETTINGS: &str = "settings";
 const QUIT: &str = "quit";
 
@@ -76,6 +77,8 @@ struct Tray {
     poll: Sender<()>,
     /// Another Dagu that serves the profile without the local socket.
     other: Mutex<Option<OtherServer>>,
+    /// How the OS service manager runs the host for this app.
+    registration: Mutex<Registration>,
 }
 
 /// A server of the profile that another Dagu runs, which the app leaves
@@ -105,6 +108,7 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
         view: Mutex::new(view),
         poll,
         other: Mutex::default(),
+        registration: Mutex::default(),
     });
     app.on_menu_event(on_menu_event);
     let poller = app.clone();
@@ -132,6 +136,13 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 /// install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
     *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer { url, pid, record });
+    poll_now(app);
+}
+
+/// Shows how the OS service manager runs the host for this app.
+#[cfg(target_os = "linux")]
+pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
+    *app.state::<Tray>().registration.lock().unwrap() = registration;
     poll_now(app);
 }
 
@@ -233,6 +244,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         item(RETRY, "Retry", true)?;
         item(OTHER_PORT, "Use Another Port", true)?;
     }
+    if let Registration::Other(_) = view.registration {
+        item(SWITCH, "Switch to This Installation", true)?;
+    }
     separator()?;
     item(OPEN, "Open Dagu", true)?;
     item(OPEN_IN_BROWSER, "Open in Browser", view.url.is_some())?;
@@ -247,7 +261,12 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     item(UPDATES, "Check for Updates…", true)?;
     item(SETTINGS, "Settings…", true)?;
     separator()?;
-    item(QUIT, "Quit Dagu Desktop (Dagu keeps running)", true)?;
+    let quit = if view.registration == Registration::WhileOpen {
+        "Quit Dagu Desktop (Dagu stops)"
+    } else {
+        "Quit Dagu Desktop (Dagu keeps running)"
+    };
+    item(QUIT, quit, true)?;
     Ok(menu)
 }
 
@@ -267,7 +286,9 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
             }
             other.as_ref().map(|other| other.url.clone())
         };
-        show_view(app, observe(&locator, &mut holders, other.as_deref()));
+        let registration = *tray.registration.lock().unwrap();
+        let view = observe(&locator, &mut holders, other.as_deref(), registration);
+        show_view(app, view);
         if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
         }
@@ -275,8 +296,14 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
 }
 
 /// Asks the host and the server how Dagu is. other is the address of
-/// another Dagu that serves the profile without the local socket.
-fn observe(locator: &Locator, holders: &mut port::Holders, other: Option<&str>) -> View {
+/// another Dagu that serves the profile without the local socket, and
+/// registration how the OS service manager runs the host.
+fn observe(
+    locator: &Locator,
+    holders: &mut port::Holders,
+    other: Option<&str>,
+    registration: Registration,
+) -> View {
     let settings = read_settings();
     let host = service::send(Command::Status);
     // A stopped service has no server to ask, but another Dagu may serve
@@ -300,6 +327,7 @@ fn observe(locator: &Locator, holders: &mut port::Holders, other: Option<&str>) 
         holder: holder.as_deref(),
         data_dir: settings.as_ref().and_then(|settings| settings.data_dir()),
         other,
+        registration,
     })
 }
 
@@ -397,6 +425,8 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         UPDATES => {
             window::open(RELEASES).map_err(|err| format!("Cannot open the browser: {err}"))?;
         }
+        #[cfg(target_os = "linux")]
+        SWITCH => show_registration(app, service::systemd::switch()?),
         SETTINGS => settings::open(app),
         _ => {}
     }

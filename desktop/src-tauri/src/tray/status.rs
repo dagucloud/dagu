@@ -5,13 +5,15 @@
 //! and the failures of RFC 033 §Failures, from what the host and the server
 //! report.
 
-use crate::service::{State, Status};
+use crate::service::{Registration, State, Status};
 use crate::window::Report;
 
 /// The health status of a server that waits to migrate its state.
 pub(super) const MIGRATING: &str = "migrating";
 const ADMISSION_CLOSED: &str = "closed";
 const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
+const WHILE_OPEN: &str =
+    "Without a systemd user manager, Dagu runs only while Dagu Desktop is open";
 
 /// The state of the web UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,9 @@ pub(super) struct View {
     /// Stop or Start, or None while the host does not answer.
     pub(super) control: Option<Control>,
     pub(super) data_dir: Option<String>,
+    /// How the OS service manager runs the host, so that the menu offers
+    /// to switch to this installation or says that quitting stops Dagu.
+    pub(super) registration: Registration,
 }
 
 /// What a poll found.
@@ -73,6 +78,7 @@ pub(super) struct Observation<'a> {
     /// The address of another Dagu that serves the profile without the
     /// local socket, which the app leaves alone.
     pub(super) other: Option<&'a str>,
+    pub(super) registration: Registration,
 }
 
 impl Default for View {
@@ -86,6 +92,7 @@ impl Default for View {
             port_failed: false,
             control: None,
             data_dir: None,
+            registration: Registration::default(),
         }
     }
 }
@@ -230,6 +237,11 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
             notices.push(format!("Dagu starts no runs: {reason}"));
         }
     }
+    match seen.registration {
+        Registration::Registered => {}
+        Registration::Other(owner) => notices.push(format!("Dagu runs from {owner}")),
+        Registration::WhileOpen => notices.push(WHILE_OPEN.to_owned()),
+    }
     View {
         web,
         scheduler,
@@ -238,6 +250,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         port_failed,
         control,
         data_dir: seen.data_dir.map(str::to_owned),
+        registration: seen.registration,
     }
 }
 
@@ -269,27 +282,40 @@ mod tests {
         let status = running();
         let report = server(json!({"scheduler": "active", "admission": "open"}));
 
-        let view = describe(&Observation {
+        let mut seen = Observation {
             host: Ok(&status),
             server: Some(&report),
             port: Some(8080),
             holder: None,
             data_dir: Some("/data"),
             other: None,
-        });
+            registration: Registration::Registered,
+        };
 
-        assert_eq!(
-            view,
-            View {
-                web: Web::Ready,
-                scheduler: Scheduler::Active,
-                notices: Vec::new(),
-                url: Some("http://127.0.0.1:8080".to_owned()),
-                port_failed: false,
-                control: Some(Control::Stop),
-                data_dir: Some("/data".to_owned()),
-            }
-        );
+        let view = describe(&seen);
+
+        let ready = View {
+            web: Web::Ready,
+            scheduler: Scheduler::Active,
+            notices: Vec::new(),
+            url: Some("http://127.0.0.1:8080".to_owned()),
+            port_failed: false,
+            control: Some(Control::Stop),
+            data_dir: Some("/data".to_owned()),
+            registration: Registration::Registered,
+        };
+        assert_eq!(view, ready);
+
+        // The tray says how the service runs when this app does not own it
+        // (RFC 033 §Background service per OS).
+        seen.registration = Registration::WhileOpen;
+        let view = describe(&seen);
+        assert_eq!(view.registration, Registration::WhileOpen);
+        assert_eq!(view.notices, [WHILE_OPEN]);
+        seen.registration = Registration::Other("the Dagu Desktop package");
+        let view = describe(&seen);
+        assert_eq!(view.notices, ["Dagu runs from the Dagu Desktop package"]);
+        assert_eq!((view.web, view.control), (ready.web, ready.control));
     }
 
     // Each failure of RFC 033 §Failures that the tray reports, with the
@@ -330,6 +356,7 @@ mod tests {
                 holder,
                 data_dir: None,
                 other: None,
+                registration: Registration::Registered,
             });
 
             assert_eq!((view.web, view.scheduler), states, "{notice}");
@@ -375,6 +402,7 @@ mod tests {
             holder: None,
             data_dir: None,
             other: None,
+            registration: Registration::Registered,
         };
         let view = describe(&unreachable);
         assert_eq!(view.web, Web::Stopped);

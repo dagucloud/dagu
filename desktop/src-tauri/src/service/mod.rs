@@ -25,6 +25,8 @@ mod launch;
 mod os;
 pub(crate) mod settings;
 mod supervisor;
+#[cfg(target_os = "linux")]
+pub(crate) mod systemd;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -33,6 +35,8 @@ use std::path::{Path, PathBuf};
 use credentials::{Keychain, Store};
 pub(crate) use ipc::{NOT_RUNNING, keep, send};
 pub(crate) use launch::{is_dagu_variable, url_port};
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) use os::config_home;
 #[cfg(unix)]
 pub(crate) use os::{account_home, account_name, connect_as_user, owned_folder};
 pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
@@ -64,8 +68,14 @@ fn serve() -> io::Result<()> {
     };
     let listener = os::listen(&paths.run)?;
     let settings = paths.settings.clone();
-    let (supervisor, requests) =
-        Supervisor::new(paths, std::env::vars_os().collect(), Box::new(Keychain));
+    let inherited = std::env::vars_os().collect();
+    // Only Linux runs AppImages.
+    let inherited = if cfg!(target_os = "linux") {
+        launch::without_appimage(inherited)
+    } else {
+        inherited
+    };
+    let (supervisor, requests) = Supervisor::new(paths, inherited, Box::new(Keychain));
     ipc::serve(listener, move |command, keep| {
         // The host keeps the items it reads, so that the keychain lets it
         // read them without asking.
@@ -83,6 +93,23 @@ pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
         .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
     Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// How the OS service manager runs the host for the running app, as the tray
+/// tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Only Linux registers the service so far.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum Registration {
+    /// The service manager runs the host of this installation, or the app
+    /// registers none, as a development build does.
+    #[default]
+    Registered,
+    /// The service manager runs the host of the other installation, which
+    /// this names; the running app can take the service over.
+    Other(&'static str),
+    /// No service manager: the app runs the host while it is open.
+    WhileOpen,
 }
 
 /// The settings file in the Desktop folder desktop.
