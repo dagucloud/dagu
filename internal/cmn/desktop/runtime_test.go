@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,9 +41,9 @@ func TestOpenRuntimeFolder(t *testing.T) {
 
 // A runtime folder that another account may use is refused. os.Mkdir gives
 // the folder what its parent passes on: the mode without the umask, or on
-// Windows the inherited access list.
+// Windows an access list inherited from the parent, not a protected one.
 func TestOpenRuntimeFolderNotPrivate(t *testing.T) {
-	run := filepath.Join(useFolder(t), "run")
+	run := filepath.Join(usePrivateFolder(t), "run")
 	require.NoError(t, os.Mkdir(run, 0o750))
 	require.NoError(t, os.Chmod(run, 0o750))
 
@@ -71,7 +72,7 @@ func TestOpenRuntimeFolderLink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a symbolic link needs a privilege on Windows")
 	}
-	run := filepath.Join(useFolder(t), "run")
+	run := filepath.Join(usePrivateFolder(t), "run")
 	target := filepath.Join(t.TempDir(), "run")
 	require.NoError(t, os.Mkdir(target, 0o700))
 	require.NoError(t, os.Symlink(target, run))
@@ -135,9 +136,20 @@ func TestLockStart(t *testing.T) {
 
 func openRuntimeFolder(t *testing.T) *RuntimeFolder {
 	t.Helper()
-	useFolder(t)
+	usePrivateFolder(t)
 	folder, err := OpenRuntimeFolder()
 	require.NoError(t, err)
+	return folder
+}
+
+// usePrivateFolder points the Desktop folder at a new folder private to the
+// user, as Dagu Desktop creates it. A temporary folder itself may let other
+// accounts write it, as on the Windows runners of GitHub.
+func usePrivateFolder(t *testing.T) string {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "Dagu Desktop")
+	require.NoError(t, fileutil.MkdirPrivate(folder))
+	useFolderAt(t, folder)
 	return folder
 }
 

@@ -91,8 +91,9 @@ func TestProfilesShareDataFolder(t *testing.T) {
 }
 
 // TestRuntimeFolderNotPrivate shows a server refusing a runtime folder that
-// other accounts may use. os.Mkdir gives the folder the mode or, on
-// Windows, the access list that its parent passes on.
+// other accounts may use. os.Mkdir gives the folder the mode without the
+// umask or, on Windows, an access list inherited from its parent rather
+// than a protected one.
 func TestRuntimeFolderNotPrivate(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
