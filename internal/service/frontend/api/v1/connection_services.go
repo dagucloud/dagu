@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -22,8 +23,8 @@ import (
 // as one whose sign-in has not finished.
 var errNotListedYet = errors.New("the tools were not listed yet; the connection page and dagu connection tools list them")
 
-// ListConnectionProviders lists the providers that the server connects and
-// the redirect modes it offers.
+// ListConnectionProviders lists every provider, marking those the server
+// connects, and the redirect modes it offers.
 func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionProvidersRequestObject) (api.ListConnectionProvidersResponseObject, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return nil, errConnectionsUnavailable
@@ -37,11 +38,12 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 			RedirectUri: ptrOf(offer.URI),
 		})
 	}
-	for _, provider := range a.connectEngine.Providers() {
-		resp.Providers = append(resp.Providers, toConnectionProvider(provider, a.connectEngine.Guide(provider)))
-	}
-	if resp.Providers == nil {
-		resp.Providers = []api.ConnectionProvider{}
+	available := a.connectEngine.Providers()
+	resp.Providers = []api.ConnectionProvider{}
+	for _, provider := range connection.Providers() {
+		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
+		p.Available = new(slices.Contains(available, provider))
+		resp.Providers = append(resp.Providers, p)
 	}
 	return resp, nil
 }
@@ -165,11 +167,12 @@ func toConnectionProvider(provider connection.Provider, guide connect.Guide) api
 			McpUrl:      ptrOf(p.MCPURL),
 			ReadScopes:  nonNil(p.ReadScopes),
 			WriteScopes: nonNil(p.WriteScopes),
-			Apis:        nonNil(p.APIs),
+			Apis:        []string{},
 			Preview:     p.Preview,
 		}
 		if guide != nil {
-			preset.EnableApisUrl = ptrOf(guide.EnableAPIsLink(p.APIs))
+			preset.Apis = nonNil(guide.ServiceAPIs(p.Name))
+			preset.EnableApisUrl = ptrOf(guide.EnableAPIsLink(preset.Apis))
 		}
 		resp.Services = append(resp.Services, preset)
 	}

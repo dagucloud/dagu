@@ -370,14 +370,22 @@ func TestListConnectionProviders(t *testing.T) {
 		loopback, paste,
 	}, public.Redirects)
 
-	// Providers come sorted. The mcp and oauth2 providers have no presets:
-	// an mcp connection names its MCP server, and an oauth2 app its
-	// endpoints and its connections their scopes.
-	require.Len(t, public.Providers, 3)
-	for i, name := range []apigen.ConnectionProviderName{apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2} {
-		assert.Equal(t, name, public.Providers[i+1].Name)
-		assert.Empty(t, public.Providers[i+1].Services)
+	// Every provider comes in the order people are offered them, and one
+	// the server cannot connect yet is unavailable. The mcp and oauth2
+	// providers have no presets: an mcp connection names its MCP server,
+	// and an oauth2 app its endpoints and its connections their scopes.
+	var names []apigen.ConnectionProviderName
+	var available []bool
+	for _, p := range public.Providers {
+		names, available = append(names, p.Name), append(available, valueOf(p.Available))
 	}
+	assert.Equal(t, []apigen.ConnectionProviderName{
+		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMicrosoft,
+		apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
+	}, names)
+	assert.Equal(t, []bool{true, false, true, true}, available)
+	assert.Empty(t, public.Providers[2].Services)
+	assert.Empty(t, public.Providers[3].Services)
 	google := public.Providers[0]
 	assert.Equal(t, apigen.ConnectionProviderNameGoogle, google.Name)
 	assert.Equal(t, []string{"openid", "email"}, google.UserScopes)
@@ -387,6 +395,7 @@ func TestListConnectionProviders(t *testing.T) {
 	assert.Equal(t, "gmail", gmail.Name)
 	assert.Equal(t, "https://gmailmcp.googleapis.com/mcp/v1", valueOf(gmail.McpUrl))
 	assert.Equal(t, []string{"https://www.googleapis.com/auth/gmail.readonly"}, gmail.ReadScopes)
+	assert.Equal(t, []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"}, gmail.Apis)
 	assert.Contains(t, valueOf(gmail.EnableApisUrl), "gmail.googleapis.com,gmailmcp.googleapis.com")
 }
 

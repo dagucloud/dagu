@@ -160,7 +160,11 @@ Implemented so far:
   hosts. A `device_code` connection on a `public` client with a device
   URL signs in through [Device Code](#device-code) in the API, the CLI,
   and the UI: the Custom OAuth2 tile registers a public client and offers
-  the grant, and Connect and Reconnect show the user code.
+  the grant, and Connect and Reconnect show the user code. An app's
+  `authorization_params` ([OAuth App](#oauth-app)) in the API, the CLI's
+  `--auth-param`, and the Custom OAuth2 app form.
+- Provider traits ([Providers](#providers)), with every provider in
+  `GET /connection-providers` and the gallery drawn from it.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -376,6 +380,7 @@ A worker has neither.
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
+| `authorization_params` | `oauth2` only, optional: names and values that every authorization request of the app carries, such as `access_type=offline`. At most 16; a name has 1 to 64 bytes without spaces, control characters, `=`, or `&`, and a value 1 to 512 bytes without control characters. A name that the request sets or that guards the sign-in is refused in any case: `response_type`, `response_mode`, `client_id`, `client_secret`, `client_assertion`, `client_assertion_type`, `redirect_uri`, `scope`, `state`, `code`, `code_challenge`, `code_challenge_method`, `code_verifier`, `grant_type`, `request`, and `request_uri`; so is a name that holds a credential, by the rule for an endpoint URL's query. `resource` is allowed, since an `oauth2` request never sets it. When an authorize URL is set, on create or in a change of it, its query may not name `response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, or `code_challenge_method`, which the request sets itself; a stored URL is never refused for it. Not secret, since the app, its audit entry, and every sign-in link show them. The device code and client credentials grants send none of them |
 | `token_auth` | `oauth2` and `mcp` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
@@ -585,6 +590,22 @@ A worker has neither.
 
 ### Providers
 
+What sets a provider apart beyond its grants is defined once, as the
+provider's traits: its token endpoint, whether its services are
+presets, whether each access token serves one resource, whether every
+token is bound to the connection's `resource`, whether a refresh sends
+scopes, and whether its MCP presets need the agent flag. The token
+broker, `mcp.call`, `http.request`, mail, the `connection` secret
+provider, and [Admission Checks](#admission-checks) ask a trait for
+these. The rules on each provider's records in this table, such as
+which apps take endpoints, PKCE, or `token_auth` and which connections
+take a `resource`, still name the provider, as do the REST API's checks
+of `oauth2` and `mcp` requests and the UI's Google wizard.
+`GET /connection-providers` lists every provider in the order the UI
+offers them, with `available` false for one this server cannot connect
+yet, such as `microsoft`. A response without `available` comes from a
+server that lists only the providers it connects.
+
 | Provider | Grants | Rules |
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
@@ -596,8 +617,10 @@ A worker has neither.
 ### Service Presets
 
 A preset names one service of a provider. It gives the service's MCP URL,
-REST hosts, IMAP and SMTP hosts, scope sets for `read` and `write`, and,
-for Google, the API IDs to enable. Presets are compiled into the binary.
+REST hosts, IMAP and SMTP hosts, and scope sets for `read` and `write`,
+the same shape for every provider. Setup that only one provider needs,
+such as the Google API IDs to enable, belongs to that provider and is
+listed with the preset. Presets are compiled into the binary.
 `GET /connection-providers` lists them.
 
 Google presets:
@@ -727,6 +750,12 @@ starter (UI or CLI)          Dagu server                       provider
   `oauth2` app whose `pkce` is off. Its `state` then holds no verifier.
 - A Google request also sends `access_type=offline` and `prompt=consent`,
   so the provider returns a refresh token on every connect.
+- An `oauth2` request also sends the app's `authorization_params`. When
+  the app's authorize URL is on `accounts.google.com`, it sends
+  `access_type=offline` and `prompt=consent` as well, unless
+  `authorization_params` sets them. A name that the authorize URL's own
+  query has keeps that value, so each parameter is sent once (RFC 6749,
+  section 3.1).
 - An `mcp` request also sends `resource` (RFC 8707).
 
 #### Callback
@@ -1599,8 +1628,8 @@ dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes
 dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
     [--grant authorization_code|device_code|client_credentials | --device-code] \
     [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
-    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
-    [--no-browser]
+    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post] \
+    [--auth-param KEY=VALUE]...] [--no-browser]
 dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
     [--workspace W]
 dagu connection list
@@ -1691,6 +1720,9 @@ dagu connection apps remove APP
   project, with its name, provider, account, and status.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
+- The New connection gallery shows one tile per provider that
+  `GET /connection-providers` lists, in its order. A provider that is not
+  `available`, or that has no wizard, shows as not available yet.
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.

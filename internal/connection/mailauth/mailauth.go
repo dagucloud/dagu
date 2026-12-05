@@ -77,11 +77,11 @@ func Accepts(provider connection.Provider) bool {
 // refuseProvider returns why mail takes no connection of provider, or nil
 // when it takes one.
 func refuseProvider(provider connection.Provider) error {
-	if provider == connection.ProviderMicrosoft {
-		return errors.New("mail cannot use a Microsoft connection yet")
+	if provider.TokenPerResource() {
+		return fmt.Errorf("mail cannot use a %s connection yet", provider.Label())
 	}
-	if provider == connection.ProviderMCP {
-		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", connection.ProviderMCP)
+	if provider.ResourceBound() {
+		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
 	}
 	return nil
 }

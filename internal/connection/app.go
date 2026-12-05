@@ -34,6 +34,11 @@ type App struct {
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
 	// it. PKCE is on for every other app.
 	DisablePKCE bool
+	// AuthorizationParams is set only for ProviderOAuth2: the parameters
+	// that its authorization requests send beyond those the connect flow
+	// sets, such as access_type=offline. The device code and client
+	// credentials grants send none of them.
+	AuthorizationParams map[string]string
 	// TokenAuth is how a ProviderOAuth2 or ProviderMCP client with a secret
 	// sends it to the token and revoke endpoints. Empty means
 	// TokenAuthBasic.
@@ -164,6 +169,12 @@ func (a *App) Validate() error {
 	if a.DisablePKCE && a.Provider != ProviderOAuth2 {
 		return invalidf("PKCE can be turned off only for %s", ProviderOAuth2)
 	}
+	if len(a.AuthorizationParams) > 0 && a.Provider != ProviderOAuth2 {
+		return invalidf("authorization parameters are set only for %s", ProviderOAuth2)
+	}
+	if err := validateAuthorizationParams(a.AuthorizationParams); err != nil {
+		return err
+	}
 	switch {
 	case a.TokenAuth == "":
 	case a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP:
@@ -208,10 +219,8 @@ func (a *App) TokenURL() string {
 }
 
 func validateProvider(p Provider) error {
-	switch p {
-	case ProviderGoogle, ProviderMicrosoft, ProviderOAuth2, ProviderMCP:
-		return nil
-	default:
+	if _, ok := providerTraits[p]; !ok {
 		return invalidf("unknown provider %q", p)
 	}
+	return nil
 }

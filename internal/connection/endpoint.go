@@ -104,13 +104,19 @@ func validateCallbackURI(raw string) error {
 
 func holdsSecretParam(query url.Values) bool {
 	for name := range query {
-		key := paramKey(name)
-		if slices.Contains(secretParams, key) ||
-			slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) }) {
+		if secretParamName(name) {
 			return true
 		}
 	}
 	return false
+}
+
+// secretParamName reports whether a parameter called name holds a
+// credential.
+func secretParamName(name string) bool {
+	key := paramKey(name)
+	return slices.Contains(secretParams, key) ||
+		slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) })
 }
 
 // paramKey returns name lowercased and without separators, so spellings
