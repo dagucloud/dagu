@@ -124,6 +124,35 @@ func TestAppValidate(t *testing.T) {
 	}
 }
 
+// A Google or Microsoft app uses its provider's token endpoint, Microsoft's
+// for the app's tenant; an oauth2 app uses the one it names.
+func TestTokenEndpoint(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		app  connection.App
+		want string
+	}{
+		{name: "Google", app: connection.App{Provider: connection.ProviderGoogle}, want: "https://oauth2.googleapis.com/token"},
+		{
+			name: "MicrosoftTenant", app: connection.App{Provider: connection.ProviderMicrosoft, Tenant: "contoso.onmicrosoft.com"},
+			want: "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token",
+		},
+		{name: "MicrosoftCommon", app: connection.App{Provider: connection.ProviderMicrosoft}, want: "https://login.microsoftonline.com/common/oauth2/v2.0/token"},
+		{
+			name: "OAuth2", app: connection.App{Provider: connection.ProviderOAuth2, Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"}},
+			want: "https://auth.example.com/token",
+		},
+		{name: "OAuth2WithoutEndpoints", app: connection.App{Provider: connection.ProviderOAuth2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.app.TokenEndpoint())
+		})
+	}
+}
+
 // An oauth2 app's authorization parameters may not set what the connect
 // flow sets or what guards the sign-in, in any case, and are bounded. No
 // other provider takes them.

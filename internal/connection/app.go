@@ -219,10 +219,8 @@ func (a *App) TokenURL() string {
 }
 
 func validateProvider(p Provider) error {
-	switch p {
-	case ProviderGoogle, ProviderMicrosoft, ProviderOAuth2, ProviderMCP:
-		return nil
-	default:
+	if _, ok := providerTraits[p]; !ok {
 		return invalidf("unknown provider %q", p)
 	}
+	return nil
 }
