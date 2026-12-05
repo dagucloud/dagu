@@ -139,6 +139,10 @@ type step struct {
 	// Requires explicit type: chat.
 	LLM *llmConfig `yaml:"llm,omitempty"`
 
+	// AgentRun carries an agent.run action to the build of the step. Only the
+	// normalization of the action sets it; a YAML value cannot fill it.
+	AgentRun *agentRunDraft `yaml:"agent_run,omitempty"`
+
 	// Messages contains the session messages for chat steps.
 	// Only valid when type is "chat".
 	Messages []llmMessage `yaml:"messages,omitempty"`
@@ -643,8 +647,20 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		return nil, err
 	}
 
+	// An agent.run step compiles to the step of its engine, and keeps the
+	// compiled form.
+	var agentRun *ir.AgentRun
+	if s.AgentRun != nil {
+		compiled, run, err := compileAgentRun(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		s, agentRun = compiled, run
+	}
+
 	result := &ir.Step{
 		ExecutorConfig: ir.ExecutorConfig{Config: make(map[string]any)},
+		AgentRun:       agentRun,
 	}
 
 	// Run the transformer pipeline
@@ -653,7 +669,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, errs
+		return nil, refuseFailedAgentRun(errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
@@ -677,7 +693,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, refuseFailedAgentRun(errs, agentRun)
 	}
 
 	return result, nil
@@ -2225,7 +2241,7 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if result.ExecutorConfig.Type == "redis" && ctx.dag != nil && ctx.dag.Redis != nil {
 		mergeRedisConfig(ctx.dag.Redis, result.ExecutorConfig.Config)
 	}
-	if result.ExecutorConfig.Type == "harness" && ctx.dag != nil && ctx.dag.Harness != nil {
+	if result.ExecutorConfig.Type == "harness" && result.AgentRun == nil && ctx.dag != nil && ctx.dag.Harness != nil {
 		config, inherited := mergeHarnessConfig(ctx.dag.Harness, ctx.dag.Harnesses, stepConfig)
 		result.ExecutorConfig.Config = config
 		// A provider chosen by a variable is unknown here, so the runtime filters

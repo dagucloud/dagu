@@ -3306,6 +3306,25 @@
         },
         {
           "if": {
+            "properties": { "action": { "const": "agent.run" } },
+            "required": ["action"]
+          },
+          "then": {
+            "required": ["with"],
+            "not": {
+              "anyOf": [
+                { "required": ["container"] },
+                { "required": ["output_schema"] },
+                { "required": ["secrets"] }
+              ]
+            },
+            "properties": {
+              "with": { "$ref": "#/definitions/agentRunActionConfig" }
+            }
+          }
+        },
+        {
+          "if": {
             "properties": { "action": { "const": "browser.extract" } },
             "required": ["action"]
           },
@@ -7231,6 +7250,63 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "agentRunActionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an untrusted step must not appear in it. The step needs a prompt."
+        },
+        "system": {
+          "type": "string",
+          "description": "System text that the CLI adds to its instructions. The provider claude only. A DAG secret and the output of an untrusted step must not appear in it."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^$]*$",
+          "description": "A built-in CLI provider (such as claude or codex) or a harnesses entry that is not ACP. A chat provider is not valid: use chat.completion. The value is a name, not a reference. The step needs a provider."
+        },
+        "connection": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model. A built-in CLI with no adapter cannot use a connection."
+        },
+        "model": { "type": "string", "minLength": 1, "description": "Model ID of the connection, or an alias that the CLI lists. The value can be a reference. Model names do not translate between providers." },
+        "effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Effort level of the model. The provider pi accepts low to xhigh."
+        },
+        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step. The provider claude only." },
+        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. The provider claude only." }
+      },
+      "required": ["prompt", "provider"],
+      "allOf": [
+        {
+          "if": { "required": ["connection"] },
+          "then": { "required": ["model"] }
+        },
+        {
+          "if": {
+            "properties": { "provider": { "const": "claude" } },
+            "required": ["provider"]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                { "required": ["system"] },
+                { "required": ["max_tool_iterations"] },
+                { "required": ["max_tool_calls"] }
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
+    },
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
@@ -7424,6 +7500,7 @@
           "enum": [
             "a2a.get_task",
             "a2a.send",
+            "agent.run",
             "archive.create",
             "archive.extract",
             "archive.list",

@@ -10,7 +10,7 @@ import "slices"
 
 // IsUntrusted reports whether the step runs as an untrusted step.
 func (s Step) IsUntrusted() bool {
-	return s.Untrusted
+	return s.Untrusted || s.AgentRun != nil
 }
 
 // HasSecretStepScope reports whether the DAG has step scope: a step of the DAG

@@ -136,6 +136,9 @@ type Step struct {
 	Approval *ApprovalConfig `json:"approval,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
+	// AgentRun is the compiled form of a step that was written as action
+	// agent.run. Such a step compiles to harness.run.
+	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls. It

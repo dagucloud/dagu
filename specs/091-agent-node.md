@@ -2,10 +2,33 @@
 
 ## Status
 
-Not implemented.
+Partially implemented.
 
-This spec describes planned behavior. No version of Dagu accepts the action `agent.run` yet:
-`dagu validate` rejects it as an unknown action.
+`dagu validate` and the loader check an `agent.run` step, and then refuse it: no version of Dagu
+runs the action yet. A DAG with the action does not load, so Dagu never saves, queues or runs it.
+
+The checks are:
+
+- the closed `with` of [The action](#the-action), with the keys `prompt`, `system`, `provider`,
+  `connection`, `model`, `effort`, `max_tool_iterations` and `max_tool_calls`
+- [Provider](#provider) and [Keys of the other providers](#keys-of-the-other-providers)
+- the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
+  `connection` that is not a literal, a `connection` with no `model`, `adapter_missing` and
+  `effort_unsupported`. `llm.connection` does not exist yet, so a step takes no connection from the
+  `llm` block.
+- a secret reference in `prompt` or `system`, through the step scope of
+  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step.
+- a reference to agent data in `prompt` or `system` ([Spec 104](104-agent-output.md))
+
+The keys `dags`, `tools`, `skills` and `mcp_servers`, and the step key `output_schema`, give an
+error that names the key and says that this version does not support it yet. A step with
+`container` is refused. `dagu validate` prints every error of a step, and then one more error for
+each `agent.run` step: `agent.run is not supported by this version of Dagu yet`.
+
+Not implemented: the runtime of the action, with the flags, the tool bridge, the mount of the
+skills, the typed result, `tool_calls` and the failure kinds; the admission errors of Spec 093; the
+default of the key `untrusted` for the other steps of an agent DAG; the UI contract; and the
+conformance tests.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -60,12 +83,12 @@ A turn is one model request.
 
 A step with `action: agent.run` has a closed `with`. An unknown key, a duplicate key or a value of
 the wrong type is a validation error. The error names the key. For a value of the wrong type, it
-also names the expected type and the value.
+also names the expected type. No error prints a value of the `with`, since a misplaced value can
+hold a secret.
 
-A validation error has the form `field '<path>': <message>`. When the error is about a value, it
-ends with ` (value: <value>)`. `dagu validate` prints it after the name of the block of the step,
-as in `field 'steps': field 'with.provider': <message>`. The examples of this spec show the inner
-part.
+A validation error has the form `field '<path>': <message>`. `dagu validate` prints it after the
+name of the block of the step, as in `field 'steps': field 'with.provider': <message>`. The
+examples of this spec show the inner part.
 
 | Key | Type | Rule |
 | --- | --- | --- |

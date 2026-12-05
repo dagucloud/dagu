@@ -69,6 +69,7 @@ var builtinActions = map[string]builtinAction{
 	"archive.list":        operationAction("archive", "list"),
 	"browser.extract":     {normalize: normalizeBrowserExtractAction},
 	"browser.run":         {executorType: ir.ExecutorTypeBrowser, normalize: normalizeBrowserRunAction},
+	"agent.run":           {normalize: normalizeAgentRunAction},
 	"chat.completion":     {executorType: "chat", normalize: normalizeChatAction},
 	"clickhouse.query":    {executorType: "clickhouse", normalize: normalizeClickHouseQueryAction},
 	"computer.extract":    {normalize: normalizeComputerExtractAction},
@@ -165,6 +166,9 @@ func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegis
 	}
 
 	if err := normalizeActionStep(normalized, raw, registry); err != nil {
+		if action, _ := raw["action"].(string); strings.TrimSpace(action) == agentRunAction {
+			return nil, ir.ErrorList{err, agentRunRefusal()}
+		}
 		return nil, err
 	}
 	return normalized, nil
@@ -391,7 +395,7 @@ func actionWith(raw map[string]any) (map[string]any, error) {
 	}
 	with, ok := withRaw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError("with", withRaw, fmt.Errorf("with must be an object"))
+		return nil, ir.NewValidationError("with", nil, fmt.Errorf("with must be an object"))
 	}
 	return cloneMap(with), nil
 }

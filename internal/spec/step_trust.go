@@ -382,7 +382,9 @@ func eachString(v reflect.Value, visit func(string)) {
 // reference by name to a variable that holds such an output: the output:
 // variable of the step, or an env entry set from the output. Dagu writes the
 // value into that text, so the value would run as code with the rights of the
-// worker. Only a plain $NAME that Dagu leaves to the shell stays valid.
+// worker. Only a plain $NAME that Dagu leaves to the shell stays valid. The
+// prompt and the system text of an agent.run step take no such reference in
+// any form, since the model reads them.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
 	sources := make(map[string]string)
 	variables := make(map[string]string)
@@ -410,12 +412,16 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 			return
 		}
 		reported[key] = struct{}{}
+		advice := hint + " in a run that sh or bash runs on this host"
+		if field.agentText {
+			advice = "the prompt and the system text of agent.run take no data of an untrusted step"
+		}
 		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s in a run that sh or bash runs on this host",
-				field.OwnerStepName, what, source, hint)))
+			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s",
+				field.OwnerStepName, what, source, advice)))
 	}
 	for _, field := range ReferenceFields(dag) {
-		if field.OwnerStepPath == "" || !field.runsAsCommand() {
+		if field.OwnerStepPath == "" || !field.runsAsCommand() && !field.agentText {
 			continue
 		}
 		for _, ref := range field.Field.StepTextReferences(field.Value) {
@@ -655,8 +661,12 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 			}
 			reported[key] = struct{}{}
 			what := secretReference(name, secret)
+			hint := listSecretHint(field.OwnerStepPath, secret)
+			if ok && owner.IsUntrusted() {
+				hint = "an untrusted step gets no secret"
+			}
 			err := fmt.Errorf("step %q refers to %s, which it does not get; %s",
-				field.OwnerStepName, what, listSecretHint(field.OwnerStepPath, secret))
+				field.OwnerStepName, what, hint)
 			switch {
 			case isForeach && handedToBody(field.Path, field.OwnerStepPath):
 				err = fmt.Errorf("step %q passes %s to the steps of foreach.steps, which get no secret",

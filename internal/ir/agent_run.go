@@ -1,0 +1,29 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package ir
+
+// AgentRun is the compiled form of an agent.run step (Spec 091). The loader
+// keeps it with the step, next to the harness.run configuration that the step
+// runs as.
+type AgentRun struct {
+	// Provider is the literal provider of the step. It is a CLI provider.
+	Provider string `json:"provider,omitempty"`
+	// Connection is the model connection of the step (Spec 093). It is empty
+	// when the step names none.
+	Connection string `json:"connection,omitempty"`
+	// Model is the model of the step. It is empty when no key sets it.
+	Model string `json:"model,omitempty"`
+	// Effort is the effort level of the step. It is empty when no key sets it.
+	Effort string `json:"effort,omitempty"`
+	// Prompt is the prompt template. A value reference in it resolves when the
+	// step runs.
+	Prompt string `json:"prompt,omitempty"`
+	// System is the system text of the step.
+	System string `json:"system,omitempty"`
+	// MaxToolIterations is the limit of turns of the CLI. Nil means that the
+	// step sets no limit.
+	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
+	// MaxToolCalls limits the calls of the tool bridge in one attempt.
+	MaxToolCalls int `json:"maxToolCalls,omitempty"`
+}
