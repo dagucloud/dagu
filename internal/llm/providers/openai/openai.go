@@ -197,7 +197,7 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 
 	// Add reasoning configuration if enabled
 	if req.Thinking != nil && req.Thinking.Enabled {
-		chatReq.Reasoning = &reasoningRequest{Effort: string(reasoningEffort(req.Thinking.Effort))}
+		chatReq.ReasoningEffort = string(reasoningEffort(req.Thinking.Effort))
 
 		// For reasoning models, use max_completion_tokens instead of max_tokens
 		if req.MaxTokens != nil {
@@ -344,23 +344,18 @@ type streamOptions struct {
 }
 
 type chatCompletionRequest struct {
-	Model               string            `json:"model"`
-	Messages            []message         `json:"messages"`
-	Temperature         *float64          `json:"temperature,omitempty"`
-	MaxTokens           *int              `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int              `json:"max_completion_tokens,omitempty"`
-	TopP                *float64          `json:"top_p,omitempty"`
-	Stop                []string          `json:"stop,omitempty"`
-	Stream              bool              `json:"stream,omitempty"`
-	StreamOptions       *streamOptions    `json:"stream_options,omitempty"`
-	Reasoning           *reasoningRequest `json:"reasoning,omitempty"`
-	Tools               []tool            `json:"tools,omitempty"`
-	ToolChoice          any               `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
-}
-
-// reasoningRequest represents OpenAI's reasoning configuration for o1/o3/GPT-5 models.
-type reasoningRequest struct {
-	Effort string `json:"effort"`
+	Model               string         `json:"model"`
+	Messages            []message      `json:"messages"`
+	Temperature         *float64       `json:"temperature,omitempty"`
+	MaxTokens           *int           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
+	TopP                *float64       `json:"top_p,omitempty"`
+	Stop                []string       `json:"stop,omitempty"`
+	Stream              bool           `json:"stream,omitempty"`
+	StreamOptions       *streamOptions `json:"stream_options,omitempty"`
+	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
+	Tools               []tool         `json:"tools,omitempty"`
+	ToolChoice          any            `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
 }
 
 type chatCompletionResponse struct {
