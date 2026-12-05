@@ -119,7 +119,7 @@ func TestInterruptedResumeAdmission(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, count)
 
-			scheduler = dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
+			scheduler = startScheduler(dagu, env)
 			dagu.WaitForStatus(env, runID, fixture, "Succeeded")
 			harness.WaitForFileContent(t, dagu.ProjectPath("resumed.txt"), "resumed\n")
 			repeated = complete(t, dagu, env, runID, "review", fixture)
