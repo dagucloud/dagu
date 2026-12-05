@@ -226,10 +226,15 @@ handler_on:
 	require.Len(t, dag.Tools.Packages, 1)
 	require.Equal(t, "cli/cli", dag.Tools.Packages[0].Package)
 
+	// Handler overrides are field-wise merges, not wholesale replacements.
+	// Changing only the command retains the inherited harness and its skills.
 	overrideChild := append([]byte("handler_on:\n  success:\n    run: echo replaced\n"), child...)
 	dag, err = LoadYAML(context.Background(), overrideChild, WithBaseConfigContent(base))
 	require.NoError(t, err)
-	require.Nil(t, dag.Tools)
+	require.NotNil(t, dag.HandlerOn.Success)
+	require.Equal(t, "harness", dag.HandlerOn.Success.ExecutorConfig.Type)
+	require.Contains(t, dag.HandlerOn.Success.ExecutorConfig.Config, "skills")
+	require.True(t, dag.Tools.HasOnlyInferredHarnessSkills())
 }
 
 func TestHarnessSkillsRejectFallbackOnlyDeclarations(t *testing.T) {
