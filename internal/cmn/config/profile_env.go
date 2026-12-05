@@ -23,8 +23,9 @@ type ProfileEnv struct {
 }
 
 // urlWithPassword matches a URL whose user information holds a password,
-// such as https://user:token@example.com.
-var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#@\s]*:[^/?#@\s]*@`)
+// such as https://user:token@example.com. The user information ends at the
+// last @ of the authority, as URL parsers take it, so it may hold an @.
+var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#\s]*:[^/?#\s]*@`)
 
 // SortProfileEnv sorts the DAGU_* variables of environ, whose entries have
 // the form NAME=value. A variable carries a credential when IsCredentialEnv
