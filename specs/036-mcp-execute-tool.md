@@ -125,11 +125,14 @@ Rules:
   `waitTimeoutSeconds`.
 - It acts as the REST dequeue operation does: under the queue's lock, the
   run's queued attempt becomes aborted only if it is still queued, and its
-  queue item is removed. A queued retry, a run queued by a restart policy,
-  and a run whose retries are disabled stay in run history as aborted; a
-  queued retry keeps the attempt that ran, with its steps, logs, and outputs.
-  Any other run leaves run history, and reads show its earlier attempt when
-  one remains.
+  queue item is removed. A run queued by a restart policy, or one whose
+  retries are disabled, stays in run history as aborted. Any other run leaves
+  run history, and reads show its earlier attempt when one remains.
+- A retry queued on an attempt that already ran fails with `conflict` and
+  `reason` `queued_retry`, and changes nothing. The REST dequeue hides that
+  attempt, so the run would lose its steps and logs, and the whole run when
+  it has no other attempt. A run that Edit & Retry seeded, which has not
+  started, dequeues as any other queued run.
 - A run whose status is not queued fails with `invalid_tool_input`, changes
   nothing, and the message names the run's current status. `stop` refuses a
   queued run, so `dequeue` is the way to cancel one.
@@ -282,7 +285,7 @@ Common conditions map to codes as follows:
 | The accepted credential is not authorized for the requested execution. | `unauthorized` |
 | Tool input is malformed, misses a required field, or uses unknown values. | `invalid_tool_input` |
 | The named DAG, DAG-run, or runtime profile does not exist. | `resource_not_found` |
-| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, or the action otherwise conflicts with current run state. | `conflict` |
+| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, `dequeue` targets a queued retry of an attempt that ran, or the action otherwise conflicts with current run state. | `conflict` |
 | The action target exists but cannot currently be acted on. | `resource_unavailable` |
 | The server fails unexpectedly while handling the action. | `internal_error` |
 
