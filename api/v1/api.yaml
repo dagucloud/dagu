@@ -1517,7 +1517,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/StepReuseError"
         "409":
-          description: "DAG is already running (singleton mode) or dagRunId already exists"
+          description: "DAG is already running (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -1692,7 +1692,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/TimeoutError"
         "409":
-          description: "DAG is already running (singleton mode) or dagRunId already exists"
+          description: "DAG is already running (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -1791,7 +1791,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "DAG is already running or queued (singleton mode)"
+          description: "DAG is already running or queued (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -3500,7 +3500,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/StepReuseError"
         "409":
-          description: "A DAG with the same name is already running and singleton is enabled"
+          description: "A DAG with the same name is already running and singleton is enabled, dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -3675,7 +3675,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "DAG is already running or queued (singleton mode), or dagRunId already exists"
+          description: "DAG is already running or queued (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -3905,7 +3905,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict (run ID already exists, or the historic run is ephemeral)"
+          description: "Conflict (run ID already exists, a DAG with a restart_policy has an active run, or the historic run is ephemeral). A refused run carries `details.reason`, a DAGRunRefusalReason."
           content:
             application/json:
               schema:
@@ -4631,7 +4631,7 @@ paths:
   /dag-runs/{name}/{dagRunId}/stop:
     post:
       summary: "Terminate or cancel a DAG-run"
-      description: "Forcefully stops a running DAG-run, ends a waiting root DAG-run as aborted without running its remaining steps, or cancels a failed root DAG-run that is still pending DAG-level automatic retry."
+      description: "Forcefully stops a running DAG-run, ends a waiting root DAG-run as aborted without running its remaining steps, or cancels a failed root DAG-run that is still pending DAG-level automatic retry. A refusal for a run with nothing to stop is a 400 whose `details.reason` is not_running and `details.status` the run's StatusLabel; for a waiting sub DAG-run, `details.reason` is waiting_sub_run."
       operationId: "terminateDAGRun"
       tags:
         - "dag-runs"
@@ -24133,6 +24133,24 @@ components:
         - no_coordinator
         - peer_token_worker
         - certificate_changed
+
+    DAGRunRefusalReason:
+      type: string
+      description: |
+        Why a request to start, enqueue, or stop a DAG-run was refused, in `Error.details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not.
+        - run_id_exists: the DAG already has a run with the requested dagRunId, such as one that an earlier request with that ID started.
+        - singleton_running: singleton is set and the DAG has a running run.
+        - singleton_queued: singleton is set and the DAG has a queued run.
+        - service_running: the DAG sets restart_policy and another of its runs is active.
+        - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `Error.details.status` holds its StatusLabel.
+        - waiting_sub_run: the run to stop is a waiting sub DAG-run. Stop its root DAG-run instead.
+      enum:
+        - run_id_exists
+        - singleton_running
+        - singleton_queued
+        - service_running
+        - not_running
+        - waiting_sub_run
 
     RemoveWorkerRequest:
       type: object

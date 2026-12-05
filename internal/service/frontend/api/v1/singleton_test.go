@@ -54,9 +54,9 @@ steps:
 		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
 		// Try to execute it again with singleton: true - should conflict
-		server.Client().Post("/api/v1/dags/singleton_exec_dag/start", api.ExecuteDAGJSONRequestBody{
+		requireRefusalReason(t, server.Client().Post("/api/v1/dags/singleton_exec_dag/start", api.ExecuteDAGJSONRequestBody{
 			Singleton: &singleton,
-		}).ExpectStatus(http.StatusConflict).Send(t)
+		}).ExpectStatus(http.StatusConflict).Send(t), "singleton_running")
 
 		releaseHoldFile(t, release)
 		waitForDAGRunStatus(t, server, "singleton_exec_dag", execResp.DagRunId, 5*time.Second, func(status *ir.DAGRunStatus) bool {
@@ -99,9 +99,9 @@ steps:
 
 		// Try to enqueue it with singleton: true - should conflict because it's running
 		singleton := true
-		server.Client().Post("/api/v1/dags/singleton_enq_run_dag/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
+		requireRefusalReason(t, server.Client().Post("/api/v1/dags/singleton_enq_run_dag/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
 			Singleton: &singleton,
-		}).ExpectStatus(http.StatusConflict).Send(t)
+		}).ExpectStatus(http.StatusConflict).Send(t), "singleton_running")
 
 		releaseHoldFile(t, release)
 		waitForDAGRunStatus(t, server, "singleton_enq_run_dag", execResp.DagRunId, 5*time.Second, func(status *ir.DAGRunStatus) bool {
@@ -134,9 +134,9 @@ steps:
 
 		// Try to enqueue it again with singleton: true - should conflict because it's already queued
 		singleton := true
-		server.Client().Post("/api/v1/dags/singleton_enq_q_dag/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
+		requireRefusalReason(t, server.Client().Post("/api/v1/dags/singleton_enq_q_dag/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
 			Singleton: &singleton,
-		}).ExpectStatus(http.StatusConflict).Send(t)
+		}).ExpectStatus(http.StatusConflict).Send(t), "singleton_queued")
 
 		// Clean up
 		_ = server.Client().Delete("/api/v1/dags/singleton_enq_q_dag").ExpectStatus(http.StatusNoContent).Send(t)
@@ -161,11 +161,11 @@ steps:
 		require.NotEmpty(t, enqueueResp.DagRunId)
 
 		singleton := true
-		server.Client().Post("/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{
+		requireRefusalReason(t, server.Client().Post("/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{
 			Spec:      spec,
 			Name:      &name,
 			Singleton: &singleton,
-		}).ExpectStatus(http.StatusConflict).Send(t)
+		}).ExpectStatus(http.StatusConflict).Send(t), "singleton_queued")
 	})
 }
 
@@ -221,9 +221,56 @@ steps:
 		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: spec}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+			resp := server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+			requireRefusalReason(t, resp, "service_running")
 		})
 	}
+}
+
+// A start with a dagRunId that the DAG already has is refused as
+// run_id_exists on every start path, also when singleton would refuse it,
+// so a client that repeats its start can tell that the first one landed.
+func TestStartRefusesExistingDAGRunID(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	spec := "name: dup_run_dag\nsteps:\n  - name: main\n    run: echo ok\n"
+	dag := server.DAG(t, spec)
+	const dagRunID = "dup-run"
+	ref := seedLatestDAGRunStatus(t, server, dag.DAG, dagRunID, ir.Succeeded, seedDAGRunStatusOptions{})
+	// A live process of the DAG makes singleton refuse a start too.
+	holdProcRecord(t, server, test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref))
+
+	runID, singleton := dagRunID, true
+	path := "/api/v1/dags/" + dag.FileName()
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{"Start", path + "/start", api.ExecuteDAGJSONRequestBody{DagRunId: &runID, Singleton: &singleton}},
+		{"StartSync", path + "/start-sync", api.ExecuteDAGSyncJSONRequestBody{DagRunId: &runID, Singleton: &singleton, Timeout: 5}},
+		{"Enqueue", path + "/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{DagRunId: &runID, Singleton: &singleton}},
+		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID, Singleton: &singleton}},
+		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID, Singleton: &singleton}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+			requireRefusalReason(t, resp, "run_id_exists")
+		})
+	}
+}
+
+// requireRefusalReason checks that resp is an API error whose details carry
+// reason, and returns the details.
+func requireRefusalReason(t *testing.T, resp *test.Response, reason string) map[string]any {
+	t.Helper()
+
+	var apiErr api.Error
+	resp.Unmarshal(t, &apiErr)
+	require.NotNil(t, apiErr.Details, apiErr.Message)
+	require.Equal(t, reason, (*apiErr.Details)["reason"], apiErr.Message)
+	return *apiErr.Details
 }
 
 // holdProcRecord keeps a live process record for an ended run until the test

@@ -2943,6 +2943,8 @@ steps:
 	resp.Unmarshal(t, &errBody)
 	require.Equal(t, api.ErrorCodeBadRequest, errBody.Code)
 	require.Contains(t, errBody.Message, "not pending auto-retry")
+	require.NotNil(t, errBody.Details)
+	require.Equal(t, map[string]any{"reason": "not_running", "status": "failed"}, *errBody.Details)
 
 	persisted := test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref)
 	require.Equal(t, ir.Failed, persisted.Status)
@@ -3020,7 +3022,40 @@ steps:
 	var errBody api.Error
 	resp.Unmarshal(t, &errBody)
 	require.Contains(t, errBody.Message, "root dag-run")
+	require.NotNil(t, errBody.Details)
+	require.Equal(t, "waiting_sub_run", (*errBody.Details)["reason"])
 	require.Equal(t, ir.Waiting, test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref).Status)
+}
+
+// A stop of a run with nothing to stop names the run's status, so a caller
+// can tell a run that has not started or has ended from other refusals.
+func TestTerminateDAGRunRefusesRunThatIsNotRunning(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	dag := server.DAG(t, `
+name: stop_not_running_dag
+steps:
+  - name: main
+    run: "echo hi"
+`)
+	for _, status := range []ir.Status{ir.Queued, ir.Succeeded} {
+		t.Run(status.String(), func(t *testing.T) {
+			ref := seedLatestDAGRunStatus(t, server, dag.DAG, "stop-"+status.String(), status, seedDAGRunStatusOptions{})
+
+			resp := server.Client().Post(
+				fmt.Sprintf("/api/v1/dag-runs/%s/%s/stop", dag.Name, ref.ID),
+				nil,
+			).ExpectStatus(http.StatusBadRequest).Send(t)
+
+			var errBody api.Error
+			resp.Unmarshal(t, &errBody)
+			require.Equal(t, api.ErrorCodeNotRunning, errBody.Code)
+			require.NotNil(t, errBody.Details)
+			require.Equal(t, map[string]any{"reason": "not_running", "status": status.String()}, *errBody.Details)
+			require.Equal(t, status, test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref).Status)
+		})
+	}
 }
 
 func TestExecuteDAGSync(t *testing.T) {

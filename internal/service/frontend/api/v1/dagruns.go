@@ -3604,6 +3604,7 @@ func failedAutoRetryCancelError(status *ir.DAGRunStatus) *Error {
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "failed DAG run is not pending auto-retry and cannot be canceled",
+			Details:    notRunningDetails(status.Status),
 		}
 	default:
 		return &Error{
@@ -3629,6 +3630,25 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 	}
 }
 
+// notRunningError is the refusal of a stop of a run in status, which is not
+// running.
+func notRunningError(status ir.Status) *Error {
+	return &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Code:       api.ErrorCodeNotRunning,
+		Message:    "DAG is not running",
+		Details:    notRunningDetails(status),
+	}
+}
+
+// notRunningDetails returns the details of a refused stop of a run in status,
+// which has nothing to stop.
+func notRunningDetails(status ir.Status) map[string]any {
+	details := refusalDetails(refusalNotRunning)
+	details["status"] = status.String()
+	return details
+}
+
 func waitingStopError(err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
@@ -3636,6 +3656,7 @@ func waitingStopError(err error) error {
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    err.Error(),
+			Details:    refusalDetails(refusalWaitingSubRun),
 		}
 	case errors.Is(err, dagrun.ErrWaitingAbortStateChanged):
 		return &Error{
@@ -3708,11 +3729,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 			// For distributed DAGs, use saved status for running check
 			if savedStatus.Status != ir.Running {
-				return nil, &Error{
-					HTTPStatus: http.StatusBadRequest,
-					Code:       api.ErrorCodeNotRunning,
-					Message:    "DAG is not running",
-				}
+				return nil, notRunningError(savedStatus.Status)
 			}
 			// Send cancel request via coordinator
 			if a.coordinatorCli == nil {
@@ -3737,11 +3754,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			}
 
 			if dagStatus.Status != ir.Running {
-				return nil, &Error{
-					HTTPStatus: http.StatusBadRequest,
-					Code:       api.ErrorCodeNotRunning,
-					Message:    "DAG is not running",
-				}
+				return nil, notRunningError(dagStatus.Status)
 			}
 
 			if err := a.dagRunMgr.Stop(ctx, dag, dagStatus.DAGRunID); err != nil {

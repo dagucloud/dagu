@@ -70,6 +70,25 @@ func (a *API) resolveDAGName(ctx context.Context, fileName string) string {
 	return dag.Name
 }
 
+// refusalReason names why a start, enqueue, or stop of a DAG-run was refused,
+// as DAGRunRefusalReason in api.yaml lists it. Callers branch on it, so a
+// value never changes.
+type refusalReason string
+
+const (
+	refusalRunIDExists      refusalReason = "run_id_exists"
+	refusalSingletonRunning refusalReason = "singleton_running"
+	refusalSingletonQueued  refusalReason = "singleton_queued"
+	refusalServiceRunning   refusalReason = "service_running"
+	refusalNotRunning       refusalReason = "not_running"
+	refusalWaitingSubRun    refusalReason = "waiting_sub_run"
+)
+
+// refusalDetails returns the error details that carry reason.
+func refusalDetails(reason refusalReason) map[string]any {
+	return map[string]any{"reason": string(reason)}
+}
+
 // checkSingletonRunning returns an error if the DAG is already running in singleton mode.
 func (a *API) checkSingletonRunning(ctx context.Context, dag *ir.DAG) error {
 	alive, err := a.procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
@@ -81,6 +100,7 @@ func (a *API) checkSingletonRunning(ctx context.Context, dag *ir.DAG) error {
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("DAG %s is already running (singleton mode)", dag.Name),
+			Details:    refusalDetails(refusalSingletonRunning),
 		}
 	}
 	return nil
@@ -97,6 +117,7 @@ func (a *API) checkSingletonQueued(ctx context.Context, dag *ir.DAG) error {
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("DAG %s is already in queue (singleton mode)", dag.Name),
+			Details:    refusalDetails(refusalSingletonQueued),
 		}
 	}
 	return nil
@@ -110,6 +131,7 @@ func (a *API) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string)
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
 			Message:    err.Error(),
+			Details:    refusalDetails(refusalServiceRunning),
 		}
 	}
 	return nil
@@ -1271,6 +1293,12 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
+	// A repeated request with the same dagRunId reads as such, not as a
+	// conflict with the run that the first request started.
+	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
+		return nil, err
+	}
+
 	if singleton {
 		if err := a.checkSingletonRunning(ctx, dag); err != nil {
 			return nil, err
@@ -1278,10 +1306,6 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
-		return nil, err
-	}
-
-	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -1427,6 +1451,12 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
+	// A repeated request with the same dagRunId reads as such, not as a
+	// conflict with the run that the first request started.
+	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
+		return nil, err
+	}
+
 	if singleton {
 		if err := a.checkSingletonRunning(ctx, dag); err != nil {
 			return nil, err
@@ -1434,10 +1464,6 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
-		return nil, err
-	}
-
-	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -1697,6 +1723,7 @@ func (a *API) ensureDAGRunIDUnique(ctx context.Context, dag *ir.DAG, dagRunID st
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("dag-run ID %s already exists for DAG %s", dagRunID, dag.Name),
+			Details:    refusalDetails(refusalRunIDExists),
 		}
 	} else if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return fmt.Errorf("failed to verify dag-run ID uniqueness: %w", err)
@@ -2136,6 +2163,10 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		if err != nil {
 			return nil, fmt.Errorf("error generating dag-run ID: %w", err)
 		}
+	}
+
+	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
+		return nil, err
 	}
 
 	singleton := valueOf(request.Body.Singleton)
