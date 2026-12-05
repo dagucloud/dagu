@@ -164,17 +164,17 @@ func (b *bridge) handle(msg *message) {
 		b.mu.Lock()
 		b.initialize = msg
 		b.mu.Unlock()
-		session, revision, reply, err := b.handshake(b.ctx, msg)
+		start, err := b.handshake(b.ctx, msg)
 		if err != nil {
 			if b.ctx.Err() == nil {
 				b.fail(msg, err)
 			}
 			return
 		}
-		if revision != "" {
-			b.useSession(session, revision)
+		if start.revision != "" {
+			b.useSession(start.session, start.revision)
 		}
-		b.writeLine(reply)
+		b.writeLine(start.reply)
 	case msg.isCall():
 		group := &b.calls
 		if msg.method == methodListen {
@@ -227,31 +227,39 @@ func (b *bridge) notify(msg *message) {
 	}
 }
 
-// handshake sends the initialize request msg without a session, and
-// returns the reply, the session that the server assigns, which may be
-// empty, and the revision it negotiates, which is empty when the server
-// refused msg. It returns once the standalone event stream of a revision
-// with sessions is open, since the server drops what it sends while no
-// stream is open.
-func (b *bridge) handshake(ctx context.Context, msg *message) (session, revision string, reply []byte, err error) {
+// sessionStart is what the server answered to an initialize request.
+type sessionStart struct {
+	reply []byte
+	// session is the session that the server assigned, or empty.
+	session string
+	// revision is the revision that the server negotiated, or empty when
+	// it refused the request.
+	revision string
+}
+
+// handshake sends the initialize request msg without a session. It returns
+// once the standalone event stream of a revision with sessions is open,
+// since the server drops what it sends while no stream is open.
+func (b *bridge) handshake(ctx context.Context, msg *message) (sessionStart, error) {
 	resp, err := b.post(ctx, msg, "", "")
 	if err != nil {
-		return "", "", nil, err
+		return sessionStart{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if err := b.relayReply(resp, msg, func(data []byte) { reply = data }); err != nil {
-		return "", "", nil, err
+	var start sessionStart
+	if err := b.relayReply(resp, msg, func(data []byte) { start.reply = data }); err != nil {
+		return sessionStart{}, err
 	}
-	revision, ok := negotiatedRevision(reply)
+	revision, ok := negotiatedRevision(start.reply)
 	if !ok {
-		return "", "", reply, nil
+		return start, nil
 	}
-	session = resp.Header.Get(sessionIDHeader)
+	start.session, start.revision = resp.Header.Get(sessionIDHeader), revision
 	select {
-	case <-b.openStream(session, revision):
-		return session, revision, reply, nil
+	case <-b.openStream(start.session, start.revision):
+		return start, nil
 	case <-ctx.Done():
-		return "", "", nil, ctx.Err()
+		return sessionStart{}, ctx.Err()
 	}
 }
 
@@ -376,14 +384,14 @@ func (b *bridge) renew(ctx context.Context, stale string) error {
 	if current != stale {
 		return nil
 	}
-	session, revision, _, err := b.handshake(ctx, initialize)
+	start, err := b.handshake(ctx, initialize)
 	if err != nil {
 		return err
 	}
-	if revision == "" {
+	if start.revision == "" {
 		return errInitializeRefused
 	}
-	resp, err := b.post(ctx, parseMessage(initializedNotification), session, revision)
+	resp, err := b.post(ctx, parseMessage(initializedNotification), start.session, start.revision)
 	if err != nil {
 		return err
 	}
@@ -391,7 +399,7 @@ func (b *bridge) renew(ctx context.Context, stale string) error {
 	if !succeeded(resp) {
 		return refusal(resp)
 	}
-	b.useSession(session, revision)
+	b.useSession(start.session, start.revision)
 	return nil
 }
 
