@@ -28,6 +28,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -63,6 +64,10 @@ const ACTIVE_VERSION: &str = "activeVersion";
 /// The version of this app, which names its copy.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DITTO: &str = "/usr/bin/ditto";
+
+/// Orders registering and removing in this process. It turns true once the
+/// service is removed, after which the process registers nothing.
+static REMOVED: Mutex<bool> = Mutex::new(false);
 
 /// The status of the agent, as `SMAppService` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,8 +154,13 @@ fn manage(command: &str) -> Result<AgentStatus, String> {
 /// Registers the service of the active version. With none active, it
 /// copies the service bundle and `dagu` of this app to
 /// `versions/<version>/`, registers that copy, and makes its version
-/// active. It leaves the service of another active version as it is.
+/// active. It leaves the service of another active version as it is, and
+/// registers nothing once remove succeeded in this process.
 pub(crate) fn ensure() -> io::Result<AgentStatus> {
+    let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    if *removed {
+        return Ok(AgentStatus::NotRegistered);
+    }
     let contents = app_contents()?;
     install(&contents, &os::desktop_folder()?, VERSION)
 }
@@ -167,7 +177,10 @@ pub(crate) fn status() -> io::Result<AgentStatus> {
 /// Unregisters the service, which stops its host, and deletes every copy.
 /// Runs in progress keep running, and the data stays.
 pub(crate) fn remove() -> io::Result<()> {
-    remove_from(&os::desktop_folder()?)
+    let mut removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    remove_from(&os::desktop_folder()?)?;
+    *removed = true;
+    Ok(())
 }
 
 /// Opens the Login Items of System Settings, where the user allows the
