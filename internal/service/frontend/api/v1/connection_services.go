@@ -165,11 +165,12 @@ func toConnectionProvider(provider connection.Provider, guide connect.Guide) api
 			McpUrl:      ptrOf(p.MCPURL),
 			ReadScopes:  nonNil(p.ReadScopes),
 			WriteScopes: nonNil(p.WriteScopes),
-			Apis:        nonNil(p.APIs),
+			Apis:        []string{},
 			Preview:     p.Preview,
 		}
 		if guide != nil {
-			preset.EnableApisUrl = ptrOf(guide.EnableAPIsLink(p.APIs))
+			preset.Apis = nonNil(guide.ServiceAPIs(p.Name))
+			preset.EnableApisUrl = ptrOf(guide.EnableAPIsLink(preset.Apis))
 		}
 		resp.Services = append(resp.Services, preset)
 	}

@@ -82,6 +82,9 @@ type Advisor interface {
 type Guide interface {
 	// SetupLinks returns the provider's setup pages.
 	SetupLinks() SetupLinks
+	// ServiceAPIs returns the API IDs of the provider that the service of
+	// a preset needs enabled in a client's project, or nil.
+	ServiceAPIs(service string) []string
 	// EnableAPIsLink returns the page that enables apis, which are API IDs
 	// of the provider, in a client's project, or "" when it has none.
 	EnableAPIsLink(apis []string) string

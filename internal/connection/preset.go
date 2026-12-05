@@ -9,7 +9,9 @@ import (
 )
 
 // Preset is one service of a provider that a connection can use, such as
-// gmail. Presets are compiled into the binary.
+// gmail. Presets are compiled into the binary. What only one provider's
+// setup needs, such as the Google APIs to enable, is its connect
+// provider's Guide.
 type Preset struct {
 	Provider Provider
 	Name     string
@@ -20,8 +22,6 @@ type Preset struct {
 	ReadScopes []string
 	// WriteScopes are asked for with AccessWrite, beyond ReadScopes.
 	WriteScopes []string
-	// APIs are the Google API IDs to enable in the app's project.
-	APIs []string
 	// Preview marks a service that works only for members of the
 	// provider's developer preview program.
 	Preview bool
@@ -40,7 +40,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"gmail.googleapis.com"},
 		ReadScopes:  googleScopes("gmail.readonly"),
 		WriteScopes: googleScopes("gmail.compose", "gmail.modify"),
-		APIs:        []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -53,7 +52,6 @@ var presets = []Preset{
 			"calendar.events.readonly",
 		),
 		WriteScopes: googleScopes("calendar.events"),
-		APIs:        []string{"calendar-json.googleapis.com", "calendarmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -62,7 +60,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"www.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly"),
 		WriteScopes: googleScopes("drive.file"),
-		APIs:        []string{"drive.googleapis.com", "drivemcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -71,7 +68,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"docs.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "documents.readonly"),
 		WriteScopes: googleScopes("drive.file", "documents"),
-		APIs:        []string{"docs.googleapis.com", "docsmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -80,7 +76,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"sheets.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "spreadsheets.readonly"),
 		WriteScopes: googleScopes("drive.file", "spreadsheets"),
-		APIs:        []string{"sheets.googleapis.com", "sheetsmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -89,7 +84,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"slides.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "presentations.readonly"),
 		WriteScopes: googleScopes("drive.file", "presentations"),
-		APIs:        []string{"slides.googleapis.com", "slidesmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -106,7 +100,6 @@ var presets = []Preset{
 			"chat.users.readstate",
 			"chat.users.spacesettings",
 		),
-		APIs: []string{"chat.googleapis.com", "chatmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -118,7 +111,6 @@ var presets = []Preset{
 			"userinfo.profile",
 			"contacts.readonly",
 		),
-		APIs:    []string{"people.googleapis.com"},
 		Preview: true,
 	},
 	{
@@ -133,7 +125,6 @@ var presets = []Preset{
 			"chat.spaces.readonly",
 			"chat.memberships.readonly",
 		),
-		APIs:    []string{"workspacemcp.googleapis.com"},
 		Preview: true,
 	},
 }
@@ -179,7 +170,6 @@ func (p *Preset) clone() Preset {
 	c.RESTHosts = slices.Clone(p.RESTHosts)
 	c.ReadScopes = slices.Clone(p.ReadScopes)
 	c.WriteScopes = slices.Clone(p.WriteScopes)
-	c.APIs = slices.Clone(p.APIs)
 	return c
 }
 
