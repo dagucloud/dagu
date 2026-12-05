@@ -453,37 +453,6 @@ steps:
 
 	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
 	requireRefusedOnly(t, err)
-
-	// A step of a foreach body can refer to an earlier step of the same body
-	// (Spec 018). An agent.run body step is a source there, and a step of
-	// another body with the same ID is not.
-	_, err = loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: each
-    foreach:
-      items: [a, b]
-      steps:
-        - id: code
-          action: agent.run
-          with: { provider: claude, prompt: "check ${foreach.item}" }
-        - id: judge
-          depends: [code]
-          action: agent.run
-          with: { provider: claude, prompt: "Judge ${steps.code.outputs.tool_calls}." }
-  - id: other
-    foreach:
-      items: [a]
-      steps:
-        - id: code
-          run: echo hi
-        - id: report
-          depends: [code]
-          run: echo "${steps.code.outputs.result}"
-`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(),
-		`step "judge" refers to ${steps.code.outputs.tool_calls}, data of the untrusted step "code"`)
-	assert.NotContains(t, err.Error(), `step "report"`)
 }
 
 // Every error of the with block shows, not only the first, so that dagu

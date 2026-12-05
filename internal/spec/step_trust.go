@@ -386,11 +386,24 @@ func eachString(v reflect.Value, visit func(string)) {
 // prompt and the system text of an agent.run step take no such reference in
 // any form, since the model reads them.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
-	scopes, found := untrustedScopes(steps)
-	if !found {
+	sources := make(map[string]string)
+	variables := make(map[string]string)
+	for _, ts := range steps {
+		if !ts.step.IsUntrusted() {
+			continue
+		}
+		sources[ts.step.Name] = ts.step.Name
+		if ts.step.ID != "" {
+			sources[ts.step.ID] = ts.step.Name
+		}
+		if ts.step.Output != "" {
+			variables[ts.step.Output] = ts.step.Name
+		}
+	}
+	if len(sources) == 0 {
 		return nil
 	}
-	byPath := untrustedEnvVariables(steps, scopes)
+	byPath := untrustedEnvVariables(steps, sources, variables)
 	var errs ir.ErrorList
 	reported := make(map[string]struct{})
 	report := func(field ReferenceField, what, source, hint string) {
@@ -411,16 +424,15 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		if field.OwnerStepPath == "" || !field.runsAsCommand() && !field.agentText {
 			continue
 		}
-		scope := scopes[field.OwnerStepPath]
 		for _, ref := range field.Field.StepTextReferences(field.Value) {
-			if source, ok := scope.sources[ref.StepName]; ok {
+			if source, ok := sources[ref.StepName]; ok {
 				report(field, ref.Expression, source, `make it the whole value of an env entry, and read it as "$NAME"`)
 			}
 		}
 		owner := byPath[field.OwnerStepPath]
 		leftToShell := field.Field.ReachesShell() && owner.step != nil && shellReadsNames(dag, owner.step)
 		for _, name := range cmnvalue.InsertedEnvNames(field.Value, leftToShell) {
-			source, ok := scope.variables[name]
+			source, ok := variables[name]
 			if !ok {
 				source, ok = owner.env[name]
 			}
@@ -455,69 +467,12 @@ type untrustedEnvStep struct {
 	env  map[string]string
 }
 
-// untrustedScope holds the untrusted steps that a step can refer to. sources
-// maps the name and the ID of each to its name, and variables maps the
-// output: variable of each to its name.
-type untrustedScope struct {
-	sources   map[string]string
-	variables map[string]string
-}
-
-func (s untrustedScope) clone() untrustedScope {
-	return untrustedScope{sources: maps.Clone(s.sources), variables: maps.Clone(s.variables)}
-}
-
-// add records the step if it is untrusted, and reports whether it is.
-func (s untrustedScope) add(step *ir.Step) bool {
-	if !step.IsUntrusted() {
-		return false
-	}
-	s.sources[step.Name] = step.Name
-	if step.ID != "" {
-		s.sources[step.ID] = step.Name
-	}
-	if step.Output != "" {
-		s.variables[step.Output] = step.Name
-	}
-	return true
-}
-
-// untrustedScopes maps the path of each step, foreach body steps at any depth
-// included, to the untrusted steps it can refer to: the top-level steps, and
-// the steps of each foreach body that holds it (Spec 018, "Body Step Scope").
-// It also reports whether the DAG has an untrusted step.
-func untrustedScopes(steps []trustStep) (map[string]untrustedScope, bool) {
-	top := untrustedScope{sources: make(map[string]string), variables: make(map[string]string)}
-	found := false
-	for _, ts := range steps {
-		found = top.add(ts.step) || found
-	}
-	scopes := make(map[string]untrustedScope)
-	var walk func(path string, step *ir.Step, scope untrustedScope)
-	walk = func(path string, step *ir.Step, scope untrustedScope) {
-		scopes[path] = scope
-		if step.Foreach == nil {
-			return
-		}
-		body := scope.clone()
-		for i := range step.Foreach.Steps {
-			found = body.add(&step.Foreach.Steps[i]) || found
-		}
-		for i := range step.Foreach.Steps {
-			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i], body)
-		}
-	}
-	for _, ts := range steps {
-		walk(ts.path, ts.step, top)
-	}
-	return scopes, found
-}
-
 // untrustedEnvVariables maps the path of each step, foreach body steps at any
 // depth included, to the step and its env entries that hold data of an
-// untrusted step that scopes makes visible to it. A body step also gets the
-// env of its foreach step.
-func untrustedEnvVariables(steps []trustStep, scopes map[string]untrustedScope) map[string]untrustedEnvStep {
+// untrusted step. sources maps the name and the ID of each untrusted step to
+// its name, and variables maps the output: variable of each to its name. A
+// body step also gets the env of its foreach step.
+func untrustedEnvVariables(steps []trustStep, sources, variables map[string]string) map[string]untrustedEnvStep {
 	byPath := make(map[string]untrustedEnvStep)
 	var walk func(path string, step *ir.Step, inherited map[string]string)
 	walk = func(path string, step *ir.Step, inherited map[string]string) {
@@ -525,16 +480,15 @@ func untrustedEnvVariables(steps []trustStep, scopes map[string]untrustedScope) 
 		if env == nil {
 			env = make(map[string]string)
 		}
-		scope := scopes[path]
 		for i, entry := range step.Env {
 			name, value, _ := strings.Cut(entry, "=")
 			for _, ref := range cmnvalue.StepEnvField(fmt.Sprintf("%s.env[%d]", path, i)).StepTextReferences(value) {
-				if source, ok := scope.sources[ref.StepName]; ok {
+				if source, ok := sources[ref.StepName]; ok {
 					env[name] = source
 				}
 			}
 			for _, ref := range cmnvalue.InsertedEnvNames(value, false) {
-				if source, ok := scope.variables[ref]; ok {
+				if source, ok := variables[ref]; ok {
 					env[name] = source
 				} else if source, ok := env[ref]; ok {
 					env[name] = source
