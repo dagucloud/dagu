@@ -23,7 +23,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
 | [Migration Wait](#migration-wait) | D16 | Implemented |
-| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
+| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Implemented |
 | [Coordinator](#coordinator) | D20 | Implemented |
 | [Windows Run Isolation](#windows-run-isolation) | D21 | Implemented |

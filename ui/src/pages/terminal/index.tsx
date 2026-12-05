@@ -1,5 +1,5 @@
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useAuth, useIsAdmin } from '@/contexts/AuthContext';
+import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useResolvedTheme } from '@/contexts/UserPreference';
 import { FitAddon } from '@xterm/addon-fit';
@@ -16,6 +16,12 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { EmptyState } from '@/components/PageStates';
 import { Lock, SquareTerminal } from 'lucide-react';
+import { getAuthToken } from '@/lib/authSession';
+import {
+  isDesktopSession,
+  openWebSocket,
+  type WebSocketLike,
+} from '@/lib/desktopSession';
 
 type MessageType = 'input' | 'output' | 'resize' | 'close' | 'error';
 type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -61,7 +67,7 @@ interface TerminalMessage {
 export default function TerminalPage() {
   const termRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const wsRef = useRef<WebSocketLike | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const config = useConfig();
@@ -125,9 +131,9 @@ export default function TerminalPage() {
     // Initial fit
     setTimeout(() => fitAddon.fit(), 0);
 
-    // Get token from localStorage
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) {
+    // A desktop session acts as the desktop user without a token.
+    const token = getAuthToken();
+    if (!token && !isDesktopSession()) {
       term.dispose();
       terminalRef.current = null;
       fitAddonRef.current = null;
@@ -136,12 +142,16 @@ export default function TerminalPage() {
       return;
     }
 
-    // Build WebSocket URL
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${wsProtocol}//${window.location.host}${config.basePath}/api/v1/terminal/ws?token=${encodeURIComponent(token)}`;
+    const wsUrl = new URL(
+      `${config.basePath}/api/v1/terminal/ws`,
+      window.location.origin
+    );
+    if (token) {
+      wsUrl.searchParams.set('token', token);
+    }
 
     setConnectionStatus('connecting');
-    const ws = new WebSocket(wsUrl);
+    const ws = openWebSocket(wsUrl);
     wsRef.current = ws;
 
     ws.onopen = () => {

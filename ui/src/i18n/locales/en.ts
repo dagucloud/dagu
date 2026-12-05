@@ -3380,6 +3380,7 @@ export const baseEnglish = {
   'Pinned key': 'Pinned key',
   "Couldn't load inventories.": "Couldn't load inventories.",
   "Couldn't load node labels.": "Couldn't load node labels.",
+  'Dagu restarted. Reload to continue.': 'Dagu restarted. Reload to continue.',
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;

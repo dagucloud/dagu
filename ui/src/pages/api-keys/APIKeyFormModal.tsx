@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
-import { TOKEN_KEY } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   APIKeyAllowedSurfaces,
@@ -141,7 +141,6 @@ export function APIKeyFormModal({
     }
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const url = isEditing
         ? `${config.apiURL}/api-keys/${apiKey.id}?remoteNode=${remoteNode}`
         : `${config.apiURL}/api-keys?remoteNode=${remoteNode}`;
@@ -150,7 +149,7 @@ export function APIKeyFormModal({
         method: isEditing ? 'PATCH' : 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...getSessionHeaders(),
         },
         body: JSON.stringify({
           name,

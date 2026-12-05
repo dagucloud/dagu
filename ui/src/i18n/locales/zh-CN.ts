@@ -3285,6 +3285,7 @@ export const baseChinese = {
   'Pinned key': '固定的密钥',
   "Couldn't load inventories.": '无法加载清单。',
   "Couldn't load node labels.": '无法加载节点标签。',
+  'Dagu restarted. Reload to continue.': 'Dagu 已重新启动。请重新加载以继续。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/select';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import {
@@ -393,8 +394,6 @@ export default function AuditLogsPage() {
 
       try {
         setIsLoading(true);
-        const token = localStorage.getItem(TOKEN_KEY);
-
         const params = new URLSearchParams();
         params.set('remoteNode', remoteNode);
         if (category && category !== 'all') params.set('category', category);
@@ -421,9 +420,7 @@ export default function AuditLogsPage() {
         const response = await fetch(
           `${config.apiURL}/audit?${params.toString()}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers: getSessionHeaders(),
           }
         );
 
