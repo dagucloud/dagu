@@ -3795,13 +3795,12 @@ func (a *API) dequeueDAGRun(ctx context.Context, name, dagRunID string, refuseRe
 		return mapAbortQueuedDAGRunAPIError(name, dagRunID, err)
 	}
 
+	var refuse []func(*ir.DAGRunStatus) error
+	if refuseRetry {
+		refuse = append(refuse, refuseQueuedRetry)
+	}
 	err = a.procRepository.WithLock(ctx, queueName, func() error {
-		if refuseRetry {
-			if err := a.refuseQueuedRetry(ctx, dagRun); err != nil {
-				return err
-			}
-		}
-		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun); err != nil {
+		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun, refuse...); err != nil {
 			return mapAbortQueuedDAGRunAPIError(name, dagRunID, err)
 		}
 		if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, dagRun); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {
@@ -3824,17 +3823,11 @@ func (a *API) dequeueDAGRun(ctx context.Context, name, dagRunID string, refuseRe
 }
 
 // refuseQueuedRetry refuses a retry queued on an attempt that already ran: the
-// retry is queued on that attempt, and the dequeue hides it.
-func (a *API) refuseQueuedRetry(ctx context.Context, dagRun ir.DAGRunRef) error {
-	attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
-	if err != nil {
-		return mapAbortQueuedDAGRunAPIError(dagRun.Name, dagRun.ID, err)
-	}
-	status, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return mapAbortQueuedDAGRunAPIError(dagRun.Name, dagRun.ID, err)
-	}
-	if status.Status != ir.Queued || status.TriggerType != ir.TriggerTypeRetry || status.StartedAt == "" {
+// retry is queued on that attempt, and the dequeue hides it. It judges the
+// status the abort would replace, so a retry queued after an earlier read is
+// still refused.
+func refuseQueuedRetry(status *ir.DAGRunStatus) error {
+	if status.TriggerType != ir.TriggerTypeRetry || status.StartedAt == "" {
 		return nil
 	}
 	return &Error{

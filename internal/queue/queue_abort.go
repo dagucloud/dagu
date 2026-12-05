@@ -35,7 +35,11 @@ func (e *DAGRunNotQueuedError) Error() string {
 // that a restart policy queued stays visible instead, with a stop request, so
 // the dequeue counts as an operator stop. A retry-disabled run stays visible
 // too, without a stop request.
-func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef) error {
+//
+// Each refuse function sees the queued status the abort would replace, read
+// in the same compare-and-swap that writes it; an error from one stops the
+// abort, changes nothing, and is returned.
+func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef, refuse ...func(*ir.DAGRunStatus) error) error {
 	attempt, err := dagRunRepository.FindAttempt(ctx, dagRun)
 	if err != nil {
 		return err
@@ -56,6 +60,11 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 		attempt.ID(),
 		ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
+			for _, check := range refuse {
+				if err := check(latest); err != nil {
+					return err
+				}
+			}
 			latest.Status = ir.Aborted
 			latest.FinishedAt = finishedAt
 			latest.WorkerID = ""

@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -129,6 +130,67 @@ func TestAbortQueuedDAGRun_KeepsRetryDisabledRun(t *testing.T) {
 	stopped, err := attempt.IsAborting(ctx)
 	require.NoError(t, err)
 	assert.False(t, stopped)
+}
+
+// casHookStore calls before ahead of each compare-and-swap, so a test can
+// change the run between the abort's first read and its write.
+type casHookStore struct {
+	persis.DAGRunStore
+	before func()
+}
+
+func (s *casHookStore) CompareAndSwapLatestAttemptStatus(ctx context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
+	if s.before != nil {
+		s.before()
+	}
+	return s.DAGRunStore.CompareAndSwapLatestAttemptStatus(ctx, req)
+}
+
+// A refusal judges the status the compare-and-swap replaces. Here the run is
+// a fresh queued run when the abort first reads it and has become a queued
+// retry of a started attempt by the time it writes; the abort must refuse
+// and keep that attempt.
+func TestAbortQueuedDAGRun_RefusesStatusSeenByCompareAndSwap(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := filepath.Join(t.TempDir(), "dag-runs")
+	store := &casHookStore{DAGRunStore: filedagrun.NewStore(baseDir)}
+	repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := testQueueAbortDAG()
+	runRef := ir.NewDAGRunRef(dag.Name, "run-6")
+	writeAttemptStatus(t, ctx, repository, dag, "run-6", ir.Queued, persis.DAGRunCreateAttemptOptions{}, time.Now())
+
+	errRefused := errors.New("queued retry")
+	refuseRetry := func(status *ir.DAGRunStatus) error {
+		if status.TriggerType == ir.TriggerTypeRetry && status.StartedAt != "" {
+			return errRefused
+		}
+		return nil
+	}
+	startedAt := time.Now().UTC().Format(time.RFC3339)
+	store.before = func() {
+		store.before = nil
+		attempt, err := repository.FindAttempt(ctx, runRef)
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		status.TriggerType = ir.TriggerTypeRetry
+		status.StartedAt = startedAt
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, *status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+
+	err := queue.AbortQueuedDAGRun(ctx, repository, runRef, refuseRetry)
+	require.ErrorIs(t, err, errRefused)
+
+	attempt, err := repository.FindAttempt(ctx, runRef)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Queued, status.Status)
+	assert.Equal(t, startedAt, status.StartedAt)
 }
 
 func testQueueAbortDAG() *ir.DAG {
