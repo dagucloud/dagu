@@ -31,8 +31,10 @@ impl Head {
 
 /// The body of a response, which ends where the response ends.
 pub(super) enum Body<R> {
-    /// A body of a known length, or one that ends with the connection.
-    Fixed(io::Take<R>),
+    /// A body of the length that the head gives.
+    Length(io::Take<R>),
+    /// A body that ends when the server closes the connection.
+    UntilClose(R),
     Chunked(Chunked<R>),
 }
 
@@ -102,7 +104,7 @@ pub(super) fn read_head(reader: &mut impl BufRead) -> io::Result<Head> {
 /// Returns the body of the response with head, an answer to method.
 pub(super) fn body<R: BufRead>(reader: R, head: &Head, method: &str) -> io::Result<Body<R>> {
     if method == "HEAD" || matches!(head.status, 100..=199 | 204 | 304) {
-        return Ok(Body::Fixed(reader.take(0)));
+        return Ok(Body::Length(reader.take(0)));
     }
     if let Some(coding) = head.header("transfer-encoding") {
         let coding = String::from_utf8_lossy(coding);
@@ -116,14 +118,14 @@ pub(super) fn body<R: BufRead>(reader: R, head: &Head, method: &str) -> io::Resu
             done: false,
         }));
     }
-    let length = match head.header("content-length") {
-        Some(length) => std::str::from_utf8(length)
-            .ok()
-            .and_then(|length| length.trim().parse().ok())
-            .ok_or_else(|| invalid("invalid Content-Length"))?,
-        None => u64::MAX,
+    let Some(length) = head.header("content-length") else {
+        return Ok(Body::UntilClose(reader));
     };
-    Ok(Body::Fixed(reader.take(length)))
+    let length = std::str::from_utf8(length)
+        .ok()
+        .and_then(|length| length.trim().parse().ok())
+        .ok_or_else(|| invalid("invalid Content-Length"))?;
+    Ok(Body::Length(reader.take(length)))
 }
 
 /// Reads the whole body into memory, and fails when it holds more than
@@ -142,7 +144,15 @@ pub(super) fn read_limited(body: impl Read, limit: u64) -> io::Result<Vec<u8>> {
 impl<R: BufRead> Read for Body<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            Self::Fixed(body) => body.read(buf),
+            Self::Length(body) => {
+                let read = body.read(buf)?;
+                // A connection that closes early cuts the body short.
+                if read == 0 && !buf.is_empty() && body.limit() > 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                Ok(read)
+            }
+            Self::UntilClose(body) => body.read(buf),
             Self::Chunked(body) => body.read(buf),
         }
     }
@@ -252,5 +262,16 @@ mod tests {
         let mut reader: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
         let head = read_head(&mut reader).unwrap();
         assert!(read_limited(body(&mut reader, &head, "GET").unwrap(), 2).is_err());
+
+        // A body cut short by the connection is an error, not a short body.
+        for short in [
+            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nshort".as_slice(),
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\nshort".as_slice(),
+        ] {
+            let mut reader = short;
+            let head = read_head(&mut reader).unwrap();
+            let err = read_limited(body(&mut reader, &head, "GET").unwrap(), 64).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        }
     }
 }

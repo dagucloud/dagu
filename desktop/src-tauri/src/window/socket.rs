@@ -37,6 +37,8 @@ pub(super) struct Connection {
     pub(super) socket: Socket,
     /// The path of the server's REST API.
     pub(super) api_path: String,
+    /// The path under which the server serves the UI, empty for the root.
+    pub(super) base_path: String,
 }
 
 /// Finds and checks the server that serves the local socket of the desktop
@@ -55,6 +57,7 @@ pub(super) struct Locator {
 struct Server {
     instance_id: String,
     api_path: String,
+    base_path: String,
 }
 
 /// The members of the settings file that the window reads.
@@ -76,6 +79,8 @@ struct Record {
     instance_id: String,
     profile_id: String,
     api_path: String,
+    #[serde(default)]
+    base_path: String,
     #[serde(default)]
     local_socket: bool,
 }
@@ -125,15 +130,12 @@ impl Locator {
         if let Some(server) = known
             && let Ok(socket) = self.dial(profile, &server)
         {
-            return Ok(Connection {
-                socket,
-                api_path: server.api_path,
-            });
+            return Ok(server.connection(socket));
         }
         let (socket, server) = self.locate(profile)?;
-        let api_path = server.api_path.clone();
+        let connection = server.connection(socket);
         *self.server.lock().unwrap() = Some(server);
-        Ok(Connection { socket, api_path })
+        Ok(connection)
     }
 
     /// Returns a checked connection to the server that a discovery record of
@@ -149,6 +151,7 @@ impl Locator {
             let server = Server {
                 instance_id: record.instance_id,
                 api_path: record.api_path,
+                base_path: record.base_path,
             };
             match self.dial(profile, &server) {
                 Ok(socket) => return Ok((socket, server)),
@@ -204,6 +207,16 @@ impl Locator {
                 }
                 _ => Unavailable(err.to_string()),
             })
+    }
+}
+
+impl Server {
+    fn connection(&self, socket: Socket) -> Connection {
+        Connection {
+            socket,
+            api_path: self.api_path.clone(),
+            base_path: self.base_path.clone(),
+        }
     }
 }
 
@@ -316,6 +329,16 @@ pub(super) mod testing {
             profile: &'static str,
             respond: fn(&Received) -> Vec<u8>,
         ) -> Self {
+            Self::with_base_path("", profile, respond)
+        }
+
+        /// Returns a Desktop folder whose server serves the UI under
+        /// base_path.
+        pub(in crate::window) fn with_base_path(
+            base_path: &'static str,
+            profile: &'static str,
+            respond: fn(&Received) -> Vec<u8>,
+        ) -> Self {
             let dir = TestDir::new();
             let settings = format!(r#"{{"profile": {{"id": "{PROFILE}"}}}}"#);
             std::fs::write(dir.0.join("settings.json"), settings).unwrap();
@@ -326,7 +349,7 @@ pub(super) mod testing {
                 .create(run.join("web-servers"))
                 .unwrap();
             let record = format!(
-                r#"{{"instanceId": "{INSTANCE}", "profileId": "{PROFILE}", "apiPath": "/api/v1", "localSocket": true, "url": "http://127.0.0.1:8080"}}"#
+                r#"{{"instanceId": "{INSTANCE}", "profileId": "{PROFILE}", "basePath": "{base_path}", "apiPath": "{base_path}/api/v1", "localSocket": true, "url": "http://127.0.0.1:8080"}}"#
             );
             std::fs::write(
                 run.join("web-servers").join(format!("{INSTANCE}.json")),
@@ -339,7 +362,10 @@ pub(super) mod testing {
             thread::spawn(move || {
                 for connection in listener.incoming() {
                     let sender = sender.clone();
-                    thread::spawn(move || serve(connection.unwrap(), profile, respond, &sender));
+                    let health = format!("GET {base_path}/api/v1/health ");
+                    thread::spawn(move || {
+                        serve(connection.unwrap(), &health, profile, respond, &sender);
+                    });
                 }
             });
             Self { dir, received }
@@ -356,6 +382,7 @@ pub(super) mod testing {
 
     fn serve(
         connection: UnixStream,
+        health: &str,
         profile: &str,
         respond: fn(&Received) -> Vec<u8>,
         sender: &mpsc::Sender<Received>,
@@ -381,7 +408,7 @@ pub(super) mod testing {
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let request = Received { head, body };
-            if request.head.starts_with("GET /api/v1/health ") {
+            if request.head.starts_with(health) {
                 let health = format!(r#"{{"instanceId": "{INSTANCE}", "profileId": "{profile}"}}"#);
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{health}",
