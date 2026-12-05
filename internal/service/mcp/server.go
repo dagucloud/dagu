@@ -17,6 +17,8 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -812,13 +814,20 @@ func (svc *Service) stopDAGRun(ctx context.Context, input executeInput) error {
 	}
 }
 
+// dequeueDAGRun passes on the errors the API gives the caller and, as REST
+// does, hides any other failure behind internal_error, since its text can
+// hold server paths.
 func (svc *Service) dequeueDAGRun(ctx context.Context, input executeInput) error {
 	resp, err := svc.api.DequeueDAGRun(ctx, daguapi.DequeueDAGRunRequestObject{
 		Name:     daguapi.DAGName(input.Name),
 		DagRunId: daguapi.DAGRunId(input.DAGRunID),
 	})
 	if err != nil {
-		return err
+		if _, ok := errors.AsType[*frontendapi.Error](err); ok {
+			return err
+		}
+		logger.Error(ctx, "Failed to dequeue DAG-run", tag.DAG(input.Name), tag.RunID(input.DAGRunID), tag.Error(err))
+		return &executeToolError{Code: executeErrorInternal, Message: "The DAG-run could not be dequeued; the server log has the cause."}
 	}
 	switch resp.(type) {
 	case daguapi.DequeueDAGRun200Response, *daguapi.DequeueDAGRun200Response:

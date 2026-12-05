@@ -6,6 +6,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -38,9 +40,10 @@ const (
 // given status with an item in its queue. The run is written directly, so no
 // process runs.
 type dequeueFixture struct {
-	svc    *Service
-	runs   *persis.DAGRunRepository
-	queues queue.QueueStore
+	svc     *Service
+	runs    *persis.DAGRunRepository
+	queues  queue.QueueStore
+	dataDir string
 }
 
 func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOption) *dequeueFixture {
@@ -74,7 +77,7 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 	require.NoError(t, attempt.Close(ctx))
 	require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
 
-	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore}
+	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dataDir: dataDir}
 }
 
 // dequeue calls dagu_execute action=dequeue for dagRunID and returns whether
@@ -167,5 +170,29 @@ func TestDequeueRequiresExecuteRole(t *testing.T) {
 	require.True(t, failed)
 	require.Equal(t, executeErrorUnauthorized, output["code"])
 	require.Equal(t, ir.Queued, fixture.status(t))
+	require.Equal(t, 1, fixture.queueLen(t))
+}
+
+// A failure the API does not describe to callers, such as a run whose saved
+// DAG definition is gone, must not expose server paths.
+func TestDequeueHidesUnexpectedFailure(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued)
+	attempt, err := fixture.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID))
+	require.NoError(t, err)
+	require.NoError(t, filepath.WalkDir(fixture.dataDir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "dag.json" {
+			return os.Remove(path)
+		}
+		return err
+	}))
+	_, err = attempt.ReadDAG(context.Background())
+	require.Error(t, err)
+
+	failed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
+	require.True(t, failed)
+	require.Equal(t, executeErrorInternal, output["code"])
+	require.NotContains(t, output["message"], fixture.dataDir)
 	require.Equal(t, 1, fixture.queueLen(t))
 }
