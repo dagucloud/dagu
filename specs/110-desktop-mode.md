@@ -26,7 +26,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Implemented |
 | [Coordinator](#coordinator) | D20 | Implemented |
-| [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
+| [Windows Run Isolation](#windows-run-isolation) | D21 | Implemented |
 
 Until a part lands, its flags, keys, files, routes, and fields have no
 effect, and Dagu behaves as it does without this spec.
@@ -999,7 +999,7 @@ On Windows:
   object. If it does, it keeps every admission path closed, as
   [Lifeline](#lifeline) states, with the message
   `Run isolation unavailable`, and logs
-  `Run isolation unavailable: Dagu runs inside a job object, so ending its task would end its runs`.
+  `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
   Health reports `admission: closed`. The web UI and the API keep working.
 
 Other operating systems run no such check.

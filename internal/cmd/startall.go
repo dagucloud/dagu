@@ -140,6 +140,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 			logger.Info(ctx, "signal_handling is ignored: the Dagu Desktop service leaves runs running when it stops")
 		}
 		ctx.Config.SignalHandling = config.SignalHandlingConfig{}
+		isolateRuns(ctx, admission)
 	}
 
 	// The services read the executable they launch runs with when they are
