@@ -7,11 +7,12 @@
 
 use std::io::{self, BufReader, Read};
 
-use tauri::http::header::{ACCEPT, CONTENT_TYPE};
-use tauri::http::{Method, Request, Response, StatusCode};
+use tauri::http::header::{ACCEPT, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use super::http;
 use super::os::Socket;
+use super::policy;
 use super::socket::{Locator, Unavailable};
 
 /// Request headers that the core does not forward: those of the page's
@@ -57,6 +58,16 @@ const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue 
 
 /// Answers request, a request of a page of the window.
 pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let mut response = respond(locator, request);
+    response.headers_mut().insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(policy::CONTENT_SECURITY_POLICY),
+    );
+    response
+}
+
+/// Returns the response to request, before the policy headers.
+fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let connection = match locator.connect() {
         Ok(connection) => connection,
         Err(err) => return unavailable(request, &err),
@@ -231,6 +242,10 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()["x-test"], "1");
+        assert_eq!(
+            response.headers()[CONTENT_SECURITY_POLICY],
+            policy::CONTENT_SECURITY_POLICY
+        );
         assert!(!response.headers().contains_key("transfer-encoding"));
         let echoed = String::from_utf8(response.body().clone()).unwrap();
         assert!(

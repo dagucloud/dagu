@@ -58,6 +58,9 @@ struct Server {
     instance_id: String,
     api_path: String,
     base_path: String,
+    /// The address a browser opens, or None without a TCP listener.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    url: Option<String>,
 }
 
 /// The members of the settings file that the window reads.
@@ -83,6 +86,7 @@ struct Record {
     base_path: String,
     #[serde(default)]
     local_socket: bool,
+    url: Option<String>,
 }
 
 /// The fields of the health reply that the check reads.
@@ -138,6 +142,16 @@ impl Locator {
         Ok(connection)
     }
 
+    /// Returns the address a browser opens, of the server that a check
+    /// accepts, or None when no server answers or it has no TCP listener.
+    // Only Windows offers the browser yet, when WebView2 cannot show the
+    // window.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(super) fn browser_url(&self) -> Option<String> {
+        self.connect().ok()?;
+        self.server.lock().unwrap().as_ref()?.url.clone()
+    }
+
     /// Returns a checked connection to the server that a discovery record of
     /// profile names, with that server.
     fn locate(&self, profile: &str) -> Result<(Socket, Server), Unavailable> {
@@ -154,6 +168,7 @@ impl Locator {
                 instance_id: record.instance_id,
                 api_path: record.api_path,
                 base_path: record.base_path,
+                url: record.url,
             };
             match self.dial(profile, &server) {
                 Ok(socket) => return Ok((socket, server)),
@@ -448,6 +463,10 @@ mod tests {
         let desktop = Desktop::new(PROFILE, no_reply);
         let connection = desktop.locator().connect().unwrap();
         assert_eq!(connection.api_path, "/api/v1");
+        assert_eq!(
+            desktop.locator().browser_url().as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
 
         let other = Desktop::new(
             "0000000000000000000000000000000000000000000000000000000000000000",
