@@ -22,7 +22,8 @@
 //! settings file names the active version, whose copy the link names, so
 //! replacing or deleting the AppImage leaves the service as it is until a
 //! handoff moves the link. Without a user manager, the app starts the host
-//! itself, and the host ends with the app.
+//! itself, and the host ends with the app. While the package scripts remove
+//! the package, no host of the package starts.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -43,6 +44,9 @@ const APPIMAGE_UNIT: &str = "dagu-desktop-appimage.service";
 /// The folder of the app that the packages install (RFC 033 §Linux packages
 /// and repositories).
 const PACKAGE_FOLDER: &str = "/usr/lib/dagu-desktop";
+/// The marker that the package scripts keep while they remove the package
+/// (`packaging/linux/package-service.sh`).
+const REMOVAL_MARKER: &str = "/run/dagu-desktop-removal";
 /// The name of each version's image, and of the link in the Desktop folder
 /// that names the active one.
 const IMAGE: &str = "dagu-desktop.AppImage";
@@ -146,6 +150,13 @@ fn register_as(switching: bool) -> Result<Registration, String> {
 /// remove (RFC 033 §Uninstall).
 pub(crate) fn removable() -> bool {
     matches!(Installation::current(), Some(Installation::AppImage(_)))
+}
+
+/// Reports whether the package scripts are removing the package of the
+/// running app, whose host then does not start.
+pub(crate) fn removing() -> bool {
+    matches!(Installation::current(), Some(Installation::Package))
+        && Path::new(REMOVAL_MARKER).exists()
 }
 
 /// Removes the service of the AppImage: it stops and disables the unit, and
