@@ -217,18 +217,17 @@ adapter gives the CLI the relay address as its base URL.
   `openai-beta`. It adds the header of the protocol's `auth` with the key,
   and `accept-encoding: identity`. A request with `content-encoding` gets
   `request_not_allowed`.
+- A rule below that reads a top-level key of a request body refuses, with
+  its own reason, a body that is not a JSON object, whose top-level object
+  repeats a key, or that has a key equal to a key the rule reads only when
+  letter case is ignored.
 - A `POST /responses` body with a top-level `background` of `true` gets
   `request_not_allowed`. The provider would keep running and billing the
   response after its stream ends.
-- With a non-empty `allowed_models`, the gateway reads the body of each
-  `POST` as JSON. These bodies get `model_not_allowed`:
-  - a body that is not a JSON object
-  - a body whose top-level `model` is not a string in the list
-  - a body whose top-level object repeats a key, or has a key that equals
-    `model`, `models`, or `fallbacks` only when letter case is ignored
-  - a body with a top-level `models` or `fallbacks` field
-
-  A `GET` of the models list passes.
+- With a non-empty `allowed_models`, a `POST` body whose top-level `model`
+  is not a string in the list, or that has a top-level `models` or
+  `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list
+  passes.
 
 ### Answers
 
@@ -242,7 +241,8 @@ adapter gives the CLI the relay address as its base URL.
   the connection's URLs that Spec 093
   [Binding](093-model-connections.md#binding) treats as secret becomes as
   many `*` as it has bytes, in the headers and in the body. This covers
-  each value as sent and in its JSON-escaped form. Masking holds back a
+  each value as sent and in every JSON-escaped form of it, such as one with
+  `\/` or `\uXXXX` escapes. Masking holds back a
   streamed answer by at most the length of the longest masked form less
   one byte.
 - The gateway follows no redirect. An answer with a status 3xx fails the
@@ -438,7 +438,9 @@ A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
 
 The kind is the kind of an `agent.run` attempt that fails with the reason
-([Spec 091](091-agent-node.md)).
+([Spec 091](091-agent-node.md)). For a request that the gateway refused or
+recorded, the kind and the reason of these tables replace those that Spec
+091 reads from the CLI's output.
 
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |
@@ -674,7 +676,7 @@ Each item has a default. The default applies until the owner decides.
 
 | Item | Default |
 | --- | --- |
-| A step on a worker in a project other than the default project | Refused, as today's coordinator refuses the connection token requests of such a run. Neither Spec 102 nor Spec 107 states this limit, and Spec 102 lets v3.0 workers serve every project |
+| A step on a worker in a project other than the default project | Refused. Spec 102 lets v3.0 workers serve every project, and neither Spec 102 nor Spec 107 limits connections to the default project, so this item closes when the gateway serves every project |
 | An inherited `llm.connection` on a `harness.run` step whose `provider` is a reference. The coordinator cannot read the consumer from the DAG | Check 7 checks only that the connection serves the protocol. The worker checks the consumer after the reference resolves, as Spec 093 [Keys](093-model-connections.md#keys) states |
 | An OpenAI Responses request with `background: true`, which keeps a billed response running after its stream ends | Refused with `request_not_allowed` |
 | Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
