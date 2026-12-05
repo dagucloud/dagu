@@ -132,12 +132,12 @@ single point of failure for their model requests.
 | Threat | Control | What remains |
 | --- | --- | --- |
 | The agent reads the key. | The key stays in the gateway. The agent holds only the relay secret. | None. |
-| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. |
+| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of Spec 092. See [Open Items](#open-items). |
 | The agent uses the relay of another step or run. | Each relay has its own secret. The gateway checks the run, the step, and the connection. | None. |
 | The agent spends the quota of the key. | A run has a limit of open streams. A request has limits of bytes and time. | The agent can call each allowed operation while the attempt lasts, at the cost of the owner. |
-| The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a request that can select a model it cannot check. | None. |
+| The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a body that can select a model it cannot check: a body that is not a JSON object, repeats a key, or has a key that differs from `model`, `models`, or `fallbacks` only in letter case. | None. |
 | A process of the same host calls the relay. | The relay needs the secret in each request, and compares it in constant time. | A process that reads the secret. See Spec 093 [Adapters](093-model-connections.md#contract). |
-| A provider echoes the key in an answer of any status. | The gateway masks the key, and the parts of its URLs that can hold a secret, in every answer. | None. |
+| A provider echoes the key in an answer of any status. | The gateway masks the key, its JSON-escaped form, and the parts of its URLs that can hold a secret, in every answer. An answer with a content encoding other than `identity` fails. | None. |
 | A compromised worker asks for a key. | No message of the gateway carries a key. | The worker can send requests on the connections of the attempts dispatched to it. |
 | A worker uses a connection that its step does not name. | The coordinator reads the step's connection from the DAG of the attempt. | None. |
 | A worker with an ended lease sends requests. | The coordinator checks the lease for each stream, and cancels the streams when it ends. | None. |
@@ -191,46 +191,55 @@ coordinator, so the gateway adds no port.
 ### Allowed Requests
 
 The relay and the gateway refuse each request that is not in this list.
-The path is the path that the client sends to the relay.
+The path is the path that the client sends to the relay. It is the path of
+the operation in Spec 093 [Terms](093-model-connections.md#terms), since an
+adapter gives the CLI the relay address as its base URL.
 
 | Protocol | Method and path | Query |
 | --- | --- | --- |
 | `anthropic-messages` | `POST /v1/messages` | `beta` only |
 | `anthropic-messages` | `POST /v1/messages/count_tokens` | `beta` only |
 | `anthropic-messages` | `GET /v1/models`, `GET /v1/models/{id}` | `limit`, `after_id`, `before_id` |
-| `openai-chat` | `POST /v1/chat/completions` | None |
-| `openai-chat` | `GET /v1/models`, `GET /v1/models/{id}` | None |
-| `openai-responses` | `POST /v1/responses` | None |
-| `openai-responses` | `GET /v1/models`, `GET /v1/models/{id}` | None |
+| `openai-chat` | `POST /chat/completions` | None |
+| `openai-chat` | `GET /models`, `GET /models/{id}` | None |
+| `openai-responses` | `POST /responses` | None |
+| `openai-responses` | `GET /models`, `GET /models/{id}` | None |
 
 - An `{id}` has at most 200 characters from `A-Za-z0-9._:/-`, and no
   `..`. The query has at most 2048 bytes.
-- For `anthropic-messages`, the gateway appends the path to the
-  protocol's `base_url`. For the OpenAI protocols, it drops the first
-  segment `/v1` and appends the rest. The path `/v1/chat/completions` and
-  the base URL `https://api.groq.com/openai/v1` give
-  `https://api.groq.com/openai/v1/chat/completions`.
+- The gateway appends the path to the protocol's `base_url`. The path
+  `/chat/completions` and the base URL `https://api.groq.com/openai/v1`
+  give `https://api.groq.com/openai/v1/chat/completions`.
 - The gateway sends these request headers, and no other: `content-type`,
   `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, and
   `openai-beta`. It adds the header of the protocol's `auth` with the key,
   and `accept-encoding: identity`. A request with `content-encoding` gets
   `host_not_allowed`.
 - With a non-empty `allowed_models`, the gateway reads the body of each
-  `POST` as JSON. A body that is not a JSON object, whose top-level
-  `model` is not a string in the list, or that has a top-level `models` or
-  `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list
-  passes.
+  `POST` as JSON. These bodies get `model_not_allowed`:
+  - a body that is not a JSON object
+  - a body whose top-level `model` is not a string in the list
+  - a body whose top-level object repeats a key, or has a key that equals
+    `model`, `models`, or `fallbacks` only when letter case is ignored
+  - a body with a top-level `models` or `fallbacks` field
+
+  A `GET` of the models list passes.
 
 ### Answers
 
 - The gateway returns the status and the headers of the provider, except
   the hop-by-hop headers, `set-cookie`, and the headers that start with
   `proxy-`. So `retry-after` and the rate limit headers reach the client.
+- An answer with a `content-encoding` other than `identity` fails the
+  request with `upstream_error`, so the gateway masks the bytes that the
+  client reads.
 - In every answer, of any status, each copy of the key and of each part of
   the connection's URLs that Spec 093
   [Binding](093-model-connections.md#binding) treats as secret becomes as
-  many `*`, in the headers and in the body. Masking holds back a streamed
-  answer by at most the length of the longest masked value less one byte.
+  many `*` as it has bytes, in the headers and in the body. This covers
+  each value as sent and in its JSON-escaped form. Masking holds back a
+  streamed answer by at most the length of the longest masked form less
+  one byte.
 - The gateway follows no redirect. An answer with a status 3xx fails the
   request with `upstream_error`.
 - The gateway never changes the status of an answer. It records a reason
@@ -242,8 +251,8 @@ The path is the path that the client sends to the relay.
   - 404 to a request that names a model: `model_unknown`.
   - 429: the kind `rate_limited` of Spec 091.
 - A connection that is `needs_reconnect`, or whose shared key is
-  `invalid`, fails each request at once with `key_rejected`, and the
-  provider gets no request.
+  `invalid`, fails each request at once with `reconnect_required`, as
+  Spec 107 states, and the provider gets no request.
 
 ### The RPC
 
@@ -340,13 +349,15 @@ failure ends the call.
    ID, and is fresh.
 3. The attempt has not ended, and the step has not ended by the status
    that the worker reports.
-4. The step is a step of the DAG of the attempt: in its steps, its
-   handlers, or a `foreach` body. Otherwise: `connection_forbidden`.
+4. `dag_name` names the DAG of the attempt, or a child DAG of it, and
+   `step_name` names a step of that DAG that Spec 107
+   [Workers](107-connections.md#workers) lets use a connection. Otherwise:
+   `connection_forbidden`.
 5. The step names the connection, by Spec 093
    [Keys](093-model-connections.md#keys): its `connection`, a `fallback`
    entry's, a model entry's, or the `llm.connection` that it takes. When
-   several steps have the name, each one names the connection. Otherwise:
-   `connection_forbidden`.
+   several steps of that DAG have the name, each one names the connection.
+   Otherwise: `connection_forbidden`.
 6. The connection resolves in the run's project, and has the provider
    `model`. Otherwise: `connection_unknown`.
 7. The connection serves the protocol, and the step's consumer accepts it.
@@ -360,8 +371,9 @@ too.
 
 While a stream is open, the coordinator runs the checks 1 to 3 again every
 10 seconds. A refusal cancels each stream of the attempt at once. A storage
-error cancels them after 3 failed checks in a row. The client then gets
-`relay_unavailable` with the message "the lease of the attempt ended".
+error cancels them after 3 failed checks in a row. A request on an ended
+lease gets `connection_forbidden`. A stream whose answer has started ends
+early instead.
 
 ### Limits and Timeouts
 
@@ -417,25 +429,37 @@ method, the path, and the reason.
 A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
 
-| Reason | Status | Case |
+The kind is the kind of an `agent.run` attempt that fails with the reason
+([Spec 091](091-agent-node.md)).
+
+| Reason | Status | Kind | Case |
+| --- | --- | --- | --- |
+| `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in two headers |
+| `host_not_allowed` | 403 | `error` | The `Host` header or the form of the request is not allowed |
+| `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
+| `method_not_allowed` | 405 | `error` | The method is not in the list of the path |
+| `connection_forbidden` | 403 | `error` | The step does not name the connection, or the caller does not hold the attempt or its lease |
+| `connection_unknown` | 404 | `error` | The connection does not resolve in the run's project, or is not a model connection |
+| `protocol_mismatch` | 400 | `error` | The connection does not serve the protocol, or the step's consumer does not accept it |
+| `key_missing` | 503 | `error` | The connection has no key and the grant `api_key` |
+| `reconnect_required` | 401 | `auth_required` | The connection is `needs_reconnect`, or its shared key is `invalid` |
+| `model_not_allowed` | 400 | `error` | The request's model is not in `allowed_models`, or the request can select a model the gateway cannot check |
+| `request_too_large` | 413 | `error` | The body or the headers are over the limit |
+| `response_too_large` | 502 | `error` | The answer is over the limit |
+| `too_many_streams` | 503 | `error` | A limit of open streams is reached |
+| `connection_unavailable` | 503 | `error` | The process cannot read the connection or decrypt its key |
+| `relay_unavailable` | 503 | `error` | The relay cannot reach the gateway |
+| `upstream_error` | 502 | `error` | The connection, the TLS, or the protocol to the provider failed, the provider redirected, or its answer has a content encoding other than `identity` |
+| `upstream_timeout` | 504 | `error` | A timeout of the gateway ended the call |
+
+An answer of the provider passes with its own status and body. It gives
+the attempt these reasons, as [Answers](#answers) states:
+
+| Answer | Reason | Kind |
 | --- | --- | --- |
-| `relay_unauthorized` | 401 | The relay secret is missing or wrong, or is in two headers |
-| `host_not_allowed` | 403 | The `Host` header or the form of the request is not allowed |
-| `path_not_allowed` | 404 | The path or the query is not in the list of the protocol |
-| `method_not_allowed` | 405 | The method is not in the list of the path |
-| `connection_forbidden` | 403 | The step does not name the connection, or the caller does not hold the attempt |
-| `connection_unknown` | 404 | The connection does not resolve in the run's project, or is not a model connection |
-| `protocol_mismatch` | 400 | The connection does not serve the protocol, or the step's consumer does not accept it |
-| `key_missing` | 503 | The connection has no key and the grant `api_key` |
-| `key_rejected` | 401 | The connection is `needs_reconnect`, or its shared key is `invalid` |
-| `model_not_allowed` | 400 | The request's model is not in `allowed_models`, or the request can select a model the gateway cannot check |
-| `request_too_large` | 413 | The body or the headers are over the limit |
-| `response_too_large` | 502 | The answer is over the limit |
-| `too_many_streams` | 503 | A limit of open streams is reached |
-| `connection_unavailable` | 503 | The process cannot read the connection or decrypt its key |
-| `relay_unavailable` | 503 | The relay cannot reach the gateway, or the lease of the attempt ended |
-| `upstream_error` | 502 | The connection, the TLS, or the protocol to the provider failed, or the provider redirected |
-| `upstream_timeout` | 504 | A timeout of the gateway ended the call |
+| 401 | `key_rejected` | `auth_required` |
+| 404 to a request that names a model | `model_unknown` | `error` |
+| 429 | `rate_limited` | `rate_limited` |
 
 A refusal with a status of 400 or more has the header
 `x-should-retry: false`, except `too_many_streams`, `relay_unavailable`,
@@ -540,10 +564,10 @@ reads none.
 The errors of validation and admission are in Spec 093
 [Errors](093-model-connections.md#errors).
 
-A step fails at run time with a reason of [Failure Reasons](#failure-reasons),
-or with `model_unknown` or `key_rejected` from an answer. The error names
-the connection and the reason. An `agent.run` attempt maps the reason to
-its kind as Spec 091 states.
+A step fails at run time with a reason of
+[Failure Reasons](#failure-reasons). The error names the connection and
+the reason. An `agent.run` attempt takes the kind that the tables of
+Failure Reasons give.
 
 ```text
 connection "anthropic-main": connection_unavailable: the process cannot decrypt the key
@@ -630,7 +654,7 @@ the worker.
 
 | Section | Planned tests |
 | --- | --- |
-| Local mode, allowed requests, answers | A `chat.completion` step and a CLI step in a local run. `allowed_models`, a 401 that makes the connection `needs_reconnect`, a 2xx answer that echoes the key, and a redirect |
+| Local mode, allowed requests, answers | A `chat.completion` step and a CLI step in a local run. `allowed_models` with a repeated and a case-variant key, a 401 that makes the connection `needs_reconnect`, a 2xx answer that echoes the key as sent and JSON-escaped, an encoded answer, and a redirect |
 | The RPC, identity checks | A step on a worker, with a claim token and with a worker certificate. A lost lease cancels the open stream. A stop of the step cancels the provider call |
 | Version check | A worker that does not report `model` gets no run that uses a model connection |
 | Limits, stream, cancel | Large and many chunks, and each limit of [Configuration](#configuration) |
@@ -642,7 +666,8 @@ Each item has a default. The default applies until the owner decides.
 | Item | Default |
 | --- | --- |
 | A step on a worker in a project other than the default project, before Spec 102 reaches workers | Refused, as its connection token requests are |
-| The path `GET /v1/responses/{id}`, which some OpenAI clients use | Not served |
+| Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
+| The path `GET /responses/{id}`, which some OpenAI clients use | Not served |
 | One audit line for each request. The volume can be high | One line for each request. No sampling and no count |
 | Whether Claude Code needs `count_tokens` and `GET /v1/models` through the gateway | Both served |
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
