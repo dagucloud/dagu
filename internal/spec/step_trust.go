@@ -199,6 +199,8 @@ func remoteHarness(dag *ir.DAG, step *ir.Step) string {
 // foreachBodyTrustErrors rejects the keys secrets and untrusted on each step
 // of the body of a foreach step, at any depth. A body step can get them from
 // a custom action template, which the raw key check of the body does not see.
+// It also rejects agent.run in the body: Spec 091 does not define an agent
+// node there.
 func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 	if step.Foreach == nil {
 		return nil
@@ -214,6 +216,10 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 		if body.UntrustedKey != nil && *body.UntrustedKey {
 			errs = append(errs, ir.NewValidationError(bodyPath+".untrusted", nil,
 				errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
+		}
+		if body.AgentRun != nil {
+			errs = append(errs, ir.NewValidationError(bodyPath+".action", nil,
+				errors.New("agent.run is not supported in a step of foreach.steps")))
 		}
 		errs = append(errs, foreachBodyTrustErrors(bodyPath, body)...)
 	}

@@ -635,6 +635,20 @@ steps:
 			wants: []string{"always untrusted", "remove untrusted: false"},
 		},
 		{
+			name: "agent.run in a step of foreach.steps",
+			yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: item
+          action: agent.run
+          with: { provider: claude, prompt: "check ${foreach.item}" }
+`,
+			wants: []string{"field 'steps[0].foreach.steps[0].action': agent.run is not supported in a step of foreach.steps"},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:

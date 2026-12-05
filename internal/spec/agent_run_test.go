@@ -522,9 +522,8 @@ steps:
 }
 
 // No version runs agent.run yet, so the load of a DAG with the action fails,
-// with one refusal for each agent.run step: in the steps, in a handler and in
-// the body of a foreach step. A step with other errors gets its refusal after
-// them.
+// with one refusal for each agent.run step: in the steps and in a handler. A
+// step with other errors gets its refusal after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -537,13 +536,6 @@ steps:
   - id: review
     action: agent.run
     with: { provider: claude, prompt: review }
-  - id: each
-    foreach:
-      items: [a, b]
-      steps:
-        - id: item
-          action: agent.run
-          with: { provider: codex, prompt: "check ${foreach.item}" }
 `
 	_, err := spec.LoadYAML(t.Context(), []byte(yamlText))
 	require.Error(t, err)
@@ -551,7 +543,7 @@ steps:
 
 	dag, err := loadAgentRun(t, t.TempDir(), yamlText)
 	requireRefusedOnly(t, err)
-	assert.Len(t, dag.BuildErrors, 3)
+	assert.Len(t, dag.BuildErrors, 2)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
 
 	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: claude }")
