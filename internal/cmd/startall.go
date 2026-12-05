@@ -103,6 +103,8 @@ var startAllFlags = []commandLineFlag{
 	peerCACertFileFlag,
 	peerCAKeyFileFlag,
 	lifelineFlag,
+	launchIDFlag,
+	reportPipeFlag,
 }
 
 // runStartAll starts the scheduler, web server, resource monitoring service, and optionally
@@ -123,6 +125,8 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// The desktop service closes admission before it stops, and leaves runs
 	// running, whatever signal_handling says (Spec 110).
 	desktopService := isDesktopService(ctx.Config)
+	// A service that stops before it reports leaves its report pipe empty.
+	defer ctx.report.close()
 	var admission *intake.Gate
 	if desktopService {
 		admission = new(intake.Gate)
@@ -293,11 +297,18 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
 		records.publish(serviceCtx, url, server.ServesLocalSocket(), coordinatorAddr)
 		profile.started()
-		// Quiet and headless servers print no banner.
-		if printBanner != nil {
+		tcpErr, socketErr := server.ListenErrors()
+		ctx.report.send(serviceCtx, newLaunchReport(serviceCtx, ctx.instance.id, url, tcpErr, socketErr, ctx.Config.Paths.DataDir))
+		// Quiet and headless servers print no banner, nor one that does not
+		// listen on TCP.
+		if printBanner != nil && url != "" {
 			printBanner(url)
 		}
 	}))
+	if desktopService {
+		// The desktop service runs on when TCP does not listen.
+		serverOpts = append(serverOpts, frontend.WithTCPOptional())
+	}
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, profile.serverOptions()...)

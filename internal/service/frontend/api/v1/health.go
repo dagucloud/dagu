@@ -53,6 +53,14 @@ func (a *API) GetHealthStatus(ctx context.Context, _ api.GetHealthStatusRequestO
 		InstanceId: optionalString(a.process.instanceID),
 		ProfileId:  optionalString(a.process.profileID),
 	}
+	if a.admission != nil {
+		reason, closed := a.admission.Closed()
+		resp.Admission = ptrOf(api.HealthResponseAdmissionOpen)
+		if closed {
+			resp.Admission = ptrOf(api.HealthResponseAdmissionClosed)
+			resp.AdmissionReason = &reason
+		}
+	}
 	if a.process.schedulerState != nil {
 		state := a.process.schedulerState()
 		resp.Scheduler = ptrOf(api.HealthResponseScheduler(state))

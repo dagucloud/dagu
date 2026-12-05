@@ -13,13 +13,12 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
-| [Lifeline](#lifeline), [Closing the Lifeline](#closing-the-lifeline) | D7 | Implemented |
-| [Launch Record](#launch-record), [Report Pipe](#report-pipe) | D7 | Not implemented |
+| [Lifeline](#lifeline), with its [Launch Record](#launch-record) and [Report Pipe](#report-pipe), and `admission` of [Health](#health) | D7 | Implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
 | [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) except its stream checks and generation, the runtime folder row of [Eligibility](#eligibility) | D11 | Implemented |
-| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented, except `admission`, which comes with the [Lifeline](#lifeline) |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |

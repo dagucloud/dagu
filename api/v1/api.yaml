@@ -19847,6 +19847,13 @@ components:
         activeScheduler:
           type: string
           description: "While scheduler is standby, the host name of the scheduler that the service registry lists as active. Absent when the registry lists none or cannot be read"
+        admission:
+          type: string
+          enum: ["open", "closed"]
+          description: "Whether the Dagu Desktop service admits runs. Absent in any other server"
+        admissionReason:
+          type: string
+          description: "While admission is closed, the message that requests which would admit a run get"
       required:
         - status
         - version

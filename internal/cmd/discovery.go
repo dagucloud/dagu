@@ -100,9 +100,9 @@ func openServerRecords(ctx context.Context, cfg *config.Config, instance serverI
 	}, nil
 }
 
-// publish writes the records of a server that listens at url, serves the
-// local socket when localSocket is set, and runs the coordinator at
-// coordinator, or none when it is empty. It writes nothing once the records
+// publish writes the records of a server that listens at url, or not on
+// TCP when url is empty, serves the local socket when localSocket is set,
+// and runs the coordinator at coordinator, or none when it is empty. It writes nothing once the records
 // are withdrawn. The records are for information, so a failed write is
 // logged and the server serves on.
 func (r *serverRecords) publish(ctx context.Context, url string, localSocket bool, coordinator string) {
@@ -115,7 +115,9 @@ func (r *serverRecords) publish(ctx context.Context, url string, localSocket boo
 		return
 	}
 	record := r.record
-	record.URL = &url
+	if url != "" {
+		record.URL = &url
+	}
 	record.LocalSocket = localSocket
 	record.Coordinator = coordinator
 	for _, folder := range r.folders {

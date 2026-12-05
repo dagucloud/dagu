@@ -89,6 +89,9 @@ type Context struct {
 	// Both are nil for any other command.
 	stopping    context.Context
 	unwatchStop context.CancelFunc
+	// report is the pipe on which the desktop service reports how its
+	// listeners came up, or nil.
+	report *reportPipe
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -327,9 +330,13 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	var (
 		stopping    context.Context
 		unwatchStop context.CancelFunc
+		launch      desktopLaunch
 	)
 	startCtx := ctx
 	if isDesktopService(cfg) {
+		if launch, err = readDesktopLaunch(cmd); err != nil {
+			return nil, err
+		}
 		stopping, unwatchStop = watchStop(ctx, watchLifeline(os.Stdin))
 		startCtx = stopping
 	}
@@ -353,7 +360,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		if instance, err = newServerInstance(ctx, cfg, locks); err != nil {
 			return nil, err
 		}
-		if profile, err = holdProfile(startCtx, cfg, instance.profileID, locks); err != nil {
+		if profile, err = holdProfile(startCtx, cfg, instance.profileID, locks, launch.id); err != nil {
 			return nil, startError(startCtx, err)
 		}
 		defer func() {
@@ -538,6 +545,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		desktopCoordinator:  desktopCoord,
 		stopping:            stopping,
 		unwatchStop:         unwatchStop,
+		report:              launch.report,
 	}, nil
 }
 
