@@ -3481,6 +3481,8 @@ export const baseFrench = {
   "Couldn't load inventories.": 'Impossible de charger les inventaires.',
   "Couldn't load node labels.":
     'Impossible de charger les étiquettes des nœuds.',
+  'Dagu restarted. Reload to continue.':
+    'Dagu a redémarré. Rechargez pour continuer.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
