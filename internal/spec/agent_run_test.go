@@ -466,6 +466,42 @@ steps:
 	requireRefusedOnly(t, err)
 }
 
+// A fixed input of a DAG tool of an agent.run step takes no data of an
+// untrusted step either (Spec 104), whole or deep in an object. An input that
+// the model sets is not checked at load.
+func TestAgentRunRejectsAgentDataInAToolInput(t *testing.T) {
+	t.Parallel()
+
+	const head = `
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: judge
+    depends: [review]
+    action: agent.run
+    with:
+      provider: claude
+      prompt: judge
+      dags:
+        - name: lookup
+          params:
+`
+	for _, tc := range []struct{ params, field string }{
+		{"ID: \"${steps.review.outputs.verdict}\"", "with.dags[0].params.ID"},
+		{"FILTER: { by: \"${steps.review.outputs.verdict}\" }", "with.dags[0].params.FILTER.by"},
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), head+"            "+tc.params+"\n")
+		require.Error(t, err, tc.params)
+		assert.Contains(t, err.Error(), "steps[1]."+tc.field, tc.params)
+		assert.Contains(t, err.Error(),
+			`step "judge" refers to ${steps.review.outputs.verdict}, data of the untrusted step "review": a fixed input of a DAG tool of agent.run takes no data of an untrusted step`, tc.params)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), head+"            ID: { from_ai: true }\n")
+	requireRefusedOnly(t, err)
+}
+
 // Every error of the with block shows, not only the first, so that dagu
 // validate prints them all.
 func TestAgentRunReportsEveryError(t *testing.T) {

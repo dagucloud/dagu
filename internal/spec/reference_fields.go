@@ -39,8 +39,8 @@ type ReferenceField struct {
 	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
 	// child run gets as a param.
 	fixedToolInput bool
-	// agentText marks the prompt or the system text of an agent.run step,
-	// which the model reads and which takes no agent data (Spec 104).
+	// agentText marks the prompt, the system text or a fixed input of a DAG
+	// tool of an agent.run step, which takes no agent data (Spec 104).
 	agentText bool
 }
 

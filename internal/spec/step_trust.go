@@ -415,6 +415,9 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		advice := hint + " in a run that sh or bash runs on this host"
 		if field.agentText {
 			advice = "the prompt and the system text of agent.run take no data of an untrusted step"
+			if field.fixedToolInput {
+				advice = "a fixed input of a DAG tool of agent.run takes no data of an untrusted step"
+			}
 		}
 		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
 			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s",
