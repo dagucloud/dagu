@@ -1591,11 +1591,7 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 			assert.NotContains(t, observations[0], "deploy-secret")
 
 			agent := ch.node(t, ir.AgentStepName)
-			if worker {
-				// A secret resolved at the start of the run is masked when
-				// the model is called; a fetched one before it is stored.
-				assert.NotContains(t, transcript(agent.GetChatMessages()), "deploy-secret")
-			}
+			assert.NotContains(t, transcript(agent.GetChatMessages()), "deploy-secret")
 			events := agentloop.EventsFromState(agent.State().AgentState)
 			last := events[len(events)-1]
 			assert.Equal(t, agentloop.EventAskUser, last.Kind)
@@ -1618,6 +1614,72 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 				"the process that resumes the run sends the masked transcript")
 		})
 	}
+}
+
+// agentRunSecretDAG publishes a secret resolved when the run starts. The
+// placeholder is llm.observation_max_bytes.
+const agentRunSecretDAG = `
+type: agent
+secrets:
+  - name: API_TOKEN
+    provider: env
+    key: AGENT_TEST_API_TOKEN
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+  observation_max_bytes: %d
+steps:
+  - name: fetch
+    action: outputs.write
+    with:
+      values:
+        TOKEN: ${API_TOKEN}
+tasks:
+  - name: fetched
+    description: done when fetch ran
+`
+
+const agentRunSecretValue = "run-secret-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"
+
+// runAgentRunSecret runs agentRunSecretDAG with the given observation limit
+// and returns the agent node.
+func runAgentRunSecret(t *testing.T, maxBytes int) (*agentHelper, *runtime.Node) {
+	t.Helper()
+	ch := setupAgent(t, fmt.Sprintf(agentRunSecretDAG, maxBytes),
+		turn{tool: "fetch"},
+		turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+			"task": "fetched", "status": "completed", "reason": "fetch ran"}},
+	)
+	ch.secrets = []string{"API_TOKEN=" + agentRunSecretValue}
+	require.Equal(t, ir.Succeeded, ch.run(t))
+	return ch, ch.node(t, ir.AgentStepName)
+}
+
+// The transcript is persisted and shown, so a secret resolved when the run
+// starts is masked before it enters it, not only when the model is called.
+func TestAgentLoop_MasksRunSecretInTranscript(t *testing.T) {
+	t.Parallel()
+
+	_, agent := runAgentRunSecret(t, 0)
+	text := transcript(agent.GetChatMessages())
+	assert.Contains(t, text, "*******")
+	assert.NotContains(t, text, agentRunSecretValue)
+}
+
+// The observation limit falls inside the secret. A cut before masking would
+// leave a part of the value that the masker no longer matches.
+func TestAgentLoop_MasksRunSecretBeforeLimit(t *testing.T) {
+	t.Parallel()
+
+	// "status: succeeded\noutputs: {"TOKEN":"" is 37 bytes and the marker 24,
+	// so a limit of 81 cuts the raw text after the first 20 bytes of the
+	// secret.
+	ch, _ := runAgentRunSecret(t, 81)
+	observations := ch.model.observations()
+	require.Len(t, observations, 1)
+	assert.Contains(t, observations[0], "*******")
+	assert.NotContains(t, observations[0], agentRunSecretValue[:10])
 }
 
 // fixedStepSecret gives its value to each step that fetches a secret.

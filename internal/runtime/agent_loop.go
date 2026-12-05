@@ -526,7 +526,7 @@ func recordActionEvent(
 		event.FinishedAt = stringutil.FormatTime(nodeState.FinishedAt)
 	}
 	if nodeState.Error != nil {
-		event.Reason = maskFetchedSecrets(ctx, nodeState.Error.Error())
+		event.Reason = maskRunSecrets(ctx, nodeState.Error.Error())
 	}
 	// The child run this attempt produced, so the timeline can link to it.
 	if len(nodeState.SubRuns) > 0 {
@@ -803,18 +803,22 @@ func toolResult(ctx context.Context, toolCallID, content string) ir.LLMMessage {
 	return ir.LLMMessage{
 		Role:       ir.LLMRoleTool,
 		ToolCallID: toolCallID,
-		Content:    limitAgentObservation(maskFetchedSecrets(ctx, content), maxBytes),
+		Content:    limitAgentObservation(maskRunSecrets(ctx, content), maxBytes),
 	}
 }
 
-// maskFetchedSecrets masks each registry secret value that a step of the run
-// fetched when it started (Spec 103). Such a value is in no scope of the run,
-// and a later process that resumes the run does not know it, so it is masked
-// before it enters the agent state, which the run persists and sends to the
-// model. The secrets that the run resolved at its start are masked when the
-// model is called, as every process of the run resolves them again.
-func maskFetchedSecrets(ctx context.Context, text string) string {
-	pairs := GetDAGContext(ctx).RunSecrets.Pairs()
+// maskRunSecrets masks the value of each secret of the run (Spec 103) before
+// text enters the agent state, which the run persists, shows, and sends to the
+// model. The values are the secrets resolved when the run started and each
+// registry secret that a step fetched when it started; a later process that
+// resumes the run does not know a fetched one. Callers mask before cutting
+// text to length, so a cut cannot leave part of a value.
+func maskRunSecrets(ctx context.Context, text string) string {
+	rCtx := GetDAGContext(ctx)
+	pairs := rCtx.RunSecrets.Pairs()
+	for name, value := range rCtx.EnvScope.AllSecrets() {
+		pairs = append(pairs, name+"="+value)
+	}
 	if len(pairs) == 0 {
 		return text
 	}
