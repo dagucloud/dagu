@@ -144,15 +144,22 @@ fn install(
 /// Removes the task and the copies in the Desktop folder desktop. The task
 /// goes first, so that nothing starts a host again, and the active version
 /// next, so that a later app registers its own copy should a copy outlast
-/// the removal.
+/// the removal. A settings file that cannot be updated stops neither.
 fn remove_from(desktop: &Path, scheduler: &dyn Scheduler) -> io::Result<()> {
     scheduler.delete()?;
-    set_active_version(&settings_file(desktop), None)?;
+    let cleared = set_active_version(&settings_file(desktop), None);
     let versions = desktop.join(VERSIONS);
     stop(&versions)?;
+    remove_folder(&versions)?;
+    cleared
+}
+
+/// Removes folder and what it holds, retrying while another process holds
+/// a file in it.
+fn remove_folder(folder: &Path) -> io::Result<()> {
     let mut attempt = 1;
     loop {
-        match fs::remove_dir_all(&versions) {
+        match fs::remove_dir_all(folder) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(_) if attempt < REMOVE_ATTEMPTS => {
                 attempt += 1;
