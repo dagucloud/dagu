@@ -408,5 +408,5 @@ func TestFallbackSkillsRejectedAtRuntime(t *testing.T) {
 			"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
 		}},
 	}, nil)
-	require.ErrorContains(t, err, "declare skills on the step, not the fallback")
+	require.ErrorContains(t, err, "declare skills on the step, not inside fallback providers")
 }
