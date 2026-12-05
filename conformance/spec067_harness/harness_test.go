@@ -315,6 +315,30 @@ steps:
 		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Common", "", "Review the patch", "STDIN:")
 	})
 
+	t.Run("local dependency workspace does not change prompt directory", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("workflows/task.md", "Authored prompt")
+		dagu.WriteFile("agent/task.md", "Unrelated dependency")
+		dagu.WriteFile("workflows/review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [task.md]
+    dependencies: [task.md]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+		result := dagu.Run("start", "workflows/review.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Authored prompt", "STDIN:")
+	})
+
 	for _, tc := range []struct {
 		name, file, content string
 	}{

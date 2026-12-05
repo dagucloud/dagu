@@ -2673,11 +2673,39 @@ func NewPlanEnvWithError(ctx context.Context, step ir.Step, plan *Plan) (Env, er
 }
 
 func NewPlanEnvForNode(ctx context.Context, node *Node, plan *Plan) Env {
-	return newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	env := newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	return withPromptProducerSteps(ctx, env, plan)
 }
 
 func NewPlanEnvForNodeWithError(ctx context.Context, node *Node, plan *Plan) (Env, error) {
-	return newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	env, err := newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	if err != nil {
+		return Env{}, err
+	}
+	return withPromptProducerSteps(ctx, env, plan), nil
+}
+
+// withPromptProducerSteps captures the declarations in the current execution
+// plan, not nested bodies that belong to other foreach items. A foreach
+// executor passes its enclosing scope into its item context.
+func withPromptProducerSteps(ctx context.Context, env Env, plan *Plan) Env {
+	if plan == nil || (len(env.Step.HarnessPromptFiles) == 0 && env.Step.Foreach == nil) {
+		return env
+	}
+	producers := make(map[string]ir.Step)
+	if env.ForeachItem != "" {
+		if parent, ok := LookupEnv(ctx); ok {
+			maps.Copy(producers, parent.promptProducerSteps)
+		}
+	}
+	for _, node := range plan.Nodes() {
+		step := node.Step()
+		if step.ID != "" {
+			producers[step.ID] = step
+		}
+	}
+	env.promptProducerSteps = producers
+	return env
 }
 
 // planStepInfos returns the inherited step references overlaid with the

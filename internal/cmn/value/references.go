@@ -4,6 +4,7 @@
 package value
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"sort"
@@ -400,6 +401,28 @@ func (f Field) HasStepRuntimeOutputReference(raw, stepID string) bool {
 			continue
 		}
 		return true
+	}
+	return false
+}
+
+// HasUnresolvedStepRuntimeOutputReference reports whether a legacy runtime
+// output reference for stepID cannot be resolved by this field's normal
+// lookup, including its JSON environment fallback. It does not evaluate
+// command substitutions or the rest of the prompt.
+func (r Resolver) HasUnresolvedStepRuntimeOutputReference(ctx context.Context, raw string, field Field, stepID string) bool {
+	ctx = r.withRuntimeEnv(ctx)
+	lookup := newResolver(ctx, buildOptions(r.optionsFor(policyForField(field))))
+	for _, ref := range scanReferences(raw, field.escapesDollar()) {
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok || name != stepID || !isStepRuntimeOutputPath(path) {
+			continue
+		}
+		if _, ok := lookup.resolveReference(ctx, name, path); !ok {
+			return true
+		}
 	}
 	return false
 }

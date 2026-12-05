@@ -199,9 +199,101 @@ func TestHarnessPromptFilesRejectReusableBuildRuntimeOutput(t *testing.T) {
 	env := NewEnv(ctx, ir.Step{Name: "review"})
 	env.StepMap = map[string]cmnvalue.StepInfo{"build": {}}
 	field := cmnvalue.Field{}
-	require.ErrorContains(t, validateHarnessPromptDependencies(env, field, "${build.stdout}"), "unavailable on reuse")
-	require.ErrorContains(t, validateHarnessPromptDependencies(env, field, "${build.exitCode}"), "unavailable on reuse")
-	require.NoError(t, validateHarnessPromptDependencies(env, field, "${steps.build.outputs.artifact}"))
+	require.ErrorContains(t, validateHarnessPromptDependencies(ctx, env, field, "${build.stdout}"), "unavailable on reuse")
+	require.ErrorContains(t, validateHarnessPromptDependencies(ctx, env, field, "${build.exitCode}"), "unavailable on reuse")
+	require.NoError(t, validateHarnessPromptDependencies(ctx, env, field, "${steps.build.outputs.artifact}"))
 	dag.Type = "graph"
-	require.NoError(t, validateHarnessPromptDependencies(env, field, "${build.stdout}"))
+	require.NoError(t, validateHarnessPromptDependencies(ctx, env, field, "${build.stdout}"))
+}
+
+func TestHarnessPromptFilesLocalWithSeparateDependencyWorkspace(t *testing.T) {
+	t.Parallel()
+	sourceDir := t.TempDir()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "task.md"), []byte("authored prompt"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "task.md"), []byte("unrelated workspace prompt"), 0o600))
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(sourceDir, "workflow.yaml"),
+	}, "run-1", "test.log")
+	env := NewEnv(ctx, ir.Step{Name: "review"})
+	env.WorkerID = "local"
+	env.RunWorkDir = root
+	ctx = WithEnv(ctx, env)
+	ctx = executor.WithWorkspaceSeed(ctx, executor.WorkspaceSeed{
+		Descriptor: workspacebundle.Descriptor{DAGPath: ".dagu-workflow.yaml"},
+	})
+	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"})
+	require.NoError(t, err)
+	require.Equal(t, "authored prompt", got)
+}
+
+func TestHarnessPromptFilesLegacyJSONReference(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	step := ir.Step{
+		Name: "review", ID: "review",
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	dag := &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+		Steps: []ir.Step{
+			{Name: "build", ID: "build"},
+			{Name: "each", ID: "each", Foreach: &ir.ForeachConfig{
+				Steps: []ir.Step{{Name: "record", ID: "record"}},
+			}},
+			step,
+		},
+	}
+	ctx := NewContextForTest(context.Background(), dag, "run-1", "test.log")
+	plan, err := NewPlan(dag.Steps...)
+	require.NoError(t, err)
+	env := NewPlanEnvForNode(ctx, plan.GetNodeByName("review"), plan)
+	env.Scope = env.Scope.WithEntries(map[string]string{
+		"build":  `{"stdout":"from environment"}`,
+		"record": `{"stdout":"from JSON"}`,
+	}, cmnvalue.EnvSourceStepEnv)
+	prompt := "${build.stdout} / ${record.stdout}"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte(prompt), 0o600))
+	got, err := resolveStepCommandArgs(WithEnv(ctx, env), step)
+	require.NoError(t, err)
+	require.Equal(t, "from environment / from JSON", got.Commands[0].CmdWithArgs)
+
+	// A producer that is actually upstream takes precedence over JSON.
+	env.StepMap["build"] = cmnvalue.StepInfo{Stdout: "from step"}
+	got, err = resolveStepCommandArgs(WithEnv(ctx, env), step)
+	require.NoError(t, err)
+	require.Equal(t, "from step / from JSON", got.Commands[0].CmdWithArgs)
+
+	// An invalid JSON value cannot supply the missing step reference.
+	delete(env.StepMap, "build")
+	env.Scope = env.Scope.WithEntries(map[string]string{"build": "not JSON"}, cmnvalue.EnvSourceStepEnv)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte("${build.stdout}"), 0o600))
+	_, err = resolveStepCommandArgs(WithEnv(ctx, env), step)
+	require.ErrorContains(t, err, "declare depends")
+}
+
+func TestHarnessPromptFilesForeachProducerScope(t *testing.T) {
+	t.Parallel()
+	producer := ir.Step{Name: "record", ID: "record"}
+	consumer := ir.Step{
+		Name: "review", ID: "review",
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	dir := t.TempDir()
+	dag := &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+		Steps: []ir.Step{{Name: "each", ID: "each", Foreach: &ir.ForeachConfig{
+			Steps: []ir.Step{producer, consumer},
+		}}},
+	}
+	ctx := NewContextForTest(context.Background(), dag, "run-1", "test.log")
+	plan, err := NewPlan(producer, consumer)
+	require.NoError(t, err)
+	env := NewPlanEnvForNode(ctx, plan.GetNodeByName("review"), plan)
+	field := cmnvalue.Field{}
+	require.ErrorContains(t, validateHarnessPromptDependencies(ctx, env, field, "${record.stdout}"), "declare depends")
+	env.StepMap["record"] = cmnvalue.StepInfo{Stdout: "upstream"}
+	require.NoError(t, validateHarnessPromptDependencies(ctx, env, field, "${record.stdout}"))
 }

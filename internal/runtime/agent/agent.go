@@ -42,6 +42,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -2272,7 +2273,11 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 func (a *Agent) prepareWorkspace(ctx context.Context) error {
 	alreadyMaterialized := a.workspaceSeed != nil
 	if a.workspaceSeed == nil {
-		seed, err := runtimeexec.PrepareDAGWorkspace(ctx, a.dag)
+		prepare := runtimeexec.PrepareLocalDAGWorkspace
+		if dispatch.IsRemoteWorkerID(a.workerID) {
+			prepare = runtimeexec.PrepareDAGWorkspace
+		}
+		seed, err := prepare(ctx, a.dag)
 		if err != nil {
 			return err
 		}

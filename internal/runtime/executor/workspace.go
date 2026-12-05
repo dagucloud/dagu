@@ -46,7 +46,18 @@ func WorkspaceDAGPath(ctx context.Context) (string, bool) {
 
 // PrepareDAGWorkspace snapshots the files declared by a DAG.
 func PrepareDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, error) {
-	root, opts, err := dagWorkspacePackOptions(ctx, dag)
+	return prepareDAGWorkspace(ctx, dag, true)
+}
+
+// PrepareLocalDAGWorkspace snapshots local file dependencies without requiring
+// the authored DAG to be inside the dependency root. Local prompts still read
+// from the authored DAG directory.
+func PrepareLocalDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, error) {
+	return prepareDAGWorkspace(ctx, dag, false)
+}
+
+func prepareDAGWorkspace(ctx context.Context, dag *ir.DAG, distributed bool) (*WorkspaceSeed, error) {
+	root, opts, err := dagWorkspacePackOptions(ctx, dag, distributed)
 	if err != nil || opts == nil {
 		return nil, err
 	}
@@ -59,7 +70,7 @@ func PrepareDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, erro
 
 // PrepareDAGWorkspaceFile snapshots declared files into a staged archive under bundleDir.
 func PrepareDAGWorkspaceFile(ctx context.Context, dag *ir.DAG, bundleDir string) (*workspacebundle.Descriptor, string, error) {
-	root, opts, err := dagWorkspacePackOptions(ctx, dag)
+	root, opts, err := dagWorkspacePackOptions(ctx, dag, true)
 	if err != nil || opts == nil {
 		return nil, "", err
 	}
@@ -73,7 +84,7 @@ func PrepareDAGWorkspaceFile(ctx context.Context, dag *ir.DAG, bundleDir string)
 	return descriptor, archivePath, nil
 }
 
-func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG) (string, *workspacebundle.PackOptions, error) {
+func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG, distributed bool) (string, *workspacebundle.PackOptions, error) {
 	includes := dagFileDependencies(dag)
 	if len(includes) == 0 {
 		return "", nil, nil
@@ -103,10 +114,10 @@ func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG) (string, *workspa
 			return "", nil, fmt.Errorf("resolve DAG working directory %q: %w", dag.WorkingDir, err)
 		}
 	}
-	// The bundle is rooted at the DAG working directory. When prompt files
-	// are DAG-relative, the authored directory must also be in that root;
-	// otherwise workspaceDAGPath would synthesize a misleading location.
-	if dagHasHarnessPromptFiles(dag) && (sourceFile == "" || !workspacebundle.IsPathWithin(root, sourceFile)) {
+	// A distributed worker has only the dependency workspace. A local run
+	// instead reads prompts from the authored source even when the bundle
+	// contains a synthetic workflow path.
+	if distributed && dagHasHarnessPromptFiles(dag) && (sourceFile == "" || !workspacebundle.IsPathWithin(root, sourceFile)) {
 		return "", nil, fmt.Errorf("with.prompt_files: authored DAG must be inside the file dependency workspace")
 	}
 	dagPath, err := workspaceDAGPath(root, sourceFile)

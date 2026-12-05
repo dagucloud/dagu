@@ -98,6 +98,9 @@ are already upstream); a reference to an unavailable predecessor fails setup.
 Attempt-only outputs of reusable build steps are rejected, just as for inline
 prompts. File reads are confined to the authored directory or materialized
 workspace; symlinks cannot redirect a read outside that root.
+Local runs always use the authored DAG directory, even when dependencies
+are packed from a different working directory. Legacy dotted references
+retain their normal JSON environment fallback when no step value is available.
 For distributed runs, declare the files under
 step-level `dependencies`; the dependency workspace must contain the authored DAG
 directory. The worker resolves paths inside the materialized workspace.
