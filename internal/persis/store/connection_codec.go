@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
@@ -34,6 +35,7 @@ type appRecord struct {
 	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
 	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
+	AuthParams      map[string]string     `json:"authorization_params,omitempty"`
 	TokenAuth       connection.TokenAuth  `json:"token_auth,omitempty"`
 	Status          connection.AppStatus  `json:"status"`
 	StatusReason    string                `json:"status_reason,omitempty"`
@@ -162,6 +164,7 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		Agent:           app.Agent,
 		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
+		AuthParams:      maps.Clone(app.AuthorizationParams),
 		TokenAuth:       app.TokenAuth,
 		Status:          app.Status,
 		StatusReason:    app.StatusReason,
@@ -183,22 +186,23 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		return nil, err
 	}
 	app := &connection.App{
-		ID:           rec.ID,
-		Name:         rec.Name,
-		Provider:     rec.Provider,
-		Kind:         rec.Kind,
-		ClientID:     rec.ClientID,
-		ClientSecret: secret,
-		ClientType:   rec.ClientType,
-		CallbackURI:  rec.CallbackURI,
-		Agent:        rec.Agent,
-		Tenant:       rec.Tenant,
-		DisablePKCE:  rec.DisablePKCE,
-		TokenAuth:    rec.TokenAuth,
-		Status:       rec.Status,
-		StatusReason: rec.StatusReason,
-		CreatedAt:    rec.CreatedAt,
-		UpdatedAt:    rec.UpdatedAt,
+		ID:                  rec.ID,
+		Name:                rec.Name,
+		Provider:            rec.Provider,
+		Kind:                rec.Kind,
+		ClientID:            rec.ClientID,
+		ClientSecret:        secret,
+		ClientType:          rec.ClientType,
+		CallbackURI:         rec.CallbackURI,
+		Agent:               rec.Agent,
+		Tenant:              rec.Tenant,
+		DisablePKCE:         rec.DisablePKCE,
+		TokenAuth:           rec.TokenAuth,
+		AuthorizationParams: maps.Clone(rec.AuthParams),
+		Status:              rec.Status,
+		StatusReason:        rec.StatusReason,
+		CreatedAt:           rec.CreatedAt,
+		UpdatedAt:           rec.UpdatedAt,
 	}
 	if e := rec.Endpoints; e != nil {
 		app.Endpoints = &connection.Endpoints{

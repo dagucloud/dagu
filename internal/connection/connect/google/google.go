@@ -213,7 +213,7 @@ func (p *Provider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 
 // AuthorizationParams asks for offline access and a consent screen, so
 // Google returns a refresh token on every connect.
-func (p *Provider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (p *Provider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.ApprovalForce}
 }
 

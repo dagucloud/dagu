@@ -16,8 +16,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +42,14 @@ const (
 // errInvalidClient is the token endpoint's answer for a client it does not
 // accept.
 const errInvalidClient = "invalid_client"
+
+// hostAuthorizationParams are the authorization parameters that an app
+// sends by default, keyed by the host of its authorization URL. Google
+// issues a refresh token only with access_type=offline, and on every
+// consent only with prompt=consent.
+var hostAuthorizationParams = map[string]map[string]string{
+	"accounts.google.com": {"access_type": "offline", "prompt": "consent"},
+}
 
 var (
 	_ connect.Provider = (*Provider)(nil)
@@ -175,11 +185,31 @@ func transportMayPass(err error) bool {
 	return !invalid
 }
 
-// AuthorizationParams adds nothing: what a server needs beyond RFC 6749,
-// such as a scope that grants a refresh token, is among the connection's
-// scopes.
-func (p *Provider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
-	return nil
+// AuthorizationParams returns the app's authorization parameters over the
+// defaults of the host of its authorization URL, so a value the app sets
+// wins.
+func (p *Provider) AuthorizationParams(app *connection.App, _ *connection.Connection) []oauth2.AuthCodeOption {
+	params := make(map[string]string)
+	maps.Copy(params, hostAuthorizationParams[authorizeHost(app)])
+	maps.Copy(params, app.AuthorizationParams)
+	opts := make([]oauth2.AuthCodeOption, 0, len(params))
+	for key, value := range params {
+		opts = append(opts, oauth2.SetAuthURLParam(key, value))
+	}
+	return opts
+}
+
+// authorizeHost returns the lowercase host name of app's authorization
+// URL, without a port, or "".
+func authorizeHost(app *connection.App) string {
+	if app.Endpoints == nil {
+		return ""
+	}
+	u, err := url.Parse(app.Endpoints.Authorize)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // Exchange trades code for tokens.

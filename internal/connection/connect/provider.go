@@ -25,9 +25,10 @@ type Provider interface {
 	// Endpoint returns the authorization and token URLs of app.
 	Endpoint(app *connection.App) (oauth2.Endpoint, error)
 	// AuthorizationParams returns the parameters that an authorization
-	// request for conn sends beyond the client, redirect URI, scopes,
-	// state, and PKCE challenge, such as Google's access_type=offline.
-	AuthorizationParams(conn *connection.Connection) []oauth2.AuthCodeOption
+	// request for conn, through app, sends beyond the client, redirect
+	// URI, scopes, state, and PKCE challenge, such as Google's
+	// access_type=offline.
+	AuthorizationParams(app *connection.App, conn *connection.Connection) []oauth2.AuthCodeOption
 	// Exchange trades code for the tokens of a consent. cfg holds the
 	// client, endpoint, redirect URI, and requested scopes; opts carry the
 	// PKCE verifier.

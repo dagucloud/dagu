@@ -124,6 +124,58 @@ func TestAppValidate(t *testing.T) {
 	}
 }
 
+// An oauth2 app's authorization parameters may not set what the connect
+// flow sets or what guards the sign-in, in any case, and are bounded. No
+// other provider takes them.
+func TestAppAuthorizationParams(t *testing.T) {
+	t.Parallel()
+	many := make(map[string]string)
+	for i := range 17 {
+		many[strings.Repeat("p", i+1)] = "v"
+	}
+	tests := []struct {
+		name     string
+		provider connection.Provider
+		params   map[string]string
+		wantErr  string
+	}{
+		{name: "Valid", params: map[string]string{"access_type": "offline", "audience": "https://api.example.com"}},
+		{name: "State", params: map[string]string{"state": "x"}, wantErr: `authorization parameter "state" is one that Dagu sets`},
+		{name: "RedirectURIUpperCase", params: map[string]string{"Redirect_URI": "https://evil.example"}, wantErr: `"Redirect_URI" is one that Dagu sets`},
+		{name: "CodeChallenge", params: map[string]string{"code_challenge": "x"}, wantErr: "is one that Dagu sets"},
+		{name: "RequestURI", params: map[string]string{"request_uri": "urn:x"}, wantErr: "is one that Dagu sets"},
+		{name: "Resource", params: map[string]string{"resource": "https://api.example.com"}, wantErr: "is one that Dagu sets"},
+		{name: "EmptyValue", params: map[string]string{"prompt": ""}, wantErr: "a value has 1 to 512 bytes"},
+		{name: "LongValue", params: map[string]string{"prompt": strings.Repeat("v", 513)}, wantErr: "a value has 1 to 512 bytes"},
+		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 characters"},
+		{name: "TooMany", params: many, wantErr: "at most 16 authorization parameters"},
+		{name: "OtherProvider", provider: connection.ProviderMCP, params: map[string]string{"prompt": "consent"}, wantErr: "set only for oauth2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app := &connection.App{
+				Name: "server", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+				ClientID: "client-id", ClientType: connection.ClientTypeDesktop, Status: connection.AppStatusOK,
+				Endpoints: &connection.Endpoints{
+					Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token",
+				},
+				AuthorizationParams: tt.params,
+			}
+			if tt.provider != "" {
+				app.Provider = tt.provider
+			}
+			err := app.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, connection.ErrInvalid)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // An MCP server's URL is kept in the canonical form of RFC 8707, which
 // names the resource in every token request, and must be HTTPS without a
 // credential.
