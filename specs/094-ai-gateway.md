@@ -137,7 +137,7 @@ single point of failure for their model requests.
 | The agent spends the quota of the key. | A run has a limit of open streams. A request has limits of bytes and time. | The agent can call each allowed operation while the attempt lasts, at the cost of the owner. |
 | The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a body that can select a model it cannot check: a body that is not a JSON object, repeats a key, or has a key that differs from `model`, `models`, or `fallbacks` only in letter case. | None. |
 | A process of the same host calls the relay. | The relay needs the secret in each request, and compares it in constant time. | A process that reads the secret. See Spec 093 [Adapters](093-model-connections.md#contract). |
-| A provider echoes the key in an answer of any status. | The gateway masks the key, its JSON-escaped form, and the parts of its URLs that can hold a secret, in every answer. An answer with a content encoding other than `identity` fails. | None. |
+| A provider echoes the key in an answer of any status. | The gateway masks the key, every JSON-escaped form of it, and the parts of its URLs that can hold a secret, in every answer. An answer with a content encoding other than `identity` fails. | None. |
 | A compromised worker asks for a key. | No message of the gateway carries a key. | The worker can send requests on the connections of the attempts dispatched to it. |
 | A worker uses a connection that its step does not name. | The coordinator reads the step's connection from the DAG of the attempt. | None. |
 | A worker with an ended lease sends requests. | The coordinator checks the lease for each stream, and cancels the streams when it ends. | None. |
@@ -446,7 +446,7 @@ recorded, the kind and the reason of these tables replace those that Spec
 | --- | --- | --- | --- |
 | `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in two headers |
 | `host_not_allowed` | 403 | `error` | The `Host` header is not allowed, or the request is in absolute form or is a `CONNECT` |
-| `request_not_allowed` | 400 | `error` | The request has a `content-encoding`, or asks for a response that outlives its stream |
+| `request_not_allowed` | 400 | `error` | The request has a `content-encoding`, asks for a response that outlives its stream, or is a `POST /responses` body that the key rule refuses |
 | `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
 | `method_not_allowed` | 405 | `error` | The method is not in the list of the path |
 | `connection_forbidden` | 403 | `error` | The step does not name the connection, or the caller does not hold the attempt or its lease |
