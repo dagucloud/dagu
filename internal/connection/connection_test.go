@@ -154,8 +154,9 @@ func TestTokenEndpoint(t *testing.T) {
 }
 
 // An oauth2 app's authorization parameters may not set what the connect
-// flow sets or what guards the sign-in, in any case, and are bounded. No
-// other provider takes them.
+// flow sets or what guards the sign-in, in any case, nor name a
+// credential, and are bounded. Its authorize URL's query may not set a
+// reserved name either. No other provider takes them.
 func TestAppAuthorizationParams(t *testing.T) {
 	t.Parallel()
 	many := make(map[string]string)
@@ -163,10 +164,11 @@ func TestAppAuthorizationParams(t *testing.T) {
 		many[strings.Repeat("p", i+1)] = "v"
 	}
 	tests := []struct {
-		name     string
-		provider connection.Provider
-		params   map[string]string
-		wantErr  string
+		name      string
+		provider  connection.Provider
+		authorize string
+		params    map[string]string
+		wantErr   string
 	}{
 		{name: "Valid", params: map[string]string{"access_type": "offline", "audience": "https://api.example.com"}},
 		{name: "State", params: map[string]string{"state": "x"}, wantErr: `authorization parameter "state" is one that Dagu sets`},
@@ -179,6 +181,11 @@ func TestAppAuthorizationParams(t *testing.T) {
 		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 characters"},
 		{name: "TooMany", params: many, wantErr: "at most 16 authorization parameters"},
 		{name: "OtherProvider", provider: connection.ProviderMCP, params: map[string]string{"prompt": "consent"}, wantErr: "set only for oauth2"},
+		{name: "APIKey", params: map[string]string{"api_key": "k"}, wantErr: `"api_key" names a credential`},
+		{name: "AccessToken", params: map[string]string{"access_token": "t"}, wantErr: `"access_token" names a credential`},
+		{name: "CamelCaseSecret", params: map[string]string{"clientSecret": "s"}, wantErr: `"clientSecret" names a credential`},
+		{name: "AuthorizeQuery", authorize: "https://auth.example.com/authorize?access_type=offline"},
+		{name: "AuthorizeQueryState", authorize: "https://auth.example.com/authorize?STATE=x", wantErr: `authorize URL: its query names "STATE"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -193,6 +200,9 @@ func TestAppAuthorizationParams(t *testing.T) {
 			}
 			if tt.provider != "" {
 				app.Provider = tt.provider
+			}
+			if tt.authorize != "" {
+				app.Endpoints.Authorize = tt.authorize
 			}
 			err := app.Validate()
 			if tt.wantErr == "" {

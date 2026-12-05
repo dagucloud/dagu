@@ -194,6 +194,13 @@ func (a *App) Validate() error {
 			return err
 		}
 	}
+	// An oauth2 app's authorize URL may not set what its authorization
+	// parameters may not.
+	if a.Provider == ProviderOAuth2 {
+		if err := validateAuthorizeQuery(a.Endpoints.Authorize); err != nil {
+			return err
+		}
+	}
 	switch a.Status {
 	case AppStatusOK, AppStatusInvalid:
 	default:
