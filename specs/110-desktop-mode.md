@@ -21,7 +21,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Not implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
-| [Store Key](#store-key) | D15 | Not implemented |
+| [Store Key](#store-key) | D15 | Implemented |
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
@@ -168,9 +168,9 @@ Rules:
 
 - A missing file holds no profile, no binding, and no fingerprint.
 - A process that reads the file, and finds it unreadable, not valid JSON, a
-  member it reads of the wrong type, a `profile` without `configFile`, or a
-  path that is not absolute, exits with code 1 and
-  `Cannot read Dagu Desktop settings <path>: <error>`.
+  member it reads of the wrong type, a `profile` without `configFile`, an
+  empty fingerprint in `storeKeys`, or a path that is not absolute, exits
+  with code 1 and `Cannot read Dagu Desktop settings <path>: <error>`.
 - A process reads the file once, when it starts. A change applies to
   processes that start later.
 
@@ -826,9 +826,10 @@ cannot be recovered. One key always gives one fingerprint.
   - with a key of another fingerprint, exits with code 1 and
     `Store key for <data folder> differs from the one Dagu Desktop recorded`
 - Without a fingerprint for its data folder, it generates a key only when
-  there is none and no store of the data folder holds a value encrypted
-  with a store key. With encrypted values and no key, it exits with code 1
-  and the `Store key missing` message above, before it opens any store.
+  there is none and no store of the data folder that encrypts values with
+  the store key, such as the secrets or the CLI contexts, holds a record.
+  With such a record and no key, it exits with code 1 and the
+  `Store key missing` message above, before it opens any store.
 - Dagu Desktop records the fingerprint of the
   [profile report](#profile-report) before the first start. When the
   report had no key, the desktop service reports the fingerprint of the

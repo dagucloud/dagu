@@ -503,6 +503,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Warnings = l.warnings
 	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
+	if cfg.Desktop, err = desktopMode(cfg); err != nil {
+		return nil, err
+	}
 	l.warnIgnoredVariables(cfg)
 
 	return cfg, nil

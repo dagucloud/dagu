@@ -38,6 +38,14 @@ func TestReadSettings(t *testing.T) {
 		assert.Equal(t, settingsFile, settings.File)
 	})
 
+	t.Run("StoreKeys", func(t *testing.T) {
+		writeSettings(t, settingsFile, `{"storeKeys": {"`+jsonPath(dataDir+string(filepath.Separator))+`": "fingerprint"}}`)
+		settings, err := ReadSettings()
+		require.NoError(t, err)
+		assert.Equal(t, "fingerprint", settings.StoreKeyFingerprint(dataDir))
+		assert.Empty(t, settings.StoreKeyFingerprint(filepath.Join(folder, "other")))
+	})
+
 	invalid := []struct {
 		name    string
 		content string
@@ -51,6 +59,12 @@ func TestReadSettings(t *testing.T) {
 			name:    "RelativePath",
 			content: `{"profile": {"configFile": "` + jsonPath(configFile) + `", "paths": {"paths.data_dir": "data"}}}`,
 			cause:   "profile.paths paths.data_dir \"data\" is not an absolute path",
+		},
+		{name: "RelativeStoreKeyFolder", content: `{"storeKeys": {"data": "fingerprint"}}`, cause: "storeKeys \"data\" is not an absolute path"},
+		{
+			name:    "EmptyFingerprint",
+			content: `{"storeKeys": {"` + jsonPath(dataDir) + `": ""}}`,
+			cause:   "has an empty fingerprint",
 		},
 	}
 	for _, tt := range invalid {

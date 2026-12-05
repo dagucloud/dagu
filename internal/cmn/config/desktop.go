@@ -30,6 +30,14 @@ var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 	return &settings, nil
 })
 
+// DesktopMode holds what a process in desktop mode reads from the Dagu
+// Desktop settings for its configuration.
+type DesktopMode struct {
+	// StoreKeyFingerprint is the fingerprint of the store key that Dagu
+	// Desktop records for Paths.DataDir, or empty when it records none.
+	StoreKeyFingerprint string
+}
+
 // desktopProfile is the profile that Dagu Desktop records, as Load applies
 // it to a desktop binary run without --dagu-home or --config.
 type desktopProfile struct {
@@ -186,6 +194,16 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	}
 	l.desktop = profile
 	return nil
+}
+
+// desktopMode returns, for a desktop binary, what it reads from the Dagu
+// Desktop settings for cfg, and nil for any other binary.
+func desktopMode(cfg *Config) (*DesktopMode, error) {
+	settings, err := desktopSettings()
+	if err != nil || settings == nil {
+		return nil, err
+	}
+	return &DesktopMode{StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir)}, nil
 }
 
 // applyDesktopPaths gives each paths.* setting of the desktop profile its

@@ -33,6 +33,9 @@ var folderOverride string
 type Settings struct {
 	// Profile is the desktop profile, or nil when the file records none.
 	Profile *Profile `json:"profile"`
+	// StoreKeys maps an absolute data folder to the fingerprint of the store
+	// key that Dagu Desktop records for it.
+	StoreKeys map[string]string `json:"storeKeys"`
 	// File is the settings file these settings came from.
 	File string `json:"-"`
 }
@@ -93,8 +96,8 @@ func Folder() (string, error) {
 
 // ReadSettings reads the settings file of the Desktop folder. A missing file
 // gives empty settings. A file that cannot be read, is not valid JSON, or
-// holds a member of the wrong type, a profile without a config file, or a
-// path that is not absolute gives a *SettingsError.
+// holds a member of the wrong type, a profile without a config file, a path
+// that is not absolute, or an empty fingerprint gives a *SettingsError.
 func ReadSettings() (Settings, error) {
 	folder, err := Folder()
 	if err != nil {
@@ -115,8 +118,23 @@ func ReadSettings() (Settings, error) {
 	if err := settings.Profile.validate(); err != nil {
 		return Settings{}, &SettingsError{Path: path, Err: err}
 	}
+	if err := validateStoreKeys(settings.StoreKeys); err != nil {
+		return Settings{}, &SettingsError{Path: path, Err: err}
+	}
 	settings.File = path
 	return settings, nil
+}
+
+// StoreKeyFingerprint returns the fingerprint recorded for dataDir, or empty
+// when the settings record none.
+func (s Settings) StoreKeyFingerprint(dataDir string) string {
+	dataDir = filepath.Clean(dataDir)
+	for _, folder := range slices.Sorted(maps.Keys(s.StoreKeys)) {
+		if filepath.Clean(folder) == dataDir {
+			return s.StoreKeys[folder]
+		}
+	}
+	return ""
 }
 
 func (p *Profile) validate() error {
@@ -132,6 +150,18 @@ func (p *Profile) validate() error {
 	for _, key := range slices.Sorted(maps.Keys(p.Paths)) {
 		if path := p.Paths[key]; !filepath.IsAbs(path) {
 			return fmt.Errorf("profile.paths %s %q is not an absolute path", key, path)
+		}
+	}
+	return nil
+}
+
+func validateStoreKeys(storeKeys map[string]string) error {
+	for _, folder := range slices.Sorted(maps.Keys(storeKeys)) {
+		if !filepath.IsAbs(folder) {
+			return fmt.Errorf("storeKeys %q is not an absolute path", folder)
+		}
+		if storeKeys[folder] == "" {
+			return fmt.Errorf("storeKeys %q has an empty fingerprint", folder)
 		}
 	}
 	return nil
