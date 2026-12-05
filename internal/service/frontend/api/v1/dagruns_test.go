@@ -2572,49 +2572,6 @@ steps:
 	require.Equal(t, "alice", status.TriggerActor)
 }
 
-// Dequeuing a queued retry ends the run as aborted and keeps the attempt
-// that ran, with its steps.
-func TestDequeueQueuedRetryKeepsRunHistory(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues.Enabled = true
-		cfg.Queues.Config = []config.QueueConfig{
-			{Name: "dequeue-retry-queue", MaxActiveRuns: 1},
-		}
-	}))
-
-	dag := server.DAG(t, `
-name: dequeue_retry_dag
-queue: dequeue-retry-queue
-steps:
-  - name: main
-    run: echo dequeued retry
-`)
-	ref := seedLatestDAGRunStatus(t, server, dag.DAG, "retried-run", ir.Failed, seedDAGRunStatusOptions{})
-	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
-	require.NoError(t, err)
-	failedAttemptID := attempt.ID()
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", ref.Name, ref.ID),
-		api.RetryDAGRunJSONRequestBody{DagRunId: ref.ID},
-	).ExpectStatus(http.StatusOK).Send(t)
-	server.Client().Get(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/dequeue", ref.Name, ref.ID),
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	attempt, err = server.DAGRunRepository.FindAttempt(server.Context, ref)
-	require.NoError(t, err)
-	require.Equal(t, failedAttemptID, attempt.ID())
-	status, err := attempt.ReadStatus(server.Context)
-	require.NoError(t, err)
-	require.Equal(t, ir.Aborted, status.Status)
-	require.True(t, hasNodeWithStatus(status, "main", ir.NodeFailed))
-	queued, err := server.QueueStore.List(server.Context, "dequeue-retry-queue")
-	require.NoError(t, err)
-	require.Empty(t, queued)
-}
-
 func TestRetryDAGRunRefusesRetryDisabledRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

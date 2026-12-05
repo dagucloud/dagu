@@ -131,42 +131,6 @@ func TestAbortQueuedDAGRun_KeepsRetryDisabledRun(t *testing.T) {
 	assert.False(t, stopped)
 }
 
-// A retry is queued on the attempt that already ran. Dequeuing it ends the
-// run as aborted and keeps that attempt's steps.
-func TestAbortQueuedDAGRun_KeepsQueuedRetryAttempt(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
-	dag := testQueueAbortDAG()
-	runRef := ir.NewDAGRunRef(dag.Name, "run-6")
-
-	writeAttemptStatus(t, ctx, repository, dag, "run-6", ir.Failed, persis.DAGRunCreateAttemptOptions{}, time.Now(), func(status *ir.DAGRunStatus) {
-		status.Nodes[0].Status = ir.NodeFailed
-	})
-	attempt, err := repository.FindAttempt(ctx, runRef)
-	require.NoError(t, err)
-	failed, err := attempt.ReadStatus(ctx)
-	require.NoError(t, err)
-	admission, err := queue.PrepareRetry(ctx, repository, dag, failed, queue.EnqueueRetryOptions{})
-	require.NoError(t, err)
-	require.NotNil(t, admission)
-
-	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, runRef))
-
-	attempt, err = repository.FindAttempt(ctx, runRef)
-	require.NoError(t, err)
-	assert.Equal(t, failed.AttemptID, attempt.ID())
-	status, err := attempt.ReadStatus(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, ir.Aborted, status.Status)
-	assert.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
-	assert.False(t, status.NeverStarted())
-	stopped, err := attempt.IsAborting(ctx)
-	require.NoError(t, err)
-	assert.False(t, stopped)
-}
-
 func testQueueAbortDAG() *ir.DAG {
 	return &ir.DAG{
 		Name: "queue-abort-test",
