@@ -160,7 +160,9 @@ Implemented so far:
   hosts. A `device_code` connection on a `public` client with a device
   URL signs in through [Device Code](#device-code) in the API, the CLI,
   and the UI: the Custom OAuth2 tile registers a public client and offers
-  the grant, and Connect and Reconnect show the user code.
+  the grant, and Connect and Reconnect show the user code. An app's
+  `authorization_params` ([OAuth App](#oauth-app)) in the API, the CLI's
+  `--auth-param`, and the Custom OAuth2 app form.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -376,6 +378,7 @@ A worker has neither.
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
+| `authorization_params` | `oauth2` only, optional: names and values that every authorization request of the app carries, such as `access_type=offline`. At most 16; a name has 1 to 64 characters without spaces, `=`, or `&`, and a value 1 to 512 bytes. A name that the request sets or that guards the sign-in is refused in any case: `response_type`, `response_mode`, `client_id`, `client_secret`, `client_assertion`, `client_assertion_type`, `redirect_uri`, `scope`, `state`, `code`, `code_challenge`, `code_challenge_method`, `code_verifier`, `grant_type`, `resource`, `request`, and `request_uri`. Not secret. The device code and client credentials grants send none of them |
 | `token_auth` | `oauth2` and `mcp` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
@@ -727,6 +730,10 @@ starter (UI or CLI)          Dagu server                       provider
   `oauth2` app whose `pkce` is off. Its `state` then holds no verifier.
 - A Google request also sends `access_type=offline` and `prompt=consent`,
   so the provider returns a refresh token on every connect.
+- An `oauth2` request also sends the app's `authorization_params`. When
+  the app's authorize URL is on `accounts.google.com`, it sends
+  `access_type=offline` and `prompt=consent` as well, unless
+  `authorization_params` sets them.
 - An `mcp` request also sends `resource` (RFC 8707).
 
 #### Callback
@@ -1599,8 +1606,8 @@ dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes
 dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
     [--grant authorization_code|device_code|client_credentials | --device-code] \
     [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
-    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
-    [--no-browser]
+    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post] \
+    [--auth-param KEY=VALUE]...] [--no-browser]
 dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
     [--workspace W]
 dagu connection list
