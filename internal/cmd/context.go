@@ -76,6 +76,8 @@ type Context struct {
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
 	runPlaced bool
+	// profile is what a start-all in desktop mode holds on its profile.
+	profile *profileHold
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -293,6 +295,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
 		logPeerTransport(ctx, commandName, cfg)
 	}
+	// Before any listener opens, the migration gate included, and before the
+	// scheduler takes its lock.
+	var profile *profileHold
+	if commandName == "start-all" {
+		if profile, err = holdProfile(ctx, cfg); err != nil {
+			return nil, err
+		}
+	}
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
@@ -458,6 +468,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		CLIContext:          selectedContext,
 		ContextName:         selectedContextName,
 		Scope:               scope,
+		profile:             profile,
 	}, nil
 }
 

@@ -41,6 +41,12 @@ func FreeSpace(path string) (uint64, error) {
 	return usage.Free, nil
 }
 
+// OnNetworkFileSystem reports whether path, which exists, is on a file system
+// that the operating system reports as remote, such as NFS or SMB.
+func OnNetworkFileSystem(path string) (bool, error) {
+	return onNetworkFileSystem(path)
+}
+
 func existingAncestor(path string) (string, error) {
 	current := filepath.Clean(path)
 	for {

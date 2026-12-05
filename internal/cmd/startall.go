@@ -137,6 +137,10 @@ func runStartAll(ctx *Context, _ []string) error {
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
 
+	// NewContext took the profile lock and the start lock.
+	profile := ctx.profile
+	defer profile.release()
+
 	// Create a signal-aware context for services (used for auth init and all service operations)
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
 	if _, err := serviceCtx.settings.DAGSettingsStore(); err != nil {
@@ -238,7 +242,14 @@ func runStartAll(ctx *Context, _ []string) error {
 	if cloudAccess != nil {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
-	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
+	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
+	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
+		profile.started()
+		// Quiet and headless servers print no banner.
+		if printBanner != nil {
+			printBanner(url)
+		}
+	}))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
@@ -338,7 +349,10 @@ func runStartAll(ctx *Context, _ []string) error {
 	}
 
 	// Start server
+	webCtx := profile.webContext(serviceCtx, serviceStopTimeout)
+	webReturned := make(chan struct{})
 	wg.Go(func() {
+		defer close(webReturned)
 		// Give scheduler and coordinator a moment to start
 		time.Sleep(100 * time.Millisecond)
 		logger.Info(serviceCtx, "Server initialization",
@@ -346,7 +360,7 @@ func runStartAll(ctx *Context, _ []string) error {
 			tag.Port(serviceCtx.Config.Server.Port),
 		)
 		serving.Store(true)
-		err := server.Serve(serviceCtx)
+		err := server.Serve(webCtx)
 		serving.Store(false)
 		if err != nil {
 			select {
@@ -371,6 +385,10 @@ func runStartAll(ctx *Context, _ []string) error {
 			logger.Error(ctx, "Service failed, shutting down", tag.Error(err))
 		}
 	}
+	// The listeners close under the start lock, which lasts until closed.
+	lockCtx, cancelLock := context.WithTimeout(ctx, serviceStopTimeout)
+	profile.stop(lockCtx)
+	cancelLock()
 	var received os.Signal
 	_ = errors.As(context.Cause(signalCtx), &received)
 	// Capture the signal before scheduler.Stop cancels its service context.
@@ -397,6 +415,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err := resourceService.Stop(ctx); err != nil {
 		logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
 	}
+	profile.closed(webStopped, webReturned, serviceStopTimeout)
 
 	if awaitStop(runsDone, &wg, serviceStopTimeout) {
 		logger.Info(ctx, "All services stopped gracefully")

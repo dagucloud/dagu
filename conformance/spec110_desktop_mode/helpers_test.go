@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -129,10 +130,13 @@ func requireTestTag(binary string) error {
 	return errors.New("DAGU_BIN was built without -tags " + testTag + ", so it would read your own Desktop folder")
 }
 
-// newInstall returns an install that runs binary with a new Desktop folder.
+// newInstall returns an install that runs binary with a new Desktop folder,
+// private to the user as Dagu Desktop creates it. A temporary folder itself
+// may let other accounts write it, as on the Windows runners of GitHub.
 func newInstall(t *testing.T, binary string) *desktopInstall {
 	t.Helper()
-	folder := t.TempDir()
+	folder := filepath.Join(t.TempDir(), "Dagu Desktop")
+	require.NoError(t, fileutil.MkdirPrivate(folder))
 	return &desktopInstall{
 		binary: binary,
 		dagu:   harness.NewRunner(t).WithBinary(binary),
