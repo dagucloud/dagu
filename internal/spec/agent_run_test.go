@@ -545,4 +545,16 @@ steps:
 	require.Error(t, err)
 	assert.Equal(t, 1, strings.Count(err.Error(), agentRunRefused))
 	assert.Less(t, strings.Index(err.Error(), "agent.run needs a prompt"), strings.Index(err.Error(), agentRunRefused))
+
+	// The refusal also follows an error outside the with block, and an
+	// error that stops the step before its with block is read.
+	for _, tc := range []struct{ step, failure string }{
+		{"timeout_sec: -1\n    with: { provider: claude, prompt: hello }", "timeout_sec must be >= 0"},
+		{"with: hello", "with must be an object"},
+	} {
+		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    "+tc.step+"\n")
+		require.Error(t, err, tc.step)
+		assert.Contains(t, err.Error(), tc.failure, tc.step)
+		assert.Equal(t, 1, strings.Count(err.Error(), agentRunRefused), tc.step)
+	}
 }

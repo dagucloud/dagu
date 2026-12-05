@@ -186,7 +186,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, ir.NewValidationError("action", nil, errAgentRunRefused))
+		return nil, nil, append(errs, agentRunRefusal())
 	}
 
 	compiled := *s
@@ -198,6 +198,22 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		compiled.With["model"] = run.Model
 	}
 	return &compiled, run, nil
+}
+
+// agentRunRefusal returns the refusal of an agent.run step. It follows every
+// other error of the step.
+func agentRunRefusal() error {
+	return ir.NewValidationError("action", nil, errAgentRunRefused)
+}
+
+// refuseFailedAgentRun appends the refusal to the errors of a compiled
+// agent.run step that fails a later check of the step. The errors of another
+// step stay as they are.
+func refuseFailedAgentRun(errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
+	if run == nil {
+		return errs
+	}
+	return append(errs, agentRunRefusal())
 }
 
 // validateAgentRunSteps refuses each agent.run step of the DAG, at any depth.
