@@ -240,13 +240,17 @@ fn register_with(
     }
     // A host that finds another running exits without failing, and systemd
     // does not start it again, so the other one stops first; it stops once
-    // this unit is ready to start.
-    if other_owns {
-        manager.systemctl(&["disable", "--now", other])?;
+    // this unit is ready to start. When the switch fails, the other
+    // installation keeps the service.
+    let switched = if other_owns {
+        manager.systemctl(&["disable", "--now", other])
+    } else {
+        Ok(())
     }
-    if let Err(err) = manager.systemctl(&["enable", "--now", installation.unit()]) {
-        // The other installation keeps the service when this one fails.
+    .and_then(|()| manager.systemctl(&["enable", "--now", installation.unit()]));
+    if let Err(err) = switched {
         if other_owns {
+            let _ = manager.systemctl(&["disable", installation.unit()]);
             let _ = manager.systemctl(&["enable", "--now", other]);
         }
         return Err(err);
