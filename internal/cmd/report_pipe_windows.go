@@ -21,7 +21,7 @@ func openReportPipe(handle uintptr) (*os.File, error) {
 		return nil, errors.New("names no open pipe: " + err.Error())
 	}
 	if kind != windows.FILE_TYPE_PIPE {
-		return nil, errors.New("names no pipe")
+		return nil, errors.New("names no open pipe")
 	}
 	if err := windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, 0); err != nil {
 		return nil, err

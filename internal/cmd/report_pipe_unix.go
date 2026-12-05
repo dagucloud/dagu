@@ -19,7 +19,7 @@ func openReportPipe(fd uintptr) (*os.File, error) {
 		return nil, errors.New("names no open pipe: " + err.Error())
 	}
 	if uint32(stat.Mode)&syscall.S_IFMT != syscall.S_IFIFO {
-		return nil, errors.New("names no pipe")
+		return nil, errors.New("names no open pipe")
 	}
 	syscall.CloseOnExec(int(fd))
 	return os.NewFile(fd, "report-pipe"), nil
