@@ -130,8 +130,8 @@ A valid trusted step:
     run: printf '%s' "$TOOL_CALLS" | jq -e 'index("shell") != null'
 ```
 
-The step `gate` needs `untrusted: false`, because in an agent DAG a step with `run` is untrusted by
-default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
+The step `gate` needs `untrusted: false`, because in a DAG with an agent node a step with `run` is
+untrusted by default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
 
 ## What the check cannot see
 

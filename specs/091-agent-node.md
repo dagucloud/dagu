@@ -19,16 +19,19 @@ The checks are:
 - a secret reference in `prompt` or `system`, through the step scope of
   [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step.
 - a reference to agent data in `prompt` or `system` ([Spec 104](104-agent-output.md))
+- `untrusted: false` on the step, and the [default](103-untrusted-steps.md#default-of-the-key) of
+  the key `untrusted` for the other steps of the DAG, with the interim refusal of Spec 103 for a
+  step that runs its process in a container or on another host
 
 The keys `dags`, `tools`, `skills` and `mcp_servers`, and the step key `output_schema`, give an
 error that names the key and says that this version does not support it yet. A step with
-`container` is refused. `dagu validate` prints every error of a step, and then one more error for
-each `agent.run` step: `agent.run is not supported by this version of Dagu yet`.
+`container` is refused. An agent node in the body of a `foreach` step or in a DAG of `type: agent`
+gets an error that names the place. `dagu validate` prints every error of a step, and then one more
+error for each `agent.run` step: `agent.run is not supported by this version of Dagu yet`.
 
 Not implemented: the runtime of the action, with the flags, the tool bridge, the mount of the
 skills, the typed result, `tool_calls` and the failure kinds; the admission errors of Spec 093; the
-default of the key `untrusted` for the other steps of an agent DAG; the UI contract; and the
-conformance tests.
+UI contract; and the conformance tests.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -112,7 +115,7 @@ These step keys apply to an agent node:
 | `retry_policy` | Optional. As for any step, with the rules of [Failure kinds](#failure-kinds). |
 | `repeat_policy` | Optional. [Spec 075](075-repeat-policy.md). Each repetition is a new execution of the step. |
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
-| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. Its DAG is an agent DAG: [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of its other steps. |
+| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of the other steps of its DAG. |
 
 An unknown key gives the unknown-field error of [Spec 002](002-yaml-schema.md#command), which does
 not include the value, so a mistyped key that holds a secret does not leak it.
