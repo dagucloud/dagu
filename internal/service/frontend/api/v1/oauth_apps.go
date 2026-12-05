@@ -79,6 +79,9 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
 	app.TokenAuth = connection.TokenAuth(valueOf(body.TokenAuth))
 	app.AuthorizationParams = valueOf(body.AuthorizationParams)
+	if err := app.CheckAuthorizeQuery(); err != nil {
+		return nil, badConnectionRequest(err.Error())
+	}
 	created, err := a.connectionStore.CreateApp(ctx, app)
 	if err != nil {
 		return nil, connectionWriteError("create OAuth app", err)
@@ -147,7 +150,13 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		if body.Tenant != nil {
 			app.Tenant = *body.Tenant
 		}
+		before := app.Endpoints
 		app.Endpoints = mergeEndpoints(app.Endpoints, body.Endpoints)
+		if authorizeURL(before) != authorizeURL(app.Endpoints) {
+			if err := app.CheckAuthorizeQuery(); err != nil {
+				return err
+			}
+		}
 		if body.Pkce != nil {
 			app.DisablePKCE = !*body.Pkce
 		}
@@ -307,6 +316,14 @@ func toTokenAuth(app *connection.App) *api.OAuthTokenAuth {
 	}
 	auth := api.OAuthTokenAuth(cmp.Or(app.TokenAuth, connection.TokenAuthBasic))
 	return &auth
+}
+
+// authorizeURL returns the authorize URL of e, or "".
+func authorizeURL(e *connection.Endpoints) string {
+	if e == nil {
+		return ""
+	}
+	return e.Authorize
 }
 
 func toAuthorizationParams(params map[string]string) *api.OAuthAuthorizationParams {

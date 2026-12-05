@@ -18,28 +18,33 @@ const (
 	maxAuthorizationParamValue = 512
 )
 
-// reservedAuthorizationParams are the parameters that the connect flow
-// sets, and those that would change where the code goes, how the client
-// authenticates, or which request the server reads.
-var reservedAuthorizationParams = []string{
-	"client_assertion",
-	"client_assertion_type",
+// signInParams are the parameters that an oauth2 app's authorization
+// request sets itself.
+var signInParams = []string{
 	"client_id",
-	"client_secret",
-	"code",
 	"code_challenge",
 	"code_challenge_method",
-	"code_verifier",
-	"grant_type",
 	"redirect_uri",
-	"request",
-	"request_uri",
-	"resource",
-	"response_mode",
 	"response_type",
 	"scope",
 	"state",
 }
+
+// reservedAuthorizationParams are signInParams and those that would
+// change where the code goes, how the client authenticates, or which
+// request the server reads. An oauth2 app's requests never set resource,
+// so its parameters may.
+var reservedAuthorizationParams = append(slices.Clone(signInParams),
+	"client_assertion",
+	"client_assertion_type",
+	"client_secret",
+	"code",
+	"code_verifier",
+	"grant_type",
+	"request",
+	"request_uri",
+	"response_mode",
+)
 
 // validateAuthorizationParams refuses a reserved name, in any case, a name
 // that holds a credential, as an endpoint URL's query may not, and
@@ -64,20 +69,25 @@ func validateAuthorizationParams(params map[string]string) error {
 	return nil
 }
 
-// validateAuthorizeQuery refuses an authorize URL whose query names a
-// reserved parameter, which the request would then send twice.
-func validateAuthorizeQuery(raw string) error {
-	u, err := url.Parse(raw)
+// CheckAuthorizeQuery reports, with ErrInvalid, an oauth2 app whose
+// authorize URL query names a parameter that the authorization request
+// sets itself, which the request would then send twice. Call it when the
+// URL is set; a stored app is never refused for it.
+func (a *App) CheckAuthorizeQuery() error {
+	if a.Provider != ProviderOAuth2 || a.Endpoints == nil {
+		return nil
+	}
+	u, err := url.Parse(a.Endpoints.Authorize)
 	if err != nil {
-		return nil // validateEndpointURL reports it.
+		return nil // Validate reports it.
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return nil // validateEndpointURL reports it.
+		return nil // Validate reports it.
 	}
 	for name := range query {
-		if reservedAuthorizationParam(name) {
-			return invalidf("authorize URL: its query names %q, which Dagu sets or protects", name)
+		if slices.Contains(signInParams, strings.ToLower(name)) {
+			return invalidf("authorize URL: its query names %q, which the sign-in request sets itself", name)
 		}
 	}
 	return nil

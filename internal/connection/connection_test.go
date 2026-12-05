@@ -155,8 +155,10 @@ func TestTokenEndpoint(t *testing.T) {
 
 // An oauth2 app's authorization parameters may not set what the connect
 // flow sets or what guards the sign-in, in any case, nor name a
-// credential, and are bounded. Its authorize URL's query may not set a
-// reserved name either. No other provider takes them.
+// credential, and are bounded. No other provider takes them. An oauth2
+// request never sets resource, so the parameters may. A stored authorize
+// URL is never refused for its query, which is checked only when it is
+// set.
 func TestAppAuthorizationParams(t *testing.T) {
 	t.Parallel()
 	many := make(map[string]string)
@@ -175,7 +177,8 @@ func TestAppAuthorizationParams(t *testing.T) {
 		{name: "RedirectURIUpperCase", params: map[string]string{"Redirect_URI": "https://evil.example"}, wantErr: `"Redirect_URI" is one that Dagu sets`},
 		{name: "CodeChallenge", params: map[string]string{"code_challenge": "x"}, wantErr: "is one that Dagu sets"},
 		{name: "RequestURI", params: map[string]string{"request_uri": "urn:x"}, wantErr: "is one that Dagu sets"},
-		{name: "Resource", params: map[string]string{"resource": "https://api.example.com"}, wantErr: "is one that Dagu sets"},
+		{name: "Resource", params: map[string]string{"resource": "https://api.example.com"}},
+		{name: "ResponseMode", params: map[string]string{"response_mode": "form_post"}, wantErr: "is one that Dagu sets"},
 		{name: "EmptyValue", params: map[string]string{"prompt": ""}, wantErr: "a value has 1 to 512 bytes"},
 		{name: "LongValue", params: map[string]string{"prompt": strings.Repeat("v", 513)}, wantErr: "a value has 1 to 512 bytes"},
 		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 bytes"},
@@ -184,8 +187,7 @@ func TestAppAuthorizationParams(t *testing.T) {
 		{name: "APIKey", params: map[string]string{"api_key": "k"}, wantErr: `"api_key" names a credential`},
 		{name: "AccessToken", params: map[string]string{"access_token": "t"}, wantErr: `"access_token" names a credential`},
 		{name: "CamelCaseSecret", params: map[string]string{"clientSecret": "s"}, wantErr: `"clientSecret" names a credential`},
-		{name: "AuthorizeQuery", authorize: "https://auth.example.com/authorize?access_type=offline"},
-		{name: "AuthorizeQueryState", authorize: "https://auth.example.com/authorize?STATE=x", wantErr: `authorize URL: its query names "STATE"`},
+		{name: "StoredAuthorizeQuery", authorize: "https://auth.example.com/authorize?state=x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

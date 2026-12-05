@@ -15446,7 +15446,7 @@ paths:
   /connection-providers:
     get:
       summary: "List connection providers"
-      description: "Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user."
+      description: "Lists every provider, with available false for one this server cannot connect yet, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user."
       operationId: "listConnectionProviders"
       tags:
         - "connections"
@@ -26380,7 +26380,7 @@ components:
       type: object
       additionalProperties:
         type: string
-      description: "oauth2 only: parameters that every authorization URL of the app carries beyond those Dagu sets, such as access_type=offline. At most 16; a name has 1 to 64 bytes without spaces, control characters, '=', or '&', and a value 1 to 512 bytes without control characters. Names that Dagu sets or that guard the sign-in are refused, in any case: response_type, response_mode, client_id, client_secret, client_assertion, client_assertion_type, redirect_uri, scope, state, code, code_challenge, code_challenge_method, code_verifier, grant_type, resource, request, and request_uri. So is a name that holds a credential, as for an endpoint URL's query: one ending in secret, token, password, or key, or sig, ignoring case and '_', '-', and '.'. The authorize URL's own query may not name a reserved parameter, and a name it has keeps its value. An app whose authorization URL is on accounts.google.com also sends access_type=offline and prompt=consent unless it sets them. The device code and client credentials grants send none. In a change, the object replaces the stored parameters, and an empty one clears them."
+      description: "oauth2 only: parameters that every authorization URL of the app carries beyond those Dagu sets, such as access_type=offline. At most 16; a name has 1 to 64 bytes without spaces, control characters, '=', or '&', and a value 1 to 512 bytes without control characters. Names that Dagu sets or that guard the sign-in are refused, in any case: response_type, response_mode, client_id, client_secret, client_assertion, client_assertion_type, redirect_uri, scope, state, code, code_challenge, code_challenge_method, code_verifier, grant_type, request, and request_uri. resource is allowed, since an oauth2 request never sets it. So is a name that holds a credential refused, as for an endpoint URL's query: one ending in secret, token, password, or key, or sig, ignoring case and '_', '-', and '.'. A name that the authorize URL's own query has keeps its value. When an authorize URL is set, on create or in a change of it, its query may not name response_type, client_id, redirect_uri, scope, state, code_challenge, or code_challenge_method, which the sign-in request sets itself; a stored URL is never refused for it. An app whose authorization URL is on accounts.google.com also sends access_type=offline and prompt=consent unless it sets them. The device code and client credentials grants send none. In a change, the object replaces the stored parameters, and an empty one clears them."
 
     OAuthAppEndpoints:
       type: object
