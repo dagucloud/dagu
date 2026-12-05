@@ -35,6 +35,16 @@ func (e desktopMigrationError) Error() string {
 	return fmt.Sprintf("The data in %s needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.", e.dataDir)
 }
 
+// migrationServer is what a server brings to the migration of state: the
+// instance that its health names, its hold on the profile, whose local
+// socket it serves, and the report pipe of the desktop service. The zero
+// value is that of another command.
+type migrationServer struct {
+	instance serverInstance
+	hold     *profileHold
+	report   *reportPipe
+}
+
 // migrateState moves v2 state into the state directories of projects before
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
@@ -42,10 +52,10 @@ func (e desktopMigrationError) Error() string {
 // was migrated, since the process then does not see it. In desktop mode only
 // the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
 // a server, scheduler, or coordinator answers its health endpoint with the
-// progress and the identity of instance, and every other request with 503;
-// a socket server answers on the local socket of hold too, and the desktop
-// service's health reports admission closed.
-func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, instance serverInstance, hold *profileHold) error {
+// progress and the identity of the server's instance, and every other
+// request with 503; a socket server answers on its local socket too, and
+// the desktop service's health reports admission closed.
+func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
 	}
@@ -62,12 +72,12 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 		return desktopMigrationError{dataDir: cfg.Paths.DataDir}
 	}
 
-	endpoints, err := migrationGateEndpoints(ctx, cmdName, cfg, hold)
+	endpoints, err := migrationGateEndpoints(ctx, cmdName, cfg, server.hold)
 	if err != nil {
 		return err
 	}
 	if len(endpoints) > 0 {
-		opts := []healthcheck.GateOption{healthcheck.WithInstance(instance.id, string(instance.profileID))}
+		opts := []healthcheck.GateOption{healthcheck.WithInstance(server.instance.id, string(server.instance.profileID))}
 		if isDesktopService(cfg) {
 			opts = append(opts, healthcheck.WithAdmission())
 		}
@@ -80,8 +90,42 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 				logger.Warn(ctx, "Failed to stop the migration health gate", tag.Error(err))
 			}
 		}()
+		if isDesktopService(cfg) {
+			if err := reportGate(ctx, cfg, server, gate); err != nil {
+				return err
+			}
+		}
 	}
 	return migrator.Run(ctx)
+}
+
+// reportGate writes the report line of the desktop service once its gate
+// listens, as the web server does once it listens (Spec 110). On port 0 the
+// service keeps the port that the gate got, so the URL it reported stays
+// valid after the migration.
+func reportGate(ctx context.Context, cfg *config.Config, server migrationServer, gate *healthcheck.MigrationGate) error {
+	tcp, tcpErr := gate.Listening(gateTCPEndpoint)
+	var socketErr error
+	if server.hold.servesSocket() {
+		_, socketErr = gate.Listening(gateSocketEndpoint)
+	}
+	var url string
+	if addr, ok := tcp.(*net.TCPAddr); ok {
+		basePath, err := frontend.BasePath(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		scheme := "http"
+		if cfg.Server.TLS != nil {
+			scheme = "https"
+		}
+		url = scheme + "://" + addr.String() + basePath
+		cfg.Server.Port = addr.Port
+	} else {
+		logger.Warn(ctx, "Serving without TCP while migrating state", tag.Error(tcpErr))
+	}
+	server.report.send(ctx, newLaunchReport(ctx, server.instance.id, url, tcpErr, socketErr, cfg.Paths.DataDir))
+	return nil
 }
 
 // warnMigrated warns when the state in paths.data_dir was migrated to
@@ -97,9 +141,16 @@ func warnMigrated(ctx context.Context, cfg *config.Config) {
 	}
 }
 
+// The gate endpoints of a server, in order.
+const (
+	gateTCPEndpoint = iota
+	gateSocketEndpoint
+)
+
 // migrationGateEndpoints returns where the command serves its health
-// endpoint: for a socket server, also the local socket of hold, unless it
-// cannot listen.
+// endpoint: for a server, TCP and, for a socket server, the local socket of
+// hold. The socket, and TCP in the desktop service, may fail to listen
+// without stopping the server, as the web server's do.
 func migrationGateEndpoints(ctx context.Context, cmdName string, cfg *config.Config, hold *profileHold) ([]healthcheck.GateEndpoint, error) {
 	switch cmdName {
 	case "server", "start-all":
@@ -110,6 +161,7 @@ func migrationGateEndpoints(ctx context.Context, cmdName string, cfg *config.Con
 		endpoint := healthcheck.GateEndpoint{
 			Addr:       net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
 			HealthPath: healthPath,
+			Optional:   isDesktopService(cfg),
 		}
 		if tlsCfg := cfg.Server.TLS; tlsCfg != nil {
 			cert, err := tls.LoadX509KeyPair(tlsCfg.CertFile, tlsCfg.KeyFile)
@@ -118,9 +170,19 @@ func migrationGateEndpoints(ctx context.Context, cmdName string, cfg *config.Con
 			}
 			endpoint.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		}
-		endpoints := []healthcheck.GateEndpoint{endpoint}
-		if socket := hold.listenSocket(ctx); socket != nil {
-			endpoints = append(endpoints, healthcheck.GateEndpoint{Listener: socket, HealthPath: healthPath})
+		endpoints := []healthcheck.GateEndpoint{gateTCPEndpoint: endpoint}
+		if hold.servesSocket() {
+			endpoints = append(endpoints, healthcheck.GateEndpoint{
+				HealthPath: healthPath,
+				Listen: func() (net.Listener, error) {
+					listener, err := hold.listenSocket(ctx)
+					if err != nil {
+						logger.Warn(ctx, "Local socket unavailable: "+err.Error())
+					}
+					return listener, err
+				},
+				Optional: true,
+			})
 		}
 		return endpoints, nil
 	case "scheduler":
