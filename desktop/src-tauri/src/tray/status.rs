@@ -9,7 +9,7 @@ use crate::service::{State, Status};
 use crate::window::Report;
 
 /// The health status of a server that waits to migrate its state.
-const MIGRATING: &str = "migrating";
+pub(super) const MIGRATING: &str = "migrating";
 const ADMISSION_CLOSED: &str = "closed";
 
 /// The state of the web UI.

@@ -28,6 +28,8 @@ const PROFILE_ID_LENGTH: usize = 64;
 const PROFILE_KEY_LENGTH: usize = 16;
 /// The folder of the private discovery records in the runtime folder.
 const RECORDS_FOLDER: &str = "web-servers";
+/// The path of the REST API without `base_path` or `api_base_path`.
+const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
 
 /// Why the window cannot reach Dagu, in words for the user.
@@ -183,6 +185,25 @@ impl Locator {
             coordinator: server.coordinator,
             refused: call(&socket, "GET", &target, &[]).err(),
         })
+    }
+
+    /// Checks the desktop service that the host started as instance_id, at
+    /// the default API path, and returns its health. It needs no discovery
+    /// record, which a service writes only after a migration wait (Spec
+    /// 110, Migration Wait).
+    pub(crate) fn service_health(&self, instance_id: &str) -> Result<Health, Unavailable> {
+        let profile = self
+            .profile
+            .as_deref()
+            .map_err(|err| Unavailable(err.clone()))?;
+        let server = Server {
+            instance_id: instance_id.to_owned(),
+            api_path: DEFAULT_API_PATH.to_owned(),
+            base_path: String::new(),
+            url: None,
+            coordinator: None,
+        };
+        Ok(self.dial(profile, &server)?.1)
     }
 
     /// Returns the address a browser opens, of the server that a check
@@ -450,7 +471,7 @@ pub(super) mod testing {
 
     pub(in crate::window) const PROFILE: &str =
         "3c9e000000000000000000000000000000000000000000000000000000000a41";
-    const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
+    pub(in crate::window) const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
 
     /// A request that the fake server received.
     #[derive(Debug)]
@@ -613,6 +634,21 @@ mod tests {
         fs::set_permissions(shared.run(), fs::Permissions::from_mode(0o755)).unwrap();
         let err = shared.locator().connect().err().unwrap();
         assert!(err.0.contains("must be private"), "{}", err.0);
+    }
+
+    // A service that waits to migrate answers health before it writes its
+    // discovery record.
+    #[test]
+    fn service_health_needs_no_record() {
+        let desktop = Desktop::new(PROFILE, no_reply);
+        let records = desktop.run().join(RECORDS_FOLDER);
+        fs::remove_dir_all(&records).unwrap();
+
+        let health = desktop.locator().service_health(testing::INSTANCE).unwrap();
+
+        assert_eq!(health.scheduler.as_deref(), Some("active"));
+        assert!(desktop.locator().report().is_err());
+        assert!(desktop.locator().service_health("other").is_err());
     }
 
     #[test]

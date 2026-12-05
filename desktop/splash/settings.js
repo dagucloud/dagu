@@ -66,5 +66,8 @@
     );
   }
 
+  // Dagu may have changed since the page last read it, as when the tray
+  // started it.
+  window.addEventListener('focus', () => load().catch(() => {}));
   load().catch((err) => say(String(err)));
 })();
