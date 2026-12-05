@@ -14,15 +14,10 @@ import (
 
 // inferHarnessSkillTools runs after steps and inherited defaults are composed.
 func inferHarnessSkillTools(dag *ir.DAG) error {
-	steps := slices.Clone(dag.Steps)
-	for _, handler := range []*ir.Step{
-		dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success,
-		dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait,
-	} {
-		if handler != nil {
-			steps = append(steps, *handler)
-		}
-	}
+	var steps []ir.Step
+	walkSteps(dag, func(step ir.Step, _ string) {
+		steps = append(steps, step)
+	})
 	needed := false
 	for _, step := range steps {
 		if step.ExecutorConfig.Type != "harness" {
@@ -106,6 +101,7 @@ func addHarnessSkillNode(dag *ir.DAG) error {
 	if nodeIndex == -1 {
 		cfg.Packages = append(cfg.Packages, ir.ToolPackage{
 			Name: "node", Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, Commands: commands,
+			Registry: ir.HarnessSkillRegistry(cfg.Registry),
 		})
 	} else {
 		pkg := &cfg.Packages[nodeIndex]

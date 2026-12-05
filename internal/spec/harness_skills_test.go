@@ -128,3 +128,39 @@ steps:
 `))
 	require.ErrorContains(t, err, "not supported for provider")
 }
+
+func TestHarnessSkillsInferNodeInForeach(t *testing.T) {
+	t.Parallel()
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: loop
+    foreach:
+      items: [one]
+      steps:
+        - id: implement
+          action: harness.run
+          with:
+            provider: codex
+            skills:
+              - source: owner/repo
+                name: implement
+            prompt: Implement
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Tools)
+	require.Len(t, dag.Tools.Packages, 1)
+	require.Equal(t, "nodejs/node", dag.Tools.Packages[0].Package)
+}
+
+func TestHarnessSkillsCustomRegistry(t *testing.T) {
+	t.Parallel()
+	registry := &ir.ToolRegistry{Type: "local", Path: "/tmp/registry.yaml"}
+	dag := &ir.DAG{Tools: &ir.ToolConfig{
+		Registry: registry,
+		Packages: []ir.ToolPackage{{Package: "example/tool", Version: "v1.0.0"}},
+	}}
+	require.NoError(t, addHarnessSkillNode(dag))
+	require.Equal(t, registry, dag.Tools.Registry)
+	require.Empty(t, dag.Tools.Packages[0].Registry)
+	require.Equal(t, ir.HarnessSkillRegistry(registry), dag.Tools.Packages[1].Registry)
+}

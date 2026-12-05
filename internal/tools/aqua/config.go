@@ -130,6 +130,19 @@ func RenderConfigForPlatform(cfg *ir.ToolConfig, platform string) ([]byte, error
 		Registries: []registryEntry{registry},
 		Packages:   make([]packageEntry, 0, len(cfg.Packages)),
 	}
+	// Only the internally inferred Node package needs a second registry.
+	// Keep the primary registry and its default resolution for explicit tools.
+	skillRegistry := ir.HarnessSkillRegistry(cfg.Registry)
+	if skillRegistry != "" {
+		for _, pkg := range cfg.Packages {
+			if pkg.Package == "nodejs/node" && pkg.Registry == skillRegistry {
+				file.Registries = append(file.Registries, registryEntry{
+					Name: skillRegistry, Type: "standard", Ref: ir.DefaultAquaStandardRegistryRef,
+				})
+				break
+			}
+		}
+	}
 	for _, pkg := range cfg.Packages {
 		if strings.TrimSpace(pkg.Package) == "" {
 			return nil, fmt.Errorf("package is required")

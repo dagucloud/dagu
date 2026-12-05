@@ -58,8 +58,8 @@ type providerConfig struct {
 	flags      map[string]any
 	managed    bool
 	required   bool
-	modeReason string
-	skillAgent string
+	modeReason  string
+	skillAgent  string
 }
 
 type containerRunResult struct {

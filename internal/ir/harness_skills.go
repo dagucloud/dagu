@@ -87,3 +87,17 @@ func HarnessSkillAgent(provider string) (string, bool) {
 		return "", false
 	}
 }
+
+// HarnessSkillRegistry returns a distinct standard-registry alias for inferred
+// Node when the workflow's explicit tools use a non-standard registry.
+// The reference is part of the alias so the toolset cache key includes it.
+func HarnessSkillRegistry(registry *ToolRegistry) string {
+	if registry == nil || strings.TrimSpace(registry.Type) == "" || strings.TrimSpace(registry.Type) == "standard" {
+		return ""
+	}
+	name := "dagu-skills-standard-" + DefaultAquaStandardRegistryRef
+	if strings.TrimSpace(registry.Name) == name {
+		name += "-fallback"
+	}
+	return name
+}

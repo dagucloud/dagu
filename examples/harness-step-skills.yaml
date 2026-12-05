@@ -12,6 +12,6 @@ steps:
         - provider: opencode
           managed: false
       skills:
-        - source: obra/superpowers
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
           name: test-driven-development
       prompt: Implement the approved plan using test-driven development.
