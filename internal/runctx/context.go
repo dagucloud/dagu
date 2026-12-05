@@ -54,11 +54,11 @@ type Context struct {
 	// ScheduleWindow is the same window, as child runs inherit it.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, as ${dates.NAME} inserts them.
-	Dates                cmnvalue.Values
-	DAG                  *ir.DAG
-	DAGLoader            DAGLoader
-	BaseEnv              *config.BaseEnv
-	EnvScope             *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	Dates     cmnvalue.Values
+	DAG       *ir.DAG
+	DAGLoader DAGLoader
+	BaseEnv   *config.BaseEnv
+	EnvScope  *cmnvalue.EnvScope // Unified environment scope for runtime variables
 	// HarnessSkillToolEnvs is worker-local tooling, intentionally excluded
 	// from the shared DAG scope and inherited/remote run environments.
 	HarnessSkillToolEnvs map[string]string
