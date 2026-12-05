@@ -55,18 +55,24 @@ func configureSkillProvider(cfg *providerConfig) error {
 }
 
 // validateSkillWorkingDirectory keeps native skill discovery rooted at the
-// Dagu step directory. Codex's --cd must not silently change that root.
+// Dagu step directory. Provider directory overrides must not change that root.
 func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
-	if cfg.name != "codex" {
+	var key string
+	switch cfg.name {
+	case "codex":
+		key = "cd"
+	case "opencode":
+		key = "dir"
+	default:
 		return nil
 	}
-	raw, ok := cfg.flags["cd"]
+	raw, ok := cfg.flags[key]
 	if !ok || raw == nil {
 		return nil
 	}
 	cd, ok := raw.(string)
 	if !ok {
-		return errors.New("harness: with.cd must be a single directory when using skills; use step working_dir")
+		return fmt.Errorf("harness: with.%s must be a single directory when using skills; use step working_dir", key)
 	}
 	if cd == "" {
 		return nil
@@ -79,7 +85,7 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 		cd = filepath.Join(base, cd)
 	}
 	if filepath.Clean(cd) != base {
-		return errors.New("harness: with.cd differs from the skill installation directory; use step working_dir instead")
+		return fmt.Errorf("harness: with.%s differs from the skill installation directory; use step working_dir instead", key)
 	}
 	return nil
 }
@@ -439,12 +445,19 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(dest); err == nil {
-		return fmt.Errorf("existing project skill %q appeared during installation; refusing to overwrite", name)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	// External project tools do not take Dagu's lock. An atomic no-replace
+	// rename protects even an empty directory created by such a tool.
+	if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
+		if _, statErr := os.Lstat(dest); statErr == nil {
+			existing, treeErr := skillTree(dest)
+			if treeErr == nil && maps.Equal(wanted, existing) {
+				return nil
+			}
+			return fmt.Errorf("existing project skill %q differs from requested source; refusing to overwrite", name)
+		}
 		return err
 	}
-	return fileutil.Rename(temp, dest)
+	return nil
 }
 
 // waitSkillLock waits for the current publisher without blocking cancellation.

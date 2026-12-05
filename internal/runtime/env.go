@@ -92,6 +92,45 @@ func (e Env) UserEnvsMap() map[string]string {
 	return e.Scope.AllUserEnvs()
 }
 
+// withInferredSkillToolEnvs prepends the Aqua bin directory without
+// replacing a DAG-defined (possibly secret) PATH with the worker's base PATH.
+func withInferredSkillToolEnvs(scope *cmnvalue.EnvScope, toolEnvs map[string]string) *cmnvalue.EnvScope {
+	entries := maps.Clone(toolEnvs)
+	workerPath := entries["PATH"]
+	delete(entries, "PATH")
+	scope = scope.WithEntries(entries, cmnvalue.EnvSourceDAGEnv)
+	if workerPath == "" {
+		return scope
+	}
+	bin, _, _ := strings.Cut(workerPath, string(os.PathListSeparator))
+	path, ok := scope.GetEntry("PATH")
+	if !ok {
+		// On Windows the effective key may be spelled Path.
+		if os.PathSeparator == '\\' {
+			for key := range scope.ToMap() {
+				if strings.EqualFold(key, "PATH") {
+					path, ok = scope.GetEntry(key)
+					break
+				}
+			}
+		}
+	}
+	if !ok {
+		return scope.WithEntry("PATH", workerPath, cmnvalue.EnvSourceDAGEnv)
+	}
+	if path.Source == cmnvalue.EnvSourceSecret && path.Value != "" {
+		// Keep the original value masked as well as the augmented PATH.
+		scope = scope.WithMaskedSecrets(map[string]string{"inferred_skill_original_path": path.Value})
+	}
+	path.Key = "PATH"
+	if path.Value == "" {
+		path.Value = bin
+	} else {
+		path.Value = bin + string(os.PathListSeparator) + path.Value
+	}
+	return scope.WithEnvEntries([]cmnvalue.EnvEntry{path})
+}
+
 // NewEnv creates a new Env configured for executing the provided step.
 // It resolves the step's working directory and sets initial per-step environment
 // variables: PWD to the resolved working directory and the DAG run step name.
@@ -149,7 +188,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
 		step.Container == nil && step.Nodes == nil {
 		if skills, err := ir.ParseHarnessSkills(step.ExecutorConfig.Config["skills"]); err == nil && len(skills) > 0 {
-			scope = scope.WithEntries(rCtx.HarnessSkillToolEnvs, cmnvalue.EnvSourceDAGEnv)
+			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
 		}
 	}
 	scope = scope.WithEnvEntries(foreachParentEntries)
