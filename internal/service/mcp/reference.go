@@ -348,7 +348,7 @@ Errors:
 - resource_unavailable when no coordinator is running or reachable, or the server lacks the peer token, for add_worker; resource_unavailable or internal_error for other runtime failures.
 - An add_worker error carries reason, a stable name such as no_coordinator, older_coordinator, coordinator_refused, coordinator_conflict, or retry_later, when the REST API gives one; after retry_later, call again shortly. Branch on reason, not message.
 - A refused start or enqueue carries reason run_id_exists when the DAG already has a run with the requested dagRunId, as after an earlier call with that ID; singleton_running or singleton_queued for a singleton conflict; or service_running when a DAG with a restart_policy has another active run. The reason names the check that refused: a stored-DAG start checks singleton and restart_policy before dagRunId, and a stored-DAG enqueue with a taken dagRunId fails as internal_error without a reason.
-- A refused stop carries reason not_running, with the run's status label in details.status, when the run is not running and has nothing pending to cancel, or waiting_sub_run for a waiting sub DAG-run, whose root run is the one to stop.`,
+- A refused stop carries reason not_running, with the run's status label in details.status, when the run is not running and has nothing pending to cancel, or waiting_sub_run for a waiting run that records a parent run. Stop a sub DAG-run through its root run: a sub DAG-run named by its own name and dagRunId is resource_not_found.`,
 		},
 		{
 			topic:       "notifications",

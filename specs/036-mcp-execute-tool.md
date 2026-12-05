@@ -265,7 +265,10 @@ taken `dagRunId` fails as `internal_error` without a reason.
 | `singleton_queued` | `conflict` | `singleton` is set and the DAG has a queued run. |
 | `service_running` | `conflict` | The DAG sets `restart_policy` and another of its runs is active. |
 | `not_running` | `invalid_tool_input` | `stop` names a run that is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `details.status` holds the run's status label, such as `queued` or `succeeded`. |
-| `waiting_sub_run` | `invalid_tool_input` | `stop` names a waiting sub DAG-run. Its root DAG-run is the one to stop. |
+| `waiting_sub_run` | `invalid_tool_input` | `stop` names a waiting run that records a parent DAG-run. Its root DAG-run is the one to stop. |
+
+`stop` acts on a sub DAG-run through its root DAG-run. A sub DAG-run named
+by its own `name` and `dagRunId` is `resource_not_found`.
 
 Common conditions map to codes as follows:
 

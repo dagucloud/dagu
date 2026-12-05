@@ -3027,6 +3027,34 @@ steps:
 	require.Equal(t, ir.Waiting, test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref).Status)
 }
 
+// A sub DAG-run is stopped through its root run: a stop that names a child
+// stored under its root by the child's own name and ID finds no run.
+func TestTerminateDAGRunNotFoundForStoredSubRun(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	parent := server.DAG(t, "name: stop_sub_parent\nsteps:\n  - name: main\n    run: echo hi\n")
+	child := server.DAG(t, "name: stop_sub_child\nsteps:\n  - name: approve\n    run: echo hi\n    approval:\n      prompt: Approve\n")
+	root := seedLatestDAGRunStatus(t, server, parent.DAG, "stop-sub-root", ir.Waiting, seedDAGRunStatusOptions{})
+
+	attempt, err := server.DAGRunRepository.CreateAttempt(server.Context, child.DAG, time.Now(), "stop-sub-child",
+		persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(server.Context))
+	status := ir.InitialStatus(child.DAG)
+	status.DAGRunID = "stop-sub-child"
+	status.AttemptID = attempt.ID()
+	status.Status = ir.Waiting
+	status.Root = root
+	status.Parent = root
+	require.NoError(t, attempt.Write(server.Context, status))
+	require.NoError(t, attempt.Close(server.Context))
+
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/stop", child.Name, "stop-sub-child"), nil,
+	).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
 // A stop of a run with nothing to stop names the run's status, so a caller
 // can tell a run that has not started or has ended from other refusals.
 func TestTerminateDAGRunRefusesRunThatIsNotRunning(t *testing.T) {
