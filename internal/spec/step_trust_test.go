@@ -1233,6 +1233,27 @@ steps:
 			wants: []string{"steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
+			// untrusted: false from a template would let a body step escape
+			// the default of a DAG with an agent.run step.
+			name: "untrusted false from an action template on a foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: false
+      run: ./test.sh
+steps:` + trustAgentStep + `
+  - id: each
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.verify
+`,
+			wants: []string{"steps[1].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "untrusted from an action template on a nested foreach body step",
 			yaml: `
 actions:

@@ -220,7 +220,7 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(bodyPath+".secrets", body.Secrets,
 				errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
 		}
-		if body.UntrustedKey != nil && *body.UntrustedKey {
+		if body.UntrustedKey != nil {
 			errs = append(errs, ir.NewValidationError(bodyPath+".untrusted", nil,
 				errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
 		}
