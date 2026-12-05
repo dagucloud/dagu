@@ -41,10 +41,15 @@ func FreeSpace(path string) (uint64, error) {
 	return usage.Free, nil
 }
 
-// OnNetworkFileSystem reports whether path, which exists, is on a file system
-// that the operating system reports as remote, such as NFS or SMB.
+// OnNetworkFileSystem reports whether path is on a file system that the
+// operating system reports as remote, such as NFS or SMB. A path that does
+// not exist yet is judged by its nearest existing ancestor.
 func OnNetworkFileSystem(path string) (bool, error) {
-	return onNetworkFileSystem(path)
+	existing, err := existingAncestor(path)
+	if err != nil {
+		return false, err
+	}
+	return onNetworkFileSystem(existing)
 }
 
 func existingAncestor(path string) (string, error) {

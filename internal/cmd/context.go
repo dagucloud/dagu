@@ -316,6 +316,10 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
 		logPeerTransport(ctx, commandName, desktopCoord.clientConfig(cfg))
 	}
+	// Before the profile lock, which a socket server takes.
+	if err := applyDesktopService(ctx, cfg); err != nil {
+		return nil, err
+	}
 	// The desktop service watches its lifeline and the stopping signals from
 	// here, so that a stop also ends a wait for the profile's locks or for a
 	// migration, and none is lost before its services start.

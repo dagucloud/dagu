@@ -6,8 +6,10 @@ package spec110_desktop_mode
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -169,6 +171,49 @@ func TestDesktopReportEligibility(t *testing.T) {
 			result.ExpectExitCode(0)
 			assert.Equal(t, want, decodeReport(t, result).Eligibility)
 			result.ExpectStdoutNotContains(basicPassword)
+		})
+	}
+}
+
+// TestDesktopReportRuntimeFolder shows the verdict for a runtime folder that
+// a socket server could not use: one that is not private, and one whose
+// socket path is longer than any OS allows. The report creates no folder.
+func TestDesktopReportRuntimeFolder(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// prepare breaks a rule of the runtime folder of install, and
+		// reports whether it created the folder.
+		prepare func(t *testing.T, install *desktopInstall) bool
+	}{
+		{"NotPrivate", func(t *testing.T, install *desktopInstall) bool {
+			// A new folder gets what its parent passes on: the mode without
+			// the umask, or on Windows an inherited access list.
+			run := filepath.Join(install.folder, runtimeFolder)
+			require.NoError(t, os.Mkdir(run, 0o750))
+			require.NoError(t, os.Chmod(run, 0o750))
+			return true
+		}},
+		{"SocketPathTooLong", func(t *testing.T, install *desktopInstall) bool {
+			install.useFolder(t, filepath.Join(shortTempDir(t), strings.Repeat("d", 110)))
+			return false
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			install := newInstall(t, harness.Binary(t))
+			created := tt.prepare(t, install)
+			run := filepath.Join(install.folder, runtimeFolder)
+
+			result := install.run(t, []string{"DAGU_HOME=" + t.TempDir(), "DAGU_AUTH_MODE="}, "desktop", "report")
+
+			result.ExpectExitCode(0)
+			assert.Equal(t, eligibility{"none", "runtime-folder", "Dagu Desktop needs a private folder on a local disk with a short path: " + run},
+				decodeReport(t, result).Eligibility)
+			if !created {
+				assert.NoDirExists(t, run, "the report creates no folder")
+			}
 		})
 	}
 }

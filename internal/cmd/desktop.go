@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -154,9 +155,7 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, env config.Profil
 	if err != nil {
 		return nil, err
 	}
-	eligibility, err := profileEligibility(cfg, func() ([]*auth.User, error) {
-		return file.NewServerStores(cfg).Users(ctx)
-	})
+	eligibility, err := desktopProfileEligibility(ctx, cfg, profileID)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +200,23 @@ func profileConfigFile(cfg *config.Config) string {
 		return cfg.Paths.ConfigFileUsed
 	}
 	return cfg.Paths.DefaultConfigFile
+}
+
+// desktopProfileEligibility returns the verdict of Spec 110's Eligibility
+// for the profile id of cfg: of its runtime folder first, then of its
+// configuration and its users. It creates nothing.
+func desktopProfileEligibility(ctx context.Context, cfg *config.Config, id desktop.ProfileID) (desktopEligibility, error) {
+	err := desktop.CheckRuntimeFolder(id)
+	var unusable *desktop.UnusableRuntimeFolderError
+	if errors.As(err, &unusable) {
+		return ineligibleProfile("runtime-folder", "Dagu Desktop needs a private folder on a local disk with a short path: "+unusable.Path), nil
+	}
+	if err != nil {
+		return desktopEligibility{}, err
+	}
+	return profileEligibility(cfg, func() ([]*auth.User, error) {
+		return file.NewServerStores(cfg).Users(ctx)
+	})
 }
 
 // profileEligibility returns the verdict of the first condition of Spec

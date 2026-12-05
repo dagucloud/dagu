@@ -49,7 +49,7 @@ func TestClosingLifeline(t *testing.T) {
 	var run struct {
 		DagRunID string `json:"dagRunId"`
 	}
-	require.Equal(t, http.StatusOK, call(t, http.MethodPost, api+"/dags/long/start", map[string]any{}, &run))
+	require.Equal(t, http.StatusOK, send(t, serviceClient, http.MethodPost, api+"/dags/long/start", "", map[string]any{}, &run))
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(started)
 		return err == nil
@@ -160,7 +160,7 @@ func (d *desktopInstall) startDesktopService(t *testing.T, env []string, args ..
 	reader, lifeline, err := os.Pipe()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = lifeline.Close() })
-	service := d.dagu.StartWithStdin(append(env, d.env...), reader, append([]string{"start-all", "--lifeline=stdin"}, args...)...)
+	service := d.dagu.StartWithStdin(d.serviceEnv(env), reader, append([]string{"start-all", "--lifeline=stdin"}, args...)...)
 	// The service holds its own end.
 	require.NoError(t, reader.Close())
 	return service, lifeline
@@ -174,7 +174,39 @@ func (d *desktopInstall) runDesktopService(t *testing.T, env []string, args ...s
 	require.NoError(t, err)
 	defer func() { _ = lifeline.Close() }()
 	defer func() { _ = reader.Close() }()
-	return d.dagu.RunWithStdin(append(env, d.env...), reader, append([]string{"start-all", "--lifeline=stdin"}, args...)...)
+	return d.dagu.RunWithStdin(d.serviceEnv(env), reader, append([]string{"start-all", "--lifeline=stdin"}, args...)...)
+}
+
+// The desktop services of these tests sign in with basic authentication,
+// since the service refuses a profile without sign-in.
+const (
+	serviceUser     = "desktop"
+	servicePassword = "service-test-password"
+)
+
+// serviceClient sends the credentials of serviceEnv with each request.
+var serviceClient = &http.Client{Transport: basicAuthTransport{}}
+
+type basicAuthTransport struct{}
+
+func (basicAuthTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.SetBasicAuth(serviceUser, servicePassword)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// basicAuthEnv signs in with the credentials of serviceClient.
+var basicAuthEnv = []string{
+	"DAGU_AUTH_MODE=basic",
+	"DAGU_AUTH_BASIC_USERNAME=" + serviceUser,
+	"DAGU_AUTH_BASIC_PASSWORD=" + servicePassword,
+}
+
+// serviceEnv is the environment of a desktop service of the install: basic
+// authentication, a profile that Dagu Desktop runs, unless env says
+// otherwise, and then env.
+func (d *desktopInstall) serviceEnv(env []string) []string {
+	return append(append(append([]string{}, basicAuthEnv...), env...), d.env...)
 }
 
 // requireExit fails unless process exits with code within the wait timeout.
