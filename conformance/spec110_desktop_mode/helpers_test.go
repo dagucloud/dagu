@@ -148,6 +148,13 @@ func newInstall(t *testing.T, binary string) *desktopInstall {
 // write.
 func (d *desktopInstall) writeProfile(t *testing.T, p profile) {
 	t.Helper()
+	d.writeProfileWithKeys(t, p, nil)
+}
+
+// writeProfileWithKeys writes a settings file that records p, and storeKeys
+// as the fingerprints of the store keys by data folder.
+func (d *desktopInstall) writeProfileWithKeys(t *testing.T, p profile, storeKeys map[string]string) {
+	t.Helper()
 	paths := maps.Clone(p.Paths)
 	if paths == nil {
 		paths = make(map[string]string)
@@ -158,7 +165,11 @@ func (d *desktopInstall) writeProfile(t *testing.T, p profile) {
 		}
 	}
 	p.Paths = paths
-	data, err := json.Marshal(map[string]any{"profile": p})
+	settings := map[string]any{"profile": p}
+	if storeKeys != nil {
+		settings["storeKeys"] = storeKeys
+	}
+	data, err := json.Marshal(settings)
 	require.NoError(t, err)
 	d.writeSettings(t, string(data))
 }
