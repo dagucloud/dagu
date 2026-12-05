@@ -1605,7 +1605,7 @@ export interface paths {
         put?: never;
         /**
          * Terminate or cancel a DAG-run
-         * @description Forcefully stops a running DAG-run, ends a waiting root DAG-run as aborted without running its remaining steps, or cancels a failed root DAG-run that is still pending DAG-level automatic retry.
+         * @description Forcefully stops a running DAG-run, ends a waiting root DAG-run as aborted without running its remaining steps, or cancels a failed root DAG-run that is still pending DAG-level automatic retry. A root DAG-run, or a sub DAG-run that has not failed, with nothing to stop is refused with a 400 whose `details.reason` is not_running and `details.status` the run's StatusLabel; a waiting sub DAG-run is refused with `details.reason` waiting_sub_run. A failed sub DAG-run is refused without a reason.
          */
         post: operations["terminateDAGRun"];
         delete?: never;
@@ -9934,6 +9934,18 @@ export interface components {
          * @enum {string}
          */
         WorkerAccessReason: WorkerAccessReason;
+        /**
+         * @description Why a request to start, enqueue, or stop a DAG-run was refused, in `Error.details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not. A refusal names the check that refused it; when several would refuse, the request reports the first one it makes.
+         *     - run_id_exists: the DAG already has a run with the requested dagRunId, such as one that an earlier request with that ID started.
+         *     - singleton_running: singleton is set and the DAG has a running run.
+         *     - singleton_queued: singleton is set and the DAG has a queued run.
+         *     - service_running: the DAG sets restart_policy and another of its runs is active.
+         *     - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `Error.details.status` holds its StatusLabel.
+         *     - waiting_sub_run: the run to stop is a waiting sub DAG-run. Stop its root DAG-run instead.
+         *
+         * @enum {string}
+         */
+        DAGRunRefusalReason: DAGRunRefusalReason;
         /** @description The worker to remove, and what happens to the runs it holds */
         RemoveWorkerRequest: {
             /** @description ID of the worker */
@@ -13768,7 +13780,7 @@ export interface operations {
                     "application/json": components["schemas"]["StepReuseError"];
                 };
             };
-            /** @description DAG is already running (singleton mode) or dagRunId already exists */
+            /** @description DAG is already running (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13938,7 +13950,7 @@ export interface operations {
                     "application/json": components["schemas"]["TimeoutError"];
                 };
             };
-            /** @description DAG is already running (singleton mode) or dagRunId already exists */
+            /** @description DAG is already running (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14036,7 +14048,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description DAG is already running or queued (singleton mode) */
+            /** @description DAG is already running or queued (singleton mode), or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15913,7 +15925,7 @@ export interface operations {
                     "application/json": components["schemas"]["StepReuseError"];
                 };
             };
-            /** @description A DAG with the same name is already running and singleton is enabled */
+            /** @description A DAG with the same name is already running and singleton is enabled, dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16076,7 +16088,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description DAG is already running or queued (singleton mode), or dagRunId already exists */
+            /** @description DAG is already running or queued (singleton mode), dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16385,7 +16397,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict (run ID already exists, or the historic run is ephemeral) */
+            /** @description Conflict (run ID already exists, a DAG with a restart_policy has an active run, or the historic run is ephemeral). A refused run carries `details.reason`, a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20473,7 +20485,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict - DAG run with the specified dagRunId already exists */
+            /** @description Conflict - DAG run with the specified dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20571,7 +20583,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict - DAG run with the specified dagRunId already exists */
+            /** @description Conflict - DAG run with the specified dagRunId already exists, or a DAG with a restart_policy has an active run. `details.reason` holds a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32451,6 +32463,14 @@ export enum WorkerAccessReason {
     no_coordinator = "no_coordinator",
     peer_token_worker = "peer_token_worker",
     certificate_changed = "certificate_changed"
+}
+export enum DAGRunRefusalReason {
+    run_id_exists = "run_id_exists",
+    singleton_running = "singleton_running",
+    singleton_queued = "singleton_queued",
+    service_running = "service_running",
+    not_running = "not_running",
+    waiting_sub_run = "waiting_sub_run"
 }
 export enum WorkerRemovalRuns {
     finish = "finish",
