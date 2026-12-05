@@ -1143,7 +1143,7 @@ func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
 	}
 	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
 		runtime.WithEnvVars("PATH=/worker/bin"+string(os.PathListSeparator)+"/base/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
-		runtime.WithSecrets("PATH=/secret/bin"))
+		runtime.WithSecrets([]string{"PATH=/secret/bin"}))
 	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
 		Type: "harness",
 		Config: map[string]any{"skills": []map[string]any{
