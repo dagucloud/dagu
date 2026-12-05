@@ -3644,6 +3644,8 @@ func hasAnythingToStop(status *ir.DAGRunStatus) bool {
 		return true
 	case ir.Failed:
 		return dagrun.CanCancelFailedAutoRetryPendingRun(status)
+	case ir.NotStarted, ir.Queued, ir.Succeeded, ir.PartiallySucceeded, ir.Aborted, ir.Rejected:
+		return false
 	default:
 		return false
 	}
