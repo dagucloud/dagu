@@ -14,8 +14,27 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// toolMapEntry is one tool entry with the path of the key as the author wrote
-// it. An error names this path.
+// The tools of a step. The key dags holds the DAG tools. On chat.completion
+// and in the llm block, the key tools takes only the deprecated list form. On
+// an agent.run step, the key tools is a map with the category builtin (Spec 091).
+
+// Categories of the tool entries. The entries of dags are in the key dags. The
+// other categories are keys of the tool map.
+const (
+	toolCategoryDAGs    = "dags"
+	toolCategoryBuiltin = "builtin"
+)
+
+// toolEntryKeys lists the keys of an entry for each category.
+var toolEntryKeys = map[string][]string{
+	toolCategoryDAGs: {"name", "params"},
+}
+
+// builtinToolKeys lists the keys of the category builtin.
+var builtinToolKeys = []string{"read", "write", "edit", "search", "shell"}
+
+// toolMapEntry is one entry of the key dags, with the path of the key as the
+// author wrote it. An error names this path.
 type toolMapEntry struct {
 	entry ir.ToolEntry
 	path  string
@@ -24,11 +43,14 @@ type toolMapEntry struct {
 // toolMap holds the parsed tools of a step, in the order written.
 type toolMap struct {
 	entries []toolMapEntry
+	// builtin is the category builtin of an agent.run step. It is nil when the
+	// tool map has no such category.
+	builtin *ir.BuiltinTools
 }
 
 // isEmpty reports whether the map offers nothing.
 func (tm *toolMap) isEmpty() bool {
-	return tm == nil || len(tm.entries) == 0
+	return tm == nil || (len(tm.entries) == 0 && tm.builtin == nil)
 }
 
 // parseChatTools parses the keys dags and tools of a chat.completion step or
@@ -212,6 +234,94 @@ func unknownEntryKey(path, key string, known []string) error {
 	return &ir.ValidationError{Field: path, Err: errors.New(message), Located: true}
 }
 
+// parseAgentTools parses the keys dags and tools of the with of an agent.run
+// step. label is the path of the with. The key tools takes the map form only:
+// the list form is valid on chat.completion only.
+func parseAgentTools(with map[string]any, label string) (*toolMap, error) {
+	tm := &toolMap{}
+	if raw, present := with[toolCategoryDAGs]; present {
+		if err := tm.addDAGs(raw, label+"."+toolCategoryDAGs); err != nil {
+			return nil, err
+		}
+	}
+	if raw, present := with["tools"]; present {
+		path := label + ".tools"
+		if _, isList := raw.([]any); isList {
+			return nil, ir.NewValidationError(path, raw,
+				fmt.Errorf("the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"))
+		}
+		if err := tm.addTools(raw, path); err != nil {
+			return nil, err
+		}
+	}
+	return tm, nil
+}
+
+// addDAGs adds the entries of the key dags. The duplicate names are checked by
+// check, once the map is complete.
+func (tm *toolMap) addDAGs(raw any, path string) error {
+	entries, err := parseEntryList(toolCategoryDAGs, raw, path)
+	if err != nil {
+		return err
+	}
+	tm.entries = append(tm.entries, entries...)
+	return nil
+}
+
+// addTools checks the closed schema of the tool map of an agent.run step at
+// path, and adds its entries. The key tools holds no DAG tool: the key dags
+// holds them.
+func (tm *toolMap) addTools(raw any, path string) error {
+	categories := []string{toolCategoryBuiltin}
+	object, ok := raw.(map[string]any)
+	if !ok {
+		return ir.NewValidationError(path, raw,
+			fmt.Errorf("tools must be a map with the categories %s, got %s", strings.Join(categories, ", "), describeYAMLKind(raw)))
+	}
+	if err := checkClosedKeys(path, object, "the tool map", categories); err != nil {
+		return err
+	}
+	if rawBuiltin, present := object[toolCategoryBuiltin]; present {
+		builtin, err := parseBuiltinTools(rawBuiltin, path+"."+toolCategoryBuiltin)
+		if err != nil {
+			return err
+		}
+		tm.builtin = builtin
+	}
+	return nil
+}
+
+// parseEntryList parses the list of entries of a category at path.
+func parseEntryList(category string, raw any, path string) ([]toolMapEntry, error) {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, raw,
+			fmt.Errorf("%s must be a list of entries, got %s", category, describeYAMLKind(raw)))
+	}
+	entries := make([]toolMapEntry, 0, len(list))
+	for i, item := range list {
+		entryPath := fmt.Sprintf("%s[%d]", path, i)
+		entry, err := parseToolMapEntry(category, item, entryPath)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, toolMapEntry{entry: *entry, path: entryPath})
+	}
+	return entries, nil
+}
+
+// checkClosedKeys checks the keys of a closed block at path. The error names the
+// first unknown key in sorted order, the block and the valid keys.
+func checkClosedKeys(path string, raw map[string]any, block string, valid []string) error {
+	for _, key := range sortedKeys(raw) {
+		if !slices.Contains(valid, key) {
+			return ir.NewValidationError(path+"."+key, raw[key],
+				fmt.Errorf("unknown key %q in %s; valid keys are %s", key, block, strings.Join(valid, ", ")))
+		}
+	}
+	return nil
+}
+
 // describeYAMLKind names the kind of a YAML value for an error.
 func describeYAMLKind(value any) string {
 	switch value.(type) {
@@ -230,6 +340,122 @@ func describeYAMLKind(value any) string {
 	default:
 		return fmt.Sprintf("%T", value)
 	}
+}
+
+// parseToolMapEntry reads one entry of the key dags.
+func parseToolMapEntry(category string, item any, path string) (*ir.ToolEntry, error) {
+	raw, ok := item.(map[string]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, item,
+			fmt.Errorf("an entry of %s must be an object with the key name, got %s", category, describeYAMLKind(item)))
+	}
+	if err := checkClosedKeys(path, raw, "an entry of "+category, toolEntryKeys[category]); err != nil {
+		return nil, err
+	}
+
+	rawName, present := raw["name"]
+	name, isString := rawName.(string)
+	name = strings.TrimSpace(name)
+	if !present || !isString || name == "" {
+		return nil, ir.NewValidationError(path+".name", rawName, fmt.Errorf("name is required and must be a non-empty string"))
+	}
+
+	entry := &ir.ToolEntry{Name: name, Kind: ir.ToolEntryDAG, DAG: name}
+	if rawParams, present := raw["params"]; present {
+		params, err := parseToolParams(rawParams, path+".params")
+		if err != nil {
+			return nil, err
+		}
+		entry.Params = params
+	}
+	return entry, nil
+}
+
+// parseBuiltinTools reads the category builtin: the neutral choice of the
+// built-in tools. The keys read, write, edit and search take the value true.
+// The key shell takes an object with allow and deny.
+func parseBuiltinTools(raw any, path string) (*ir.BuiltinTools, error) {
+	object, ok := raw.(map[string]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, raw,
+			fmt.Errorf("builtin must be an object with the keys %s", strings.Join(builtinToolKeys, ", ")))
+	}
+	if err := checkClosedKeys(path, object, "builtin", builtinToolKeys); err != nil {
+		return nil, err
+	}
+	tools := &ir.BuiltinTools{}
+	for _, key := range sortedKeys(object) {
+		keyPath := path + "." + key
+		value := object[key]
+		switch key {
+		case "read", "write", "edit", "search":
+			if on, ok := value.(bool); !ok || !on {
+				return nil, ir.NewValidationError(keyPath, value, fmt.Errorf("%s must be true; omit the key to leave the tool out", key))
+			}
+			switch key {
+			case "read":
+				tools.Read = true
+			case "write":
+				tools.Write = true
+			case "edit":
+				tools.Edit = true
+			default:
+				tools.Search = true
+			}
+		default:
+			shell, err := parseBuiltinShell(value, keyPath)
+			if err != nil {
+				return nil, err
+			}
+			tools.Shell = shell
+		}
+	}
+	if !tools.Read && !tools.Write && !tools.Edit && !tools.Search && tools.Shell == nil {
+		return nil, ir.NewValidationError(path, raw, fmt.Errorf("builtin selects no tool"))
+	}
+	return tools, nil
+}
+
+// parseBuiltinShell reads the value of the shell key of the category builtin.
+func parseBuiltinShell(value any, path string) (*ir.BuiltinShell, error) {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, value,
+			fmt.Errorf("shell must be an object with allow and deny; the value true is not valid because it allows every command"))
+	}
+	if err := checkClosedKeys(path, object, "shell", []string{"allow", "deny"}); err != nil {
+		return nil, err
+	}
+	shell := &ir.BuiltinShell{}
+	for _, key := range []string{"allow", "deny"} {
+		raw, present := object[key]
+		if !present {
+			continue
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, ir.NewValidationError(path+"."+key, raw, fmt.Errorf("%s must be a list of command patterns", key))
+		}
+		patterns := make([]string, 0, len(list))
+		for i, item := range list {
+			pattern, ok := item.(string)
+			if !ok || strings.TrimSpace(pattern) == "" || strings.TrimSpace(pattern) == "*" {
+				return nil, ir.NewValidationError(fmt.Sprintf("%s.%s[%d]", path, key, i), item,
+					fmt.Errorf("a command pattern must be a command prefix; an empty pattern and * are not valid"))
+			}
+			patterns = append(patterns, strings.TrimSpace(pattern))
+		}
+		if key == "allow" {
+			shell.Allow = patterns
+		} else {
+			shell.Deny = patterns
+		}
+	}
+	if len(shell.Allow) == 0 {
+		return nil, ir.NewValidationError(path+".allow", object["allow"],
+			fmt.Errorf("shell needs allow, a non-empty list of command patterns"))
+	}
+	return shell, nil
 }
 
 // check applies the rules of the tool names to the map: a tool name above 64
@@ -255,14 +481,18 @@ func (tm *toolMap) check() error {
 	return nil
 }
 
-// irEntries returns the entries as the IR keeps them.
+// irEntries returns the entries as the IR keeps them: the entries of dags,
+// then the builtin entry.
 func (tm *toolMap) irEntries() []ir.ToolEntry {
 	if tm.isEmpty() {
 		return nil
 	}
-	entries := make([]ir.ToolEntry, 0, len(tm.entries))
+	entries := make([]ir.ToolEntry, 0, len(tm.entries)+1)
 	for _, e := range tm.entries {
 		entries = append(entries, e.entry)
+	}
+	if tm.builtin != nil {
+		entries = append(entries, ir.ToolEntry{Kind: ir.ToolEntryBuiltin, Builtin: tm.builtin})
 	}
 	return entries
 }

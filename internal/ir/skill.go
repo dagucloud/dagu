@@ -8,10 +8,10 @@ import (
 	"slices"
 )
 
-// SkillEntry is one skill of a chat step, after the loader has read and
-// checked its folder (Spec 096). The entry is a snapshot of one version of the
-// skill: the run keeps it, so an edit of the folder, or a failover to another
-// instance, does not change what the run received.
+// SkillEntry is one skill of a chat step or of an agent step, after the loader
+// has read and checked its folder (Spec 096). The entry is a snapshot of one
+// version of the skill: the run keeps it, so an edit of the folder, or a
+// failover to another instance, does not change what the run received.
 type SkillEntry struct {
 	// Name is the name of the skill folder.
 	Name string `json:"name"`
@@ -48,8 +48,8 @@ type SkillDefinition struct {
 	Hash string `json:"hash,omitempty"`
 }
 
-// SkillEntries returns the skills that the llm block, the steps and the
-// handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
+// SkillEntries returns the skills that the llm block, the chat and agent steps
+// and the handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
 // DAG with the entries of the DAG it was built from gives each step the skills
 // that the run received.
 func SkillEntries(dags ...*DAG) []SkillEntry {
@@ -71,14 +71,16 @@ func (d *DAG) collectSkills(byName map[string]SkillEntry) {
 	if d == nil {
 		return
 	}
-	addLLM := func(llm *LLMConfig) {
-		if llm == nil {
-			return
-		}
-		for _, entry := range llm.Skills {
+	add := func(entries []SkillEntry) {
+		for _, entry := range entries {
 			if _, ok := byName[entry.Name]; !ok {
 				byName[entry.Name] = entry
 			}
+		}
+	}
+	addLLM := func(llm *LLMConfig) {
+		if llm != nil {
+			add(llm.Skills)
 		}
 	}
 	var addStep func(*Step)
@@ -87,6 +89,9 @@ func (d *DAG) collectSkills(byName map[string]SkillEntry) {
 			return
 		}
 		addLLM(step.LLM)
+		if step.AgentRun != nil && step.AgentRun.CLI != nil {
+			add(step.AgentRun.CLI.Skills)
+		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				addStep(&step.Foreach.Steps[i])

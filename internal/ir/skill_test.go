@@ -41,3 +41,20 @@ func TestSkillEntries(t *testing.T) {
 	assert.Equal(t, []string{"dag", "foreach", "handler", "local", "other", "step", "tone"}, names)
 	assert.Nil(t, SkillEntries(&DAG{Steps: []Step{{}}}, nil))
 }
+
+// The skills of an agent.run step travel with the run as those of a chat step.
+func TestSkillEntriesOfAnAgentStep(t *testing.T) {
+	t.Parallel()
+
+	agent := &AgentRun{CLI: &AgentCLIConfig{Skills: []SkillEntry{{Name: "review"}, {Name: "tone"}}}}
+	dag := &DAG{Steps: []Step{
+		{AgentRun: agent},
+		{LLM: &LLMConfig{Skills: []SkillEntry{{Name: "tone"}}}},
+	}}
+
+	var names []string
+	for _, entry := range SkillEntries(dag) {
+		names = append(names, entry.Name)
+	}
+	assert.Equal(t, []string{"review", "tone"}, names)
+}

@@ -490,10 +490,6 @@ func TestAgentRunKeysOfLaterVersions(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ with, field, key string }{
-		{"provider: claude\n      dags: [{ name: lookup }]", "with.dags", "dags"},
-		{"provider: claude\n      tools: { builtin: { read: true } }", "with.tools", "tools"},
-		{"provider: claude\n      tools: [lookup]", "with.tools", "tools"},
-		{"provider: claude\n      skills: [tone]", "with.skills", "skills"},
 		{"provider: claude\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 		{"provider: codex\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 	} {
@@ -517,6 +513,72 @@ steps:
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
 	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
+}
+
+// The tool map of a claude step keeps the builtin category, after the DAG
+// tools.
+func TestAgentRunKeepsTheBuiltinTools(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      max_tool_calls: 5
+      tools:
+        builtin:
+          read: true
+          shell: { allow: ['git diff *'], deny: ['git push *'] }
+`)
+	requireRefusedOnly(t, err)
+	run := dag.Steps[0].AgentRun
+	assert.Equal(t, 5, run.MaxToolCalls)
+	cli := run.CLI
+	require.NotNil(t, cli)
+	require.Len(t, cli.Tools, 1)
+	builtin := cli.Tools[0].Builtin
+	require.NotNil(t, builtin)
+	assert.True(t, builtin.Read)
+	assert.Equal(t, []string{"git diff *"}, builtin.Shell.Allow)
+	assert.Equal(t, []string{"git push *"}, builtin.Shell.Deny)
+}
+
+// The entries of dags keep their order and their params.
+func TestAgentRunKeepsTheDaguTools(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      tools:
+        builtin: { read: true }
+      dags:
+        - name: lookup
+        - name: refund
+          params:
+            CUSTOMER_ID: c-42
+            AMOUNT: { from_ai: true }
+`)
+	requireRefusedOnly(t, err)
+	cli := dag.Steps[0].AgentRun.CLI
+	require.NotNil(t, cli)
+
+	kinds := make([]ir.ToolEntryKind, 0, len(cli.Tools))
+	for _, entry := range cli.Tools {
+		kinds = append(kinds, entry.Kind)
+	}
+	assert.Equal(t, []ir.ToolEntryKind{ir.ToolEntryDAG, ir.ToolEntryDAG, ir.ToolEntryBuiltin}, kinds)
+	assert.Equal(t, "lookup", cli.Tools[0].DAG)
+	assert.Equal(t, "refund", cli.Tools[1].DAG)
+	assert.Equal(t, "c-42", cli.Tools[1].Params["CUSTOMER_ID"].Value)
+	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
 // No version runs agent.run yet, so the load of a DAG with the action fails,

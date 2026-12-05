@@ -11,9 +11,14 @@ type ToolEntryKind string
 const (
 	// ToolEntryDAG offers one DAG as a tool.
 	ToolEntryDAG ToolEntryKind = "dag"
+	// ToolEntryBuiltin selects the built-in tools of the CLI. Only an
+	// agent.run step has this entry.
+	ToolEntryBuiltin ToolEntryKind = "builtin"
 )
 
-// ToolEntry is one tool entry of a chat step.
+// ToolEntry is one tool entry of a chat or agent step. The key dags
+// holds the DAG entries. The tool map has the category builtin. A list
+// of entries keeps the order DAG, then the builtin entry.
 type ToolEntry struct {
 	Kind ToolEntryKind `json:"kind"`
 	// Name is the key name of the entry: the name of the DAG. The tool name
@@ -27,6 +32,8 @@ type ToolEntry struct {
 	NameFromDAG bool `json:"nameFromDag,omitempty"`
 	// Params maps an input name of the tool to a fixed value or to the model.
 	Params map[string]ToolParam `json:"params,omitempty"`
+	// Builtin holds the choice of a ToolEntryBuiltin entry.
+	Builtin *BuiltinTools `json:"builtin,omitempty"`
 }
 
 // MaxToolNameLen is the longest tool name that a provider accepts.
@@ -43,6 +50,24 @@ func (e ToolEntry) ToolName() string {
 			return '_'
 		}
 	}, e.Name)
+}
+
+// BuiltinTools is the neutral choice of the built-in tools of an agent.run step.
+// Dagu gives it to the CLI as flags.
+type BuiltinTools struct {
+	Read   bool `json:"read,omitempty"`
+	Write  bool `json:"write,omitempty"`
+	Edit   bool `json:"edit,omitempty"`
+	Search bool `json:"search,omitempty"`
+	// Shell is nil when the shell tool is not selected.
+	Shell *BuiltinShell `json:"shell,omitempty"`
+}
+
+// BuiltinShell holds the command patterns of the shell tool. A pattern is a
+// command prefix. A final " *" means any arguments.
+type BuiltinShell struct {
+	Allow []string `json:"allow"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 // ToolParam is the value of one input of a tool entry.

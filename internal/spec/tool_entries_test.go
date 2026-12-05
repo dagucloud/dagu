@@ -228,6 +228,32 @@ func TestToolLimitErrors(t *testing.T) {
 	assert.Equal(t, 5, *dag.Steps[0].LLM.MaxTools)
 }
 
+// On an agent.run step, the entries of dags take params and the tool map takes
+// the category builtin. An error names the key.
+func TestAgentRunToolEntryErrors(t *testing.T) {
+	t.Parallel()
+
+	const head = "provider: claude\n      prompt: hi\n      "
+	tests := []struct {
+		name    string
+		tools   string
+		message string
+	}{
+		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `unknown key "bogus" in an entry of dags; valid keys are name, params`},
+		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `unknown key "if" in an entry of dags`},
+		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `unknown key "description" in an entry of dags`},
+		{"from_ai false", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: false\n", "from_ai must be true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRunStep(t, t.TempDir(), head+tt.tools)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.message)
+		})
+	}
+}
+
 // An error names the path as the author wrote it, and never prints a value
 // other than a name.
 func TestToolMapErrors(t *testing.T) {

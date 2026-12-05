@@ -29,7 +29,7 @@ var errAgentRunRefused = errors.New("agent.run is not supported by this version 
 // gives connection, model and effort to every CLI provider.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"max_tool_iterations", "max_tool_calls",
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls",
 }
 
 // agentRunClaudeKeys lists the keys that only the provider claude runs.
@@ -37,7 +37,7 @@ var agentRunClaudeKeys = []string{"system", "dags", "tools", "skills", "max_tool
 
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
 // read yet. A step with one fails with an error that names the key.
-var agentRunPendingKeys = []string{"dags", "tools", "skills", "mcp_servers"}
+var agentRunPendingKeys = []string{"mcp_servers"}
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
@@ -283,6 +283,9 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		otherProvider = !isAgentRunClaude(ctx, provider)
 		errs = append(errs, checkAgentRunProviderKeys(ctx, src, s, run, otherProvider)...)
 	}
+	if !otherProvider {
+		add(compileAgentRunClaudeKeys(ctx, src, run))
+	}
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) && (!otherProvider || !slices.Contains(agentRunClaudeKeys, key)) {
 			add(agentRunNotYet(src.field(key), key))
@@ -295,6 +298,28 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(ir.NewValidationError("container", nil, fmt.Errorf("an agent.run step does not run in a container")))
 	}
 	return run, errs
+}
+
+// compileAgentRunClaudeKeys checks the keys of a step with the provider claude
+// and fills the compiled form.
+func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
+	tools, err := parseAgentTools(src.raw, src.label)
+	if err != nil {
+		return err
+	}
+	if err := tools.check(); err != nil {
+		return err
+	}
+	cli := &ir.AgentCLIConfig{}
+	run.CLI = cli
+	cli.Tools = tools.irEntries()
+
+	skills, err := parseSkillEntries(ctx.buildContext, src.raw["skills"], src.field("skills"))
+	if err != nil {
+		return err
+	}
+	cli.Skills = skills
+	return nil
 }
 
 // readAgentRunProvider reads the provider. It must be a literal name of a CLI

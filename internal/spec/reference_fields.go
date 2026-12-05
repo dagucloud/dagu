@@ -176,7 +176,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt and the system text.
+// reaches: the prompt, the system text, and the fixed inputs of the DAG tools.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
@@ -186,6 +186,9 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
 	systemPath := path + ".with.system"
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
+	if agent.CLI != nil {
+		w.walkToolEntries(path+".with.dags", agent.CLI.Tools, base)
+	}
 }
 
 func (w *referenceFieldWalker) walkStepCommands(path string, step ir.Step, base ReferenceField, command cmnvalue.CommandContext) {
