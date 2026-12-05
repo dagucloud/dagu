@@ -310,7 +310,7 @@ func TestHarnessPromptFilesHandlerForeachProducerScope(t *testing.T) {
 		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
 	}
 	handler := ir.Step{
-		Name: "success",
+		Name:    "success",
 		Foreach: &ir.ForeachConfig{Steps: []ir.Step{consumer}},
 	}
 	for _, dagType := range []string{ir.TypeBuild, "graph"} {
