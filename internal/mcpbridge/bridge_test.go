@@ -51,6 +51,29 @@ func TestRelaysSessionRevision(t *testing.T) {
 	assert.NotContains(t, relay.diagnostics.String(), testKey)
 }
 
+// A notification that the server sends right after the handshake reaches
+// the client, although the standalone event stream is slow to open.
+func TestOpensStreamBeforeReplying(t *testing.T) {
+	t.Parallel()
+	server := newTestServer(t)
+	server.streamDelay.Store(int64(200 * time.Millisecond))
+	relay := startRelay(t, server)
+	changed := make(chan struct{}, 1)
+	session := relay.connect(t, sessionRevision, changed)
+	// The reply shows that the server has the client's notifications/initialized.
+	requireEcho(t, session, "hello")
+
+	server.changeTools()
+
+	select {
+	case <-changed:
+	case <-time.After(testTimeout):
+		t.Fatal("the client got no notification")
+	}
+	require.NoError(t, session.Close())
+	require.NoError(t, relay.wait(t))
+}
+
 // A client on the revision without sessions calls tools through the bridge,
 // and gets notifications on its subscriptions/listen stream, which ends
 // when the client cancels it.
@@ -208,6 +231,8 @@ type testServer struct {
 	mcp     atomic.Pointer[mcpsdk.Server]
 	down    atomic.Bool
 	tools   atomic.Int64
+	// streamDelay delays each standalone event stream before it opens.
+	streamDelay atomic.Int64
 	// blocked receives when a call of the tool block starts; the call runs
 	// until its context ends or the test ends.
 	blocked chan struct{}
@@ -263,6 +288,9 @@ func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+testKey {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
+	}
+	if r.Method == http.MethodGet {
+		time.Sleep(time.Duration(s.streamDelay.Load()))
 	}
 	if session := r.Header.Get(sessionIDHeader); session != "" {
 		body, err := io.ReadAll(r.Body)
@@ -340,11 +368,7 @@ func (s *testServer) changeToolsUntil(t *testing.T, changed <-chan struct{}) {
 	t.Helper()
 	deadline := time.After(testTimeout)
 	for {
-		name := fmt.Sprintf("tool%d", s.tools.Add(1))
-		s.mcp.Load().AddTool(&mcpsdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
-			func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-				return &mcpsdk.CallToolResult{}, nil
-			})
+		s.changeTools()
 		select {
 		case <-changed:
 			return
@@ -353,6 +377,15 @@ func (s *testServer) changeToolsUntil(t *testing.T, changed <-chan struct{}) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// changeTools adds a tool, which the server notifies its clients of.
+func (s *testServer) changeTools() {
+	name := fmt.Sprintf("tool%d", s.tools.Add(1))
+	s.mcp.Load().AddTool(&mcpsdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+			return &mcpsdk.CallToolResult{}, nil
+		})
 }
 
 // relay is a bridge that a test runs between a client and a server.

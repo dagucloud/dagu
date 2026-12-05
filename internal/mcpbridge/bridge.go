@@ -222,7 +222,9 @@ func (b *bridge) notify(msg *message) {
 // handshake sends the initialize request msg without a session. From the
 // reply, the bridge takes the session that the server assigns and the
 // revision it negotiates, and opens the standalone event stream of a
-// revision with sessions. relay writes the reply to the client.
+// revision with sessions before the handshake goes on, since the server
+// drops what it sends while no stream is open. relay writes the reply to
+// the client.
 func (b *bridge) handshake(ctx context.Context, msg *message, relay bool) error {
 	resp, err := b.post(ctx, msg, "")
 	if err != nil {
@@ -235,7 +237,10 @@ func (b *bridge) handshake(ctx context.Context, msg *message, relay bool) error 
 	}
 	return b.relayReply(resp, msg, func(reply []byte) {
 		if revision, ok := negotiatedRevision(reply); ok {
-			b.startSession(resp.Header.Get(sessionIDHeader), revision)
+			select {
+			case <-b.startSession(resp.Header.Get(sessionIDHeader), revision):
+			case <-ctx.Done():
+			}
 		}
 		write(reply)
 	})
@@ -270,8 +275,11 @@ func (b *bridge) relayReply(resp *http.Response, msg *message, onReply func([]by
 }
 
 // startSession makes session, which may be empty, the session of the
-// bridge, with revision, and opens its standalone event stream.
-func (b *bridge) startSession(session, revision string) {
+// bridge, with revision, and opens its standalone event stream. The channel
+// it returns is closed once the server has answered the request for the
+// stream, or the session has none.
+func (b *bridge) startSession(session, revision string) <-chan struct{} {
+	opened := make(chan struct{})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.session, b.revision = session, revision
@@ -280,20 +288,23 @@ func (b *bridge) startSession(session, revision string) {
 		b.endStream = nil
 	}
 	if session == "" || revision >= sessionlessRevision {
-		return
+		close(opened)
+		return opened
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	b.endStream = cancel
 	b.streams.Go(func() {
 		defer cancel()
-		b.listen(ctx, session, revision)
+		b.listen(ctx, session, revision, opened)
 	})
+	return opened
 }
 
-// listen relays the standalone event stream of session until it ends. A
-// stream that ends, as when the server stops, opens again when a request
-// renews the session.
-func (b *bridge) listen(ctx context.Context, session, revision string) {
+// listen relays the standalone event stream of session until it ends, and
+// closes opened once the server has answered the request for it. A stream
+// that ends, as when the server stops, opens again when a request renews the
+// session.
+func (b *bridge) listen(ctx context.Context, session, revision string, opened chan<- struct{}) {
 	resp, err := b.do(ctx, func(endpoint string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -304,6 +315,7 @@ func (b *bridge) listen(ctx context.Context, session, revision string) {
 		req.Header.Set(protocolVersionHeader, revision)
 		return req, nil
 	})
+	close(opened)
 	if err != nil {
 		if ctx.Err() == nil {
 			b.diagnose("Opening the event stream failed: %v", err)
