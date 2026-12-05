@@ -213,7 +213,7 @@ func (r *Runner) RunWithStdin(env []string, stdin io.Reader, args ...string) *Re
 // StartWithEnv starts the configured Dagu binary and returns without waiting.
 func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	r.t.Helper()
-	return r.start(env, nil, args...)
+	return r.start(env, nil, nil, args...)
 }
 
 // StartWithStdin starts the configured Dagu binary with stdin as its
@@ -222,10 +222,17 @@ func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 // wait for it whether or not stdin reaches its end.
 func (r *Runner) StartWithStdin(env []string, stdin *os.File, args ...string) *Process {
 	r.t.Helper()
-	return r.start(env, stdin, args...)
+	return r.start(env, stdin, nil, args...)
 }
 
-func (r *Runner) start(env []string, stdin *os.File, args ...string) *Process {
+// StartWithFiles is StartWithStdin that also passes extra, from file
+// descriptor 3 on, as exec.Cmd.ExtraFiles does. Windows does not support it.
+func (r *Runner) StartWithFiles(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, extra, args...)
+}
+
+func (r *Runner) start(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
 	r.t.Helper()
 
 	stdout := &lockedBuffer{}
@@ -237,6 +244,7 @@ func (r *Runner) start(env []string, stdin *os.File, args ...string) *Process {
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
+	cmd.ExtraFiles = extra
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	proc, err := cmdutil.StartManagedProcess(cmd)

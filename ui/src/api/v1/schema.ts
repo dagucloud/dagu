@@ -7671,6 +7671,13 @@ export interface components {
             scheduler?: HealthResponseScheduler;
             /** @description While scheduler is standby, the host name of the scheduler that the service registry lists as active. Absent when the registry lists none or cannot be read */
             activeScheduler?: string;
+            /**
+             * @description Whether the Dagu Desktop service admits runs. Absent in any other server
+             * @enum {string}
+             */
+            admission?: HealthResponseAdmission;
+            /** @description While admission is closed, the message that requests which would admit a run get */
+            admissionReason?: string;
         };
         /** @description DAG file with its status information */
         DAGFile: {
@@ -32134,6 +32141,10 @@ export enum HealthResponseScheduler {
     starting = "starting",
     standby = "standby",
     active = "active"
+}
+export enum HealthResponseAdmission {
+    open = "open",
+    closed = "closed"
 }
 export enum ScheduleKind {
     cron = "cron",

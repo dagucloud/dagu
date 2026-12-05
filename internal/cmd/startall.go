@@ -103,6 +103,8 @@ var startAllFlags = []commandLineFlag{
 	peerCACertFileFlag,
 	peerCAKeyFileFlag,
 	lifelineFlag,
+	launchIDFlag,
+	reportPipeFlag,
 }
 
 // runStartAll starts the scheduler, web server, resource monitoring service, and optionally
@@ -120,9 +122,17 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		defer ctx.LicenseManager.Stop()
 	}
 
+	// NewContext took the start lock, and the profile lock in desktop mode
+	// or of a socket server. Releasing the hold also removes the launch
+	// record, so it comes before anything that can fail.
+	profile, records := ctx.profile, ctx.records
+	defer profile.release()
+
 	// The desktop service closes admission before it stops, and leaves runs
 	// running, whatever signal_handling says (Spec 110).
 	desktopService := isDesktopService(ctx.Config)
+	// A service that stops before it reports leaves its report pipe empty.
+	defer ctx.report.close()
 	var admission *intake.Gate
 	if desktopService {
 		admission = new(intake.Gate)
@@ -167,11 +177,6 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		signalCtx, stop = notifyShutdownContext(ctx.Context, shutdownSignals...)
 	}
 	defer stop()
-
-	// NewContext took the start lock, and the profile lock in desktop mode
-	// or of a socket server.
-	profile, records := ctx.profile, ctx.records
-	defer profile.release()
 
 	// Create a signal-aware context for services (used for auth init and all service operations)
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
@@ -293,11 +298,18 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
 		records.publish(serviceCtx, url, server.ServesLocalSocket(), coordinatorAddr)
 		profile.started()
-		// Quiet and headless servers print no banner.
-		if printBanner != nil {
+		tcpErr, socketErr := server.ListenErrors()
+		ctx.report.send(serviceCtx, newLaunchReport(serviceCtx, ctx.instance.id, url, tcpErr, socketErr, ctx.Config.Paths.DataDir))
+		// Quiet and headless servers print no banner, nor one that does not
+		// listen on TCP.
+		if printBanner != nil && url != "" {
 			printBanner(url)
 		}
 	}))
+	if desktopService {
+		// The desktop service runs on when TCP does not listen.
+		serverOpts = append(serverOpts, frontend.WithTCPOptional())
+	}
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, profile.serverOptions()...)

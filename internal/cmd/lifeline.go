@@ -44,16 +44,17 @@ var (
 var shutdownSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
 
 // runsDesktopService reports whether cmd runs the desktop service: start-all
-// with --lifeline=stdin. Another value of --lifeline is an error.
+// with --lifeline=stdin. Another value of --lifeline is an error, and so are
+// the flags of a launch without the lifeline or of the wrong form.
 func runsDesktopService(cmd *cobra.Command) (bool, error) {
-	flag := cmd.Flags().Lookup(lifelineFlag.name)
-	if flag == nil || !flag.Changed {
-		return false, nil
+	service := false
+	if flag := cmd.Flags().Lookup(lifelineFlag.name); flag != nil && flag.Changed {
+		if value := flag.Value.String(); value != lifelineStdin {
+			return false, fmt.Errorf("--%s takes only %s, not %q", lifelineFlag.name, lifelineStdin, value)
+		}
+		service = true
 	}
-	if value := flag.Value.String(); value != lifelineStdin {
-		return false, fmt.Errorf("--%s takes only %s, not %q", lifelineFlag.name, lifelineStdin, value)
-	}
-	return true, nil
+	return service, checkLaunchFlags(cmd, service)
 }
 
 // watchLifeline returns a channel that closes once r reaches end of file or
