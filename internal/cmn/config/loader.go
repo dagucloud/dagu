@@ -89,6 +89,9 @@ type ConfigLoader struct {
 	defaultConfigFile string
 	// desktop is the desktop profile Load applies, or nil.
 	desktop *desktopProfile
+	// run is the profile that the process that launched this run passed,
+	// or nil.
+	run *runProfile
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -392,6 +395,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		DataHome:   xdg.DataHome,
 		ConfigHome: filepath.Join(homeDir, ".config"),
 	}
+	if err := l.useRunProfile(); err != nil {
+		return nil, err
+	}
 	if err := l.useDesktopProfile(homeDir); err != nil {
 		return nil, err
 	}
@@ -595,6 +601,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	l.loadLegacyEnv(&cfg)
 	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
+	l.applyRunPaths(&cfg)
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
 	}
@@ -2531,13 +2538,13 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
 	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
 	configDir := paths.ConfigDir
-	if l.desktop != nil {
+	if profileConfig, ok := l.profileConfigFile(); ok {
 		// A recorded config file that does not exist reads as an empty one,
 		// so no folder is searched for config.yaml.
-		l.defaultConfigFile = l.desktop.configFile
+		l.defaultConfigFile = profileConfig
 		configDir, configFile = "", ""
-		if fileutil.FileExists(l.desktop.configFile) {
-			configFile = l.desktop.configFile
+		if fileutil.FileExists(profileConfig) {
+			configFile = profileConfig
 		}
 	}
 	l.configureViper(configDir, configFile)

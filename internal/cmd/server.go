@@ -166,6 +166,9 @@ func serverInstanceID(hostname string) string {
 // constructs the server with that resource service, and then begins serving.
 // It returns an error if the resource service fails to start, the server fails to initialize, or serving fails.
 func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) error {
+	if _, err := launchRunsInDesktopMode(ctx); err != nil {
+		return err
+	}
 	// Create a context that will be cancelled on interrupt signal.
 	// This must be created BEFORE server initialization so auth provider init can be cancelled.
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)

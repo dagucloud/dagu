@@ -685,7 +685,8 @@ func newCommand(ctx context.Context, spec CmdSpec, withContext bool) (*exec.Cmd,
 			env = append(env, buildenv.StandInParentEnv(parent))
 		}
 	}
-	cmd.Env = env
+	cmd.Env = withRunProfile(env)
+	passRunBinaryLease(cmd)
 	stdout, stderr := defaultOutput()
 	cmd.Stdout = fileOrDefault(spec.Stdout, stdout)
 	cmd.Stderr = fileOrDefault(spec.Stderr, stderr)

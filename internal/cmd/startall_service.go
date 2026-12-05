@@ -15,8 +15,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 )
 
-// runBinariesDir is the directory, in the data directory, that holds the
-// copies of the binary that the runs of the Windows service execute.
+// runBinariesDir is the directory that holds the copies of the binary that
+// runs execute: in the data directory for the Windows service, and in the
+// Desktop folder in desktop mode.
 const runBinariesDir = "run-binaries"
 
 // executableEnvKey sets the executable a Dagu process launches runs with.
@@ -39,12 +40,17 @@ func launchRunsOutsideService(ctx *Context) error {
 	if err != nil || copied == "" {
 		return err
 	}
-	// Runs take the executable they launch runs with from the environment,
-	// so the runs they start execute the copy too.
-	cfg.Paths.Executable = copied
-	cfg.Core.BaseEnv = config.NewBaseEnv(setEnvEntry(cfg.Core.BaseEnv.AsSlice(), executableEnvKey, copied))
+	setRunExecutable(cfg, copied)
 	logger.Info(ctx, "Runs are launched outside the Windows service process tree", tag.File(copied))
 	return nil
+}
+
+// setRunExecutable makes the runs that cfg launches execute executable.
+func setRunExecutable(cfg *config.Config, executable string) {
+	// Runs take the executable they launch runs with from the environment,
+	// so the runs they start execute the copy too.
+	cfg.Paths.Executable = executable
+	cfg.Core.BaseEnv = config.NewBaseEnv(setEnvEntry(cfg.Core.BaseEnv.AsSlice(), executableEnvKey, executable))
 }
 
 // setEnvEntry returns env with key set to value, in place of any entry for

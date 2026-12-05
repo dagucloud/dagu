@@ -149,9 +149,17 @@ bearer key
 - The account is read by ID on each request, as the key record is today, so
   a change to the account applies to the next request. The owner user is
   already read on every request (`validateAPIKeyOwner`).
-- Attribution is unchanged in shape. A service-account key reports subject
-  type `service_account` with the account's ID and name. Audit entries keep
-  recording the key as the credential.
+- **The request runs as the subject.** REST and MCP already replace the key
+  with its subject before any handler runs (`restAuditSubjectMiddleware`,
+  `mcpAuditSubjectMiddleware`): the owner user for a user's key, and the
+  account for a service-account key, with type `service_account`, its ID,
+  and its name. Permission checks, the run's trigger actor, and audit
+  entries all see that subject. A2A uses the same one.
+- **Only the subject's access changes.** Today the subject carries the key's
+  role and grants. It carries the account's for a service-account key, and
+  the key's limited by its owner for a user's key.
+- Audit entries keep recording the key as the credential, so a request is
+  traced to one key.
 
 ### A user's key follows its owner
 
@@ -299,7 +307,8 @@ The behavior goes into a new spec for API keys and service accounts. Spec
 ## Verification and acceptance criteria
 
 - Two keys of one account authenticate with the same subject ID. Audit
-  entries of both name the account, and each names its own key.
+  entries of both name the account, and each names its own key. Runs started
+  with either key show the account as their trigger actor.
 - Changing an account's role changes what each of its keys may do on the
   next request.
 - Disabling an account fails every key of it with 401, and enabling it
