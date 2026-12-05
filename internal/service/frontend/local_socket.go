@@ -102,6 +102,13 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 	}()
 }
 
+// ServesLocalSocket reports whether the server serves the local socket: it
+// opened the socket when it began to listen. It is valid from the call of
+// the function that WithOnReady sets.
+func (srv *Server) ServesLocalSocket() bool {
+	return srv.socketServer != nil
+}
+
 // localSocketHost returns the host of the requests on the local socket:
 // localhost at the TCP port when a browser on this host reaches the server
 // there over plain HTTP, that is when TCP listens on an address localhost

@@ -50,21 +50,43 @@ func (e *ProfileLockedError) Error() string {
 // another account can write the Desktop folder, and when the runtime folder
 // is on a network file system.
 func OpenRuntimeFolder() (*RuntimeFolder, error) {
+	return openRuntime(true)
+}
+
+// OpenExistingRuntimeFolder returns the runtime folder when it exists, and
+// nil when it does not. It creates nothing, and fails as OpenRuntimeFolder
+// does on a folder that breaks its rules.
+func OpenExistingRuntimeFolder() (*RuntimeFolder, error) {
+	return openRuntime(false)
+}
+
+func openRuntime(create bool) (*RuntimeFolder, error) {
 	folder, err := Folder()
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(folder, runtimeFolderName)
+	if !create {
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	notPrivate := &runtimeFolderError{path: path, problem: "must be private to this account"}
-	if err := createPrivate(folder); err != nil {
-		return nil, err
+	if create {
+		if err := createPrivate(folder); err != nil {
+			return nil, err
+		}
 	}
 	// Nothing is created in a Desktop folder that others could change.
 	if checkOnlyOwnerWrites(folder) != nil {
 		return nil, notPrivate
 	}
-	if err := createPrivate(path); err != nil {
-		return nil, err
+	if create {
+		if err := createPrivate(path); err != nil {
+			return nil, err
+		}
 	}
 	if checkPrivate(path) != nil {
 		return nil, notPrivate

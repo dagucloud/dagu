@@ -7660,6 +7660,17 @@ export interface components {
             uptime: number;
             /** @description Current server time */
             timestamp: string;
+            /** @description Random ID of the server process, new each time it starts */
+            instanceId?: string;
+            /** @description ID of the profile the server serves: the SHA-256 of its data, DAGs, and users folders and its config file. Absent when the server cannot resolve it */
+            profileId?: string;
+            /**
+             * @description State of the scheduler that runs in the server process: standby while it waits for the scheduler lock that another scheduler holds, active while it holds the lock and runs its schedule loop, also while a pause keeps schedules from firing, and starting otherwise. Absent when the process runs no scheduler
+             * @enum {string}
+             */
+            scheduler?: HealthResponseScheduler;
+            /** @description While scheduler is standby, the host name of the scheduler that the service registry lists as active. Absent when the registry lists none or cannot be read */
+            activeScheduler?: string;
         };
         /** @description DAG file with its status information */
         DAGFile: {
@@ -32117,6 +32128,11 @@ export enum Stream {
 export enum HealthResponseStatus {
     healthy = "healthy",
     unhealthy = "unhealthy"
+}
+export enum HealthResponseScheduler {
+    starting = "starting",
+    standby = "standby",
+    active = "active"
 }
 export enum ScheduleKind {
     cron = "cron",

@@ -49,6 +49,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
+// State is what a scheduler does about the scheduler lock.
+type State string
+
+const (
+	// StateStarting is the state of a scheduler from its start until it
+	// fires schedules, except while it is on standby.
+	StateStarting State = "starting"
+	// StateStandby is the state of a scheduler that waits for the
+	// scheduler lock that another scheduler holds.
+	StateStandby State = "standby"
+	// StateActive is the state of a scheduler that holds the scheduler
+	// lock and fires schedules.
+	StateActive State = "active"
+)
+
 // Clock is a function that returns the current time.
 // It can be replaced for testing purposes.
 type Clock func() time.Time
@@ -138,6 +153,9 @@ type Scheduler struct {
 	// dirless reports a unit built for a project found with no DAG
 	// directory, which therefore reads no DAG.
 	dirless bool
+	// standby is set while the scheduler waits for the scheduler lock that
+	// another scheduler holds.
+	standby *atomic.Bool
 }
 
 type schedulerHooks struct {
@@ -343,10 +361,16 @@ func newScheduler(
 		timeLoc = time.Local
 	}
 	var tookOverStaleLock atomic.Bool
+	standby := new(atomic.Bool)
 	lockOpts := &dirlock.LockOptions{
 		StaleThreshold: cfg.Scheduler.LockStaleThreshold,
 		RetryInterval:  cfg.Scheduler.LockRetryInterval,
-		OnWait:         hooks.onLockWait,
+		OnWait: func() {
+			standby.Store(true)
+			if hooks.onLockWait != nil {
+				hooks.onLockWait()
+			}
+		},
 		// Shared storage such as NFS caches directory attributes for longer
 		// than the stale threshold, and hosts can disagree on the time.
 		ObserveHeartbeat: true,
@@ -544,6 +568,7 @@ func newScheduler(
 		procRepository:   procRepository,
 		config:           cfg,
 		dirLock:          dirLock,
+		standby:          standby,
 		dagExecutor:      dagExecutor,
 		healthServer:     healthServer,
 		serviceRegistry:  reg,
@@ -823,7 +848,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	logger.Info(ctx, "Waiting to acquire scheduler lock")
-	if err := s.dirLock.Lock(ctx); err != nil {
+	err = s.dirLock.Lock(ctx)
+	s.standby.Store(false)
+	if err != nil {
 		if errors.Is(err, context.Canceled) && s.stopping() {
 			return nil
 		}
@@ -1321,6 +1348,19 @@ func (*Scheduler) NextTick(now time.Time) time.Time {
 // IsRunning returns whether the scheduler is currently running.
 func (s *Scheduler) IsRunning() bool {
 	return s.running.Load()
+}
+
+// State reports what the scheduler does about the scheduler lock.
+func (s *Scheduler) State() State {
+	switch {
+	// A scheduler that lost its lock stops; its loop may still run a moment.
+	case s.running.Load() && s.lockHeld.Load():
+		return StateActive
+	case s.standby.Load():
+		return StateStandby
+	default:
+		return StateStarting
+	}
 }
 
 // Stop stops the scheduler.

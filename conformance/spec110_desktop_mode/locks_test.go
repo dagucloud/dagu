@@ -236,10 +236,16 @@ func (d *desktopInstall) writeServerProfile(t *testing.T) serverProfile {
 	return p
 }
 
-// key returns the profile key: the first 16 digits of the SHA-256 of the
-// version and the four paths, each ended by a NUL byte, with symbolic links
-// resolved. Each path lies in a folder whose spelling the resolution fixes.
+// key returns the profile key: the first 16 digits of the profile ID.
 func (p serverProfile) key(t *testing.T) string {
+	t.Helper()
+	return p.id(t)[:16]
+}
+
+// id returns the profile ID: the SHA-256 of the version and the four paths,
+// each ended by a NUL byte, with symbolic links resolved. Each path lies in
+// a folder whose spelling the resolution fixes.
+func (p serverProfile) id(t *testing.T) string {
 	t.Helper()
 	fields := "dagu-profile-v1\x00"
 	for _, path := range []string{p.dataDir, p.dagsDir, p.usersDir, p.configFile} {
@@ -248,7 +254,7 @@ func (p serverProfile) key(t *testing.T) string {
 		fields += filepath.Join(dir, filepath.Base(path)) + "\x00"
 	}
 	sum := sha256.Sum256([]byte(fields))
-	return hex.EncodeToString(sum[:])[:16]
+	return hex.EncodeToString(sum[:])
 }
 
 // waitForOutput waits until process has written each of want.
