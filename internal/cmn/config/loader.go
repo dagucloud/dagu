@@ -998,8 +998,11 @@ func (l *ConfigLoader) loadServerFlags(cfg *Config, def Definition) {
 	if def.LatestStatusToday != nil {
 		cfg.Server.LatestStatusToday = *def.LatestStatusToday
 	}
-	if def.Server != nil && def.Server.LocalSocket != nil {
-		cfg.Server.LocalSocket = *def.Server.LocalSocket
+	if def.Server != nil {
+		if def.Server.LocalSocket != nil {
+			cfg.Server.LocalSocket = *def.Server.LocalSocket
+		}
+		cfg.Server.LocalSocketUser = def.Server.LocalSocketUser
 	}
 }
 
@@ -2695,6 +2698,7 @@ var envBindings = []envBinding{
 	{key: "latest_status_today", env: "LATEST_STATUS_TODAY"},
 	{key: "metrics", env: "SERVER_METRICS"},
 	{key: "server.local_socket", env: "SERVER_LOCAL_SOCKET"},
+	{key: "server.local_socket_user", env: "SERVER_LOCAL_SOCKET_USER"},
 	{key: "cache", env: "CACHE"},
 
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},

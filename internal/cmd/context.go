@@ -199,6 +199,11 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		return nil, err
 	}
 	ctx = config.WithConfig(ctx, cfg)
+	// Before any store creates a file, and before the profile lock, which a
+	// socket server takes.
+	if err := applyDesktopService(ctx, cfg); err != nil {
+		return nil, err
+	}
 
 	requestedContextName, err := requestedCLIContextName(cmd)
 	if err != nil {

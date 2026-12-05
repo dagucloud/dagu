@@ -131,11 +131,12 @@ func requireTestTag(binary string) error {
 }
 
 // newInstall returns an install that runs binary with a new Desktop folder,
-// private to the user as Dagu Desktop creates it. A temporary folder itself
-// may let other accounts write it, as on the Windows runners of GitHub.
+// private to the user as Dagu Desktop creates it, with a path short enough
+// for the local socket. A temporary folder itself may let other accounts
+// write it, as on the Windows runners of GitHub.
 func newInstall(t *testing.T, binary string) *desktopInstall {
 	t.Helper()
-	folder := filepath.Join(t.TempDir(), "Dagu Desktop")
+	folder := filepath.Join(shortTempDir(t), "Dagu Desktop")
 	require.NoError(t, fileutil.MkdirPrivate(folder))
 	return &desktopInstall{
 		binary: binary,

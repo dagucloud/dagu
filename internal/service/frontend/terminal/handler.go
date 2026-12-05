@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
@@ -22,16 +23,22 @@ type Handler struct {
 	licenseChecker license.Checker
 	manager        *Manager
 	shell          string
+	// socketUser gives the user that a connection on the local socket
+	// without a token acts as, or is nil.
+	socketUser frontendauth.SocketUser
 }
 
-// NewHandler creates a new terminal handler.
-func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string) *Handler {
+// NewHandler creates a new terminal handler. A connection on the local
+// socket without a token acts as the user that socketUser gives, when it is
+// set.
+func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, socketUser frontendauth.SocketUser) *Handler {
 	return &Handler{
 		authService:    authSvc,
 		auditService:   auditSvc,
 		licenseChecker: licenseChecker,
 		manager:        manager,
 		shell:          shell,
+		socketUser:     socketUser,
 	}
 }
 
@@ -39,18 +46,28 @@ func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseCh
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	// Extract token from query parameter (WebSocket doesn't support custom headers during handshake)
-	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Error(w, "Missing token", http.StatusUnauthorized)
-		return
-	}
+	var (
+		user *auth.User
+		err  error
+	)
+	if frontendauth.ActsAsSocketUser(r, h.socketUser) {
+		if user, err = h.socketUser(ctx); err != nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+	} else {
+		// Extract token from query parameter (WebSocket doesn't support custom headers during handshake)
+		token := r.URL.Query().Get("token")
+		if token == "" {
+			http.Error(w, "Missing token", http.StatusUnauthorized)
+			return
+		}
 
-	// Validate token and get user
-	user, err := h.authService.GetUserFromToken(ctx, token)
-	if err != nil {
-		http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
-		return
+		// Validate token and get user
+		if user, err = h.authService.GetUserFromToken(ctx, token); err != nil {
+			http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+			return
+		}
 	}
 
 	// Check admin role

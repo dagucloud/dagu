@@ -16,9 +16,9 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Lifeline](#lifeline), [Closing the Lifeline](#closing-the-lifeline) | D7 | Implemented |
 | [Launch Record](#launch-record), [Report Pipe](#report-pipe) | D7 | Not implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
-| [Desktop User](#desktop-user) | D9 | Not implemented |
+| [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) except its stream checks and generation, the runtime folder row of [Eligibility](#eligibility) | D11 | Implemented |
 | [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented, except `admission`, which comes with the [Lifeline](#lifeline) |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |

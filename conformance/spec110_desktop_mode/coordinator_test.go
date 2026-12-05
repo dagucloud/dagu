@@ -104,7 +104,7 @@ func TestCoordinatorBuiltinTLSOnly(t *testing.T) {
 		Errors []string `json:"errors"`
 	}
 	api := fmt.Sprintf("http://127.0.0.1:%d/api/v1", webPort)
-	require.Equal(t, http.StatusOK, call(t, http.MethodGet, api+"/workers", nil, &workers))
+	require.Equal(t, http.StatusOK, send(t, serviceClient, http.MethodGet, api+"/workers", "", nil, &workers))
 	assert.Empty(t, workers.Errors, "the server did not reach the coordinator")
 }
 
