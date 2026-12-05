@@ -319,6 +319,92 @@ steps:
 	assert.Contains(t, err.Error(), "does not run in a container")
 }
 
+// The closed schema rules are checked at load.
+func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		schema string
+		want   string
+	}{
+		{"open top level", "type: object\n      properties: { a: { type: string } }", "additionalProperties"},
+		{"open nested object", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: object, properties: { b: { type: string } } }", "additionalProperties"},
+		{"open array item", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: array, items: { type: object, properties: { b: { type: string } } } }", "additionalProperties"},
+		{"required not listed", "type: object\n      additionalProperties: false\n      properties: { a: { type: string } }\n      required: [b]", "required"},
+		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
+		{"not an object", "type: string", "type: object"},
+		// A schema with no type but a keyword of objects describes an object.
+		{"open map", "type: object\n      additionalProperties: false\n      properties:\n        a: { additionalProperties: { type: string } }", "output_schema.properties.a is an object schema"},
+		{"open pattern map", "type: object\n      additionalProperties: false\n      properties:\n        a: { patternProperties: { \"^x\": { type: string } } }", "output_schema.properties.a is an object schema"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      `+tc.schema+`
+    with: { provider: claude, prompt: hi }
+`)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// A closed schema passes the checks, with no property, with nested objects and
+// with a $ref to a closed definition. The step is still refused.
+func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, schema := range []string{
+		"{ type: object, additionalProperties: false, properties: {} }",
+		"{ type: object, additionalProperties: false, required: [verdict], properties: { verdict: { type: string, enum: [accept, reject] } } }",
+		"{ type: object, additionalProperties: false, properties: { items: { type: array, items: { $ref: \"#/$defs/item\" } } }, " +
+			"$defs: { item: { type: object, additionalProperties: false, properties: { name: { type: string } } } } }",
+		// A branch that only restricts the object is not an object schema.
+		"{ type: object, additionalProperties: false, properties: { email: { type: string }, phone: { type: string } }, " +
+			"anyOf: [{ required: [email] }, { required: [phone] }] }",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(),
+			"steps:\n  - action: agent.run\n    output_schema: "+schema+"\n    with: { provider: claude, prompt: hello }\n")
+		requireRefusedOnly(t, err, schema)
+	}
+}
+
+// An output_schema above 100000 bytes is a validation error.
+func TestAgentRunOutputSchemaSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	big := "type: object\n      additionalProperties: false\n      properties:\n        a: { type: string, description: \"" + strings.Repeat("x", 100000) + "\" }"
+	_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      `+big+`
+    with: { provider: claude, prompt: hi }
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "above the limit of 100000 bytes")
+
+	_, err = loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        a: { type: string, description: "`+strings.Repeat("x", 90000)+`" }
+    with: { provider: claude, prompt: hi }
+`)
+	requireRefusedOnly(t, err, "a schema below the limit passes the checks")
+}
+
 // No key of the with becomes a free flag of the CLI.
 func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	t.Parallel()
@@ -412,6 +498,12 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	for _, yamlText := range []string{
 		"steps:\n  - action: agent.run\n    container: { image: " + secret + " }\n    with: { provider: claude, prompt: hello }\n",
 		"steps:\n  - action: agent.run\n    with: " + secret + "\n",
+		"steps:\n  - action: agent.run\n    output_schema: " + secret + "\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    output_schema: { type: " + secret + ", properties: {} }\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    output_schema: { type: object, additionalProperties: " + secret + ", properties: { a: {} } }\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    output_schema: { type: object, additionalProperties: false, properties: {}, required: [" + secret + "] }\n    with: { provider: claude, prompt: hello }\n",
+		// A closed schema that JSON Schema cannot resolve.
+		"steps:\n  - action: agent.run\n    output_schema: { type: object, additionalProperties: false, properties: { a: { $ref: \"#/$defs/" + secret + "\" } } }\n    with: { provider: claude, prompt: hello }\n",
 		// A reusable build step has no runtime outputs on reuse, and the error
 		// of that check names the field, not its text.
 		"type: build\nworking_dir: .\nsteps:\n" +
@@ -581,17 +673,7 @@ func TestAgentRunKeysOfLaterVersions(t *testing.T) {
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
 	}
 
-	_, err := loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: s
-    action: agent.run
-    output_schema: { type: object, additionalProperties: false, properties: { a: { type: string } } }
-    with: { provider: claude, prompt: hello }
-`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `field 'output_schema': key "output_schema" of agent.run is not supported by this version of Dagu yet`)
-
-	_, err = loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
+	_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
 	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
