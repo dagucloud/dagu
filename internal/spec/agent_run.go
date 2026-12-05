@@ -284,7 +284,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		errs = append(errs, checkAgentRunProviderKeys(ctx, src, s, run, otherProvider)...)
 	}
 	if !otherProvider {
-		add(compileAgentRunClaudeKeys(ctx, src, run))
+		errs = append(errs, compileAgentRunClaudeKeys(ctx, src, run)...)
 	}
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) && (!otherProvider || !slices.Contains(agentRunClaudeKeys, key)) {
@@ -300,26 +300,35 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	return run, errs
 }
 
-// compileAgentRunClaudeKeys checks the keys of a step with the provider claude
-// and fills the compiled form.
-func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
-	tools, err := parseAgentTools(src.raw, src.label)
-	if err != nil {
-		return err
-	}
-	if err := tools.check(); err != nil {
-		return err
-	}
+// compileAgentRunClaudeKeys checks the keys dags, tools and skills of a step
+// with the provider claude, and fills the compiled form. It reports the error
+// of each key.
+func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
+	var errs ir.ErrorList
 	cli := &ir.AgentCLIConfig{}
-	run.CLI = cli
-	cli.Tools = tools.irEntries()
-
+	if raw, present := src.raw["dags"]; present {
+		dags, err := parseDAGEntries(raw, src.field("dags"))
+		if err == nil {
+			cli.Tools, err = buildToolEntries(dags)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if raw, present := src.raw["tools"]; present {
+		builtin, err := parseAgentRunTools(raw, src.field("tools"))
+		if err != nil {
+			errs = append(errs, err)
+		}
+		cli.Builtin = builtin
+	}
 	skills, err := parseSkillEntries(ctx.buildContext, src.raw["skills"], src.field("skills"))
 	if err != nil {
-		return err
+		errs = append(errs, err)
 	}
 	cli.Skills = skills
-	return nil
+	run.CLI = cli
+	return errs
 }
 
 // readAgentRunProvider reads the provider. It must be a literal name of a CLI

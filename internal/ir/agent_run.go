@@ -32,9 +32,12 @@ type AgentRun struct {
 
 // AgentCLIConfig holds the tool keys and the skills of an agent.run step.
 type AgentCLIConfig struct {
-	// Tools lists the tool entries, in order: the DAG tools that the tool
-	// bridge serves (the key dags), then the builtin entry.
+	// Tools lists the entries of the key dags, in the order written. The tool
+	// bridge serves them.
 	Tools []ToolEntry `json:"tools,omitempty"`
+	// Builtin is the category builtin of the key tools. It is nil when the
+	// step selects no built-in tool.
+	Builtin *BuiltinTools `json:"builtin,omitempty"`
 	// Skills lists the skills of the step, in order. Dagu mounts each skill as
 	// a file.
 	Skills []SkillEntry `json:"skills,omitempty"`

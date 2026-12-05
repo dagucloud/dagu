@@ -481,10 +481,14 @@ steps:
       effort: extreme
       max_tool_calls: 0
       bogus: 1
+      dags: [{ name: a, bogus: 1 }]
+      tools: { builtin: { read: false } }
 `)
 	require.Error(t, err)
 	for _, part := range []string{
 		`with.bogus: unknown field "bogus"`,
+		`with.dags[0]: unknown field "bogus"`,
+		"with.tools.builtin.read",
 		"agent.run needs a prompt",
 		"with.effort",
 		"with.max_tool_calls",
@@ -526,7 +530,7 @@ steps:
 	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
 }
 
-// The tool map of a claude step keeps the builtin category, after the DAG
+// The tool map of a claude step keeps the builtin category apart from the DAG
 // tools.
 func TestAgentRunKeepsTheBuiltinTools(t *testing.T) {
 	t.Parallel()
@@ -549,8 +553,8 @@ steps:
 	assert.Equal(t, 5, run.MaxToolCalls)
 	cli := run.CLI
 	require.NotNil(t, cli)
-	require.Len(t, cli.Tools, 1)
-	builtin := cli.Tools[0].Builtin
+	assert.Empty(t, cli.Tools, "the builtin category is not a tool entry")
+	builtin := cli.Builtin
 	require.NotNil(t, builtin)
 	assert.True(t, builtin.Read)
 	assert.Equal(t, []string{"git diff *"}, builtin.Shell.Allow)
@@ -581,11 +585,11 @@ steps:
 	cli := dag.Steps[0].AgentRun.CLI
 	require.NotNil(t, cli)
 
-	kinds := make([]ir.ToolEntryKind, 0, len(cli.Tools))
+	require.Len(t, cli.Tools, 2)
 	for _, entry := range cli.Tools {
-		kinds = append(kinds, entry.Kind)
+		assert.Equal(t, ir.ToolEntryDAG, entry.Kind)
 	}
-	assert.Equal(t, []ir.ToolEntryKind{ir.ToolEntryDAG, ir.ToolEntryDAG, ir.ToolEntryBuiltin}, kinds)
+	assert.True(t, cli.Builtin.Read)
 	assert.Equal(t, "lookup", cli.Tools[0].DAG)
 	assert.Equal(t, "refund", cli.Tools[1].DAG)
 	assert.Equal(t, "c-42", cli.Tools[1].Params["CUSTOMER_ID"].Value)
