@@ -10,7 +10,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -35,12 +35,17 @@ const VS_CODE_FILE: &str = "Library/Application Support/Code/User/mcp.json";
 #[cfg(not(target_os = "macos"))]
 const VS_CODE_FILE: &str = ".config/Code/User/mcp.json";
 
+/// Orders the setups of this process, so that a setup never writes a key
+/// that a later one deleted.
+static SETTING_UP: Mutex<()> = Mutex::new(());
+
 /// The clients whose configuration Dagu Desktop writes.
 static CLIENTS: [Client; 4] = [
     Client {
         id: "claude-code",
         name: "Claude Code",
         file: ".claude.json",
+        folder: Some(".claude"),
         servers: MCP_SERVERS,
         typed: true,
     },
@@ -48,6 +53,7 @@ static CLIENTS: [Client; 4] = [
         id: "claude-desktop",
         name: "Claude Desktop",
         file: CLAUDE_DESKTOP_FILE,
+        folder: None,
         servers: MCP_SERVERS,
         typed: false,
     },
@@ -55,6 +61,7 @@ static CLIENTS: [Client; 4] = [
         id: "cursor",
         name: "Cursor",
         file: ".cursor/mcp.json",
+        folder: None,
         servers: MCP_SERVERS,
         typed: false,
     },
@@ -62,6 +69,7 @@ static CLIENTS: [Client; 4] = [
         id: "vscode",
         name: "VS Code",
         file: VS_CODE_FILE,
+        folder: None,
         servers: "servers",
         typed: true,
     },
@@ -76,6 +84,10 @@ pub(crate) struct Client {
     /// Its configuration file, relative to the home folder.
     #[serde(skip)]
     file: &'static str,
+    /// The folder that the client makes when it first runs, relative to the
+    /// home folder, when it is not the folder of the configuration file.
+    #[serde(skip)]
+    folder: Option<&'static str>,
     /// The member of the configuration that holds the servers by name.
     #[serde(skip)]
     servers: &'static str,
@@ -87,6 +99,14 @@ pub(crate) struct Client {
 impl Client {
     fn file(&self, home: &Path) -> PathBuf {
         home.join(self.file)
+    }
+
+    /// Returns the folder that the client makes when it first runs.
+    fn folder(&self, home: &Path) -> PathBuf {
+        match self.folder {
+            Some(folder) => home.join(folder),
+            None => self.file(home).parent().unwrap_or(home).to_owned(),
+        }
     }
 
     /// Returns the server entry that runs the bridge command with key.
@@ -103,7 +123,7 @@ impl Client {
     }
 }
 
-/// Returns the clients whose configuration folder exists, which the page
+/// Returns the clients that ran in the user's account, which the page
 /// offers.
 pub(crate) fn clients() -> Vec<&'static Client> {
     let Ok(home) = service::account_home() else {
@@ -111,7 +131,7 @@ pub(crate) fn clients() -> Vec<&'static Client> {
     };
     CLIENTS
         .iter()
-        .filter(|client| client.file(&home).parent().is_some_and(Path::is_dir))
+        .filter(|client| client.folder(&home).is_dir())
         .collect()
 }
 
@@ -148,6 +168,7 @@ fn set_up(
     id: &str,
     role: &str,
 ) -> Result<String, String> {
+    let _setting_up = SETTING_UP.lock().unwrap_or_else(PoisonError::into_inner);
     let client = CLIENTS
         .iter()
         .find(|client| client.id == id)
@@ -155,10 +176,7 @@ fn set_up(
     if !ROLES.contains(&role) {
         return Err("Choose a role.".to_owned());
     }
-    // A link, as from a folder of dotfiles, keeps naming the file.
-    let file = client.file(home);
-    let file = fs::canonicalize(&file).unwrap_or(file);
-    let folder = file.parent().unwrap_or(home);
+    let folder = client.folder(home);
     if !folder.is_dir() {
         return Err(format!(
             "{} is not set up on this computer: {} is missing.",
@@ -166,6 +184,9 @@ fn set_up(
             folder.display()
         ));
     }
+    // A link, as from a folder of dotfiles, keeps naming the file.
+    let file = client.file(home);
+    let file = fs::canonicalize(&file).unwrap_or(file);
     // The configuration is read before the key exists, so that a file that
     // cannot take Dagu leaves no key behind.
     let unusable = |err: String| format!("Cannot add Dagu to {}: {err}", file.display());
@@ -331,6 +352,7 @@ mod tests {
     fn set_up_leaves_an_unreadable_configuration() {
         let desktop = Desktop::new(PROFILE, api_keys);
         let home = TestDir::new();
+        fs::create_dir(home.0.join(".claude")).unwrap();
         let config = home.0.join(".claude.json");
         let before = "// my settings\n{}";
         fs::write(&config, before).unwrap();

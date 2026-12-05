@@ -25,6 +25,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use crate::service;
@@ -35,6 +36,9 @@ const DAGU: &str = "dagu";
 /// The files beside the copy, by name, with their content.
 const MARKERS: [(&str, &str); 2] = [("desktop-profile", ""), ("install-owner", "managed-copy\n")];
 const EXECUTABLE_MODE: u32 = 0o700;
+
+/// Orders the copies of this process, which share a temporary file name.
+static COPYING: Mutex<()> = Mutex::new(());
 
 /// Replaces the copy when the user installed it and the app's `dagu`
 /// changed since, as after an update of the app.
@@ -55,6 +59,7 @@ pub(crate) fn refresh() {
 /// Returns the copy of source, the app's `dagu`, in the Desktop folder
 /// desktop, which it makes or replaces when it is missing or differs.
 fn copy(desktop: &Path, source: &Path) -> io::Result<PathBuf> {
+    let _copying = COPYING.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = desktop.join(FOLDER);
     let copy = folder.join(DAGU);
     let wanted = fs::metadata(source)?;
