@@ -262,6 +262,9 @@ func newCoordinator(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
 	}
+	if ctx.desktopCoordinator != nil {
+		ctx.desktopCoordinator.listening(instanceID, listener.Addr())
+	}
 
 	// While connections are off, the coordinator opens no connection store,
 	// which would create its directories, and refuses every token request.

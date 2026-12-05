@@ -963,8 +963,9 @@ In the desktop service:
 
 - `coordinator.enabled` is `false` unless it is set.
 - A coordinator that runs listens on a loopback address, as
-  [Service Overrides](#service-overrides) states, serves built-in TLS
-  only, and requires the peer token: it acts as with
+  [Service Overrides](#service-overrides) states, and advertises it
+  whatever `coordinator.advertise` says. It serves built-in TLS only and
+  requires the peer token: it acts as with
   `coordinator.require_tls: true` and `coordinator.require_token: true`
   ([Spec 108](108-peer-transport.md)).
 - With `peer.cert_file` or `peer.key_file` set, the service exits with
@@ -979,7 +980,9 @@ In the desktop service:
   send the peer token. They need no registry entry to select it.
 - Its address is in the discovery records. Workers on the same machine
   join with that address, the published CA certificate, and the peer
-  token of [Spec 108](108-peer-transport.md).
+  token of [Spec 108](108-peer-transport.md). The published CA
+  certificate is `coordinator/peer-ca.crt` in the data folder. The peer
+  token is `peer.token`, or without it `coordinator/peer-token` there.
 
 ### Windows Run Isolation
 

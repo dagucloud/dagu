@@ -118,6 +118,14 @@ func runStartAll(ctx *Context, _ []string) error {
 		defer ctx.LicenseManager.Stop()
 	}
 
+	desktopCoordinator, err := prepareDesktopCoordinator(ctx.Config)
+	if err != nil {
+		return err
+	}
+	if desktopCoordinator != nil {
+		ctx.useDesktopCoordinator(desktopCoordinator)
+	}
+
 	// The services read the executable they launch runs with when they are
 	// built, so this comes first.
 	desktopMode, err := launchRunsInDesktopMode(ctx)
