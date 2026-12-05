@@ -198,7 +198,7 @@ func (a *agentHarness) Run(ctx context.Context) error {
 	a.subRuns = nil
 	a.bridgeMu.Unlock()
 
-	if a.step.Agent.Endpoint != "" || len(a.step.AIMCPServers()) > 0 {
+	if a.step.AgentRun.Connection != "" || len(a.step.AIMCPServers()) > 0 {
 		// Spec 094, "Start checks": the step fails before the CLI starts and
 		// before any request goes to a provider or a MCP server.
 		if err := a.checkTargets(ctx); err != nil {
@@ -238,7 +238,7 @@ func (a *agentHarness) Run(ctx context.Context) error {
 // resolveInput resolves the prompt, the system text and the MCP servers. A prompt has the value references of Spec 003 and no command
 // substitution.
 func (a *agentHarness) resolveInput(ctx context.Context) (*agentInput, error) {
-	run := a.step.Agent
+	run := a.step.AgentRun
 	prompt, err := runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt"))
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve the prompt: %w", err)
@@ -374,7 +374,7 @@ func resolvedEffort(flags map[string]any) (string, error) {
 // runClaude runs one attempt with the provider claude: the command of the spec,
 // the stream as the source of the result and the failure kind.
 func (a *agentHarness) runClaude(ctx context.Context, cfg providerConfig, input *agentInput) attemptResult {
-	run := a.step.Agent
+	run := a.step.AgentRun
 	cli := run.CLI
 	if cli == nil {
 		cli = &ir.AgentCLIConfig{}
@@ -409,7 +409,7 @@ func (a *agentHarness) runClaude(ctx context.Context, cfg providerConfig, input 
 	// endpoint of the step and its named MCP servers. Its secret is the placeholder
 	// key of the CLI and the bearer token of the MCP config. It never enters a log.
 	var relay *aigateway.Relay
-	if run.Endpoint != "" || len(a.step.AIMCPServers()) > 0 {
+	if run.Connection != "" || len(a.step.AIMCPServers()) > 0 {
 		started, err := a.startRelay(ctx)
 		if err != nil {
 			return attemptResult{kind: ir.AgentKindError, exitCode: 1, err: err, reason: reasonRelayUnavailable}
@@ -725,7 +725,7 @@ func (a *agentHarness) runClaudeProcess(ctx context.Context, cfg providerConfig,
 		return exitCodeFromError(err), err
 	}
 	if relay != nil {
-		if a.step.Agent.Endpoint != "" {
+		if a.step.AgentRun.Connection != "" {
 			// The CLI calls the relay with the relay secret, and no model route of
 			// the deployment applies (Spec 094, "Client settings").
 			cmd.Env = relayEnvironment(cmd.Env, relay.URL(), relay.Secret())

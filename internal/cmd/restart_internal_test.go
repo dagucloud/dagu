@@ -547,8 +547,12 @@ func TestRestartStopRemovedWorkerRun(t *testing.T) {
 	stop := startStop(t, th, dag.DAG, attempt)
 
 	// The status file sits in the attempt's directory, which sits in the run's.
+	// The restart may write its cancel request into the directory while it
+	// goes, so the removal is tried until the directory is gone.
 	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
-	require.NoError(t, fileutil.RemoveAll(runDir))
+	require.Eventually(t, func() bool {
+		return fileutil.RemoveAll(runDir) == nil
+	}, 10*time.Second, 10*time.Millisecond, "the run directory was not removed")
 	requireStopReturns(t, stop)
 }
 

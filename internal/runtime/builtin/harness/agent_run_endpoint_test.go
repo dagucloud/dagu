@@ -89,7 +89,7 @@ func withGateway(g aigateway.Client) func(context.Context) context.Context {
 }
 
 func agentWithEndpoint() ir.AgentRun {
-	return ir.AgentRun{Prompt: "x", Endpoint: "cle1"}
+	return ir.AgentRun{Prompt: "x", Connection: "cle1"}
 }
 
 // waitEnvFile waits until the fake CLI has written the whole environment: the file

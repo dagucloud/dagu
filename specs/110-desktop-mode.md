@@ -11,17 +11,17 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 
 | Sections | Part | Status |
 | --- | --- | --- |
-| [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Not implemented |
-| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Not implemented |
+| [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
+| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
 | [Lifeline](#lifeline) | D7 | Not implemented |
-| [Local Socket](#local-socket) | D8 | Not implemented |
+| [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
-| [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
-| [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
-| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Not implemented |
+| [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented, except `admission`, which comes with the [Lifeline](#lifeline) |
+| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
-| [Store Key](#store-key) | D15 | Not implemented |
+| [Store Key](#store-key) | D15 | Implemented |
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
@@ -168,7 +168,8 @@ Rules:
 
 - A missing file holds no profile, no binding, and no fingerprint.
 - A process that reads the file, and finds it unreadable, not valid JSON, a
-  member it reads of the wrong type, or a path that is not absolute, exits
+  member it reads of the wrong type, a `profile` without `configFile`, an
+  empty fingerprint in `storeKeys`, or a path that is not absolute, exits
   with code 1 and `Cannot read Dagu Desktop settings <path>: <error>`.
 - A process reads the file once, when it starts. A change applies to
   processes that start later.
@@ -194,7 +195,9 @@ With the desktop profile:
   config file, or its default.
 - `DAGU_HOME`, the `DAGU_*` variables of `paths.*` settings, the deprecated
   path variables, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME` have no effect on
-  the profile. Defaults are those of an environment without them.
+  the profile. Defaults are those of an environment without them. The
+  processes that the desktop binary starts do not inherit those `DAGU_*`
+  variables.
 - The other `DAGU_*` variables apply as before this spec.
 
 When the environment sets a variable of the list above that, without the
@@ -223,11 +226,15 @@ The runtime folder is `run/` in the Desktop folder.
   have no permission on it; on Windows its DACL is protected from
   inheritance and grants access only to the user.
 - The Desktop folder that holds it is owned by the user, and no other
-  account can write it.
+  account can write it. On Windows, SYSTEM and the Administrators group,
+  which can take over any file, may own either folder and write the
+  Desktop folder.
 - It is on a file system that the OS reports as local. A network-mounted
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
-  folder, private when they are missing.
+  folder, private when they are missing. A server that takes no
+  [profile lock](#profile-lock) uses it only when it exists, so installs
+  without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
@@ -276,6 +283,10 @@ Rules:
 
 ### Profile Locks
 
+Each lock is an exclusive lock on its file in the runtime folder: `flock`
+on macOS and Linux, and on Windows `LockFileEx` over a range that holds the
+first byte.
+
 #### Profile Lock
 
 - A `start-all` in desktop mode, and every socket server, takes the
@@ -300,16 +311,18 @@ The start lock orders the starts, stops, and discovery of one profile.
   closes its listeners and removes its records. It holds it at no other
   time.
 - A socket server takes the start lock before the profile lock. Under the
-  start lock, before it opens a listener, the desktop service exits with
-  code 1 and `Another Dagu serves this profile (process <pid>)` when a
-  private discovery record of its profile names a process that runs, so a
-  server that started after the app's decision is not joined by a second
-  one.
+  start lock, before it opens a listener, a server that takes the profile
+  lock exits with code 1 and
+  `Another Dagu serves this profile (process <pid>)` when a private
+  discovery record of its profile names a process that runs, so a server
+  that started after the app's decision is not joined by a second one.
 - A process that reads discovery records to decide whether to start a
   server, such as the app's startup decision, holds the start lock while it
   reads and decides.
-- A process waits while another holds the start lock. The start lock ends
-  as the profile lock does.
+- A process waits while another holds the start lock. A server that stops
+  waits at most 30 seconds, then closes its listeners without it, so a
+  stuck holder cannot keep it running. The start lock ends as the profile
+  lock does.
 
 ### Lifeline
 
@@ -563,7 +576,10 @@ login shell on first start and records what it needs.
   flags and environment.
 - It only reads: it creates no folder or file, generates no key, migrates
   nothing, and opens no listener.
-- It prints no value of a credential.
+- It prints no value of a credential. When a path it would print, in the
+  report or in an error, shows the password of a URL that a `DAGU_*`
+  variable holds, it exits with code 1 and the message of
+  [Messages](#messages), and prints no report.
 - A configuration error exits with code 1 and the error, as other commands
   do.
 
@@ -582,6 +598,7 @@ login shell on first start and records what it needs.
   "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
   "unsupported": ["DAGU_EXPERIMENT"],
   "storeKeyFingerprint": "<fingerprint>",
+  "legacySuspendFlagsDir": null,
   "eligibility": {"verdict": "window", "reason": "password-admin", "message": ""}
 }
 ```
@@ -590,19 +607,20 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting except `paths.executable`, with the absolute value it resolves to |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
-| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
+| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute, except a `browser.slots_dir` that holds a `$`, which stays unexpanded since the variable it names may hold a credential. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
+| `legacySuspendFlagsDir` | The legacy folder of suspend flags that the profile also reads, such as `<DAGU_HOME>/suspend`, when it holds a flag that the folder of `paths.suspend_flags_dir` lacks; else `null`. A desktop profile looks for legacy flags only under its own default folders, so Dagu Desktop copies those flags into the folder of `paths.suspend_flags_dir` before the first start |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
-`DAGU_ENCRYPTION_KEY`, and any variable whose value holds a URL with a
-password in its user information, such as
-`https://user:token@example.com/repo.git`.
+`DAGU_ENCRYPTION_KEY`, `DAGU_LICENSE`, `DAGU_XLSX_PASSWORD`, and any
+variable whose value holds a URL with a password in its user information,
+such as `https://user:token@example.com/repo.git`.
 
 ### Eligibility
 
@@ -612,6 +630,7 @@ The verdict comes from the first row that matches. `message` is empty for
 | Condition | `verdict` | `reason` | `message` |
 | --- | --- | --- | --- |
 | The runtime folder or the Desktop folder exists and breaks a rule of [Runtime Folder](#runtime-folder); the nearest existing folder at or above the runtime folder is not on a local file system; or the socket path is longer than the OS allows | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk with a short path: <path>` |
+| The configuration merges a legacy `admin.yaml`, which a desktop profile does not read | `none` | `admin-yaml` | `This profile also reads the legacy <admin.yaml>: move its settings into <config file>` |
 | `headless: true` | `none` | `headless` | `This profile runs without the web UI (headless: true)` |
 | `default_execution_mode: distributed` | `none` | `distributed` | `This profile runs workflows on workers (default_execution_mode: distributed)` |
 | `public_url` is set | `none` | `fixed-address` | `This profile is served at a fixed address (public_url)` |
@@ -765,14 +784,20 @@ executable's content.
 
 - The process makes the copy once per build and reuses a complete copy. A
   copy appears whole or not at all, and is owner-only and executable:
-  `0700` on macOS and Linux.
+  `0700` on macOS and Linux. Its folder holds the `desktop-profile` marker
+  and the `install-owner` marker `managed-copy`
+  ([Install Ownership](#install-ownership)).
+- A process that cannot make or lease its copy exits with code 1 before
+  it launches a run. When `paths.executable` names another executable,
+  runs launch from it, as before this spec.
 - Sub-runs launch from the same copy.
 - Each run holds a lease on its copy until it exits, and passes it to its
   sub-runs: a shared lock on the file on macOS and Linux, an open handle on
-  Windows. The desktop service holds a lease on its own build's copy while
-  it runs.
-- When the desktop service starts, it removes each copy that no lease
-  holds, other than its own build's. A copy that a lease holds stays.
+  Windows, where a running copy also counts. A `start-all`, `server`, or
+  `scheduler` in desktop mode, the desktop service among them, holds a
+  lease on its own build's copy while it runs.
+- When such a process starts, it removes each copy that no lease holds,
+  other than its own build's. A copy that a lease holds stays.
 - `run-binaries` in the data folder, which the Windows service uses, keeps
   its behavior. Desktop mode does not use it.
 
@@ -823,9 +848,10 @@ cannot be recovered. One key always gives one fingerprint.
   - with a key of another fingerprint, exits with code 1 and
     `Store key for <data folder> differs from the one Dagu Desktop recorded`
 - Without a fingerprint for its data folder, it generates a key only when
-  there is none and no store of the data folder holds a value encrypted
-  with a store key. With encrypted values and no key, it exits with code 1
-  and the `Store key missing` message above, before it opens any store.
+  there is none and no store of the data folder that encrypts values with
+  the store key, such as the secrets or the CLI contexts, holds a record.
+  With such a record and no key, it exits with code 1 and the
+  `Store key missing` message above, before it opens any store.
 - Dagu Desktop records the fingerprint of the
   [profile report](#profile-report) before the first start. When the
   report had no key, the desktop service reports the fingerprint of the
@@ -979,11 +1005,12 @@ Other operating systems run no such check.
 - A process reads the settings file once, when it starts.
 - A server writes its discovery records once per start and removes them
   at exit. Its start-up cleanup lists the two record folders once.
-- The desktop service hashes its executable once per start and copies it
-  once per build. Each run takes one lease.
+- A process that launches runs in desktop mode hashes its executable once
+  per start and copies it once per build. Each run takes one lease.
 - The health fields add no file read, except `activeScheduler` while
   `standby`.
-- `dagu desktop report` reads the users folder once.
+- `dagu desktop report` reads the users folder once, and the suspend flag
+  folders once when the profile has a legacy one.
 
 ## Versions
 
@@ -1005,6 +1032,7 @@ Other operating systems run no such check.
 | Case | Message |
 | --- | --- |
 | The settings file cannot be read | `Cannot read Dagu Desktop settings <path>: <error>` |
+| `dagu desktop report` would show the password of a URL in a variable | `<NAME> holds a URL with a password, which the profile would show: remove it from the environment` |
 | An ambient path variable is ignored | `<NAME> is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.` |
 | The runtime folder is not private | `Runtime folder <path> must be private to this account` |
 | The runtime folder is not on a local file system | `Runtime folder <path> is on a network file system; Dagu Desktop needs a local disk` |
@@ -1046,6 +1074,7 @@ Other operating systems run no such check.
 | `--launch-id` or `--report-pipe` without `--lifeline=stdin` | Exits with code 1 at start |
 | `--report-pipe` that names no open pipe | Exits with code 1 at start |
 | A TCP port in use, in the desktop service | Serves on the socket alone, reports `url: null` |
+| A run binary that cannot be made or leased | Exits with code 1 at start |
 | A request that would admit a run after the lifeline closed, or while run isolation is unavailable | `503`, code `admission_closed` |
 | An ineligible profile in the desktop service | Exits with code 1 at start |
 | A listener that is not on loopback, or `tunnel.enabled: true`, in the desktop service | Exits with code 1 before it opens any listener |

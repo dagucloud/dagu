@@ -468,8 +468,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	// cumulative output, so each event's usage is merged into what the
 	// stream has seen.
 	var usage *apiUsage
+	var stopReason string
 	done := func() llm.StreamEvent {
-		event := llm.StreamEvent{Done: true}
+		event := llm.StreamEvent{
+			Done:         true,
+			FinishReason: stopReason,
+		}
 		if usage != nil {
 			total := usage.llm()
 			event.Usage = &total
@@ -509,6 +513,9 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			}
 
 		case "message_delta":
+			if event.Delta != nil && event.Delta.StopReason != "" {
+				stopReason = event.Delta.StopReason
+			}
 			if event.Usage != nil {
 				usage = usage.merge(*event.Usage)
 			}
@@ -648,8 +655,9 @@ type streamEvent struct {
 		Usage *apiUsage `json:"usage,omitempty"`
 	} `json:"message,omitempty"`
 	Delta *struct {
-		Type string `json:"type"`
-		Text string `json:"text,omitempty"`
+		Type       string `json:"type"`
+		Text       string `json:"text,omitempty"`
+		StopReason string `json:"stop_reason,omitempty"`
 	} `json:"delta,omitempty"`
 	Usage *apiUsage `json:"usage,omitempty"`
 	Error *struct {

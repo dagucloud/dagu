@@ -18,7 +18,7 @@ func TestEffectiveWorkerSelectorAddsTheImpliedLabel(t *testing.T) {
 	child := &ir.DAG{
 		Name:           "child",
 		WorkerSelector: map[string]string{"zone": "eu"},
-		Steps:          []ir.Step{{Name: "code", ID: "code", Agent: &ir.AgentRun{Provider: "claude"}}},
+		Steps:          []ir.Step{{Name: "code", ID: "code", AgentRun: &ir.AgentRun{Provider: "claude"}}},
 	}
 	e := &SubDAGExecutor{DAG: child}
 	assert.Equal(t, map[string]string{"zone": "eu", "agent.provider.claude": "true"}, e.effectiveWorkerSelector())

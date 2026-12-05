@@ -88,5 +88,5 @@ func TestShouldDispatchToCoordinator(t *testing.T) {
 
 // agentDAG returns a DAG with one agent.run step of the engine cli.
 func agentDAG() *ir.DAG {
-	return &ir.DAG{Steps: []ir.Step{{Name: "code", ID: "code", Agent: &ir.AgentRun{Provider: "claude"}}}}
+	return &ir.DAG{Steps: []ir.Step{{Name: "code", ID: "code", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 }

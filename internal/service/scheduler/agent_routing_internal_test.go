@@ -20,7 +20,7 @@ func TestWorkerAvailableInSnapshotAppliesTheAgentRule(t *testing.T) {
 
 	now := time.Now()
 	fresh := now.UnixMilli()
-	agentDAG := &ir.DAG{Name: "agent", Steps: []ir.Step{{Name: "code", ID: "code", Agent: &ir.AgentRun{Provider: "claude"}}}}
+	agentDAG := &ir.DAG{Name: "agent", Steps: []ir.Step{{Name: "code", ID: "code", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 	plainDAG := &ir.DAG{Name: "plain"}
 	general := dispatch.WorkerHeartbeatRecord{WorkerID: "general", Labels: map[string]string{"os": "linux"}, LastHeartbeatAt: fresh}
 	claude := dispatch.WorkerHeartbeatRecord{WorkerID: "claude", Labels: map[string]string{"agent.provider.claude": "true"}, LastHeartbeatAt: fresh}

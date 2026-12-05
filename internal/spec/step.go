@@ -663,7 +663,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 
 	result := &ir.Step{
 		ExecutorConfig: ir.ExecutorConfig{Config: make(map[string]any)},
-		Agent:          agentRun,
+		AgentRun:       agentRun,
 	}
 
 	// Run the transformer pipeline
@@ -672,7 +672,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, errs
+		return nil, refuseFailedAgentRun(errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
@@ -696,7 +696,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, refuseFailedAgentRun(errs, agentRun)
 	}
 
 	return result, nil
@@ -2258,7 +2258,7 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if result.ExecutorConfig.Type == "redis" && ctx.dag != nil && ctx.dag.Redis != nil {
 		mergeRedisConfig(ctx.dag.Redis, result.ExecutorConfig.Config)
 	}
-	if result.ExecutorConfig.Type == "harness" && result.Agent == nil && ctx.dag != nil && ctx.dag.Harness != nil {
+	if result.ExecutorConfig.Type == "harness" && result.AgentRun == nil && ctx.dag != nil && ctx.dag.Harness != nil {
 		config, inherited := mergeHarnessConfig(ctx.dag.Harness, ctx.dag.Harnesses, stepConfig)
 		result.ExecutorConfig.Config = config
 		// A provider chosen by a variable is unknown here, so the runtime filters

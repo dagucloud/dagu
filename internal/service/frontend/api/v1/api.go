@@ -172,6 +172,7 @@ type API struct {
 	runChanges           runChanges
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
+	process              serverProcess // What health reports of the server process
 }
 
 type processRepository interface {

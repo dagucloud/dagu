@@ -176,7 +176,13 @@ func validateBuildRuntimeOutputReferences(dag *ir.DAG, errs *ir.ErrorList) {
 			if !field.Field.HasStepRuntimeOutputReference(field.Value, producer.ID) {
 				continue
 			}
-			*errs = append(*errs, ir.NewValidationError(field.Path, field.Value,
+			// The text of agent.run can hold private data, so its error
+			// names only the field.
+			var value any = field.Value
+			if field.agentText {
+				value = nil
+			}
+			*errs = append(*errs, ir.NewValidationError(field.Path, value,
 				fmt.Errorf("runtime outputs from reusable build step %s are unavailable on reuse; use ${steps.%s.outputs.<name>}", producer.Name, producer.ID)))
 		}
 	}

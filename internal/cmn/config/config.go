@@ -61,6 +61,9 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// undocumented experimental_connections key and is off by default.
 	ConnectionsEnabled bool
+	// Desktop is what a process in desktop mode reads from the Dagu Desktop
+	// settings, or nil outside desktop mode (Spec 110).
+	Desktop *DesktopMode
 }
 
 // OpenCodeConfig configures the process-local managed OpenCode service.
@@ -426,6 +429,9 @@ type Server struct {
 	// home.arpa are always accepted. Entries are exact names, ".example.com"
 	// for a domain and its subdomains, or "*" for any name.
 	AllowedHosts []string
+	// LocalSocket makes a start-all or server also serve on the local socket
+	// of its profile, private to the user who runs it (Spec 110).
+	LocalSocket bool
 }
 
 // IPAccessConfig restricts HTTP access by client network address.
@@ -706,6 +712,9 @@ type PathsConfig struct {
 	// DefaultConfigFile is the config.yaml in the config directory, which
 	// Load reads when no config file is given.
 	DefaultConfigFile string
+	// AdminConfigFile is the legacy admin.yaml that Load merged over the
+	// config file, or empty.
+	AdminConfigFile string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths

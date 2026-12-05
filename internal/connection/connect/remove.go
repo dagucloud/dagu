@@ -156,11 +156,13 @@ func (e *Engine) lock(ctx context.Context, key connection.Key) (connection.Lock,
 // write.
 func (e *Engine) endForRemove(ctx context.Context, conn *connection.Connection) (removedTokens, error) {
 	var tokens removedTokens
+	var ended string
 	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		tokens = removedTokens{live: st.RefreshToken, staged: stagedToken(st), accountID: st.AccountID}
 		if st.Session == nil {
 			return errUnchanged
 		}
+		ended = st.Session.ID
 		st.Session = nil
 		return nil
 	})
@@ -170,6 +172,7 @@ func (e *Engine) endForRemove(ctx context.Context, conn *connection.Connection) 
 	if err != nil {
 		return removedTokens{}, err
 	}
+	e.releaseCallback(ended)
 	return tokens, nil
 }
 

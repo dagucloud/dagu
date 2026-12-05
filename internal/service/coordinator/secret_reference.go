@@ -467,8 +467,8 @@ func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
 // stepToolEntries returns the tool entries of an agent.run or chat.completion step.
 func stepToolEntries(step ir.Step) []ir.ToolEntry {
 	var entries []ir.ToolEntry
-	if step.Agent != nil && step.Agent.CLI != nil {
-		entries = append(entries, step.Agent.CLI.Tools...)
+	if step.AgentRun != nil && step.AgentRun.CLI != nil {
+		entries = append(entries, step.AgentRun.CLI.Tools...)
 	}
 	if step.LLM != nil {
 		entries = append(entries, step.LLM.ToolEntries...)

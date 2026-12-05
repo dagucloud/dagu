@@ -224,12 +224,12 @@ func startRelayFixture(t *testing.T, opts relayOptions) *relayFixture {
 	dag := &ir.DAG{
 		Name: "fix-bug",
 		Steps: []ir.Step{
-			{Name: "code", Agent: &ir.AgentRun{Provider: "claude", Endpoint: stepEndpoint}},
-			{Name: "plain", Agent: &ir.AgentRun{Provider: "claude"}},
+			{Name: "code", AgentRun: &ir.AgentRun{Provider: "claude", Connection: stepEndpoint}},
+			{Name: "plain", AgentRun: &ir.AgentRun{Provider: "claude"}},
 		},
 	}
 	if opts.withMCP {
-		dag.Steps[0].Agent.CLI = &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
+		dag.Steps[0].AgentRun.CLI = &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
 			{Kind: ir.ToolEntryMCP, Name: "docs", MCP: &ir.MCPToolSource{Allow: []string{"search"}}},
 			{Kind: ir.ToolEntryMCP, Name: "ghost", MCP: &ir.MCPToolSource{Allow: []string{"x"}}},
 			{Kind: ir.ToolEntryMCP, Name: "inline", MCP: &ir.MCPToolSource{URL: "https://inline.example.com/mcp", Allow: []string{"x"}}},
@@ -239,8 +239,8 @@ func startRelayFixture(t *testing.T, opts relayOptions) *relayFixture {
 		// A foreach body holds an agent step that names the endpoint, and a step with
 		// the name of the top-level step plain, which names no endpoint.
 		dag.Steps = append(dag.Steps, ir.Step{Name: "loop", Foreach: &ir.ForeachConfig{Steps: []ir.Step{
-			{Name: "inner", Agent: &ir.AgentRun{Provider: "claude", Endpoint: "cle1"}},
-			{Name: "code", Agent: &ir.AgentRun{Provider: "claude"}},
+			{Name: "inner", AgentRun: &ir.AgentRun{Provider: "claude", Connection: "cle1"}},
+			{Name: "code", AgentRun: &ir.AgentRun{Provider: "claude"}},
 		}}})
 	}
 	if opts.chatStep {

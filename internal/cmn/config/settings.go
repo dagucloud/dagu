@@ -190,12 +190,17 @@ func (l *ConfigLoader) setSourceFiles(configFile, adminFile string) {
 	_ = l.adminConfig.ReadInConfig()
 }
 
-// valueSource follows Viper's precedence: a flag, then the first variable
-// that sets key, then the config file whose value Load kept, then the
-// default.
+// valueSource follows Viper's precedence: a flag, then the desktop profile,
+// then the first variable that sets key, then the config file whose value
+// Load kept, then the default.
 func (l *ConfigLoader) valueSource(key string) ValueSource {
 	if flag, ok := l.flags[key]; ok {
 		return ValueSource{Kind: SourceKindFlag, Name: flag}
+	}
+	if l.desktop != nil {
+		if _, ok := l.desktop.paths[key]; ok {
+			return ValueSource{Kind: SourceKindFile, Name: l.desktop.settingsFile}
+		}
 	}
 	for _, env := range envNames(key) {
 		if os.Getenv(env) != "" {

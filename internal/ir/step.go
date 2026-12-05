@@ -136,9 +136,9 @@ type Step struct {
 	Approval *ApprovalConfig `json:"approval,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
-	// Agent is set on a step that was written as action agent.run. The step
-	// then runs as harness.run.
-	Agent *AgentRun `json:"agentRun,omitempty"`
+	// AgentRun is the compiled form of a step that was written as action
+	// agent.run. Such a step compiles to harness.run.
+	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls. It
@@ -282,8 +282,8 @@ func (s *Step) AIEndpoints() []string {
 	if s == nil {
 		return nil
 	}
-	if s.Agent != nil && s.Agent.Endpoint != "" {
-		return []string{s.Agent.Endpoint}
+	if s.AgentRun != nil && s.AgentRun.Connection != "" {
+		return []string{s.AgentRun.Connection}
 	}
 	if s.ExecutorConfig.Type == ExecutorTypeChat && s.LLM != nil {
 		return s.LLM.Endpoints()
@@ -297,11 +297,11 @@ func (s *Step) toolEntries() []ToolEntry {
 	if s == nil {
 		return nil
 	}
-	if s.Agent != nil {
-		if s.Agent.CLI == nil {
+	if s.AgentRun != nil {
+		if s.AgentRun.CLI == nil {
 			return nil
 		}
-		return s.Agent.CLI.Tools
+		return s.AgentRun.CLI.Tools
 	}
 	if s.ExecutorConfig.Type == ExecutorTypeChat && s.LLM != nil {
 		return s.LLM.ToolEntries

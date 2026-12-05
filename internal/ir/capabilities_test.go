@@ -14,21 +14,21 @@ import (
 func TestRequiredCapabilities(t *testing.T) {
 	t.Parallel()
 
-	plain := &ir.DAG{Steps: []ir.Step{{Name: "a", Agent: &ir.AgentRun{Provider: "claude"}}}}
+	plain := &ir.DAG{Steps: []ir.Step{{Name: "a", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 	assert.Empty(t, plain.RequiredCapabilities())
 	_, needs := plain.DescribeMissingAIRelay()
 	assert.False(t, needs)
 
 	dag := &ir.DAG{Steps: []ir.Step{
 		{Name: "a"},
-		{Name: "code_1", Agent: &ir.AgentRun{Provider: "claude", Endpoint: "cle1"}},
+		{Name: "code_1", AgentRun: &ir.AgentRun{Provider: "claude", Connection: "cle1"}},
 	}}
 	assert.Equal(t, []string{ir.CapabilityAIRelay}, dag.RequiredCapabilities())
 	text, needs := dag.DescribeMissingAIRelay()
 	assert.True(t, needs)
 	assert.Equal(t, `no worker supports the AI relay: the step "code_1" names the endpoint "cle1" (worker_too_old)`, text)
 
-	onFailure := &ir.DAG{HandlerOn: ir.HandlerOn{Failure: &ir.Step{Name: "h", Agent: &ir.AgentRun{Provider: "claude", Endpoint: "cle1"}}}}
+	onFailure := &ir.DAG{HandlerOn: ir.HandlerOn{Failure: &ir.Step{Name: "h", AgentRun: &ir.AgentRun{Provider: "claude", Connection: "cle1"}}}}
 	assert.Equal(t, []string{ir.CapabilityAIRelay}, onFailure.RequiredCapabilities())
 }
 
@@ -40,7 +40,7 @@ func TestRequiredCapabilitiesOfAForeachBody(t *testing.T) {
 	dag := &ir.DAG{Steps: []ir.Step{{
 		Name: "each",
 		Foreach: &ir.ForeachConfig{Steps: []ir.Step{
-			{Name: "judge", Agent: &ir.AgentRun{Provider: "claude", Endpoint: "cle1"}},
+			{Name: "judge", AgentRun: &ir.AgentRun{Provider: "claude", Connection: "cle1"}},
 		}},
 	}}}
 	assert.Equal(t, []string{ir.CapabilityAIRelay}, dag.RequiredCapabilities())

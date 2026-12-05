@@ -11,6 +11,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -138,6 +139,11 @@ func (s *ServerStores) LicenseStore(ctx context.Context) license.ActivationStore
 // UserStore opens the users of builtin authentication.
 func (s *ServerStores) UserStore() (*store.UserStore, error) {
 	return store.NewUserStore(s.backend.Collection(persis.CollectionUsers))
+}
+
+// Users reads the users of builtin authentication once, creating nothing.
+func (s *ServerStores) Users(ctx context.Context) ([]*auth.User, error) {
+	return store.ListUsers(ctx, s.backend.Collection(persis.CollectionUsers))
 }
 
 // APIKeyStore opens the API keys.

@@ -60,6 +60,9 @@
     "ip_access": {
       "$ref": "#/definitions/IPAccessDef"
     },
+    "server": {
+      "$ref": "#/definitions/ServerDef"
+    },
     "debug": {
       "type": "boolean",
       "description": "Enable debug mode with verbose logging."
@@ -309,6 +312,18 @@
     }
   },
   "definitions": {
+    "ServerDef": {
+      "type": "object",
+      "description": "Settings of the web server.",
+      "additionalProperties": false,
+      "properties": {
+        "local_socket": {
+          "type": "boolean",
+          "description": "Also serve the web UI, API, and MCP endpoint on the local socket of this profile in the Dagu Desktop runtime folder, which only this OS account can use. Takes the profile lock, so one server serves each profile.",
+          "default": false
+        }
+      }
+    },
     "IPAccessDef": {
       "type": "object",
       "description": "Server-wide HTTP client IP filtering.",

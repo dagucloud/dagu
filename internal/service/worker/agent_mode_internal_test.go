@@ -74,7 +74,7 @@ func (f pushFunc) Push(_ context.Context, status ir.DAGRunStatus) error { return
 func TestCheckAgentRouting(t *testing.T) {
 	t.Parallel()
 
-	claudeDAG := &ir.DAG{Steps: []ir.Step{{Name: "a", ID: "a", Agent: &ir.AgentRun{Provider: "claude"}}}}
+	claudeDAG := &ir.DAG{Steps: []ir.Step{{Name: "a", ID: "a", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 	plainDAG := &ir.DAG{Steps: []ir.Step{{Name: "a", ID: "a"}}}
 
 	require.NoError(t, checkAgentRouting(claudeDAG, "claude"))

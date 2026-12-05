@@ -147,7 +147,7 @@ func TestAgentRunEndpointAndNamedMCPShareTheRelay(t *testing.T) {
 
 	gateway := &fakeGateway{}
 	step := agentWithNamedMCP()
-	step.Endpoint = "cle1"
+	step.Connection = "cle1"
 	run := newFakeClaudeRun(t, step, nil, streamSuccess)
 	run.wrap = withGateway(gateway)
 	require.NoError(t, os.WriteFile(filepath.Join(run.dir, "wait.1"), nil, 0o600))

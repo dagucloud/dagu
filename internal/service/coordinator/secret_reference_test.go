@@ -232,7 +232,7 @@ steps:
 					},
 					{
 						Name: "agent",
-						Agent: &ir.AgentRun{CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
+						AgentRun: &ir.AgentRun{CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
 							{Kind: ir.ToolEntryDAG, DAG: "agent-tool-child"},
 						}}},
 					},

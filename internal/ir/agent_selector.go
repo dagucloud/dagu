@@ -70,8 +70,8 @@ func (d *DAG) AgentProviders() []string {
 	}
 	seen := map[string]struct{}{}
 	d.WalkSteps(func(step *Step) {
-		if step.Agent != nil && step.Agent.Provider != "" {
-			seen[step.Agent.Provider] = struct{}{}
+		if step.AgentRun != nil && step.AgentRun.Provider != "" {
+			seen[step.AgentRun.Provider] = struct{}{}
 		}
 	})
 	if len(seen) == 0 {

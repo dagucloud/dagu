@@ -166,10 +166,18 @@ func serverInstanceID(hostname string) string {
 // constructs the server with that resource service, and then begins serving.
 // It returns an error if the resource service fails to start, the server fails to initialize, or serving fails.
 func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) error {
+	if _, err := launchRunsInDesktopMode(ctx); err != nil {
+		return err
+	}
 	// Create a context that will be cancelled on interrupt signal.
 	// This must be created BEFORE server initialization so auth provider init can be cancelled.
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// NewContext took the start lock, when the runtime folder exists, and
+	// the profile lock of a socket server.
+	profile, records := ctx.profile, ctx.records
+	defer profile.release()
 
 	// Create a signal-aware context for services
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
@@ -245,9 +253,30 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	if cloudAccess != nil {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
-	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
+	serverOpts = append(serverOpts, ctx.instance.apiOption())
+	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
+	var server *frontend.Server
+	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
+		records.publish(serviceCtx, url, server.ServesLocalSocket(), "")
+		profile.started()
+		// Quiet and headless servers print no banner.
+		if printBanner != nil {
+			printBanner(url)
+		}
+	}))
+	serverOpts = append(serverOpts, profile.serverOptions()...)
 	webStopped, onWebStopped := closedOnce()
-	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
+	serverOpts = append(serverOpts, frontend.WithOnStopped(func() {
+		onWebStopped()
+		// The listeners are closed; runs may drain long after. A stop on a
+		// signal took the start lock before they closed; any other stop
+		// takes it here, for the records.
+		lockCtx, cancelLock := context.WithTimeout(context.WithoutCancel(serviceCtx), serviceStopTimeout)
+		profile.stop(lockCtx)
+		cancelLock()
+		records.withdraw(ctx)
+		profile.closed(webStopped, nil, serviceStopTimeout)
+	}))
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
 	projects := serviceCtx.newProjectStoreCache()
@@ -261,7 +290,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
+	server, err = newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -291,7 +320,8 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
-	err = restartExit(server.Serve(serviceCtx))
+	// The listeners close under the start lock.
+	err = restartExit(server.Serve(profile.webContext(serviceCtx, serviceStopTimeout)))
 	stop() // Let a second SIGINT end deferred cleanup; SIGTERM stays absorbed.
 	if err != nil {
 		return fmt.Errorf("failed to start server: %w", withPortInUseHint(err, webPortInUseHint))

@@ -241,7 +241,7 @@ func newFakeClaudeRunConfig(t *testing.T, opts []runtime.ContextOption, extra ma
 	maps.Copy(config, extra)
 	step := ir.Step{
 		Name:         "review",
-		Agent:        &run,
+		AgentRun:     &run,
 		OutputSchema: schema,
 		ExecutorConfig: ir.ExecutorConfig{
 			Type:   "harness",

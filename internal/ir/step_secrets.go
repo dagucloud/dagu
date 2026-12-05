@@ -12,7 +12,7 @@ import "slices"
 // IsUntrusted reports whether the step runs as an untrusted step. An agent.run
 // step starts a CLI agent, so it is always untrusted.
 func (s Step) IsUntrusted() bool {
-	return s.Untrusted || s.Agent != nil
+	return s.Untrusted || s.AgentRun != nil
 }
 
 // HasSecretStepScope reports whether the DAG has step scope: a step of the DAG

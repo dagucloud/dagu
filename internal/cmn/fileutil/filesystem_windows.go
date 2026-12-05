@@ -45,3 +45,16 @@ func volumeSerialNumber(path string) (uint32, error) {
 	}
 	return info.VolumeSerialNumber, nil
 }
+
+func onNetworkFileSystem(path string) (bool, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	const volumeLength = windows.MAX_PATH + 1
+	volume := make([]uint16, volumeLength)
+	if err := windows.GetVolumePathName(name, &volume[0], volumeLength); err != nil {
+		return false, &os.PathError{Op: "find volume", Path: path, Err: err}
+	}
+	return windows.GetDriveType(&volume[0]) == windows.DRIVE_REMOTE, nil
+}

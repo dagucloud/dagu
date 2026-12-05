@@ -282,6 +282,37 @@ func TestClientFileLocalhost(t *testing.T) {
 	require.NoError(t, create("http://localhost:8080/oauth/callback"))
 }
 
+// A web app registered from a request at localhost, on a server without a
+// public URL, records the callback at that origin. A session started at
+// localhost from any origin then redirects there, and one started
+// elsewhere has no server callback. A request over HTTPS, or a server
+// with a public URL, records none.
+func TestLocalhostCallback(t *testing.T) {
+	t.Parallel()
+	const callback = "http://localhost:8080/oauth/callback"
+	f := newConnectionsFixture(t)
+	app := f.createApp(t, apiv1.WithLocalhostOrigin(f.admin(), "http://localhost:8080"))
+	require.NotNil(t, app.CallbackUri)
+	assert.Equal(t, callback, *app.CallbackUri)
+	f.createConnection(t, f.admin(), "ops", "work", app.Id)
+	start := func(ctx context.Context) (apigen.StartConnectionAuthorizationResponseObject, error) {
+		return f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
+			Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+		})
+	}
+	resp, err := start(apiv1.WithLocalhostOrigin(f.admin(), "http://127.0.0.1:9090"))
+	require.NoError(t, err)
+	started := resp.(apigen.StartConnectionAuthorization200JSONResponse)
+	assert.Equal(t, apigen.ConnectionRedirectModeServerCallback, started.Mode)
+	assert.Equal(t, callback, started.RedirectUri)
+	_, err = start(f.admin())
+	requireStatus(t, http.StatusBadRequest, err)
+
+	assert.Nil(t, f.createApp(t, apiv1.WithLocalhostOrigin(f.admin(), "https://localhost:8443")).CallbackUri)
+	public := newConnectionsFixture(t, apiv1.WithPublicURLResolver(func() string { return testPublicURL }))
+	assert.Nil(t, public.createApp(t, apiv1.WithLocalhostOrigin(public.admin(), "http://localhost:8080")).CallbackUri)
+}
+
 // The redirect mode follows the app's client type and the server's public
 // URL. A mode that does not work starts no session.
 func TestStartConnectionRedirect(t *testing.T) {

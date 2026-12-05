@@ -33,8 +33,8 @@ func (a *agentHarness) stepRef(ctx context.Context) aigateway.StepRef {
 // any request goes to a provider or a MCP server. A failed check fails the step
 // with the exit code 1, the kind error and the reason of the failure.
 func (a *agentHarness) checkTargets(ctx context.Context) error {
-	if endpoint := a.step.Agent.Endpoint; endpoint != "" {
-		result, err := a.checkTarget(ctx, aigateway.EndpointTarget(endpoint), a.step.Agent.Provider, a.resolvedModel())
+	if endpoint := a.step.AgentRun.Connection; endpoint != "" {
+		result, err := a.checkTarget(ctx, aigateway.EndpointTarget(endpoint), a.step.AgentRun.Provider, a.resolvedModel())
 		if err != nil {
 			return err
 		}
@@ -81,7 +81,7 @@ func (a *agentHarness) startRelay(ctx context.Context) (*aigateway.Relay, error)
 	return aigateway.StartRelay(ctx, aigateway.RelayOptions{
 		Client:     aigateway.ClientFrom(ctx),
 		Step:       a.stepRef(ctx),
-		Endpoint:   a.step.Agent.Endpoint,
+		Endpoint:   a.step.AgentRun.Connection,
 		Protocol:   a.relayProtocol,
 		MCPServers: a.step.AIMCPServers(),
 		Log:        a.stderrWriter(),

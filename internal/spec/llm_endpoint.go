@@ -41,7 +41,7 @@ func readEndpointBlock(field string, raw any, action string, effortRef bool) (en
 	if err := checkClosedKeys(field, fields, "the block endpoint", endpointBlockKeys); err != nil {
 		return block, err
 	}
-	src := agentSource{label: field, raw: fields}
+	src := agentRunSource{label: field, raw: fields}
 
 	var problems []error
 	if !src.has("name") {

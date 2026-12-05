@@ -89,8 +89,8 @@ func (d *DAG) collectSkills(byName map[string]SkillEntry) {
 			return
 		}
 		addLLM(step.LLM)
-		if step.Agent != nil && step.Agent.CLI != nil {
-			add(step.Agent.CLI.Skills)
+		if step.AgentRun != nil && step.AgentRun.CLI != nil {
+			add(step.AgentRun.CLI.Skills)
 		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {

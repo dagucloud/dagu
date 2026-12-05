@@ -167,6 +167,7 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
@@ -204,6 +205,13 @@ type Server struct {
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
 	notificationMonitorsDisabled bool
+
+	// listenLocalSocket opens the local socket, when the server serves one.
+	listenLocalSocket func(context.Context) (net.Listener, error)
+	// socketServer serves the local socket while it listens, and
+	// socketServed closes once it stops serving.
+	socketServer *http.Server
+	socketServed chan struct{}
 }
 
 // ServerOption is a functional option for configuring the Server.
@@ -1252,11 +1260,11 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(srv.config.Server.TLS != nil))
-	r.Use(ipAccessPolicy.middleware)
+	r.Use(tcpOnly(ipAccessPolicy.middleware))
 	setupPath := path.Join(apiV1BasePath, "auth/setup")
 	machineHostname, _ := os.Hostname()
 	hostNamePolicy := newHostPolicy(srv.config, setupPath, machineHostname, srv.tunnelHosts)
-	r.Use(hostNamePolicy.middleware)
+	r.Use(tcpOnly(hostNamePolicy.middleware))
 	crossOriginPolicy := corsPolicy{
 		allowedOrigins: srv.config.Server.CORSAllowedOrigins,
 		publicURL:      srv.config.Server.PublicURL,
@@ -1265,7 +1273,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	for _, warning := range crossOriginPolicy.originWarnings() {
 		logger.Warn(ctx, warning)
 	}
-	r.Use(crossOriginPolicy.middleware)
+	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
@@ -1286,11 +1294,15 @@ func (srv *Server) Serve(ctx context.Context) error {
 	srv.setupMCPRoute(ctx, r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
+	handler := http.Handler(r)
+	if srv.oauthCallbacks != nil {
+		handler = srv.oauthCallbacks.onMain(r)
+	}
 	srv.httpServer = &http.Server{
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
-		Handler:           r,
+		Handler:           handler,
 		Addr:              addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -1299,6 +1311,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 
 	if err := srv.listen(addr); err != nil {
 		return err
+	}
+	if srv.oauthCallbacks != nil {
+		srv.oauthCallbacks.useMain(srv.listener.Addr(), srv.config.Server.TLS != nil)
 	}
 	if !srv.notificationMonitorsDisabled {
 		if err := srv.startMonitors(ctx); err != nil {
@@ -1317,6 +1332,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 		srv.projectSyncs.follow(global)
 	}
 
+	srv.startLocalSocket(ctx)
 	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
 	metrics.StartUptime(ctx)
 	logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
@@ -1569,6 +1585,12 @@ func HealthPath(ctx context.Context, cfg *config.Config) (string, error) {
 	return pathutil.BuildMountedAPIEndpointPath(basePath, cfg.Server.APIBasePath, "health"), nil
 }
 
+// BasePath returns the path under which a server with cfg serves the web UI,
+// empty for the root.
+func BasePath(ctx context.Context, cfg *config.Config) (string, error) {
+	return evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
+}
+
 // APIPath returns the path under which a server with cfg serves its REST
 // API.
 func APIPath(ctx context.Context, cfg *config.Config) (string, error) {
@@ -1706,15 +1728,22 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 
 // setupOAuthCallbackRoute serves the public callback of connect sessions
 // and the Client ID Metadata Document that authorization servers fetch,
-// which need no Dagu login.
+// which need no Dagu login. The callback is also served at apps' recorded
+// localhost callbacks that the main listener does not take.
 func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
 	}
-	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
+	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
+	callback := oauthCallbackHandler(srv.connectEngine, func() {
 		srv.apiV1.ConnectionsChanged()
 		srv.wakeConnectionAttention()
-	}))
+	})
+	r.Get(callbackPath, callback)
+	// A callback-only listener checks requests as the main listener does,
+	// such as against the IP allowlist.
+	srv.oauthCallbacks = newCallbackListeners(r.Middlewares().Handler(callback))
+	srv.connectEngine.ServeCallbacks(srv.oauthCallbacks)
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
 	}
@@ -2195,12 +2224,19 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 			if srv.apiV1 != nil {
 				srv.apiV1.CancelToolCalls()
 			}
+			if srv.oauthCallbacks != nil {
+				srv.oauthCallbacks.close()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
-			srv.httpServer.SetKeepAlivesEnabled(false)
+			for _, server := range srv.httpServers() {
+				server.SetKeepAlivesEnabled(false)
+			}
 		}
 		actions.shutdownHTTP = func(shutdownCtx context.Context) error {
-			return srv.httpServer.Shutdown(shutdownCtx)
+			err := shutdownHTTPServers(shutdownCtx, srv.httpServers())
+			srv.awaitLocalSocket(shutdownCtx)
+			return err
 		}
 	}
 	if srv.terminalManager != nil {

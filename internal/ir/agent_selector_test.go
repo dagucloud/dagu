@@ -13,7 +13,7 @@ import (
 )
 
 func cliStep(id, provider string) ir.Step {
-	return ir.Step{Name: id, ID: id, Agent: &ir.AgentRun{Provider: provider}}
+	return ir.Step{Name: id, ID: id, AgentRun: &ir.AgentRun{Provider: provider}}
 }
 
 // The CLI provider of each agent.run step of the DAG and of its handlers counts.

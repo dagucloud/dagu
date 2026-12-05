@@ -48,7 +48,7 @@ func TestSkillEntriesOfAnAgentStep(t *testing.T) {
 
 	agent := &AgentRun{CLI: &AgentCLIConfig{Skills: []SkillEntry{{Name: "review"}, {Name: "tone"}}}}
 	dag := &DAG{Steps: []Step{
-		{Agent: agent},
+		{AgentRun: agent},
 		{LLM: &LLMConfig{Skills: []SkillEntry{{Name: "tone"}}}},
 	}}
 

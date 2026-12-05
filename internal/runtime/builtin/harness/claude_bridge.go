@@ -88,7 +88,7 @@ func (a *agentHarness) startBridge(ctx context.Context, input *agentInput) (*age
 		Registry:       input.registry,
 		WorkDir:        runtime.GetEnv(ctx).WorkingDir,
 		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
-		MaxToolCalls:   a.step.Agent.EffectiveMaxToolCalls(),
+		MaxToolCalls:   a.step.AgentRun.EffectiveMaxToolCalls(),
 		DAGRunID:       runctx.GetContext(ctx).DAGRunID,
 		Step:           a.step.Name,
 	})

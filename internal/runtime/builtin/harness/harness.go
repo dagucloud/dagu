@@ -1112,7 +1112,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		script:  step.Script,
 		workDir: env.WorkingDir,
 	}
-	if step.Agent != nil {
+	if step.AgentRun != nil {
 		return newAgentHarness(h, step)
 	}
 	return h, nil
@@ -1412,7 +1412,7 @@ func validateHarnessStep(step ir.Step) error {
 }
 
 func validatePromptCommand(step ir.Step) error {
-	if step.Agent != nil {
+	if step.AgentRun != nil {
 		// An agent.run step keeps its prompt in the compiled form, not in the
 		// command, so that no command substitution can run on it.
 		return nil

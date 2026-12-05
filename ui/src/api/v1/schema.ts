@@ -7934,6 +7934,17 @@ export interface components {
             uptime: number;
             /** @description Current server time */
             timestamp: string;
+            /** @description Random ID of the server process, new each time it starts */
+            instanceId?: string;
+            /** @description ID of the profile the server serves: the SHA-256 of its data, DAGs, and users folders and its config file. Absent when the server cannot resolve it */
+            profileId?: string;
+            /**
+             * @description State of the scheduler that runs in the server process: standby while it waits for the scheduler lock that another scheduler holds, active while it holds the lock and runs its schedule loop, also while a pause keeps schedules from firing, and starting otherwise. Absent when the process runs no scheduler
+             * @enum {string}
+             */
+            scheduler?: HealthResponseScheduler;
+            /** @description While scheduler is standby, the host name of the scheduler that the service registry lists as active. Absent when the registry lists none or cannot be read */
+            activeScheduler?: string;
         };
         /** @description DAG file with its status information */
         DAGFile: {
@@ -11288,6 +11299,8 @@ export interface components {
             kind: OAuthAppKind;
             clientId: string;
             clientType: components["schemas"]["OAuthClientType"];
+            /** @description A web client's localhost callback over plain HTTP. On a server without a public URL, the server records it from a request of this host, one from a loopback address to a localhost origin, when the client is registered or its client type changes to web. Other changes keep it. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not. */
+            callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
             tenant?: string;
@@ -11531,6 +11544,8 @@ export interface components {
         ConnectionProviderListResponse: {
             /** @description The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url. */
             publicUrl?: string;
+            /** @description True when a web app's callbackUri, if it has one, replaces the server_callback redirect URI for a session that this request starts: the server has no public_url or tunnel URL, and this request came from a loopback address to a localhost origin. */
+            appCallbacks?: boolean;
             /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
             redirects: components["schemas"]["ConnectionRedirect"][];
             providers: components["schemas"]["ConnectionProvider"][];
@@ -33700,6 +33715,11 @@ export enum Stream {
 export enum HealthResponseStatus {
     healthy = "healthy",
     unhealthy = "unhealthy"
+}
+export enum HealthResponseScheduler {
+    starting = "starting",
+    standby = "standby",
+    active = "active"
 }
 export enum ScheduleKind {
     cron = "cron",

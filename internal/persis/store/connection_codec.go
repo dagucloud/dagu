@@ -29,6 +29,7 @@ type appRecord struct {
 	ClientID        string                `json:"client_id"`
 	ClientSecretEnc string                `json:"client_secret_enc,omitempty"`
 	ClientType      connection.ClientType `json:"client_type"`
+	CallbackURI     string                `json:"callback_uri,omitempty"`
 	Agent           bool                  `json:"agent,omitempty"`
 	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
@@ -157,6 +158,7 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		ClientID:        app.ClientID,
 		ClientSecretEnc: secret,
 		ClientType:      app.ClientType,
+		CallbackURI:     app.CallbackURI,
 		Agent:           app.Agent,
 		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
@@ -188,6 +190,7 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		ClientID:     rec.ClientID,
 		ClientSecret: secret,
 		ClientType:   rec.ClientType,
+		CallbackURI:  rec.CallbackURI,
 		Agent:        rec.Agent,
 		Tenant:       rec.Tenant,
 		DisablePKCE:  rec.DisablePKCE,

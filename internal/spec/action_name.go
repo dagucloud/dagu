@@ -27,6 +27,9 @@ func ActionName(step *ir.Step) string {
 	if step.HumanTask != nil {
 		return humanTaskAction
 	}
+	if step.AgentRun != nil {
+		return agentRunAction
+	}
 	executorType := cfg.Type
 	switch executorType {
 	case ir.ExecutorTypeAction:

@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -69,4 +71,29 @@ func TestStreamResponse_Error(t *testing.T) {
 	assert.True(t, got[1].Done)
 	require.ErrorContains(t, got[1].Error, "upstream overloaded")
 	assert.True(t, llm.IsRetryable(got[1].Error))
+}
+
+func TestNew_TrimsTrailingSlashFromBaseURL(t *testing.T) {
+	t.Parallel()
+
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+
+	provider, err := New(llm.Config{
+		BaseURL: server.URL + "/v1/",
+	})
+	require.NoError(t, err)
+
+	resp, err := provider.Chat(context.Background(), &llm.ChatRequest{
+		Model:    "llama3",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "ok", resp.Content)
+	assert.Equal(t, "/v1/chat/completions", gotPath)
 }

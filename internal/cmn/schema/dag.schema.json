@@ -3315,6 +3315,13 @@
           },
           "then": {
             "required": ["with"],
+            "not": {
+              "anyOf": [
+                { "required": ["container"] },
+                { "required": ["output_schema"] },
+                { "required": ["secrets"] }
+              ]
+            },
             "properties": {
               "with": { "$ref": "#/definitions/agentRunActionConfig" }
             }
@@ -7298,84 +7305,55 @@
         "prompt": {
           "type": "string",
           "minLength": 1,
-          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret must not appear in it. The step needs a prompt."
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an untrusted step must not appear in it. The step needs a prompt."
         },
         "system": {
           "type": "string",
-          "description": "System text. Dagu adds it to the prompt of the CLI with --append-system-prompt."
+          "description": "System text that the CLI adds to its instructions. The provider claude only. A DAG secret and the output of an untrusted step must not appear in it."
         },
         "provider": {
           "type": "string",
           "minLength": 1,
           "pattern": "^[^$]*$",
-          "description": "A built-in CLI provider (such as claude or codex) or a harnesses entry. A chat provider is not valid: use chat.completion. The value is a name, not a reference. The step needs a provider."
+          "description": "A built-in CLI provider (such as claude or codex) or a harnesses entry that is not ACP. A chat provider is not valid: use chat.completion. The value is a name, not a reference. The step needs a provider."
         },
-        "model": { "type": "string", "minLength": 1, "description": "Model of a CLI provider other than claude. The provider claude takes the model in the block endpoint, and this key is not valid with it. Model names do not translate between providers." },
-        "endpoint": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["name", "model"],
-          "properties": {
-            "name": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]{0,63}$",
-              "description": "Name of an AI endpoint (Spec 094). An administrator adds the endpoint with its key on the AI page, and chooses which DAGs may use it. The CLI never sees the key. The endpoint must have the protocol anthropic. The value is a name, not a reference. Dagu checks that the endpoint exists and that the DAG may use it when the step starts, not when it loads the DAG."
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Model of the endpoint. Choose a model that the endpoint lists. Dagu checks the model when the step starts. The value can be a reference."
-            },
-            "effort": {
-              "anyOf": [
-                { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
-                { "type": "string", "pattern": "\\$" }
-              ],
-              "description": "Level of effort of the model, passed as --effort. The value is low, medium, high, xhigh or max, or a reference that resolves to one of them when the step starts. Dagu does not check that the model supports the level: the CLI reports it."
-            }
-          },
-          "description": "The AI endpoint and the model of the step, as one block. The provider claude needs this block, and the DAG does not load without it. Another CLI provider does not support it."
+        "connection": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model. A built-in CLI with no adapter cannot use a connection."
         },
-        "dags": {
-          "type": "array",
-          "items": { "$ref": "#/definitions/agentRunDAGEntry" },
-          "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run."
+        "model": { "type": "string", "minLength": 1, "description": "Model ID of the connection, or an alias that the CLI lists. The value can be a reference. Model names do not translate between providers." },
+        "effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max"],
+          "description": "Effort level of the model. The provider pi accepts low to xhigh."
         },
-        "tools": {
-          "$ref": "#/definitions/agentRunToolMap",
-          "description": "Other tools of the agent: a map with the categories mcp and builtin."
-        },
-        "skills": {
-          "type": "array",
-          "items": { "$ref": "#/definitions/skillEntry" },
-          "description": "Names of the skills (skills/<name>/SKILL.md). Dagu mounts them as files for the attempt, and the CLI reads them with its tool Skill."
-        },
-        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI, passed as --max-turns. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
-        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. A call over the limit gets an error result, and the attempt does not fail. The built-in tools and the tools of an mcp entry do not count." }
+        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step. The provider claude only." },
+        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. The provider claude only." }
       },
       "required": ["prompt", "provider"],
-      "if": {
-        "properties": { "provider": { "const": "claude" } },
-        "required": ["provider"]
-      },
-      "then": {
-        "required": ["endpoint"],
-        "not": { "required": ["model"] }
-      },
-      "else": {
-        "not": {
-          "anyOf": [
-            { "required": ["endpoint"] },
-            { "required": ["system"] },
-            { "required": ["dags"] },
-            { "required": ["tools"] },
-            { "required": ["skills"] },
-            { "required": ["max_tool_iterations"] },
-            { "required": ["max_tool_calls"] }
-          ]
+      "allOf": [
+        {
+          "if": { "required": ["connection"] },
+          "then": { "required": ["model"] }
+        },
+        {
+          "if": {
+            "properties": { "provider": { "const": "claude" } },
+            "required": ["provider"]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                { "required": ["system"] },
+                { "required": ["max_tool_iterations"] },
+                { "required": ["max_tool_calls"] }
+              ]
+            }
+          }
         }
-      },
-      "description": "Configuration for action: agent.run. The action runs a CLI provider and compiles to harness.run. The step keys output_schema and timeout_sec apply to it. A CLI provider other than claude supports only model, prompt and the step key timeout_sec."
+      ],
+      "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
     },
     "actionLLMConfig": {
       "allOf": [

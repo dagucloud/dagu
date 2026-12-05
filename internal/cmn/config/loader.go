@@ -87,6 +87,17 @@ type ConfigLoader struct {
 	adminConfig    *viper.Viper
 	// defaultConfigFile is what Config.Paths.DefaultConfigFile reports.
 	defaultConfigFile string
+	// desktop is the desktop profile Load applies, or nil.
+	desktop *desktopProfile
+	// run is the profile that the process that launched this run passed,
+	// or nil.
+	run *runProfile
+	// withoutDesktop makes Load resolve as for a binary without the
+	// desktop-profile marker.
+	withoutDesktop bool
+	// stderr receives the lines about variables the desktop profile
+	// ignores; nil means os.Stderr.
+	stderr io.Writer
 }
 
 // ConfigLoaderOption defines a functional option for configuring a ConfigLoader.
@@ -387,6 +398,16 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		DataHome:   xdg.DataHome,
 		ConfigHome: filepath.Join(homeDir, ".config"),
 	}
+	if err := l.useRunProfile(); err != nil {
+		return nil, err
+	}
+	if err := l.useDesktopProfile(homeDir); err != nil {
+		return nil, err
+	}
+	if l.desktop != nil {
+		// The desktop profile ignores XDG_DATA_HOME.
+		xdgConfig.DataHome = defaultDataHome(homeDir)
+	}
 
 	if l.appHomeDir != "" {
 		l.additionalBaseEnv = append(l.additionalBaseEnv, fmt.Sprintf("DAGU_HOME=%s", fileutil.ResolvePathOrBlank(l.appHomeDir)))
@@ -439,6 +460,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 			}
 		}
 	}
+	l.applyDesktopPaths()
 	l.setSourceFiles(configFileUsed, fileutil.ResolvePathOrBlank(adminFileUsed))
 	l.sources = l.valueSources()
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
@@ -478,6 +500,11 @@ func (l *ConfigLoader) Load() (*Config, error) {
 
 	cfg.Paths.ConfigFileUsed = configFileUsed
 	cfg.Paths.DefaultConfigFile = l.defaultConfigFile
+	// With a config file given, the merge reads that file again.
+	cfg.Paths.AdminConfigFile = fileutil.ResolvePathOrBlank(adminFileUsed)
+	if cfg.Paths.AdminConfigFile == configFileUsed {
+		cfg.Paths.AdminConfigFile = ""
+	}
 	for _, filename := range configFilesUsed {
 		resolved, err := l.resolvePath("config file", filename)
 		if err != nil {
@@ -490,6 +517,12 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Warnings = l.warnings
 	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
+	if !l.withoutDesktop {
+		if cfg.Desktop, err = desktopMode(cfg); err != nil {
+			return nil, err
+		}
+	}
+	l.warnIgnoredVariables(cfg)
 
 	return cfg, nil
 }
@@ -578,6 +611,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	l.loadLegacyEnv(&cfg)
 	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
+	l.applyRunPaths(&cfg)
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
 	}
@@ -961,6 +995,9 @@ func (l *ConfigLoader) loadServerFlags(cfg *Config, def Definition) {
 	}
 	if def.LatestStatusToday != nil {
 		cfg.Server.LatestStatusToday = *def.LatestStatusToday
+	}
+	if def.Server != nil && def.Server.LocalSocket != nil {
+		cfg.Server.LocalSocket = *def.Server.LocalSocket
 	}
 }
 
@@ -2411,7 +2448,7 @@ func (l *ConfigLoader) loadLegacyPaths(cfg *Config, def Definition) error {
 	}
 
 	for _, lp := range legacyPaths {
-		if lp.value == "" {
+		if lp.value == "" || l.desktopOverrides(lp.setting, lp.key) {
 			continue
 		}
 		resolved, err := l.resolvePath(lp.key, lp.value)
@@ -2522,7 +2559,17 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
 	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
-	l.configureViper(paths.ConfigDir, configFile)
+	configDir := paths.ConfigDir
+	if profileConfig, ok := l.profileConfigFile(); ok {
+		// A recorded config file that does not exist reads as an empty one,
+		// so no folder is searched for config.yaml.
+		l.defaultConfigFile = profileConfig
+		configDir, configFile = "", ""
+		if fileutil.FileExists(profileConfig) {
+			configFile = profileConfig
+		}
+	}
+	l.configureViper(configDir, configFile)
 	l.bindEnvironmentVariables()
 	l.setViperDefaultValues(paths)
 
@@ -2535,15 +2582,9 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("dag_discovery.recursive", false)
 	l.v.SetDefault("dag_discovery.symlinks", false)
 	l.v.SetDefault("dag_discovery.skip_directories", []string{})
-	l.v.SetDefault("paths.dags_dir", paths.DAGsDir)
-	l.v.SetDefault("paths.projects_dir", paths.ProjectsDir)
-	l.v.SetDefault("paths.data_dir", paths.DataDir)
-	l.v.SetDefault("paths.log_dir", paths.LogsDir)
-	l.v.SetDefault("paths.artifact_dir", paths.ArtifactsDir)
-	l.v.SetDefault("paths.admin_logs_dir", paths.AdminLogsDir)
-	l.v.SetDefault("paths.event_store_dir", paths.EventStoreDir)
-	l.v.SetDefault("paths.base_config", paths.BaseConfigFile)
-	l.v.SetDefault("paths.calendars_dir", paths.CalendarsDir)
+	for setting, path := range defaultPathSettings(paths) {
+		l.v.SetDefault(setting, path)
+	}
 
 	// Server
 	l.v.SetDefault("host", "127.0.0.1")
@@ -2652,6 +2693,7 @@ var envBindings = []envBinding{
 	{key: "ip_access.trusted_proxies", env: "IP_ACCESS_TRUSTED_PROXIES", requires: SectionServer},
 	{key: "latest_status_today", env: "LATEST_STATUS_TODAY"},
 	{key: "metrics", env: "SERVER_METRICS"},
+	{key: "server.local_socket", env: "SERVER_LOCAL_SOCKET"},
 	{key: "cache", env: "CACHE"},
 
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},

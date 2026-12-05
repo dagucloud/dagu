@@ -76,6 +76,11 @@ type Context struct {
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
 	runPlaced bool
+	// instance identifies a server process; profile is what it holds on its
+	// profile, and records are its discovery records.
+	instance serverInstance
+	profile  *profileHold
+	records  *serverRecords
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -163,6 +168,8 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	// Before this process starts any other.
+	launcher.KeepRunBinaryLease()
 	ctx := cmd.Context()
 	commandName := commandFamilyName(cmd)
 	scope := scopeForCommand(commandName)
@@ -196,6 +203,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	)
 
 	if isContextCommand(cmd) || scope != commandScopeStatic {
+		if err := checkStoreKey(ctx, cfg); err != nil {
+			return nil, err
+		}
 		contextStore, err = newCLIContextStore(cfg.Paths.DataDir, cfg.Paths.ContextsDir)
 		if err != nil {
 			if shouldFailForContextStoreError(cmd, scope, requestedContextName) {
@@ -287,6 +297,32 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	// operator to copy.
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
 		logPeerTransport(ctx, commandName, cfg)
+	}
+	// Before any listener opens, the migration gate included, and before the
+	// scheduler takes its lock.
+	var (
+		instance serverInstance
+		profile  *profileHold
+		records  *serverRecords
+		// built is set once the Context, which takes over the hold, is made.
+		built bool
+	)
+	if commandName == "start-all" || commandName == "server" {
+		locks := locksProfile(commandName, cfg)
+		if instance, err = newServerInstance(ctx, cfg, locks); err != nil {
+			return nil, err
+		}
+		if profile, err = holdProfile(ctx, cfg, instance.profileID, locks); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if !built {
+				profile.release()
+			}
+		}()
+		if records, err = openServerRecords(ctx, cfg, instance, profile); err != nil {
+			return nil, err
+		}
 	}
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
@@ -431,6 +467,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		}
 	}
 
+	built = true
 	return &Context{
 		Context:             ctx,
 		Command:             cmd,
@@ -453,12 +490,16 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		CLIContext:          selectedContext,
 		ContextName:         selectedContextName,
 		Scope:               scope,
+		instance:            instance,
+		profile:             profile,
+		records:             records,
 	}, nil
 }
 
 // loadCommandConfig loads the configuration that cmd runs with, from its
-// --dagu-home and --config flags and the flags bound to configuration keys.
-func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Config, *config.ConfigLoader, error) {
+// --dagu-home and --config flags and the flags bound to configuration keys,
+// with the loader options opts.
+func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...config.ConfigLoaderOption) (*config.Config, *config.ConfigLoader, error) {
 	v := viper.New()
 	bindFlags(v, cmd, flags...)
 
@@ -487,6 +528,7 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Con
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
+	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
 	cfg, err := loader.Load()
