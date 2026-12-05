@@ -31,7 +31,7 @@ RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -tags netgo,osusergo -ldflags="${LDFLAGS} -linkmode=external -extldflags=-static" -o ./bin/dagu ./cmd
 
 # Stage 3: Final Image
-FROM --platform=$TARGETPLATFORM ubuntu:24.04
+FROM --platform=$TARGETPLATFORM ubuntu:26.04
 
 ARG USER="dagu"
 ARG USER_UID=1000
@@ -109,10 +109,7 @@ RUN set -eux; \
 
 # Create user and set permissions
 RUN set -eux; \
-    { \
-        echo 'dagu ALL=(ALL) NOPASSWD:ALL'; \
-        echo 'Defaults:dagu !requiretty'; \
-    } > /etc/sudoers.d/99-dagu && \
+    echo 'dagu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/99-dagu && \
     chmod 0440 /etc/sudoers.d/99-dagu && \
     visudo -cf /etc/sudoers.d/99-dagu
 
