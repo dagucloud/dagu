@@ -14,7 +14,7 @@ var configSchema = &jsonschema.Schema{
 		"provider": {Type: "string", Description: "Harness provider name. Use a built-in CLI provider (aider, amp, claude, cline, codex, copilot, cursor, deepseek, droid, gemini, goose, kilo, kiro, opencode, pi, or qwen) or a custom top-level harnesses entry."},
 		"skills": {
 			Type: "array",
-			Description: "Project-local Agent Skills to provision before a host-local OpenCode CLI step.",
+			Description: "Project-local Agent Skills to provision before a supported host-local harness CLI attempt.",
 			Items: &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{

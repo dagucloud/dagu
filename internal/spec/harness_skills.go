@@ -67,8 +67,16 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 }
 
 func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any) error {
-	if cfg["provider"] != "opencode" || !ir.IsEffectiveBuiltinCLIHarnessProvider("opencode", defs) || cfg["managed"] == true {
-		return fmt.Errorf("skills require the built-in host-local OpenCode CLI provider (managed: false)")
+	provider, _ := cfg["provider"].(string)
+	// Variable-selected providers are checked again after runtime resolution.
+	if strings.Contains(provider, "${") {
+		return nil
+	}
+	if _, ok := ir.HarnessSkillAgent(provider); !ok || !ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs) {
+		return fmt.Errorf("harness skills are not supported for provider %q; use a supported built-in host-local CLI provider", provider)
+	}
+	if provider == "opencode" && cfg["managed"] == true {
+		return fmt.Errorf("harness skills do not support managed OpenCode; set managed: false")
 	}
 	return nil
 }

@@ -59,6 +59,7 @@ type providerConfig struct {
 	managed    bool
 	required   bool
 	modeReason string
+	skillAgent string
 }
 
 type containerRunResult struct {
@@ -298,15 +299,15 @@ func (e *harnessExecutor) pushBackPrompt() string {
 
 // Run tries providers in order and publishes only the successful attempt's output.
 func (e *harnessExecutor) Run(ctx context.Context) error {
-	if len(e.skills) > 0 {
-		if err := e.provisionSkills(ctx); err != nil {
-			e.exitCode = 1
-			return err
-		}
-	}
 	var lastErr error
 
 	for i, cfg := range e.configs {
+		if len(e.skills) > 0 {
+			if err := e.provisionSkills(ctx, cfg.skillAgent); err != nil {
+				e.exitCode = 1
+				return err
+			}
+		}
 		stdout, err := e.runOnce(ctx, cfg)
 		if err == nil {
 			e.exitCode = 0
@@ -1116,11 +1117,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	prompt := extractPrompt(step)
 	if len(skills) > 0 {
 		for i := range configs {
-			if configs[i].name != "opencode" || configs[i].definition != nil || configs[i].required {
-				return nil, fmt.Errorf("harness: skills require a host-local OpenCode CLI provider (managed: false)")
+			if err := configureSkillProvider(&configs[i]); err != nil {
+				return nil, err
 			}
-			configs[i].managed = false
-			configs[i].modeReason = "declared skills require the local CLI"
 		}
 		prompt = skillPrompt(prompt, skills)
 	}

@@ -66,3 +66,24 @@ func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 	}
 	return skills, nil
 }
+
+// HarnessSkillAgent maps built-in Dagu providers to their supported agent IDs
+// in the pinned Vercel skills CLI. AiderDesk is not the Aider CLI.
+func HarnessSkillAgent(provider string) (string, bool) {
+	switch provider {
+	case "claude":
+		return "claude-code", true
+	case "copilot":
+		return "github-copilot", true
+	case "gemini":
+		return "gemini-cli", true
+	case "kiro":
+		return "kiro-cli", true
+	case "qwen":
+		return "qwen-code", true
+	case "amp", "cline", "codex", "cursor", "droid", "goose", "kilo", "opencode", "pi":
+		return provider, true
+	default:
+		return "", false
+	}
+}

@@ -79,11 +79,52 @@ steps:
   - id: implement
     action: harness.run
     with:
-      provider: codex
+      provider: aider
       skills:
         - source: owner/repo
           name: implement
       prompt: Implement
 `))
-	require.ErrorContains(t, err, "OpenCode")
+	require.ErrorContains(t, err, "not supported for provider")
+}
+
+func TestHarnessSkillsProviders(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"amp", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"} {
+		t.Run(provider, func(t *testing.T) {
+			_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: `+provider+`
+      skills:
+        - source: owner/repo
+          name: implement
+      fallback:
+        - provider: claude
+        - provider: codex
+      prompt: Implement
+`))
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestHarnessSkillsUnsupportedFallback(t *testing.T) {
+	t.Parallel()
+	_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      skills:
+        - source: owner/repo
+          name: implement
+      fallback:
+        - provider: deepseek
+      prompt: Implement
+`))
+	require.ErrorContains(t, err, "not supported for provider")
 }

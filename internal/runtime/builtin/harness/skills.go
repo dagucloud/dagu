@@ -32,7 +32,27 @@ func skillPrompt(prompt string, skills []ir.HarnessSkill) string {
 	return prompt + "\n\nLoad and follow these installed Agent Skills using your native skill discovery: " + strings.Join(names, ", ") + "."
 }
 
-func (e *harnessExecutor) provisionSkills(ctx context.Context) error {
+// configureSkillProvider validates the effective provider, including fallbacks.
+func configureSkillProvider(cfg *providerConfig) error {
+	agent, ok := ir.HarnessSkillAgent(cfg.name)
+	if !ok || cfg.definition != nil {
+		return fmt.Errorf("harness: skills are not supported for provider %q; use a supported built-in host-local CLI provider", cfg.name)
+	}
+	if cfg.required {
+		return errors.New("harness: skills do not support managed OpenCode; set managed: false")
+	}
+	cfg.skillAgent = agent
+	if cfg.managed {
+		cfg.managed = false
+		cfg.modeReason = "declared skills require the local CLI"
+	}
+	return nil
+}
+
+func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) error {
+	if agent == "" {
+		return errors.New("harness: no skills installer agent configured")
+	}
 	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) || untrusted.FromContext(ctx) != nil {
 		return errors.New("harness: skills require trusted host-local execution")
 	}
@@ -59,21 +79,21 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := e.installSkill(ctx, workDir, npx, skill, envs); err != nil {
+		if err := e.installSkill(ctx, workDir, npx, agent, skill, envs); err != nil {
 			return fmt.Errorf("harness: provision skill %q: %w", skill.Name, err)
 		}
 	}
 	return nil
 }
 
-func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx string, skill ir.HarnessSkill, envs map[string]string) error {
+func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent string, skill ir.HarnessSkill, envs map[string]string) error {
 	staging, err := os.MkdirTemp("", "dagu-skill-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 
-	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", skill.Source, "--skill", skill.Name, "--agent", "opencode", "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
+	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", skill.Source, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
 	cmd.Dir = staging
 	cmd.Env = runtime.AllEnvs(ctx)
 	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
@@ -84,21 +104,73 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx string,
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("skills CLI failed: %w", err)
 	}
-	source := filepath.Join(staging, ".agents", "skills", skill.Name)
-	info, err := os.Lstat(filepath.Join(source, "SKILL.md"))
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("installer did not produce the requested SKILL.md")
-	}
-	if err := ctx.Err(); err != nil {
+	roots, err := stagedSkillRoots(staging, skill.Name)
+	if err != nil {
 		return err
 	}
-	return publishSkill(workDir, source, skill.Name)
+	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		source := filepath.Join(staging, root, "skills", skill.Name)
+		if err := publishSkill(workDir, source, root, skill.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stagedSkillRoots discovers the actual layout emitted by the installer.
+// Supported built-in agents use project-local .<agent>/skills directories.
+// No provider-specific path mapping or installer lockfile is copied.
+func stagedSkillRoots(staging, name string) ([]string, error) {
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		root := filepath.Join(staging, entry.Name(), "skills")
+		info, err := os.Lstat(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("installer skill root %q is not a real directory", root)
+		}
+		source := filepath.Join(root, name)
+		info, err = os.Lstat(source)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("installed skill %q is not a real directory", source)
+		}
+		info, err = os.Lstat(filepath.Join(source, "SKILL.md"))
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("installer did not produce a regular SKILL.md in %q", source)
+		}
+		roots = append(roots, entry.Name())
+	}
+	if len(roots) == 0 {
+		return nil, errors.New("installer did not produce the requested SKILL.md")
+	}
+	return roots, nil
 }
 
 // publishSkill never overwrites an existing project skill. An identical
 // installation can be reused; a different revision needs an explicit cleanup.
-func publishSkill(workDir, source, name string) error {
-	agents := filepath.Join(workDir, ".agents")
+func publishSkill(workDir, source, agentRoot, name string) error {
+	agents := filepath.Join(workDir, agentRoot)
 	if err := ensureSkillDirectory(agents); err != nil {
 		return err
 	}
@@ -114,16 +186,6 @@ func publishSkill(workDir, source, name string) error {
 		return fmt.Errorf("acquire skill installation lock: %w", err)
 	}
 	defer func() { _ = os.Remove(lock) }()
-
-	// OpenCode also discovers legacy project skill directories.
-	for _, legacy := range []string{".opencode", ".claude"} {
-		path := filepath.Join(workDir, legacy, "skills", name)
-		if _, err := os.Lstat(path); err == nil {
-			return fmt.Errorf("existing project skill at %s", path)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
 
 	wanted, err := skillTree(source)
 	if err != nil {
