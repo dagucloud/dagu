@@ -239,10 +239,13 @@ func TestAgentRunToolEntryErrors(t *testing.T) {
 		tools   string
 		message string
 	}{
-		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `unknown key "bogus" in an entry of dags; valid keys are name, params`},
-		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `unknown key "if" in an entry of dags`},
-		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `unknown key "description" in an entry of dags`},
+		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `with.dags[0]: unknown field "bogus".`},
+		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `with.dags[0]: unknown field "if".`},
+		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `with.dags[0]: unknown field "description".`},
+		{"no name", "dags:\n        - params: {}\n", "with.dags[0].name': name is required and must be the name of a DAG"},
 		{"from_ai false", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: false\n", "from_ai must be true"},
+		{"from_ai with another key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: true\n              description: d\n", `with.dags[0].params.x': an input with from_ai cannot have the key "description"`},
+		{"duplicate tool name", "dags:\n        - name: ops.refund\n        - name: ops_refund\n", `tool name "ops_refund" is also the tool name of with.dags[0]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
