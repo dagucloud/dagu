@@ -261,6 +261,9 @@ func runScheduler(ctx *Context, _ []string) error {
 	if dagsDir, _ := ctx.Command.Flags().GetString("dags"); dagsDir != "" {
 		ctx.Config.Paths.DAGsDir = dagsDir
 	}
+	if _, err := launchRunsInDesktopMode(ctx); err != nil {
+		return err
+	}
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, ctx.settings, 0)
 	if err != nil {
 		return err

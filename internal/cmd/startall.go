@@ -120,8 +120,14 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	// The services read the executable they launch runs with when they are
 	// built, so this comes first.
-	if err := launchRunsOutsideService(ctx); err != nil {
-		logger.Warn(ctx, "Runs will stop with the Windows service", tag.Error(err))
+	desktopMode, err := launchRunsInDesktopMode(ctx)
+	if err != nil {
+		return err
+	}
+	if !desktopMode {
+		if err := launchRunsOutsideService(ctx); err != nil {
+			logger.Warn(ctx, "Runs will stop with the Windows service", tag.Error(err))
+		}
 	}
 
 	// Create a context that will be cancelled on interrupt signal.

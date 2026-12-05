@@ -55,7 +55,12 @@ func copyFileAtomic(source, target string, perm os.FileMode) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
+	return writeFileAtomic(in, target, perm)
+}
 
+// writeFileAtomic writes what in reads to target through a temporary file in
+// the target's directory, so target is either absent or complete.
+func writeFileAtomic(in *os.File, target string, perm os.FileMode) error {
 	out, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".*.tmp")
 	if err != nil {
 		return err
@@ -73,7 +78,7 @@ func copyFileAtomic(source, target string, perm os.FileMode) error {
 	}
 	if err != nil {
 		_ = os.Remove(temp)
-		return fmt.Errorf("copy %s to %s: %w", source, target, err)
+		return fmt.Errorf("copy %s to %s: %w", in.Name(), target, err)
 	}
 	return nil
 }
