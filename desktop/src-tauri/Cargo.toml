@@ -21,6 +21,12 @@ tauri = "2.13.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
+rfd = { version = "0.18.0", default-features = false }
+tauri = { version = "2.13.0", features = ["image-png", "tray-icon"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",

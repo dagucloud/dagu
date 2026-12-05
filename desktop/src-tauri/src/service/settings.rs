@@ -86,20 +86,26 @@ pub(super) fn update(
     path: &Path,
     change: impl FnOnce(&mut Map<String, Value>) -> bool,
 ) -> io::Result<()> {
-    let mut settings = match fs::read(path) {
-        Ok(data) => match serde_json::from_slice(&data).map_err(|err| unreadable(path, err))? {
-            Value::Object(settings) => settings,
-            _ => return Err(unreadable(path, "not a JSON object")),
-        },
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Map::new(),
-        Err(err) => return Err(unreadable(path, err)),
-    };
+    let mut settings = read_object(path)?;
     if !change(&mut settings) {
         return Ok(());
     }
     let mut data = serde_json::to_vec_pretty(&settings)?;
     data.push(b'\n');
     super::write_private(path, &data)
+}
+
+/// Reads every member of the settings file at path. A missing file gives
+/// none.
+pub(super) fn read_object(path: &Path) -> io::Result<Map<String, Value>> {
+    match fs::read(path) {
+        Ok(data) => match serde_json::from_slice(&data).map_err(|err| unreadable(path, err))? {
+            Value::Object(settings) => Ok(settings),
+            _ => Err(unreadable(path, "not a JSON object")),
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(err) => Err(unreadable(path, err)),
+    }
 }
 
 /// Records state as the desired state.
