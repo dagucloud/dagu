@@ -11338,6 +11338,8 @@ export interface components {
         };
         ConnectionProvider: {
             name: components["schemas"]["ConnectionProviderName"];
+            /** @description False for a provider that this server cannot connect yet, which is listed so a client can show it as coming. */
+            available: boolean;
             /** @description Scopes every connection that signs in a user asks for, whatever its services. */
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
@@ -11350,6 +11352,7 @@ export interface components {
             appCallbacks?: boolean;
             /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
             redirects: components["schemas"]["ConnectionRedirect"][];
+            /** @description Every provider, in the order a client offers them. */
             providers: components["schemas"]["ConnectionProvider"][];
         };
         ConnectionTemplate: {

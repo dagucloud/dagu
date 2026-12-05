@@ -26870,11 +26870,15 @@ components:
       type: object
       required:
         - name
+        - available
         - userScopes
         - services
       properties:
         name:
           $ref: "#/components/schemas/ConnectionProviderName"
+        available:
+          type: boolean
+          description: "False for a provider that this server cannot connect yet, which is listed so a client can show it as coming."
         userScopes:
           type: array
           description: "Scopes every connection that signs in a user asks for, whatever its services."
@@ -26906,6 +26910,7 @@ components:
             $ref: "#/components/schemas/ConnectionRedirect"
         providers:
           type: array
+          description: "Every provider, in the order a client offers them."
           items:
             $ref: "#/components/schemas/ConnectionProvider"
 

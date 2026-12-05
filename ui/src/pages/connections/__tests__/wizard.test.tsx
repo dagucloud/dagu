@@ -146,6 +146,7 @@ function routes(apps: OAuthApp[], redirects = [CALLBACK, ...DESKTOP_ONLY]) {
     providers: [
       {
         name: ConnectionProviderName.google,
+        available: true,
         userScopes: ['openid', 'email'],
         setupLinks: {
           clients: 'https://console.cloud.google.com/auth/clients',
@@ -160,9 +161,17 @@ function routes(apps: OAuthApp[], redirects = [CALLBACK, ...DESKTOP_ONLY]) {
           preset('drive', ['drive.googleapis.com', 'drivemcp.googleapis.com']),
         ],
       },
+      otherProvider(ConnectionProviderName.microsoft, false),
+      otherProvider(ConnectionProviderName.mcp),
+      otherProvider(ConnectionProviderName.oauth2),
     ],
   });
   mocks.routes['GET /oauth-apps'] = () => ({ apps });
+}
+
+/** A provider without presets, as the server lists it. */
+function otherProvider(name: ConnectionProviderName, available = true) {
+  return { name, available, userScopes: [], services: [] };
 }
 
 function renderPage() {
@@ -226,6 +235,35 @@ beforeEach(() => {
 });
 
 describe('NewConnectionDialog', () => {
+  // The gallery has one tile for each provider the server lists, in its
+  // order, and one the server cannot connect is not available yet.
+  it('renders the gallery from the provider list', async () => {
+    const user = userEvent.setup();
+    routes([]);
+    mocks.routes['GET /connection-providers'] = () => ({
+      redirects: [CALLBACK],
+      providers: [
+        otherProvider(ConnectionProviderName.mcp),
+        otherProvider(ConnectionProviderName.oauth2, false),
+      ],
+    });
+
+    renderPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'New connection' })
+    );
+    const dialog = await screen.findByRole('dialog');
+
+    const tiles = await within(dialog).findAllByRole('button', {
+      name: /Any MCP server|Custom OAuth2|Google Workspace/,
+    });
+    expect(tiles).toHaveLength(2);
+    expect(tiles[0]).toHaveAccessibleName(/^Any MCP server/);
+    expect(tiles[0]).toBeEnabled();
+    expect(tiles[1]).toHaveAccessibleName('Custom OAuth2Not available yet.');
+    expect(tiles[1]).toBeDisabled();
+  });
+
   // A manager picks a fitting app. Creating the connection opens its page
   // with the connect dialog, which runs Consent and Done.
   it('creates a connection and opens sign-in', async () => {

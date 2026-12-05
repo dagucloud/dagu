@@ -139,7 +139,7 @@ func TestConnectionToolsJSON(t *testing.T) {
 }
 
 // providers prints the redirect modes with the URI to register, and each
-// provider's services and setup pages.
+// available provider's services and setup pages.
 func TestConnectionProviders(t *testing.T) {
 	t.Parallel()
 	_, client := newFakeConnectionAPI(t, map[string]any{"GET /connection-providers": api.ConnectionProviderListResponse{
@@ -149,13 +149,14 @@ func TestConnectionProviders(t *testing.T) {
 			{Mode: api.ConnectionRedirectModeLoopback, ClientType: api.OAuthClientTypeDesktop},
 		},
 		Providers: []api.ConnectionProvider{{
-			Name: api.ConnectionProviderNameGoogle,
+			Name:      api.ConnectionProviderNameGoogle,
+			Available: true,
 			Services: []api.ConnectionPreset{
 				{Name: "gmail", McpUrl: new("https://gmailmcp.googleapis.com/mcp/v1"), Apis: []string{"gmail.googleapis.com"}},
 				{Name: "chat", Preview: true, Apis: []string{"chat.googleapis.com"}},
 			},
 			SetupLinks: &api.ConnectionProviderSetupLinks{AdminTrust: new("https://admin.google.com/ac/owl")},
-		}},
+		}, {Name: api.ConnectionProviderNameMicrosoft}},
 	}})
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
@@ -168,6 +169,7 @@ func TestConnectionProviders(t *testing.T) {
 	assert.Contains(t, printed, "gmail    yes                     gmail.googleapis.com")
 	assert.Contains(t, printed, "chat     no (developer preview)")
 	assert.Contains(t, printed, "Admin trust:  https://admin.google.com/ac/owl")
+	assert.NotContains(t, printed, "Provider microsoft")
 }
 
 // providers names the public_url config key when the server has no

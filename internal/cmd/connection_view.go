@@ -70,6 +70,9 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 	}
 	_ = w.Flush()
 	for _, p := range resp.Providers {
+		if !p.Available {
+			continue
+		}
 		_, _ = fmt.Fprintf(out, "\nProvider %s\n", p.Name)
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(w, "  SERVICE\tMCP\tAPIS")
