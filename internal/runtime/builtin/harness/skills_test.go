@@ -328,3 +328,70 @@ func TestSkillGitEnvironment(t *testing.T) {
 		"GIT_CONFIG_VALUE_0=/project", "GIT_SSH_COMMAND=ssh"}
 	require.Equal(t, []string{"PATH=/bin", "GIT_SSH_COMMAND=ssh"}, skillGitEnvironment(input))
 }
+
+func TestSkillWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		cd   any
+		fail bool
+	}{
+		{name: "default"},
+		{name: "same absolute", cd: workDir},
+		{name: "same relative", cd: "."},
+		{name: "different absolute", cd: t.TempDir(), fail: true},
+		{name: "different relative", cd: "subdirectory", fail: true},
+		{name: "multiple values", cd: []string{".", "other"}, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := providerConfig{name: "codex", flags: map[string]any{"cd": tc.cd}}
+			err := validateSkillWorkingDirectory(cfg, workDir)
+			if tc.fail {
+				require.ErrorContains(t, err, "working_dir")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestSkillWorkingDirectoryRejectsFallbackBeforeExecution(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{WorkingDir: t.TempDir()}
+	step := ir.Step{
+		Name:     "implement",
+		Commands: []ir.CommandEntry{{Command: "Implement"}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "harness",
+			Config: map[string]any{
+				"provider": "claude",
+				"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
+				"fallback": []map[string]any{{"provider": "codex", "cd": t.TempDir()}},
+			},
+		},
+	}
+	ctx := newHarnessTestContext(t, dag, step)
+	_, err := newHarness(ctx, step)
+	require.ErrorContains(t, err, "working_dir")
+}
+
+func TestStoppedHostHarnessPreservesExitCode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		intent cmdutil.TerminationIntent
+		code   int
+	}{
+		{name: "graceful", intent: cmdutil.TerminationFromSignal(syscall.SIGTERM), code: 143},
+		{name: "forced", intent: cmdutil.ForceTermination(), code: 137},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &harnessExecutor{configs: []providerConfig{{name: "codex"}, {name: "claude"}}}
+			require.NoError(t, e.Stop(tc.intent))
+			ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+			require.ErrorIs(t, e.Run(ctx), context.Canceled)
+			require.Equal(t, tc.code, e.ExitCode())
+		})
+	}
+}

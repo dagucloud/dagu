@@ -54,6 +54,36 @@ func configureSkillProvider(cfg *providerConfig) error {
 	return nil
 }
 
+// validateSkillWorkingDirectory keeps native skill discovery rooted at the
+// Dagu step directory. Codex's --cd must not silently change that root.
+func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
+	if cfg.name != "codex" {
+		return nil
+	}
+	raw, ok := cfg.flags["cd"]
+	if !ok || raw == nil {
+		return nil
+	}
+	cd, ok := raw.(string)
+	if !ok {
+		return errors.New("harness: with.cd must be a single directory when using skills; use step working_dir")
+	}
+	if cd == "" {
+		return nil
+	}
+	base, err := filepath.Abs(workDir)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(cd) {
+		cd = filepath.Join(base, cd)
+	}
+	if filepath.Clean(cd) != base {
+		return errors.New("harness: with.cd differs from the skill installation directory; use step working_dir instead")
+	}
+	return nil
+}
+
 func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) error {
 	if agent == "" {
 		return errors.New("harness: no skills installer agent configured")

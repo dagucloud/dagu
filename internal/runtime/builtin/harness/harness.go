@@ -358,6 +358,12 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 		}
 		if e.isStopRequested() {
 			// A graceful stop leaves ctx intact; a stopped step starts no fallback.
+			e.mu.Lock()
+			stopCode := e.acpStopCode
+			e.mu.Unlock()
+			if stopCode != 0 {
+				e.exitCode = stopCode
+			}
 			return err
 		}
 		if i+1 < len(e.configs) {
@@ -1141,6 +1147,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if len(skills) > 0 {
 		for i := range configs {
 			if err := configureSkillProvider(&configs[i]); err != nil {
+				return nil, err
+			}
+			if err := validateSkillWorkingDirectory(configs[i], env.WorkingDir); err != nil {
 				return nil, err
 			}
 		}
