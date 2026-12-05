@@ -36,6 +36,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
@@ -161,6 +162,9 @@ type API struct {
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
+	// admission refuses the requests that would admit a run while it is
+	// closed; nil admits them.
+	admission            *intake.Gate
 	workspaceDeprecation deprecation.Sources
 	serviceDAGFailures   failureStreaks
 	serviceDAGReads      serviceDAGDirectoryReads

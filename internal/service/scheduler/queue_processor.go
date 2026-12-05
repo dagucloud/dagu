@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -125,6 +126,8 @@ type QueueProcessor struct {
 	leaseStaleThreshold    time.Duration
 	scanItemLimit          int
 	fallbackInterval       time.Duration
+	// admission, while closed, leaves every queued run queued.
+	admission *intake.Gate
 }
 
 type queue struct {
@@ -494,6 +497,12 @@ sendQueues:
 	wg.Wait()
 }
 
+// admissionClosed reports whether the service admits no run.
+func (p *QueueProcessor) admissionClosed() bool {
+	_, closed := p.admission.Closed()
+	return closed
+}
+
 func (p *QueueProcessor) isClosed() bool {
 	select {
 	case <-p.quit:
@@ -519,6 +528,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		backoffConfig:          p.backoffConfig,
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
+		admissionClosed:        p.admissionClosed,
 		wakeUp:                 p.wakeUp,
 		runEnded:               p.runEnded,
 		acquireDispatchHandoff: p.acquireDispatchHandoff,
@@ -553,7 +563,7 @@ func (p *QueueProcessor) processQueueItems(
 	workerSnapshot *workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
-	if p.isClosed() {
+	if p.isClosed() || p.admissionClosed() {
 		return
 	}
 

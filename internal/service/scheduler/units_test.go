@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
@@ -60,6 +61,25 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(sim.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
+}
+
+// A unit that starts while the service admits no run fires no schedule, on
+// its first tick or on the scheduler's later ones.
+func TestProjectUnitsHoldTicksWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+	f := newIdleUnitsFixture(t, 0)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	f.process.admission = gate
+	f.startUnits(t)
+	weather := f.create(t, "weather")
+	f.writeDAG(t, weather, "forecast")
+
+	f.registry.show(f.defaults, weather)
+	f.requireRunning(t, weather.ID)
+	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
+
+	require.Never(t, func() bool { return len(f.runs) > 0 }, 200*time.Millisecond, 20*time.Millisecond)
 }
 
 // Units that start read the registry again: a project marked deleting since

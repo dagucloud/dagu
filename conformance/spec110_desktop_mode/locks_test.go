@@ -198,7 +198,12 @@ func TestStartAllWithoutMarker(t *testing.T) {
 var startAllEnv = []string{"DAGU_COORDINATOR_ENABLED=false"}
 
 func startAllArgs(port int, args ...string) []string {
-	return append([]string{"start-all", "--port=" + strconv.Itoa(port)}, args...)
+	return append([]string{"start-all", portArg(port)}, args...)
+}
+
+// portArg is the flag that puts the web server on port.
+func portArg(port int) string {
+	return "--port=" + strconv.Itoa(port)
 }
 
 // startServer starts start-all of the install with its web server on port.

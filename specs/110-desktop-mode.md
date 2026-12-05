@@ -13,7 +13,8 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
-| [Lifeline](#lifeline) | D7 | Not implemented |
+| [Lifeline](#lifeline), [Closing the Lifeline](#closing-the-lifeline) | D7 | Implemented |
+| [Launch Record](#launch-record), [Report Pipe](#report-pipe) | D7 | Not implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
