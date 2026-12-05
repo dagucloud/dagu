@@ -583,6 +583,16 @@ describe('OAuth2 wizard', () => {
         name: 'In the form (client_secret_post)',
       })
     );
+    const authParams = within(dialog).getByLabelText(
+      'Authorization parameters'
+    );
+    await fill(user, authParams, 'offline');
+    expect(
+      within(dialog).getByText(/Write each parameter as key=value/)
+    ).toBeVisible();
+    expect(register).toBeDisabled();
+    await user.clear(authParams);
+    await fill(user, authParams, 'audience=api&prompt=login');
     await user.click(register);
 
     expect(
@@ -601,6 +611,7 @@ describe('OAuth2 wizard', () => {
       },
       pkce: true,
       tokenAuth: OAuthTokenAuth.client_secret_post,
+      authorizationParams: { audience: 'api', prompt: 'login' },
     });
   });
 

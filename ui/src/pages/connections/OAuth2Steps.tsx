@@ -36,6 +36,7 @@ import {
   fitsOAuth2,
   invalidBoundHosts,
   invalidScopes,
+  parseAuthorizationParams,
   scopesWithComma,
   splitList,
   splitScopes,
@@ -307,6 +308,7 @@ function RegisterOAuth2App({
   const [tokenAuth, setTokenAuth] = useState(
     OAuthTokenAuth.client_secret_basic
   );
+  const [authParams, setAuthParams] = useState('');
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -332,11 +334,14 @@ function RegisterOAuth2App({
     ? endpoints.deviceUrl.trim() !== ''
     : (endpoints.authorizeUrl.trim() !== '' && !!redirect) ||
       trimmedSecret !== '';
+  // A public client signs in with a device code, which sends none.
+  const parsedAuthParams = isPublic ? {} : parseAuthorizationParams(authParams);
   const ready =
     appName.trim() !== '' &&
     endpoints.tokenUrl.trim() !== '' &&
     clientId.trim() !== '' &&
     usable &&
+    parsedAuthParams !== null &&
     Object.values(problems).every((problem) => problem === null);
 
   const problemText: Record<EndpointProblem, string> = {
@@ -377,6 +382,10 @@ function RegisterOAuth2App({
           ),
           pkce,
           tokenAuth: trimmedSecret ? tokenAuth : undefined,
+          authorizationParams:
+            parsedAuthParams && Object.keys(parsedAuthParams).length > 0
+              ? parsedAuthParams
+              : undefined,
         },
       });
       if (!mounted.current) return;
@@ -543,6 +552,33 @@ function RegisterOAuth2App({
               </SelectItem>
             </SelectContent>
           </Select>
+        </Field>
+      )}
+      {!isPublic && (
+        <Field
+          id="oauth2-auth-params"
+          label={ts('Authorization parameters')}
+          error={
+            parsedAuthParams === null
+              ? ts('Write each parameter as key=value, separated by &.')
+              : undefined
+          }
+          hint={ts(
+            'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.'
+          )}
+        >
+          <Input
+            id="oauth2-auth-params"
+            value={authParams}
+            onChange={(event) => setAuthParams(event.target.value)}
+            placeholder="access_type=offline&prompt=consent"
+            autoComplete="off"
+            className="h-8"
+            aria-invalid={parsedAuthParams === null}
+            aria-describedby={
+              parsedAuthParams === null ? 'oauth2-auth-params-error' : undefined
+            }
+          />
         </Field>
       )}
       {!usable && (

@@ -105,6 +105,25 @@ export function invalidScopes(scopes: string[]): string[] {
 }
 
 /**
+ * The authorization parameters typed as key=value pairs separated by &, or
+ * null when a pair has no key or no '='. The server checks the names and
+ * values.
+ */
+export function parseAuthorizationParams(
+  raw: string
+): Record<string, string> | null {
+  const params: Record<string, string> = {};
+  for (const pair of raw.split('&')) {
+    if (pair.trim() === '') continue;
+    const at = pair.indexOf('=');
+    const key = pair.slice(0, at).trim();
+    if (at < 0 || key === '') return null;
+    params[key] = pair.slice(at + 1).trim();
+  }
+  return params;
+}
+
+/**
  * The items of hosts that are not a hostname or host:port, with no scheme,
  * user, path, or wildcard.
  */
