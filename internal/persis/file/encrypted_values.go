@@ -30,28 +30,29 @@ var encryptedCollections = []string{
 
 // HoldsEncryptedValues reports whether a store of the data folder of cfg
 // that encrypts values with the store key holds a record: a store every
-// project shares, a project's store, or a store where v2 keeps state that a
-// migration has yet to move. It creates nothing.
+// project shares, the store of a registered project, whether or not projects
+// are on, or a store where v2 keeps state. It creates nothing.
 func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error) {
 	backends := []*Backend{newServerBackend(cfg.Paths), newProjectBackend(v2ProjectPaths(cfg.Paths))}
-	if cfg.ProjectsEnabled {
-		projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+	if err != nil {
+		return false, err
+	}
+	// A project keeps its records after projects are turned off.
+	projectsOn := *cfg
+	projectsOn.ProjectsEnabled = true
+	names := []string{project.DefaultName}
+	for _, p := range projects {
+		if !slices.Contains(names, p.Name) {
+			names = append(names, p.Name)
+		}
+	}
+	for _, name := range names {
+		paths, err := ProjectStorePaths(&projectsOn, name)
 		if err != nil {
 			return false, err
 		}
-		names := []string{project.DefaultName}
-		for _, p := range projects {
-			if !slices.Contains(names, p.Name) {
-				names = append(names, p.Name)
-			}
-		}
-		for _, name := range names {
-			paths, err := ProjectStorePaths(cfg, name)
-			if err != nil {
-				return false, err
-			}
-			backends = append(backends, newProjectBackend(paths))
-		}
+		backends = append(backends, newProjectBackend(paths))
 	}
 	for _, backend := range backends {
 		for _, name := range encryptedCollections {

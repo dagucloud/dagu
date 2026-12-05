@@ -26,9 +26,10 @@ const (
 	keyDirPerms    = os.FileMode(0750)
 	keyRandomBytes = 32
 	keyEnvVariable = "DAGU_ENCRYPTION_KEY"
-	// fingerprintLabel is what Fingerprint authenticates with the key. It
-	// keeps a fingerprint apart from the cipher key that NewEncryptor
-	// derives, the SHA-256 of the key.
+	// fingerprintLabel keys the MAC that Fingerprint takes of the key, so a
+	// fingerprint differs from the cipher key that NewEncryptor derives,
+	// the SHA-256 of the key. The key is the message, never the MAC key,
+	// whose padding would give two keys one fingerprint.
 	fingerprintLabel = "dagu store key fingerprint v1"
 )
 
@@ -93,8 +94,8 @@ func KeyFile(dataDir string) string {
 // cipher key it gives can be recovered. One key always gives one
 // fingerprint.
 func Fingerprint(key string) string {
-	mac := hmac.New(sha256.New, []byte(key))
-	_, _ = mac.Write([]byte(fingerprintLabel))
+	mac := hmac.New(sha256.New, []byte(fingerprintLabel))
+	_, _ = mac.Write([]byte(key))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

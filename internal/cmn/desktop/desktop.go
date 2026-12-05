@@ -126,11 +126,21 @@ func ReadSettings() (Settings, error) {
 }
 
 // StoreKeyFingerprint returns the fingerprint recorded for dataDir, or empty
-// when the settings record none.
+// when the settings record none. A recorded folder that is dataDir under
+// another name, through a symbolic link or another letter case, matches.
 func (s Settings) StoreKeyFingerprint(dataDir string) string {
-	dataDir = filepath.Clean(dataDir)
-	for _, folder := range slices.Sorted(maps.Keys(s.StoreKeys)) {
-		if filepath.Clean(folder) == dataDir {
+	folders := slices.Sorted(maps.Keys(s.StoreKeys))
+	for _, folder := range folders {
+		if filepath.Clean(folder) == filepath.Clean(dataDir) {
+			return s.StoreKeys[folder]
+		}
+	}
+	info, err := os.Stat(dataDir)
+	if err != nil {
+		return ""
+	}
+	for _, folder := range folders {
+		if other, err := os.Stat(folder); err == nil && os.SameFile(info, other) {
 			return s.StoreKeys[folder]
 		}
 	}

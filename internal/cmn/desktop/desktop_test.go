@@ -44,6 +44,14 @@ func TestReadSettings(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "fingerprint", settings.StoreKeyFingerprint(dataDir))
 		assert.Empty(t, settings.StoreKeyFingerprint(filepath.Join(folder, "other")))
+
+		if runtime.GOOS == "windows" {
+			t.Skip("creating a symbolic link needs a privilege on Windows")
+		}
+		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+		link := filepath.Join(t.TempDir(), "data")
+		require.NoError(t, os.Symlink(dataDir, link))
+		assert.Equal(t, "fingerprint", settings.StoreKeyFingerprint(link))
 	})
 
 	invalid := []struct {

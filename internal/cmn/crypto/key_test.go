@@ -25,6 +25,9 @@ func TestFingerprint(t *testing.T) {
 
 	assert.Equal(t, fingerprint, Fingerprint(key))
 	assert.NotEqual(t, fingerprint, Fingerprint("other-store-key"))
+	// Keys that differ only in trailing NUL bytes give different cipher
+	// keys, so they must give different fingerprints.
+	assert.NotEqual(t, fingerprint, Fingerprint(key+"\x00"))
 	for _, secret := range []string{key, hex.EncodeToString(cipherKey[:]), base64.StdEncoding.EncodeToString(cipherKey[:])} {
 		assert.NotContains(t, fingerprint, secret)
 	}

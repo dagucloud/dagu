@@ -43,6 +43,11 @@ func TestHoldsEncryptedValues(t *testing.T) {
 
 			writeSecret(t, stores, "hunter2")
 			assertEncryptedValues(t, cfg, true)
+			if tc.projectsOn {
+				// The project's records stay after projects are turned off.
+				cfg.ProjectsEnabled = false
+				assertEncryptedValues(t, cfg, true)
+			}
 		})
 	}
 
