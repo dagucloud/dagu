@@ -77,6 +77,7 @@ func init() {
 	rootCmd.AddCommand(cmd.Example())
 	rootCmd.AddCommand(cmd.Config())
 	rootCmd.AddCommand(cmd.Desktop())
+	rootCmd.AddCommand(cmd.MCP())
 	rootCmd.AddCommand(cmd.ContextCommand())
 	rootCmd.AddCommand(cmd.Profile())
 	rootCmd.AddCommand(cmd.Project())

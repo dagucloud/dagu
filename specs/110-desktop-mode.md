@@ -25,7 +25,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Store Key](#store-key) | D15 | Implemented |
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
-| [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
+| [MCP Bridge](#mcp-bridge) | D18 | Implemented |
 | [Coordinator](#coordinator) | D20 | Implemented |
 | [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
 
@@ -1057,6 +1057,7 @@ Other operating systems run no such check.
 | `dagu mcp` finds no server | `Dagu is not running` |
 | `dagu mcp` finds a server of another account | `The local socket <path> belongs to another account` |
 | `dagu mcp` finds a server of another profile | `The local socket <path> belongs to another profile` |
+| The server refuses a request of `dagu mcp` without a JSON-RPC reply, as for an invalid key | `Dagu answered <status>`, then `: <reason>` when the server gives one |
 | A coordinator with own certificates in the desktop service | `Dagu Desktop runs the coordinator with built-in TLS only: remove peer.cert_file and peer.key_file` |
 | Windows, inside a job object | `Run isolation unavailable` |
 | `dagu upgrade`, `desktop` | `Installed with Dagu Desktop. Update from Dagu Desktop.` |
