@@ -988,6 +988,18 @@
             renderRun(output?.data);
             return;
           }
+          // A dequeued run may have left run history, so its result shows as
+          // given, without a read of the run or actions on it.
+          if (output?.action === "dequeue") {
+            renderRun({
+              name: output.dagName,
+              dagRunId: output.dagRunId,
+              statusLabel: text(output.statusLabel, "aborted"),
+            });
+            elements.actions.classList.add("hidden");
+            setMessage(contentText(result));
+            return;
+          }
           if (output?.dagRunId || output?.runUri) {
             renderRun({
               name: output.dagName,

@@ -463,6 +463,39 @@ describe('run inspector', () => {
     ]);
   });
 
+  // A dequeue can remove the run's only attempt, so a read of the run after
+  // it would fail.
+  it('shows a dequeued run without reading it', async () => {
+    const inspector = openInspector({ serverTools: {}, serverResources: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: { action: 'dequeue', name: 'etl', dagRunId: 'r1' },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      content: [
+        {
+          type: 'text',
+          text: 'Dagu execute action completed. The run was removed from its queue and aborted.',
+        },
+      ],
+      structuredContent: {
+        action: 'dequeue',
+        targetType: 'run',
+        dagName: 'etl',
+        dagRunId: 'r1',
+        status: 3,
+        statusLabel: 'aborted',
+      },
+    });
+
+    await vi.waitFor(() => expect(inspector.status()).toBe('aborted'));
+    expect(inspector.title()).toBe('etl');
+    expect(inspector.message()).toBe(
+      'Dagu execute action completed. The run was removed from its queue and aborted.'
+    );
+    expect(inspector.calls()).toEqual([]);
+  });
+
   // A read that is not about a run, such as the DAG list, shows as a short
   // result, and the frame shrinks to it rather than keeping its height.
   it('fits a read that is not about a run', async () => {
