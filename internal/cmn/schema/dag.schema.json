@@ -3320,13 +3320,19 @@
             "not": {
               "anyOf": [
                 { "required": ["container"] },
-                { "required": ["output_schema"] },
                 { "required": ["secrets"] }
               ]
             },
             "properties": {
               "untrusted": { "const": true },
-              "with": { "$ref": "#/definitions/agentRunActionConfig" }
+              "with": { "$ref": "#/definitions/agentRunActionConfig" },
+              "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
+            },
+            "if": { "required": ["output_schema"] },
+            "then": {
+              "properties": {
+                "with": { "properties": { "provider": { "const": "claude" } } }
+              }
             }
           }
         },
@@ -7375,6 +7381,59 @@
         }
       ],
       "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
+    },
+    "agentRunOutputSchema": {
+      "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": {
+          "type": "object",
+          "not": { "required": ["tool_calls"] }
+        }
+      },
+      "description": "Closed JSON Schema of the result of an agent.run step (Spec 091). It has type: object and properties, no property named tool_calls, and additionalProperties: false in each object schema. Each name in required is listed under properties, and the schema is at most 100000 bytes as one line of JSON. The provider claude only."
+    },
+    "agentRunClosedSchema": {
+      "if": {
+        "anyOf": [
+          { "properties": { "type": { "const": "object" } }, "required": ["type"] },
+          { "properties": { "type": { "type": "array", "contains": { "const": "object" } } }, "required": ["type"] },
+          { "required": ["properties"] },
+          { "required": ["additionalProperties"] },
+          { "required": ["patternProperties"] },
+          { "required": ["unevaluatedProperties"] }
+        ]
+      },
+      "then": {
+        "required": ["additionalProperties"],
+        "properties": { "additionalProperties": { "const": false } }
+      },
+      "properties": {
+        "properties": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "patternProperties": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "definitions": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "$defs": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "dependencies": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "dependentSchemas": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "items": { "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }, { "items": { "$ref": "#/definitions/agentRunClosedSchema" } }] },
+        "prefixItems": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "additionalItems": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "unevaluatedItems": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "contains": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "not": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "if": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "then": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "else": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "propertyNames": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "unevaluatedProperties": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "contentSchema": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "anyOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "allOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "oneOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } }
+      },
+      "description": "A schema in the output_schema of an agent.run step. An object schema in it sets additionalProperties: false."
     },
     "actionLLMConfig": {
       "allOf": [

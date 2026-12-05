@@ -24,14 +24,15 @@ The checks are:
   secret reference in a fixed input of a DAG tool, as for `chat.completion`.
 - a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
   104](104-agent-output.md))
+- the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
 - `untrusted: false` on the step, and the [default](103-untrusted-steps.md#default-of-the-key) of
   the key `untrusted` for the other steps of the DAG, with the interim refusal of Spec 103 for a
   step that runs its process in a container or on another host
 
-The key `mcp_servers` and the step key `output_schema` give an error that names the key and says
-that this version does not support it yet. A step with `container` is refused. An agent node in the
-body of a `foreach` step or in a DAG of `type: agent` gets an error that names the place. `dagu
-validate` prints every error of a step, and then one more error for each `agent.run` step:
+The key `mcp_servers` gives an error that names the key and says that this version does not support
+it yet. A step with `container` is refused. An agent node in the body of a `foreach` step or in a
+DAG of `type: agent` gets an error that names the place. `dagu validate` prints every error of a
+step, and then one more error for each `agent.run` step:
 `agent.run is not supported by this version of Dagu yet`.
 
 Not implemented: the runtime of the action, with the flags, the tool bridge, the mount of the
@@ -705,5 +706,5 @@ Each item has a default. The default applies until the owner decides.
 | A human checkpoint after `auth_required`. A step needs a way to enter `waiting` before it ends. | The step fails. The idea is a new executor result `waiting`. |
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
-| A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object` or `properties`. |
+| A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 | The server name of the MCP gateway and the names of its tools. Spec 095 does not state them. | `dagu_gateway`, with the tool names of [Flags of the claude provider](#flags-of-the-claude-provider). |
