@@ -334,6 +334,9 @@ func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
 		{"required not listed", "type: object\n      additionalProperties: false\n      properties: { a: { type: string } }\n      required: [b]", "required"},
 		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
 		{"not an object", "type: string", "type: object"},
+		// A schema with no type but a keyword of objects describes an object.
+		{"open map", "type: object\n      additionalProperties: false\n      properties:\n        a: { additionalProperties: { type: string } }", "output_schema.properties.a is an object schema"},
+		{"open pattern map", "type: object\n      additionalProperties: false\n      properties:\n        a: { patternProperties: { \"^x\": { type: string } } }", "output_schema.properties.a is an object schema"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

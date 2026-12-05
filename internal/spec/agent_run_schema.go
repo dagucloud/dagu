@@ -96,8 +96,16 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 	return nil
 }
 
+// objectSchemaKeywords lists the keywords of draft 07 and draft 2020-12 that
+// apply only to an object value.
+var objectSchemaKeywords = []string{
+	"properties", "additionalProperties", "patternProperties", "propertyNames",
+	"unevaluatedProperties", "required", "dependentRequired", "dependentSchemas",
+	"dependencies", "minProperties", "maxProperties",
+}
+
 // isObjectSchema reports whether a schema node describes an object: it types
-// the value as object, or it lists properties.
+// the value as object, or it has a keyword that applies only to an object.
 func isObjectSchema(node map[string]any) bool {
 	switch typed := node["type"].(type) {
 	case string:
@@ -111,8 +119,12 @@ func isObjectSchema(node map[string]any) bool {
 			}
 		}
 	}
-	_, hasProperties := node["properties"]
-	return hasProperties
+	for _, keyword := range objectSchemaKeywords {
+		if _, ok := node[keyword]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func requiredNameList(value any) []string {

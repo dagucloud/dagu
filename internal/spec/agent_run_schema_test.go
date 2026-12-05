@@ -51,8 +51,8 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		"items":                 {closedWith(map[string]any{"items": openObject()}), "output_schema.properties.a.items"},
 		"prefixItems":           {closedWith(map[string]any{"prefixItems": []any{openObject()}}), "output_schema.properties.a.prefixItems[0]"},
 		"unevaluatedItems":      {closedWith(map[string]any{"unevaluatedItems": openObject()}), "output_schema.properties.a.unevaluatedItems"},
-		"dependentSchemas":      {closedWith(map[string]any{"dependentSchemas": map[string]any{"x": openObject()}}), "output_schema.properties.a.dependentSchemas.x"},
-		"unevaluatedProperties": {closedWith(map[string]any{"unevaluatedProperties": openObject()}), "output_schema.properties.a.unevaluatedProperties"},
+		"dependentSchemas":      {closedWith(map[string]any{"additionalProperties": false, "dependentSchemas": map[string]any{"x": openObject()}}), "output_schema.properties.a.dependentSchemas.x"},
+		"unevaluatedProperties": {closedWith(map[string]any{"additionalProperties": false, "unevaluatedProperties": openObject()}), "output_schema.properties.a.unevaluatedProperties"},
 		"anyOf":                 {closedWith(map[string]any{"anyOf": []any{openObject()}}), "output_schema.properties.a.anyOf[0]"},
 		"$defs":                 {closedWith(map[string]any{"$defs": map[string]any{"x": openObject()}}), "output_schema.properties.a.$defs.x"},
 	} {
