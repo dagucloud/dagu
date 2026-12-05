@@ -7,9 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,17 +27,18 @@ func TestDesktopServiceRefuses(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		// env is added to that of serverEnv, whose profile has no sign-in.
+		// env is added to that of a desktop service under basic
+		// authentication.
 		env  []string
 		want string
 	}{
-		{"NoAuth", nil,
+		{"NoAuth", []string{"DAGU_AUTH_MODE=none", "DAGU_AUTH_BASIC_USERNAME=", "DAGU_AUTH_BASIC_PASSWORD="},
 			"This profile cannot run in Dagu Desktop: This profile has no sign-in (auth.mode: none)"},
-		{"PublicURL", append([]string{"DAGU_PUBLIC_URL=https://dagu.example.com"}, basicAuthEnv...),
+		{"PublicURL", []string{"DAGU_PUBLIC_URL=https://dagu.example.com"},
 			"This profile cannot run in Dagu Desktop: This profile is served at a fixed address (public_url)"},
-		{"AllAddresses", append([]string{"DAGU_HOST=0.0.0.0"}, basicAuthEnv...),
+		{"AllAddresses", []string{"DAGU_HOST=0.0.0.0"},
 			"Dagu Desktop serves only on this computer: host is 0.0.0.0"},
-		{"Tunnel", append([]string{"DAGU_TUNNEL_ENABLED=true"}, basicAuthEnv...),
+		{"Tunnel", []string{"DAGU_TUNNEL_ENABLED=true"},
 			"Dagu Desktop serves only on this computer: tunnel.enabled is true"},
 	}
 	for _, tt := range tests {
@@ -47,9 +46,8 @@ func TestDesktopServiceRefuses(t *testing.T) {
 			t.Parallel()
 			install := newDesktopInstall(t)
 			p := install.writeServerProfile(t)
-			env := append(install.serverEnv(harness.FreePort(t)), tt.env...)
 
-			result := install.dagu.RunWithStdin(env, strings.NewReader(""), "start-all", "--lifeline=stdin")
+			result := install.runDesktopService(t, append(serverEnv(harness.FreePort(t)), tt.env...))
 
 			result.ExpectExitCode(1)
 			result.ExpectStderrContains(tt.want)
@@ -69,20 +67,17 @@ func TestDesktopServiceOverrides(t *testing.T) {
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
-	env := append(install.serverEnv(port),
+	service, lifeline := install.startDesktopService(t, append(serverEnv(port),
 		"DAGU_HOST=localhost",
 		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BASIC_USERNAME=",
+		"DAGU_AUTH_BASIC_PASSWORD=",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD="+adminPassword,
 		"DAGU_AUTH_PROXY_ENABLED=true",
 		"DAGU_AUTH_PROXY_HEADERS_USER=X-Auth-User",
 		"DAGU_SERVER_LOCAL_SOCKET_USER=admin",
-	)
-	reader, lifeline, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = lifeline.Close() })
-	service := install.dagu.StartWithStdin(env, reader, "start-all", "--lifeline=stdin")
-	require.NoError(t, reader.Close())
+	))
 	api := awaitAPI(t, service, port)
 
 	waitForOutput(t, service, initialAdminIgnored, fmt.Sprintf("addr=127.0.0.1:%d", port))

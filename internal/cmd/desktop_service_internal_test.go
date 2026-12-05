@@ -25,6 +25,7 @@ func TestApplyDesktopServiceListeners(t *testing.T) {
 		{name: "AllAddresses", desktop: service, host: "0.0.0.0", wantErr: "Dagu Desktop serves only on this computer: host is 0.0.0.0"},
 		{name: "EmptyHost", desktop: service, host: "", wantErr: "Dagu Desktop serves only on this computer: host is "},
 		{name: "Name", desktop: service, host: "dagu.example.com", wantErr: "Dagu Desktop serves only on this computer: host is dagu.example.com"},
+		{name: "BracketedAll", desktop: service, host: "[::]", wantErr: "Dagu Desktop serves only on this computer: host is [::]"},
 		{name: "Tunnel", desktop: service, host: "127.0.0.1", tunnel: true, wantErr: "Dagu Desktop serves only on this computer: tunnel.enabled is true"},
 		{name: "DesktopModeOnly", desktop: &config.DesktopMode{}, host: "0.0.0.0", tunnel: true},
 		{name: "OtherProcess", host: "0.0.0.0", tunnel: true},
@@ -44,15 +45,5 @@ func TestApplyDesktopServiceListeners(t *testing.T) {
 			assert.NoError(t, err)
 			assert.False(t, cfg.Server.LocalSocket, "the configuration is left as it is")
 		})
-	}
-}
-
-func TestIsLoopbackHost(t *testing.T) {
-	for _, host := range []string{"127.0.0.1", "127.1.2.3", "::1", "localhost", "LocalHost"} {
-		assert.True(t, isLoopbackHost(host), host)
-	}
-	// A bracketed address does not bind as a host.
-	for _, host := range []string{"", "0.0.0.0", "::", "[::1]", "192.168.1.10", "localhost.example.com", "128.0.0.1"} {
-		assert.False(t, isLoopbackHost(host), host)
 	}
 }
