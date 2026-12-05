@@ -163,6 +163,8 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	// Before this process starts any other.
+	launcher.KeepRunBinaryLease()
 	ctx := cmd.Context()
 	commandName := commandFamilyName(cmd)
 	scope := scopeForCommand(commandName)

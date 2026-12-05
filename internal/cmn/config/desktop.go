@@ -144,12 +144,12 @@ func defaultPathSettings(paths Paths) map[string]string {
 }
 
 // useDesktopProfile selects the desktop profile for a desktop binary run
-// without --dagu-home or --config whose settings file records one. It
-// removes DAGU_HOME and the path variables from the process environment, so
-// neither this process nor what it starts reads them, and records the ones
-// that were set.
+// without a run profile, --dagu-home, or --config whose settings file
+// records one. It removes DAGU_HOME and the path variables from the process
+// environment, so neither this process nor what it starts reads them, and
+// records the ones that were set.
 func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
-	if l.appHomeDir != "" || l.configFile != "" {
+	if l.run != nil || l.appHomeDir != "" || l.configFile != "" {
 		return nil
 	}
 	settings, err := desktopSettings()

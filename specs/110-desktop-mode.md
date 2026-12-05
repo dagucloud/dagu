@@ -19,7 +19,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
 | [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
-| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Not implemented |
+| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
@@ -768,14 +768,19 @@ executable's content.
 
 - The process makes the copy once per build and reuses a complete copy. A
   copy appears whole or not at all, and is owner-only and executable:
-  `0700` on macOS and Linux.
+  `0700` on macOS and Linux. Its folder holds the `desktop-profile` marker
+  and the `install-owner` marker `managed-copy`
+  ([Install Ownership](#install-ownership)).
+- With `paths.executable` set, runs launch from that executable, as before
+  this spec.
 - Sub-runs launch from the same copy.
 - Each run holds a lease on its copy until it exits, and passes it to its
   sub-runs: a shared lock on the file on macOS and Linux, an open handle on
-  Windows. The desktop service holds a lease on its own build's copy while
-  it runs.
-- When the desktop service starts, it removes each copy that no lease
-  holds, other than its own build's. A copy that a lease holds stays.
+  Windows, where a running copy also counts. A `start-all`, `server`, or
+  `scheduler` in desktop mode, the desktop service among them, holds a
+  lease on its own build's copy while it runs.
+- When such a process starts, it removes each copy that no lease holds,
+  other than its own build's. A copy that a lease holds stays.
 - `run-binaries` in the data folder, which the Windows service uses, keeps
   its behavior. Desktop mode does not use it.
 
@@ -983,8 +988,8 @@ Other operating systems run no such check.
 - A process reads the settings file once, when it starts.
 - A server writes its discovery records once per start and removes them
   at exit. Its start-up cleanup lists the two record folders once.
-- The desktop service hashes its executable once per start and copies it
-  once per build. Each run takes one lease.
+- A process that launches runs in desktop mode hashes its executable once
+  per start and copies it once per build. Each run takes one lease.
 - The health fields add no file read, except `activeScheduler` while
   `standby`.
 - `dagu desktop report` reads the users folder once.
