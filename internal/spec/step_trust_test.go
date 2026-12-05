@@ -2025,7 +2025,9 @@ harnesses:
 		{"DAG ssh", "ssh: { host: app, user: deploy }\n", "    run: make\n", "steps[1]", "on another host over SSH"},
 		{"nodes", "", "    nodes: web\n    run: make\n", "steps[1]", "on the nodes of the inventory"},
 		{"trusted remote harness", remoteHarness, "    untrusted: false\n    action: harness.run\n    with: { provider: adapter, prompt: hello }\n", "steps[1]", `through the remote agent of the harness "adapter"`},
+		{"remote harness with no key", remoteHarness, "    action: harness.run\n    with: { provider: adapter, prompt: hello }\n", "steps[1]", `through the remote agent of the harness "adapter"`},
 		{"foreach body", "", "    foreach:\n      items: [a]\n      steps:\n        - id: body\n          container: { image: alpine }\n          run: make\n", "steps[1].foreach.steps[0]", "in a container"},
+		{"remote harness in a foreach body", remoteHarness, "    foreach:\n      items: [a]\n      steps:\n        - id: body\n          action: harness.run\n          with: { provider: adapter, prompt: hello }\n", "steps[1].foreach.steps[0]", `through the remote agent of the harness "adapter"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

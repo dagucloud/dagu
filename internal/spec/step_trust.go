@@ -75,6 +75,12 @@ func setEffectiveTrust(dag *ir.DAG) {
 	})
 }
 
+// untrustedByDefault reports whether only the default of setEffectiveTrust
+// makes the step untrusted: it has no key untrusted and is not agent.run.
+func untrustedByDefault(step *ir.Step) bool {
+	return step.Untrusted && step.UntrustedKey == nil && step.AgentRun == nil
+}
+
 // errSecretsUntrustedByDefault is the error for a step that lists secrets and
 // has no key untrusted, in a DAG that has an agent.run step.
 const errSecretsUntrustedByDefault = "step lists secrets but is untrusted by default in a DAG that has an agent.run step; " +
@@ -257,15 +263,14 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
 		}
 		// A remote agent runs on another host, where no restricted user applies.
-		if name := remoteHarness(dag, step); step.IsUntrusted() && name != "" {
+		// A step untrusted only by default gets the error of remoteStepErrors.
+		if name := remoteHarness(dag, step); step.IsUntrusted() && !untrustedByDefault(step) && name != "" {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot use the harness %q, which connects to a remote agent: an untrusted step runs its agent as a process of this host", step.Name, name)))
 		}
 		if step.IsUntrusted() && step.Secrets != nil {
 			err := fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)
-			// With no key, only the default of setEffectiveTrust makes a
-			// process step untrusted.
-			if step.UntrustedKey == nil && step.AgentRun == nil {
+			if untrustedByDefault(step) {
 				err = errors.New(errSecretsUntrustedByDefault)
 			}
 			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets, err))
@@ -330,8 +335,8 @@ func remoteStepErrors(dag *ir.DAG) ir.ErrorList {
 }
 
 // remoteProcess tells where the step runs its process when that is not on this
-// host, or returns "". An untrusted step with a remote harness already has the
-// error of validateStepTrust.
+// host, or returns "". A step that the key untrusted or agent.run makes
+// untrusted, with a remote harness, already has the error of validateStepTrust.
 func remoteProcess(dag *ir.DAG, step *ir.Step) string {
 	switch {
 	case step.Container != nil:
@@ -347,7 +352,7 @@ func remoteProcess(dag *ir.DAG, step *ir.Step) string {
 	case "ssh":
 		return "on another host over SSH"
 	}
-	if name := remoteHarness(dag, step); name != "" && !step.IsUntrusted() {
+	if name := remoteHarness(dag, step); name != "" && (!step.IsUntrusted() || untrustedByDefault(step)) {
 		return fmt.Sprintf("through the remote agent of the harness %q", name)
 	}
 	return ""

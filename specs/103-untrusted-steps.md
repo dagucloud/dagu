@@ -21,8 +21,8 @@ shows only in the errors of `dagu validate`, and no run has a step that is untru
 Until Dagu decides whether a step that runs its process in a container or on another host is
 trusted, `dagu validate` rejects such a step in a DAG with an agent node: a step with `container` or
 `nodes`, a step that the DAG `container` or the DAG `ssh` runs, a step with `docker.run`,
-`container.run`, `kubernetes.run` or `ssh.run`, and a trusted `harness.run` step whose harness
-connects to a remote agent. For now, `dagu validate` also rejects `untrusted: true` on a step of a
+`container.run`, `kubernetes.run` or `ssh.run`, and a `harness.run` step whose harness connects
+to a remote agent. For now, `dagu validate` also rejects `untrusted: true` on a step of a
 DAG of `type: agent`, naming the step.
 
 ## Scope
