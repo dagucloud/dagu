@@ -39,7 +39,7 @@ func copyRunBinary(executable, dir string) (string, error) {
 		if err := fileutil.MkdirAll(dir, 0o750); err != nil {
 			return "", err
 		}
-		if err := copyFileAtomic(executable, target, info.Mode().Perm(), fileutil.Rename); err != nil {
+		if err := copyFileAtomic(executable, target, info.Mode().Perm()); err != nil {
 			return "", err
 		}
 	}
@@ -48,15 +48,19 @@ func copyRunBinary(executable, dir string) (string, error) {
 }
 
 // copyFileAtomic copies source to target through a temporary file in the
-// target's directory, which install moves to target, so target is either
-// absent or complete.
-func copyFileAtomic(source, target string, perm os.FileMode, install func(temp, target string) error) error {
+// target's directory, so target is either absent or complete.
+func copyFileAtomic(source, target string, perm os.FileMode) error {
 	in, err := fileutil.Open(source)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
+	return writeFileAtomic(in, target, perm)
+}
 
+// writeFileAtomic writes what in reads to target through a temporary file in
+// the target's directory, so target is either absent or complete.
+func writeFileAtomic(in *os.File, target string, perm os.FileMode) error {
 	out, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".*.tmp")
 	if err != nil {
 		return err
@@ -70,11 +74,11 @@ func copyFileAtomic(source, target string, perm os.FileMode, install func(temp, 
 		err = os.Chmod(temp, perm)
 	}
 	if err == nil {
-		err = install(temp, target)
+		err = fileutil.Rename(temp, target)
 	}
 	if err != nil {
 		_ = os.Remove(temp)
-		return fmt.Errorf("copy %s to %s: %w", source, target, err)
+		return fmt.Errorf("copy %s to %s: %w", in.Name(), target, err)
 	}
 	return nil
 }

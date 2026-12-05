@@ -24,7 +24,7 @@ func leaseRunBinary(binary string) (*os.File, error) {
 	return fileutil.Open(binary)
 }
 
-// removeUnleased removes folder, the folder of a copy, when no lease holds
+// removeUnleased removes folder, the folder of a copy, unless a lease holds
 // binary, the copy. Windows refuses to remove a binary that a handle holds
 // or a process runs, so one attempt tells: fileutil.Remove would wait
 // seconds for such a binary. A folder without a binary holds an incomplete

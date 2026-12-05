@@ -771,8 +771,9 @@ executable's content.
   `0700` on macOS and Linux. Its folder holds the `desktop-profile` marker
   and the `install-owner` marker `managed-copy`
   ([Install Ownership](#install-ownership)).
-- With `paths.executable` set, runs launch from that executable, as before
-  this spec.
+- A process that cannot make or lease its copy exits with code 1 before
+  it launches a run. When `paths.executable` names another executable,
+  runs launch from it, as before this spec.
 - Sub-runs launch from the same copy.
 - Each run holds a lease on its copy until it exits, and passes it to its
   sub-runs: a shared lock on the file on macOS and Linux, an open handle on
@@ -1055,6 +1056,7 @@ Other operating systems run no such check.
 | `--launch-id` or `--report-pipe` without `--lifeline=stdin` | Exits with code 1 at start |
 | `--report-pipe` that names no open pipe | Exits with code 1 at start |
 | A TCP port in use, in the desktop service | Serves on the socket alone, reports `url: null` |
+| A run binary that cannot be made or leased | Exits with code 1 at start |
 | A request that would admit a run after the lifeline closed, or while run isolation is unavailable | `503`, code `admission_closed` |
 | An ineligible profile in the desktop service | Exits with code 1 at start |
 | A listener that is not on loopback, or `tunnel.enabled: true`, in the desktop service | Exits with code 1 before it opens any listener |

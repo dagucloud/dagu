@@ -191,15 +191,6 @@ func ReplaceFile(source, target string) error {
 	})
 }
 
-// InstallFile moves source to target unless target exists, retrying
-// transient Windows sharing violations. When target exists, it returns an
-// error satisfying fs.ErrExist and leaves source in place.
-func InstallFile(source, target string) error {
-	return retryWindowsFileOp(func() error {
-		return installFileNoReplace(source, target)
-	})
-}
-
 // ReplaceFileWithRetry replaces target with source, retrying transient Windows
 // sharing violations that can happen while another process is still releasing
 // the target file handle.

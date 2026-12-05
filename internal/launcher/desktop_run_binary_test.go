@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,34 @@ func TestUseRunBinaryRemovesUnleasedCopies(t *testing.T) {
 	removeUnleasedRunBinaries(dir, filepath.Base(filepath.Dir(binary)))
 	assert.NoDirExists(t, leasedFolder)
 	assert.FileExists(t, binary, "the copy of the current build stays")
+}
+
+// A start waits while another process holds the lock of the run-binaries
+// folder, so it never removes a copy that the other is making or leasing.
+func TestUseRunBinaryWaitsForStoreLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run-binaries")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	lock, err := lockStore(dir)
+	require.NoError(t, err)
+	making := otherBuild(t, dir, "a", false)
+	executable := writeBuild(t, "current build")
+	releaseRunBinaryLease()
+	t.Cleanup(releaseRunBinaryLease)
+	done := make(chan error, 1)
+	go func() {
+		_, err := UseRunBinary(executable, dir)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.Failf(t, "the start did not wait", "%v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.DirExists(t, making)
+	require.NoError(t, lock.Unlock())
+	require.NoError(t, <-done)
+	assert.NoDirExists(t, making)
 }
 
 // useRunBinary calls UseRunBinary and releases the lease it takes when the

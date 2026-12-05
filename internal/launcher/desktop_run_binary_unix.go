@@ -28,8 +28,7 @@ const leaseFDVariable = "_DAGU_INTERNAL_RUN_BINARY_LEASE"
 
 // leaseRunBinary opens binary and takes a shared lock on it. The lock is
 // the lease: it holds while the file stays open in this process or in a
-// command that inherits it. It returns an error satisfying fs.ErrNotExist
-// when binary was removed before the lock held.
+// command that inherits it.
 func leaseRunBinary(binary string) (*os.File, error) {
 	file, err := fileutil.Open(binary)
 	if err != nil {
@@ -37,29 +36,14 @@ func leaseRunBinary(binary string) (*os.File, error) {
 	}
 	if err := unix.Flock(int(file.Fd()), unix.LOCK_SH); err != nil { //nolint:gosec // A file descriptor fits in an int.
 		_ = file.Close()
-		return nil, fmt.Errorf("lock %s: %w", binary, err)
-	}
-	// Removal holds an exclusive lock, so a lock that waited for it holds a
-	// file that is no longer at binary.
-	leased, err := file.Stat()
-	if err == nil {
-		var current os.FileInfo
-		current, err = fileutil.Stat(binary)
-		if err == nil && !os.SameFile(leased, current) {
-			err = fs.ErrNotExist
-		}
-	}
-	if err != nil {
-		_ = file.Close()
 		return nil, err
 	}
 	return file, nil
 }
 
-// removeUnleased removes folder, the folder of a copy, when no lease holds
-// binary, the copy. The exclusive lock it takes keeps a new lease off the
-// copy until the copy is gone. A folder without a binary holds an
-// incomplete copy and goes too.
+// removeUnleased removes folder, the folder of a copy, unless a lease holds
+// binary, the copy: a shared lock conflicts with the exclusive one it tries.
+// A folder without a binary holds an incomplete copy and goes too.
 func removeUnleased(folder, binary string) {
 	file, err := fileutil.Open(binary)
 	switch {

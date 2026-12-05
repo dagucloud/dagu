@@ -4,22 +4,31 @@
 package launcher
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// leaseAttempts bounds how often a process makes its copy again after
-// another process removed it before the lease held.
-const leaseAttempts = 3
+const (
+	// storeLockName names the lock file in the run-binaries folder that
+	// orders making, leasing, and removing copies, so a removal never takes
+	// a copy that another process makes or leases meanwhile.
+	storeLockName = ".lock"
+	// storeLockWait bounds how long a process waits for another to finish
+	// making or removing copies.
+	storeLockWait = 2 * time.Minute
+	// storeLockPoll is how often a waiting process tries the lock again.
+	storeLockPoll = 50 * time.Millisecond
+)
 
 // runBinaryMarkers are the files next to each copy, by name: the copy is a
 // desktop binary, and Dagu Desktop, not dagu upgrade, replaces it (Spec 110).
@@ -43,13 +52,33 @@ var (
 // holds a lease on it while it runs and passes the lease to each command it
 // launches. It removes the copies of other builds that no lease holds.
 func UseRunBinary(executable, dir string) (string, error) {
-	sum, err := fileSHA256(executable)
+	// The hash and the copy read one open file, so a replaced executable
+	// never lands under the hash of another build.
+	source, err := fileutil.Open(executable)
 	if err != nil {
 		return "", err
 	}
-	binary, lease, err := leaseRunBinaryCopy(executable, filepath.Join(dir, sum))
+	defer func() { _ = source.Close() }()
+	sum, err := fileSHA256(source)
 	if err != nil {
 		return "", err
+	}
+	if err := fileutil.MkdirPrivate(dir); err != nil {
+		return "", err
+	}
+	lock, err := lockStore(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lock.Unlock() }()
+	folder := filepath.Join(dir, sum)
+	binary := filepath.Join(folder, runBinaryName)
+	if err := makeRunBinaryCopy(source, folder, binary); err != nil {
+		return "", err
+	}
+	lease, err := leaseRunBinary(binary)
+	if err != nil {
+		return "", fmt.Errorf("lease %s: %w", binary, err)
 	}
 	runBinaryLease.Store(lease)
 	removeUnleasedRunBinaries(dir, sum)
@@ -72,31 +101,27 @@ func withRunProfile(env []string) []string {
 	return env
 }
 
-// leaseRunBinaryCopy returns the copy of executable in folder, made when it
-// is missing, and a lease on it.
-func leaseRunBinaryCopy(executable, folder string) (string, *os.File, error) {
-	binary := filepath.Join(folder, runBinaryName)
-	var err error
-	for range leaseAttempts {
-		if err = makeRunBinaryCopy(executable, folder, binary); err != nil {
-			return "", nil, err
-		}
-		var lease *os.File
-		lease, err = leaseRunBinary(binary)
+// lockStore takes the lock of the run-binaries folder dir, waiting while
+// another process holds it.
+func lockStore(dir string) (*fileutil.FileLock, error) {
+	path := filepath.Join(dir, storeLockName)
+	deadline := time.Now().Add(storeLockWait)
+	for {
+		lock, err := fileutil.TryLockFile(context.Background(), path, 0o600)
 		if err == nil {
-			return binary, lease, nil
+			return lock, nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			break
+		if !errors.Is(err, fileutil.ErrLocked) || time.Now().After(deadline) {
+			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
+		time.Sleep(storeLockPoll)
 	}
-	return "", nil, fmt.Errorf("lease %s: %w", binary, err)
 }
 
-// makeRunBinaryCopy copies executable to binary in folder, with the markers,
-// unless binary exists. The binary appears last, so a copy whose binary
-// exists is whole.
-func makeRunBinaryCopy(executable, folder, binary string) error {
+// makeRunBinaryCopy copies source, from its start, to binary in folder, with
+// the markers, unless binary exists. The binary appears last, so a copy
+// whose binary exists is whole.
+func makeRunBinaryCopy(source *os.File, folder, binary string) error {
 	if fileutil.FileExists(binary) {
 		return nil
 	}
@@ -108,17 +133,16 @@ func makeRunBinaryCopy(executable, folder, binary string) error {
 			return err
 		}
 	}
-	err := copyFileAtomic(executable, binary, 0o700, fileutil.InstallFile)
-	if errors.Is(err, fs.ErrExist) {
-		// Another process made the copy first.
-		return nil
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
-	return err
+	return writeFileAtomic(source, binary, 0o700)
 }
 
 // removeUnleasedRunBinaries removes the copy of each build in dir other
-// than keep when no lease holds it. A copy that a lease holds is left for a
-// later start.
+// than keep when no lease holds it, whole or not. A copy that a lease holds
+// is left for a later start. The caller holds the lock of dir, so no copy is
+// being made.
 func removeUnleasedRunBinaries(dir, keep string) {
 	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
@@ -140,16 +164,11 @@ func isBuildFolder(name string) bool {
 }
 
 // fileSHA256 returns the lowercase hexadecimal SHA-256 of the content of
-// the file at path.
-func fileSHA256(path string) (string, error) {
-	file, err := fileutil.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
+// file, which it reads to the end.
+func fileSHA256(file *os.File) (string, error) {
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return "", fmt.Errorf("hash %s: %w", path, err)
+		return "", fmt.Errorf("hash %s: %w", file.Name(), err)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
