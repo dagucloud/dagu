@@ -32,8 +32,8 @@ func validateAgentOutputSchema(schema map[string]any) error {
 		return fmt.Errorf("output_schema must declare type: object")
 	}
 	properties, ok := schema["properties"].(map[string]any)
-	if !ok || len(properties) == 0 {
-		return fmt.Errorf("output_schema must list at least one property under properties")
+	if !ok {
+		return fmt.Errorf("output_schema must have properties, a map of property names to schemas")
 	}
 	if _, clash := properties["tool_calls"]; clash {
 		return fmt.Errorf("output_schema must not have a property named tool_calls; the step publishes it")

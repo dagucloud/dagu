@@ -355,6 +355,23 @@ steps:
 	}
 }
 
+// A closed schema passes the checks, with no property, with nested objects and
+// with a $ref to a closed definition. The step is still refused.
+func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, schema := range []string{
+		"{ type: object, additionalProperties: false, properties: {} }",
+		"{ type: object, additionalProperties: false, required: [verdict], properties: { verdict: { type: string, enum: [accept, reject] } } }",
+		"{ type: object, additionalProperties: false, properties: { items: { type: array, items: { $ref: \"#/$defs/item\" } } }, " +
+			"$defs: { item: { type: object, additionalProperties: false, properties: { name: { type: string } } } } }",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(),
+			"steps:\n  - action: agent.run\n    output_schema: "+schema+"\n    with: { provider: claude, prompt: hello }\n")
+		requireRefusedOnly(t, err, schema)
+	}
+}
+
 // An output_schema above 100000 bytes is a validation error.
 func TestAgentRunOutputSchemaSizeLimit(t *testing.T) {
 	t.Parallel()

@@ -38,7 +38,7 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		want   string
 	}{
 		"not an object":  {map[string]any{"type": "string"}, "type: object"},
-		"no property":    {map[string]any{"type": "object", "additionalProperties": false}, "at least one property"},
+		"no property":    {map[string]any{"type": "object", "additionalProperties": false}, "must have properties"},
 		"open top level": {map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{}}}, "output_schema is an object schema"},
 		"tool_calls property": {map[string]any{
 			"type": "object", "additionalProperties": false,
