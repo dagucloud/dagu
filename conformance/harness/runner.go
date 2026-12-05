@@ -78,6 +78,12 @@ func (p *Process) Output() string {
 	return p.stdout.String() + p.stderr.String()
 }
 
+// Stdout returns what the command wrote to stdout until now. It is safe to
+// call while the command runs.
+func (p *Process) Stdout() string {
+	return p.stdout.String()
+}
+
 // ExitCode returns the command's process exit code.
 func (r *Result) ExitCode() int {
 	return r.exitCode
