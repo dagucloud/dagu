@@ -386,9 +386,9 @@ fn confirm_stop(app: &AppHandle) {
 }
 
 /// Restarts the service so that it reads its settings again, and returns
-/// once the new service runs or RESTART_WAIT passed. A stopped service
-/// stays stopped, and without a host the settings apply at its next start.
-/// Runs in progress keep running.
+/// once the new service runs or RESTART_WAIT passed, or why it fails to
+/// start. A stopped service stays stopped, and without a host the settings
+/// apply at its next start. Runs in progress keep running.
 fn restart() -> Result<(), String> {
     let Ok(before) = service::send(Command::Status) else {
         return Ok(());
@@ -403,6 +403,10 @@ fn restart() -> Result<(), String> {
         }
         thread::sleep(RESTART_POLL);
         status = service::send(Command::Status)?;
+    }
+    if status.state == State::Failed {
+        let why = status.message.unwrap_or_default();
+        return Err(format!("Dagu keeps stopping. {why}"));
     }
     Ok(())
 }
