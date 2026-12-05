@@ -279,13 +279,15 @@ steps:
 }
 
 // A reference in the prompt or the system text to an output of another step
-// makes that step a dependency.
+// makes that step a dependency. The step fetch is trusted: by default it would
+// be untrusted, and its output agent data.
 func TestAgentRunPromptReferencesInferDependencies(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRun(t, t.TempDir(), `
 steps:
   - id: fetch
+    untrusted: false
     run: printf 'TITLE=hello\n' >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: TITLE
