@@ -11103,6 +11103,7 @@ export interface components {
             /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
             pkce: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
             /** @enum {string} */
             status: OAuthAppStatus;
             statusReason?: string;
@@ -11117,6 +11118,10 @@ export interface components {
          * @enum {string}
          */
         OAuthTokenAuth: OAuthTokenAuth;
+        /** @description oauth2 only: parameters that every authorization URL of the app carries beyond those Dagu sets, such as access_type=offline. At most 16; a name has 1 to 64 characters without spaces, '=', or '&', and a value 1 to 512 bytes. Names that Dagu sets or that guard the sign-in are refused, in any case: response_type, response_mode, client_id, client_secret, client_assertion, client_assertion_type, redirect_uri, scope, state, code, code_challenge, code_challenge_method, code_verifier, grant_type, resource, request, and request_uri. An app whose authorization URL is on accounts.google.com also sends access_type=offline and prompt=consent unless it sets them. The device code and client credentials grants send none. In a change, the object replaces the stored parameters, and an empty one clears them. */
+        OAuthAuthorizationParams: {
+            [key: string]: string;
+        };
         /** @description The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
         OAuthAppEndpoints: {
             /** @description Needed for the authorization code grant. */
@@ -11149,6 +11154,7 @@ export interface components {
             /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -11161,6 +11167,7 @@ export interface components {
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;

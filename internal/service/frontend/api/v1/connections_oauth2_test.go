@@ -104,6 +104,33 @@ func TestUpdateOAuth2AppEndpoints(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp, err))
 }
 
+// An oauth2 app keeps the authorization parameters it is given, refuses a
+// reserved one by name, and a change with an empty object clears them.
+func TestOAuth2AppAuthorizationParams(t *testing.T) {
+	f := newConnectionsFixture(t)
+	body := oauth2AppRequest(endpoints("https://auth.example.com"))
+	body.AuthorizationParams = &apigen.OAuthAuthorizationParams{"access_type": "offline"}
+	resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
+	require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err))
+	created := resp.(apigen.CreateOAuthApp201JSONResponse)
+	assert.Equal(t, &apigen.OAuthAuthorizationParams{"access_type": "offline"}, created.AuthorizationParams)
+
+	resp2, err := f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body:  &apigen.UpdateOAuthAppRequest{AuthorizationParams: &apigen.OAuthAuthorizationParams{"redirect_uri": "https://evil.example"}},
+	})
+	err = expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp2, err)
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, `"redirect_uri"`)
+
+	resp2, err = f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body:  &apigen.UpdateOAuthAppRequest{AuthorizationParams: &apigen.OAuthAuthorizationParams{}},
+	})
+	require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp2, err))
+	assert.Nil(t, resp2.(apigen.UpdateOAuthApp200JSONResponse).AuthorizationParams)
+}
+
 // A client_credentials connection needs admin, an oauth2 app with a secret,
 // scopes, and bound hosts. It fetches its token at create, and fetches
 // again on request, each time increasing the generation. A fetch that the
