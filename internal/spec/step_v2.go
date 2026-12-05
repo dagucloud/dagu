@@ -670,7 +670,14 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
-	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
+	if files, ok := with["prompt_files"]; ok {
+		if _, hasPrompt := with["prompt"]; hasPrompt {
+			return ir.NewValidationError("with.prompt_files", files, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
+		}
+		if err := finishAction(normalized, "harness", with); err != nil {
+			return err
+		}
+	} else if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
 		return err
 	}
 	cfg, _ := normalized["with"].(map[string]any)

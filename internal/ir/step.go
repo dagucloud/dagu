@@ -55,6 +55,9 @@ type Step struct {
 	// Each entry represents a command to be executed sequentially.
 	// For single commands, this will contain exactly one entry.
 	Commands []CommandEntry `json:"commands,omitempty"`
+	// HarnessPromptFiles contains ordered, literal paths relative to the authored DAG.
+	// The runtime resolves them to a single prompt before creating the harness executor.
+	HarnessPromptFiles []string `json:"harnessPromptFiles,omitempty"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.

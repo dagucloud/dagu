@@ -1,0 +1,81 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/stretchr/testify/require"
+)
+
+func TestResolveHarnessPromptFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "common.md"), []byte("# Common\nKeep this"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte("Review ${TARGET}\n"), 0o600))
+	step := ir.Step{
+		Name: "review", Dir: t.TempDir(),
+		HarnessPromptFiles: []string{"common.md", "task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+	}, "run-1", "test.log")
+	env := NewEnv(ctx, step)
+	env.Scope = env.Scope.WithEntries(map[string]string{"TARGET": "the patch"}, cmnvalue.EnvSourceStepEnv)
+	ctx = WithEnv(ctx, env)
+	got, err := resolveStepCommandArgs(ctx, step)
+	require.NoError(t, err)
+	require.Empty(t, got.HarnessPromptFiles)
+	require.Equal(t, []ir.CommandEntry{{CmdWithArgs: "# Common\nKeep this\n\nReview the patch\n"}}, got.Commands)
+	require.Len(t, step.HarnessPromptFiles, 2, "the authored step must not be changed")
+
+	step.HarnessPromptFiles = []string{"task.md"}
+	got, err = resolveStepCommandArgs(ctx, step)
+	require.NoError(t, err)
+	require.Equal(t, "Review the patch\n", got.Commands[0].CmdWithArgs)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty.md"), []byte(" \n"), 0o600))
+	for _, name := range []string{"missing.md", "empty.md", "../task.md"} {
+		step.HarnessPromptFiles = []string{"common.md", name}
+		_, err := resolveStepCommandArgs(ctx, step)
+		require.ErrorContains(t, err, name)
+	}
+}
+
+func TestResolveHarnessPromptFilesFromWorkspace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "workflows")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte("from worker workspace"), 0o600))
+	step := ir.Step{
+		Name: "review", Dir: t.TempDir(),
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(t.TempDir(), "workflow.yaml"),
+	}, "run-1", "test.log")
+	env := NewEnv(ctx, step)
+	env.RunWorkDir = root
+	env.WorkerID = "worker"
+	ctx = WithEnv(ctx, env)
+	_, err := resolveStepCommandArgs(ctx, step)
+	require.ErrorContains(t, err, "requires file dependencies")
+
+	ctx = executor.WithWorkspaceSeed(ctx, executor.WorkspaceSeed{
+		Descriptor: workspacebundle.Descriptor{DAGPath: "workflows/workflow.yaml"},
+	})
+	got, err := resolveStepCommandArgs(ctx, step)
+	require.NoError(t, err)
+	require.Equal(t, "from worker workspace", got.Commands[0].CmdWithArgs)
+}

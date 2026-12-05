@@ -12,6 +12,25 @@ import (
 	"strings"
 )
 
+// NormalizeHarnessPromptFilePath validates a portable literal file path. Prompt
+// sources may not escape the authored DAG directory or use dependency globs.
+func NormalizeHarnessPromptFilePath(raw string) (string, error) {
+	if raw == "" || raw != strings.TrimSpace(raw) || path.IsAbs(raw) ||
+		strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\\:$*?[]\x00\r\n\t") {
+		return "", errors.New("must be a literal relative file path")
+	}
+	for _, part := range strings.Split(raw, "/") {
+		if part == ".." || strings.EqualFold(part, ".git") {
+			return "", errors.New("parent traversal and .git paths are not allowed")
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "." {
+		return "", errors.New("must name a file")
+	}
+	return clean, nil
+}
+
 type HarnessPromptMode string
 
 const (
