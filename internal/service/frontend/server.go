@@ -206,6 +206,9 @@ type Server struct {
 
 	// listenLocalSocket opens the local socket, when the server serves one.
 	listenLocalSocket func(context.Context) (net.Listener, error)
+	// socketUser gives the user that a request on the local socket without a
+	// credential acts as, or is nil.
+	socketUser auth.SocketUser
 	// socketServer serves the local socket while it listens, and
 	// socketServed closes once it stops serving.
 	socketServer *http.Server
@@ -506,6 +509,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		oidcEnabled     bool
 		oidcButtonLabel string
 		setupRequired   bool
+		socketUser      auth.SocketUser
 	)
 	defaultPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
@@ -584,6 +588,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		authSvc = stores.AuthService
 		setupRequired = stores.AuthSetupRequired
 		apiOpts = append(apiOpts, apiv1.WithAuthService(stores.AuthService))
+		if username := cfg.Server.LocalSocketUser; cfg.Server.LocalSocket && username != "" {
+			socketUser = boundSocketUser(stores.UserStore, username)
+			apiOpts = append(apiOpts, apiv1.WithSocketUser(socketUser))
+			logger.Info(ctx, "Requests on the local socket without a credential act as a user", tag.User(username))
+		}
 
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
@@ -822,6 +831,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
 		authService:          authSvc,
+		socketUser:           socketUser,
 		auditService:         auditSvc,
 		auditStore:           auditStore,
 		eventService:         eventSvc,
@@ -1758,7 +1768,7 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell)
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.socketUser)
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
 	r.Get(wsPath, termHandler.ServeHTTP)
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
@@ -2095,6 +2105,7 @@ func (srv *Server) buildStreamAuthOptions(realm string) auth.Options {
 		if srv.authService.HasAPIKeyStore() {
 			opts.APIKeyValidator = srv.authService
 		}
+		opts.SocketUser = srv.socketUser
 	}
 
 	return opts

@@ -22,6 +22,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -634,6 +635,49 @@ func TestExecuteLaunchHandlersForwardProfile(t *testing.T) {
 			require.Equal(t, executeErrorResourceNotFound, output["code"], "%s %s", action, target["targetType"])
 			require.Equal(t, "runtime profile missing not found", output["message"], "%s %s", action, target["targetType"])
 		}
+	}
+}
+
+// While the service admits no run, a start, an enqueue, or a retry returns
+// the message that the API refuses it with, for stored DAGs and inline specs
+// alike.
+func TestExecuteRefusedWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	require.NoError(t, dagStore.Create(ctx, "held", []byte("name: held\nsteps:\n  - run: echo hello\n")))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true, config.PermissionWriteDAGs: true}
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	api := frontendapi.New(
+		dagStore,
+		testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{}),
+		nil,
+		nil,
+		runtime.Manager{},
+		cfg,
+		nil,
+		nil,
+		prometheus.NewRegistry(),
+		nil,
+		frontendapi.WithAdmission(gate),
+	)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	for _, arguments := range []map[string]any{
+		{"action": executeActionStart, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionStart, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionRetry, "name": "held", "dagRunId": "run-1"},
+	} {
+		result := callTool(t, ctx, session, toolExecute, arguments)
+		require.True(t, result.IsError, "%v", arguments)
+		output := structuredMap(t, result)
+		require.Equal(t, executeErrorResourceUnavailable, output["code"], "%v", arguments)
+		require.Equal(t, "Dagu is stopping and admits no new runs", output["message"], "%v", arguments)
 	}
 }
 

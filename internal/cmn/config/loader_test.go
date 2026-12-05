@@ -3389,6 +3389,17 @@ server:
 	}).Server.LocalSocket)
 }
 
+func TestLoad_LocalSocketUser(t *testing.T) {
+	assert.Empty(t, loadFromYAML(t, "# empty").Server.LocalSocketUser)
+	assert.Equal(t, "alice", loadFromYAML(t, `
+server:
+  local_socket_user: alice
+`).Server.LocalSocketUser)
+	assert.Equal(t, "bob", loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_SERVER_LOCAL_SOCKET_USER": "bob",
+	}).Server.LocalSocketUser)
+}
+
 func TestLoad_CheckUpdates(t *testing.T) {
 	t.Run("CheckUpdatesDefault", func(t *testing.T) {
 		cfg := loadFromYAML(t, "# empty")

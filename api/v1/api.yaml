@@ -18092,6 +18092,7 @@ components:
         - "human_task_resume_failed"
         - "payload_too_large"
         - "call_not_found"
+        - "admission_closed"
 
     WebhookRequest:
       type: object

@@ -29,7 +29,7 @@ var errAgentRunRefused = errors.New("agent.run is not supported by this version 
 // gives connection, model and effort to every CLI provider.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"max_tool_iterations", "max_tool_calls",
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls",
 }
 
 // agentRunClaudeKeys lists the keys that only the provider claude runs.
@@ -37,7 +37,7 @@ var agentRunClaudeKeys = []string{"system", "dags", "tools", "skills", "max_tool
 
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
 // read yet. A step with one fails with an error that names the key.
-var agentRunPendingKeys = []string{"dags", "tools", "skills", "mcp_servers"}
+var agentRunPendingKeys = []string{"mcp_servers"}
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
@@ -283,6 +283,9 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		otherProvider = !isAgentRunClaude(ctx, provider)
 		errs = append(errs, checkAgentRunProviderKeys(ctx, src, s, run, otherProvider)...)
 	}
+	if !otherProvider {
+		errs = append(errs, compileAgentRunClaudeKeys(ctx, src, run)...)
+	}
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) && (!otherProvider || !slices.Contains(agentRunClaudeKeys, key)) {
 			add(agentRunNotYet(src.field(key), key))
@@ -295,6 +298,37 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(ir.NewValidationError("container", nil, fmt.Errorf("an agent.run step does not run in a container")))
 	}
 	return run, errs
+}
+
+// compileAgentRunClaudeKeys checks the keys dags, tools and skills of a step
+// with the provider claude, and fills the compiled form. It reports the error
+// of each key.
+func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
+	var errs ir.ErrorList
+	cli := &ir.AgentCLIConfig{}
+	if raw, present := src.raw["dags"]; present {
+		dags, err := parseDAGEntries(raw, src.field("dags"))
+		if err == nil {
+			cli.Tools, err = buildToolEntries(dags)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if raw, present := src.raw["tools"]; present {
+		builtin, err := parseAgentRunTools(raw, src.field("tools"))
+		if err != nil {
+			errs = append(errs, err)
+		}
+		cli.Builtin = builtin
+	}
+	skills, err := parseSkillEntries(ctx.buildContext, src.raw["skills"], src.field("skills"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cli.Skills = skills
+	run.CLI = cli
+	return errs
 }
 
 // readAgentRunProvider reads the provider. It must be a literal name of a CLI

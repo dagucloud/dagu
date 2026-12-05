@@ -42,7 +42,7 @@ func TestLocalSocketServes(t *testing.T) {
 	for _, command := range []string{"start-all", "server"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
-			install := newSocketInstall(t)
+			install := newDesktopInstall(t)
 			p := install.writeServerProfile(t)
 			run := filepath.Join(install.folder, runtimeFolder)
 			require.NoError(t, fileutil.MkdirPrivate(run))
@@ -74,7 +74,7 @@ func TestLocalSocketServes(t *testing.T) {
 // without one. Server-sent events and the terminal work on the socket too.
 func TestLocalSocketActsAsCredential(t *testing.T) {
 	t.Parallel()
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
 	server := install.startSocketServer(t, "start-all", port,
@@ -131,7 +131,7 @@ func TestLocalSocketActsAsCredential(t *testing.T) {
 // server.local_socket refused while a socket server serves its profile.
 func TestSocketServerTakesProfileLock(t *testing.T) {
 	t.Parallel()
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
 	first := install.startSocketServer(t, "start-all", harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
@@ -172,15 +172,6 @@ func adminToken(t *testing.T, port int) string {
 		map[string]string{"username": "admin", "password": adminPassword}, &login))
 	require.NotEmpty(t, login.Token)
 	return login.Token
-}
-
-// newSocketInstall returns an install of the shared desktop binary whose
-// Desktop folder has a path short enough for a socket.
-func newSocketInstall(t *testing.T) *desktopInstall {
-	t.Helper()
-	install := newDesktopInstall(t)
-	install.useFolder(t, filepath.Join(shortTempDir(t), "D"))
-	return install
 }
 
 // useFolder makes folder, private, the Desktop folder of the install.

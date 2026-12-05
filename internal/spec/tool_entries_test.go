@@ -228,6 +228,35 @@ func TestToolLimitErrors(t *testing.T) {
 	assert.Equal(t, 5, *dag.Steps[0].LLM.MaxTools)
 }
 
+// On an agent.run step, the entries of dags take params and the tool map takes
+// the category builtin. An error names the key.
+func TestAgentRunToolEntryErrors(t *testing.T) {
+	t.Parallel()
+
+	const head = "provider: claude\n      prompt: hi\n      "
+	tests := []struct {
+		name    string
+		tools   string
+		message string
+	}{
+		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `with.dags[0]: unknown field "bogus".`},
+		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `with.dags[0]: unknown field "if".`},
+		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `with.dags[0]: unknown field "description".`},
+		{"no name", "dags:\n        - params: {}\n", "with.dags[0].name': name is required and must be the name of a DAG"},
+		{"from_ai false", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: false\n", "from_ai must be true"},
+		{"from_ai with another key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: true\n              description: d\n", `with.dags[0].params.x': an input with from_ai cannot have the key "description"`},
+		{"duplicate tool name", "dags:\n        - name: ops.refund\n        - name: ops_refund\n", `tool name "ops_refund" is also the tool name of with.dags[0]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRunStep(t, t.TempDir(), head+tt.tools)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.message)
+		})
+	}
+}
+
 // An error names the path as the author wrote it, and never prints a value
 // other than a name.
 func TestToolMapErrors(t *testing.T) {
@@ -474,6 +503,15 @@ steps:
     with:
       prompt: hi
 `, `field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"agent.run step", secrets + `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      dags: [{ name: lookup, params: { AUTH: '${TOKEN}' } }]
+`, `field 'steps[0].with.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

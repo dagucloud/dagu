@@ -45,11 +45,17 @@ Implemented:
   description of a skill is masked, as in the system message. The tool
   `respond` of [Spec 059](059-chat-completion.md) is not a tool of the
   catalog and has no source.
+- The checks of the keys `dags`, `tools` and `skills` of an `agent.run`
+  step: the entries of `dags`, the tool map with the category `builtin`, the
+  error of the list form of `tools`, and the skills with the errors of
+  [Skill errors](#skill-errors). `dagu validate` reports them, and then
+  refuses the step, because no version runs `agent.run` yet
+  ([Spec 091](091-agent-node.md#status)).
 
 Not implemented yet: the store of the versions of a skill; the key
 `tool_for`; the inline entry of
-`mcp_servers`; and every key of `agent.run`. Each change that implements a
-part of this spec updates this status.
+`mcp_servers`; and the runtime of the keys of `agent.run`. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 

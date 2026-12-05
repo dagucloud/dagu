@@ -30,9 +30,8 @@ func (f *RuntimeFolder) SocketPath(id ProfileID) string {
 // warning to ctx.
 func (f *RuntimeFolder) ListenSocket(ctx context.Context, id ProfileID) (net.Listener, error) {
 	path := f.SocketPath(id)
-	// The limit counts the NUL that ends the path in the socket address.
-	if len(path) >= socketPathLimit {
-		return nil, fmt.Errorf("the socket path %s is longer than the %d bytes this OS allows", path, socketPathLimit-1)
+	if err := checkSocketPath(path); err != nil {
+		return nil, err
 	}
 	if err := fileutil.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -47,4 +46,14 @@ func (f *RuntimeFolder) ListenSocket(ctx context.Context, id ProfileID) (net.Lis
 		return nil, err
 	}
 	return private, nil
+}
+
+// checkSocketPath fails when path is too long for the address of a Unix
+// socket on this OS.
+func checkSocketPath(path string) error {
+	// The limit counts the NUL that ends the path in the socket address.
+	if len(path) >= socketPathLimit {
+		return fmt.Errorf("the socket path %s is longer than the %d bytes this OS allows", path, socketPathLimit-1)
+	}
+	return nil
 }

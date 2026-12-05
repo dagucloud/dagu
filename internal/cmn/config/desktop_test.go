@@ -207,6 +207,30 @@ func TestLoad_DesktopStoreKey(t *testing.T) {
 	assert.Nil(t, cfg.Desktop)
 }
 
+// TestLoad_DesktopService shows the desktop service of a binary without the
+// marker in desktop mode, with the fingerprint recorded for its data
+// folder, while another process of that binary is not.
+func TestLoad_DesktopService(t *testing.T) {
+	home := isolateHome(t)
+	flagHome := filepath.Join(home, "flag-home")
+	previous := desktopSettings
+	desktopSettings = func(service bool) (*desktop.Settings, error) {
+		if !service {
+			return nil, nil
+		}
+		return &desktop.Settings{StoreKeys: map[string]string{filepath.Join(flagHome, "data"): "fingerprint"}}, nil
+	}
+	t.Cleanup(func() { desktopSettings = previous })
+
+	cfg, _, _ := loadDesktop(t, viper.New(), WithAppHomeDir(flagHome), WithDesktopService())
+	require.NotNil(t, cfg.Desktop)
+	assert.True(t, cfg.Desktop.Service)
+	assert.Equal(t, "fingerprint", cfg.Desktop.StoreKeyFingerprint)
+
+	cfg, _, _ = loadDesktop(t, viper.New(), WithAppHomeDir(flagHome))
+	assert.Nil(t, cfg.Desktop)
+}
+
 func TestLoad_DesktopSettingsError(t *testing.T) {
 	isolateHome(t)
 	settingsErr := &desktop.SettingsError{Path: "/desktop/settings.json", Err: errors.New("unexpected end of JSON input")}
@@ -252,7 +276,7 @@ func useDesktopProfile(t *testing.T, profile *desktop.Profile) {
 func useDesktopSettings(t *testing.T, settings *desktop.Settings, err error) {
 	t.Helper()
 	previous := desktopSettings
-	desktopSettings = func() (*desktop.Settings, error) { return settings, err }
+	desktopSettings = func(bool) (*desktop.Settings, error) { return settings, err }
 	t.Cleanup(func() { desktopSettings = previous })
 }
 

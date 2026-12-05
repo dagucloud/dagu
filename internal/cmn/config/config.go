@@ -49,7 +49,8 @@ type Config struct {
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
-	// found the value of each peer.* key and of coordinator.host.
+	// found the value of each peer.* key, coordinator.enabled, and
+	// coordinator.host.
 	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their project equivalents until v3.1.
@@ -431,6 +432,10 @@ type Server struct {
 	// LocalSocket makes a start-all or server also serve on the local socket
 	// of its profile, private to the user who runs it (Spec 110).
 	LocalSocket bool
+	// LocalSocketUser names the user that a request on the local socket
+	// without a credential acts as, under builtin authentication. Empty
+	// binds no user.
+	LocalSocketUser string
 }
 
 // IPAccessConfig restricts HTTP access by client network address.
