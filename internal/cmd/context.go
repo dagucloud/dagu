@@ -294,16 +294,27 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 		}, nil
 	}
+	// A run that the desktop service launched reaches its coordinator.
+	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
+	if err != nil {
+		return nil, err
+	}
 	// Only a local context calls the coordinator. start-all logs the line
 	// once its coordinator has published the CA certificate, dagu worker
 	// once it knows its credential, and dagu worker --check prints the line
 	// itself. dagu worker invite logs none, since its output is for the
 	// operator to copy.
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
-		logPeerTransport(ctx, commandName, cfg)
+		logPeerTransport(ctx, commandName, desktopCoord.clientConfig(cfg))
 	}
 	// Before any listener opens, the migration gate included, and before the
 	// scheduler takes its lock.
+	if commandName == "start-all" {
+		// A refused coordinator setting changes nothing.
+		if desktopCoord, err = prepareDesktopCoordinator(cfg); err != nil {
+			return nil, err
+		}
+	}
 	var (
 		instance serverInstance
 		profile  *profileHold
@@ -419,15 +430,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	persistence := newPersistence(serverStores, projectStores)
-	// A run that the desktop service launched reaches its coordinator.
-	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
-	if err != nil {
-		return nil, err
-	}
-	if desktopCoord != nil {
-		persistence.ServiceRegistry = desktopCoord.registry(persistence.ServiceRegistry)
-	}
+	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
 	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
 		projectManagerOptions(cfg, addressed)...)
 
@@ -740,13 +743,6 @@ func (c *Context) clientPeer() config.Peer {
 		return desktopClientPeer(c.Config.Core.Peer)
 	}
 	return c.Config.Core.Peer
-}
-
-// useDesktopCoordinator makes coord the only coordinator that this process
-// lists and that its clients reach.
-func (c *Context) useDesktopCoordinator(coord *desktopCoordinator) {
-	c.desktopCoordinator = coord
-	c.Persistence.ServiceRegistry = coord.registry(c.Persistence.ServiceRegistry)
 }
 
 // SubWorkflowRunnerFactory returns the runners of the sub-DAGs of a run that

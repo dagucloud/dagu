@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
 	"syscall"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -257,10 +258,15 @@ func newCoordinator(
 	httpHealthServer := healthcheck.NewServer("coordinator", cfg.Coordinator.HealthPort)
 
 	// Create listener
-	addr := fmt.Sprintf("%s:%d", cfg.Coordinator.Host, cfg.Coordinator.Port)
+	addr := net.JoinHostPort(cfg.Coordinator.Host, strconv.Itoa(cfg.Coordinator.Port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
+	}
+	// Port 0 leaves the port to the OS.
+	port := cfg.Coordinator.Port
+	if tcp, ok := listener.Addr().(*net.TCPAddr); ok {
+		port = tcp.Port
 	}
 	if ctx.desktopCoordinator != nil {
 		ctx.desktopCoordinator.listening(instanceID, listener.Addr())
@@ -282,7 +288,7 @@ func newCoordinator(
 		LogDir:                    ctx.projectPaths().LogDir,
 		ArtifactDir:               ctx.projectPaths().ArtifactDir,
 		WorkspaceBundleDir:        workspacebundle.StoreDir(cfg.Paths.DataDir),
-		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: cfg.Coordinator.Port},
+		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: port},
 		DispatchTaskStore:         persistence.DispatchTaskStore,
 		WorkerHeartbeatStore:      persistence.WorkerHeartbeatStore,
 		DAGRunLeaseStore:          persistence.DAGRunLeaseStore,

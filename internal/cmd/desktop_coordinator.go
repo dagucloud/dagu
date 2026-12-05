@@ -124,6 +124,26 @@ func (c *desktopCoordinator) registry(shared serviceregistry.ServiceRegistry) se
 	return desktopCoordinatorRegistry{ServiceRegistry: shared, coordinator: c}
 }
 
+// persistence returns p with the coordinator in place of the coordinators
+// of its service registry. A nil coordinator returns p.
+func (c *desktopCoordinator) persistence(p Persistence) Persistence {
+	if c != nil {
+		p.ServiceRegistry = c.registry(p.ServiceRegistry)
+	}
+	return p
+}
+
+// clientConfig returns cfg with the peer settings of the clients of the
+// coordinator, from desktopClientPeer. A nil coordinator returns cfg.
+func (c *desktopCoordinator) clientConfig(cfg *config.Config) *config.Config {
+	if c == nil {
+		return cfg
+	}
+	clone := *cfg
+	clone.Core.Peer = desktopClientPeer(cfg.Core.Peer)
+	return &clone
+}
+
 // desktopClientPeer returns the peer settings of a client of the desktop
 // coordinator, from peer, those of the process: built-in TLS verified
 // against the published CA certificate, as with peer.ca_cert_file set to
