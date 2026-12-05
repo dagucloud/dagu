@@ -25,7 +25,7 @@ mod os;
 mod settings;
 mod supervisor;
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -51,10 +51,11 @@ fn serve() -> io::Result<()> {
     let folder = executable.parent().unwrap_or(Path::new(""));
     let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
     let paths = Paths::new(&os::desktop_folder()?, dagu);
-    let Some(listener) = os::listen(&paths.run)? else {
+    let Some(_lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
         return Ok(());
     };
+    let listener = os::listen(&paths.run)?;
     let (supervisor, requests) =
         Supervisor::new(paths, std::env::vars_os().collect(), Box::new(Keychain));
     ipc::serve(listener, move |command| requests.send(command));
@@ -74,6 +75,8 @@ struct Paths {
     log: PathBuf,
     /// The `dagu` executable that the host starts.
     dagu: PathBuf,
+    /// The lock that the running host holds.
+    lock: PathBuf,
 }
 
 impl Paths {
@@ -84,7 +87,27 @@ impl Paths {
             launch: desktop.join("service-launch.json"),
             log: desktop.join("logs").join("service.log"),
             dagu,
+            lock: desktop.join("service-host.lock"),
         }
+    }
+}
+
+/// Takes the lock at path that makes this the user's only host, and holds
+/// it while the returned file stays open. It returns None when another host
+/// holds it.
+fn lock_host(path: &Path) -> io::Result<Option<File>> {
+    if let Some(folder) = path.parent() {
+        os::create_private_dir(folder)?;
+    }
+    let file = os::private_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(err)) => Err(err),
     }
 }
 
@@ -140,5 +163,24 @@ mod testing {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    #[test]
+    fn lock_host_admits_one_host() {
+        let dir = TestDir::new();
+        let path = dir.0.join("service-host.lock");
+
+        let first = lock_host(&path).unwrap();
+
+        assert!(first.is_some());
+        assert!(lock_host(&path).unwrap().is_none());
+        drop(first);
+        assert!(lock_host(&path).unwrap().is_some());
     }
 }

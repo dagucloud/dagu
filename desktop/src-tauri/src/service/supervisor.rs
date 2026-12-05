@@ -107,6 +107,8 @@ pub(super) struct Supervisor {
 /// The service that the supervisor started.
 struct Service {
     launch_id: String,
+    /// The data folder that the profile recorded when the service started.
+    data_dir: Option<String>,
     /// The lifeline, until the host closes it to stop the service.
     lifeline: Option<ChildStdin>,
 }
@@ -287,6 +289,7 @@ impl Supervisor {
         };
         self.service = Some(Service {
             launch_id: id.clone(),
+            data_dir: settings.data_dir().map(str::to_owned),
             lifeline: Some(lifeline),
         });
         let sender = self.sender.clone();
@@ -334,15 +337,22 @@ impl Supervisor {
     }
 
     /// Records the port of the first start and the fingerprint of a store
-    /// key that the service generated.
+    /// key that the service generated, for the data folder it started with.
     fn keep_report(&self, report: &Report) {
         let port = report.url.as_deref().and_then(launch::url_port);
+        let data_dir = self
+            .service
+            .as_ref()
+            .and_then(|service| service.data_dir.as_deref());
+        let fingerprint = report.store_key_fingerprint.as_deref();
         let kept = settings::update(&self.paths.settings, |settings| {
             let port_kept = port.is_some_and(|port| settings::keep_first_port(settings, port));
-            let key_kept = report
-                .store_key_fingerprint
-                .as_deref()
-                .is_some_and(|fingerprint| settings::keep_store_key(settings, fingerprint));
+            let key_kept = match (data_dir, fingerprint) {
+                (Some(data_dir), Some(fingerprint)) => {
+                    settings::keep_store_key(settings, data_dir, fingerprint)
+                }
+                _ => false,
+            };
             port_kept || key_kept
         });
         if let Err(err) = kept {
@@ -451,7 +461,7 @@ exit 1
         fs::write(dir.join("settings.json"), settings).unwrap();
         let paths = Paths::new(dir, executable);
         let run = paths.run.clone();
-        let listener = os::listen(&run).unwrap().expect("no other host listens");
+        let listener = os::listen(&run).unwrap();
         let inherited = vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("DAGU_PORT".into(), "1".into()),

@@ -141,8 +141,8 @@ pub(super) fn detach(command: &mut Command) {
 }
 
 /// Listens on the IPC socket in run, the runtime folder, which it creates
-/// private. It returns None when another host answers there.
-pub(super) fn listen(run: &Path) -> io::Result<Option<Listener>> {
+/// private. The caller holds the host lock.
+pub(super) fn listen(run: &Path) -> io::Result<Listener> {
     create_private_dir(run)?;
     let desktop = run.parent().unwrap_or(run);
     if !owned_folder(desktop, 0o022)? || !owned_folder(run, 0o077)? {
@@ -155,18 +155,13 @@ pub(super) fn listen(run: &Path) -> io::Result<Option<Listener>> {
         ));
     }
     let path = run.join(SOCKET_NAME);
-    match UnixListener::bind(&path) {
-        Ok(listener) => Ok(Some(Listener(listener))),
-        Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
-            if UnixStream::connect(&path).is_ok() {
-                return Ok(None);
-            }
-            // A host that ended left its socket.
-            fs::remove_file(&path)?;
-            UnixListener::bind(&path).map(|listener| Some(Listener(listener)))
-        }
-        Err(err) => Err(err),
+    // Under the host lock, a socket here is one that an ended host left.
+    if let Err(err) = fs::remove_file(&path)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err);
     }
+    UnixListener::bind(&path).map(Listener)
 }
 
 /// Reports whether folder is a folder, not a link to one, that the user

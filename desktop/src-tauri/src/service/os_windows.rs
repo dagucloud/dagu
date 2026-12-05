@@ -15,8 +15,8 @@ use std::time::Duration;
 use std::{mem, ptr, slice, thread};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    LocalFree, SetHandleInformation, WAIT_TIMEOUT,
+    ERROR_PIPE_CONNECTED, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+    SetHandleInformation, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -150,20 +150,18 @@ pub(super) fn detach(command: &mut Command) {
 }
 
 /// Listens on the IPC pipe of the user, which only the user can open and
-/// only from this computer. It returns None when another host has it.
-pub(super) fn listen(_run: &Path) -> io::Result<Option<Listener>> {
+/// only from this computer. The caller holds the host lock, so a pipe of
+/// that name that exists already is not the host's, and fails the call.
+pub(super) fn listen(_run: &Path) -> io::Result<Listener> {
     let sid = user_sid()?;
     let name = wide(&pipe_name(&sid));
     let security = SecurityDescriptor::user_only(&sid)?;
-    match create_pipe(&name, &security, true) {
-        Ok(next) => Ok(Some(Listener {
-            name,
-            security,
-            next,
-        })),
-        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => Ok(None),
-        Err(err) => Err(err),
-    }
+    let next = create_pipe(&name, &security, true)?;
+    Ok(Listener {
+        name,
+        security,
+        next,
+    })
 }
 
 impl Listener {

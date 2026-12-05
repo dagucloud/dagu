@@ -289,6 +289,7 @@ mod tests {
             profile: Some(Profile {
                 environment: [("DAGU_TZ".to_owned(), "Asia/Tokyo".to_owned())].into(),
                 credentials: vec!["API_TOKEN".to_owned(), "UNKEPT".to_owned()],
+                ..Profile::default()
             }),
             ..Settings::default()
         };

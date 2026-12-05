@@ -112,7 +112,7 @@ mod tests {
     fn serve_answers_requests() {
         let dir = TestDir::new();
         let run = dir.0.join("run");
-        let listener = os::listen(&run).unwrap().expect("no other host listens");
+        let listener = os::listen(&run).unwrap();
         serve(listener, |command| match command {
             Command::Status => Ok(Status::default()),
             _ => Err("refused".to_owned()),
@@ -131,8 +131,6 @@ mod tests {
                 .unwrap()
                 .starts_with("Invalid request")
         );
-        // A second host finds this one and serves nothing.
-        assert!(os::listen(&run).unwrap().is_none());
     }
 
     #[cfg(unix)]

@@ -51,12 +51,23 @@ pub(super) struct Coordinator {
 /// What the host passes the service of the desktop profile.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct Profile {
+    /// The profile's folders by `paths.*` setting, which `dagu` applies.
+    #[serde(default)]
+    pub(super) paths: BTreeMap<String, String>,
     /// Non-secret `DAGU_*` settings, by variable name.
     #[serde(default)]
     pub(super) environment: BTreeMap<String, String>,
     /// Names of the variables whose values the OS keychain keeps.
     #[serde(default)]
     pub(super) credentials: Vec<String>,
+}
+
+impl Settings {
+    /// Returns the data folder that the profile records.
+    pub(super) fn data_dir(&self) -> Option<&str> {
+        let profile = self.profile.as_ref()?;
+        profile.paths.get("paths.data_dir").map(String::as_str)
+    }
 }
 
 /// Reads the settings file at path. A missing file gives the defaults.
@@ -105,22 +116,19 @@ pub(super) fn keep_first_port(settings: &mut Map<String, Value>, port: u16) -> b
     true
 }
 
-/// Records fingerprint as the store key fingerprint of the profile's data
-/// folder, unless one is recorded for it (Spec 110).
-pub(super) fn keep_store_key(settings: &mut Map<String, Value>, fingerprint: &str) -> bool {
-    let data_dir = settings
-        .get("profile")
-        .and_then(|profile| profile.get("paths")?.get("paths.data_dir")?.as_str())
-        .map(str::to_owned);
-    let Some(data_dir) = data_dir else {
-        return false;
-    };
+/// Records fingerprint as the store key fingerprint of data_dir, unless one
+/// is recorded for it (Spec 110).
+pub(super) fn keep_store_key(
+    settings: &mut Map<String, Value>,
+    data_dir: &str,
+    fingerprint: &str,
+) -> bool {
     let keys = settings
         .entry(STORE_KEYS)
         .or_insert_with(|| Value::Object(Map::new()));
     match keys.as_object_mut() {
-        Some(keys) if !keys.contains_key(&data_dir) => {
-            keys.insert(data_dir, fingerprint.into());
+        Some(keys) if !keys.contains_key(data_dir) => {
+            keys.insert(data_dir.to_owned(), fingerprint.into());
             true
         }
         _ => false,
@@ -153,7 +161,7 @@ mod tests {
 
         update(&path, |settings| {
             // A recorded fingerprint stays.
-            assert!(!keep_store_key(settings, "fingerprint-2"));
+            assert!(!keep_store_key(settings, "/data", "fingerprint-2"));
             set_desired_state(settings, DesiredState::Stopped);
             true
         })
