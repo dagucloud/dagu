@@ -412,3 +412,67 @@ steps:
 	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
 	require.NoError(t, err)
 }
+
+// Every error of the with block shows, not only the first, so that dagu
+// validate prints them all.
+func TestAgentRunReportsEveryError(t *testing.T) {
+	t.Parallel()
+
+	_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    container: { image: alpine }
+    with:
+      provider: claude
+      effort: extreme
+      max_tool_calls: 0
+      bogus: 1
+`)
+	require.Error(t, err)
+	for _, part := range []string{
+		`with.bogus: unknown field "bogus"`,
+		"agent.run needs a prompt",
+		"with.effort",
+		"with.max_tool_calls",
+		"does not run in a container",
+	} {
+		assert.Contains(t, err.Error(), part)
+	}
+}
+
+// A key of Spec 091 that this version does not read yet fails with an error
+// that names it, not with the unknown-field error. A key that the provider
+// can never run gets the error of the provider instead.
+func TestAgentRunKeysOfLaterVersions(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ with, field, key string }{
+		{"provider: claude\n      dags: [{ name: lookup }]", "with.dags", "dags"},
+		{"provider: claude\n      tools: { builtin: { read: true } }", "with.tools", "tools"},
+		{"provider: claude\n      tools: [lookup]", "with.tools", "tools"},
+		{"provider: claude\n      skills: [tone]", "with.skills", "skills"},
+		{"provider: claude\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
+		{"provider: codex\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      "+tc.with)
+		require.Error(t, err, tc.with)
+		assert.Contains(t, err.Error(), tc.field+`': key "`+tc.key+`" of agent.run is not supported by this version of Dagu yet`, tc.with)
+		assert.NotContains(t, err.Error(), "unknown field", tc.with)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema: { type: object, additionalProperties: false, properties: { a: { type: string } } }
+    with: { provider: claude, prompt: hello }
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'output_schema': key "output_schema" of agent.run is not supported by this version of Dagu yet`)
+
+	_, err = loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
+	assert.NotContains(t, err.Error(), "not supported by this version")
+}
