@@ -43,8 +43,7 @@ func TestRelaysSessionRevision(t *testing.T) {
 	session := relay.connect(t, sessionRevision, changed)
 
 	requireEcho(t, session, "hello")
-	seen, _ := server.sessions()
-	require.Equal(t, 1, seen)
+	require.Equal(t, 1, server.sessions().seen)
 	server.changeToolsUntil(t, changed)
 	require.NoError(t, session.Close())
 	require.NoError(t, relay.wait(t))
@@ -67,13 +66,13 @@ func TestRelaysSessionlessRevision(t *testing.T) {
 	server.changeToolsUntil(t, changed)
 	require.NoError(t, session.Close())
 	require.NoError(t, relay.wait(t))
-	seen, _ := server.sessions()
-	require.Zero(t, seen)
+	require.Zero(t, server.sessions().seen)
 }
 
 // After a restart the server knows no session. The bridge opens a new one
-// by replaying the client's handshake, which the client never sees, and
-// sends the request once more. The event stream opens again.
+// by replaying the client's handshake, which the client never sees and
+// which completes in the new session, and sends the request once more. The
+// event stream opens again.
 func TestRenewsLostSession(t *testing.T) {
 	t.Parallel()
 	server := newTestServer(t)
@@ -89,6 +88,8 @@ func TestRenewsLostSession(t *testing.T) {
 	require.NoError(t, session.Close())
 	require.NoError(t, relay.wait(t))
 	assert.Equal(t, 1, strings.Count(relay.output.String(), `"protocolVersion":"`+sessionRevision+`"`))
+	// The restart lost the first session, which the bridge cannot end.
+	assert.Equal(t, sessionCounts{seen: 2, initialized: 2, open: 1}, server.sessions())
 }
 
 // While no server runs, each request gets an error and the bridge keeps
@@ -150,9 +151,39 @@ func TestEndsWithInput(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, output.String(), `"text":"last"`)
-	seen, open := server.sessions()
-	require.Equal(t, 1, seen)
-	require.Zero(t, open)
+	require.Equal(t, sessionCounts{seen: 1, initialized: 1}, server.sessions())
+}
+
+// A signal ends the bridge while it waits, after its input ended, for the
+// reply to a call that runs on. The bridge still ends its session.
+func TestStopsWhileWaitingForReply(t *testing.T) {
+	t.Parallel()
+	server := newTestServer(t)
+	ctx, stop := context.WithCancel(t.Context())
+	input := strings.Join([]string{
+		initializeRequest(1),
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"block","arguments":{}}}`,
+	}, "\n")
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{APIKey: testKey, Locator: server, In: strings.NewReader(input), Out: io.Discard, Diagnostics: io.Discard})
+	}()
+	select {
+	case <-server.blocked:
+	case <-time.After(testTimeout):
+		t.Fatal("the call did not start")
+	}
+
+	stop()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(testTimeout):
+		t.Fatal("the bridge kept waiting for the reply")
+	}
+	require.Zero(t, server.sessions().open)
 }
 
 func requireEcho(t *testing.T, session *mcpsdk.ClientSession, text string) {
@@ -177,20 +208,39 @@ type testServer struct {
 	mcp     atomic.Pointer[mcpsdk.Server]
 	down    atomic.Bool
 	tools   atomic.Int64
+	// blocked receives when a call of the tool block starts; the call runs
+	// until its context ends or the test ends.
+	blocked chan struct{}
+	release chan struct{}
 
 	mu sync.Mutex
-	// seen are the sessions that requests went in, and ended the ones that
-	// a client ended.
-	seen  map[string]bool
-	ended map[string]bool
+	// seen are the sessions that requests went in, initialized the ones
+	// that got notifications/initialized, and ended the ones that a client
+	// ended.
+	seen        map[string]bool
+	initialized map[string]bool
+	ended       map[string]bool
+}
+
+// sessionCounts counts the sessions of a test server.
+type sessionCounts struct {
+	seen, initialized, open int
 }
 
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
-	s := &testServer{seen: make(map[string]bool), ended: make(map[string]bool)}
+	s := &testServer{
+		blocked:     make(chan struct{}, 1),
+		release:     make(chan struct{}),
+		seen:        make(map[string]bool),
+		initialized: make(map[string]bool),
+		ended:       make(map[string]bool),
+	}
 	s.restart()
 	s.http = httptest.NewServer(http.HandlerFunc(s.serveHTTP))
 	t.Cleanup(s.http.Close)
+	// Close waits for the calls in flight.
+	t.Cleanup(func() { close(s.release) })
 	return s
 }
 
@@ -215,8 +265,17 @@ func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if session := r.Header.Get(sessionIDHeader); session != "" {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		s.mu.Lock()
 		s.seen[session] = true
+		if parseMessage(body).method == methodInitialized {
+			s.initialized[session] = true
+		}
 		if r.Method == http.MethodDelete {
 			s.ended[session] = true
 		}
@@ -225,12 +284,10 @@ func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	(*s.handler.Load()).ServeHTTP(w, r)
 }
 
-// sessions returns the number of sessions that requests went in, and of
-// those that no client ended.
-func (s *testServer) sessions() (seen, open int) {
+func (s *testServer) sessions() sessionCounts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.seen), len(s.seen) - len(s.ended)
+	return sessionCounts{seen: len(s.seen), initialized: len(s.initialized), open: len(s.seen) - len(s.ended)}
 }
 
 // stop makes the server drop each connection, and the locator find none.
@@ -246,6 +303,15 @@ func (s *testServer) restart() {
 			Text string `json:"text"`
 		}) (*mcpsdk.CallToolResult, any, error) {
 			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: in.Text}}}, nil, nil
+		})
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			s.blocked <- struct{}{}
+			select {
+			case <-ctx.Done():
+			case <-s.release:
+			}
+			return &mcpsdk.CallToolResult{}, nil, nil
 		})
 	sessions := mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },

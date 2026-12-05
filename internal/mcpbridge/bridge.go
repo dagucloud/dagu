@@ -351,7 +351,8 @@ func (b *bridge) renew(ctx context.Context, stale string) error {
 	if err := b.handshake(ctx, initialize, false); err != nil {
 		return err
 	}
-	resp, err := b.post(ctx, parseMessage(initializedNotification), b.sessionOf(initialize))
+	initialized := parseMessage(initializedNotification)
+	resp, err := b.post(ctx, initialized, b.sessionOf(initialized))
 	if err != nil {
 		return err
 	}
