@@ -35,6 +35,6 @@ func TestRunIsolationUnavailable(t *testing.T) {
 	require.Equal(t, http.StatusOK, call(t, http.MethodGet, api+"/health", nil, &health))
 	assert.Equal(t, "closed", health.Admission)
 	assert.Equal(t, "Run isolation unavailable", health.AdmissionReason)
-	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodPost, api+"/dags/held/start", map[string]any{}, nil))
-	assert.Equal(t, http.StatusOK, call(t, http.MethodGet, api+"/dags/held", nil, nil))
+	assert.Equal(t, http.StatusServiceUnavailable, send(t, serviceClient, http.MethodPost, api+"/dags/held/start", "", map[string]any{}, nil))
+	assert.Equal(t, http.StatusOK, send(t, serviceClient, http.MethodGet, api+"/dags/held", "", nil, nil))
 }
