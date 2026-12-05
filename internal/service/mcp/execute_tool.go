@@ -354,9 +354,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		output["warnings"] = warnings
 	}
 	if input.Action == executeActionDequeue {
-		// The dequeued attempt never started and leaves run history unless an
-		// earlier attempt remains, so the outcome is reported without a read
-		// and without links to a run that may no longer exist.
+		// The dequeued attempt never started and most dequeued runs leave run
+		// history, so the outcome is reported without a read and without
+		// links to a run that may no longer exist.
 		output["status"] = daguapi.StatusAborted
 		output["statusLabel"] = daguapi.StatusLabelAborted
 		return resultWithLinks("Dagu execute action completed. The run was removed from its queue and aborted."), output, nil

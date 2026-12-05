@@ -125,8 +125,9 @@ Rules:
   `waitTimeoutSeconds`.
 - It acts as the REST dequeue operation does: under the queue's lock, the
   run's queued attempt becomes aborted only if it is still queued, and its
-  queue item is removed. The run leaves run history unless an earlier attempt
-  of it remains.
+  queue item is removed. A run queued by a restart policy, or one whose
+  retries are disabled, stays in run history as aborted. Any other run leaves
+  run history, and reads show its earlier attempt when one remains.
 - A run whose status is not queued fails with `invalid_tool_input`, changes
   nothing, and the message names the run's current status. `stop` refuses a
   queued run, so `dequeue` is the way to cancel one.
