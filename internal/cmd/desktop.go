@@ -207,8 +207,7 @@ func profileConfigFile(cfg *config.Config) string {
 // configuration and its users. It creates nothing.
 func desktopProfileEligibility(ctx context.Context, cfg *config.Config, id desktop.ProfileID) (desktopEligibility, error) {
 	err := desktop.CheckRuntimeFolder(id)
-	var unusable *desktop.UnusableRuntimeFolderError
-	if errors.As(err, &unusable) {
+	if unusable, ok := errors.AsType[*desktop.UnusableRuntimeFolderError](err); ok {
 		return ineligibleProfile("runtime-folder", "Dagu Desktop needs a private folder on a local disk with a short path: "+unusable.Path), nil
 	}
 	if err != nil {
