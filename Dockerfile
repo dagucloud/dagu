@@ -107,8 +107,10 @@ RUN set -eux; \
                "${USER}") && \
     chmod +x /entrypoint.sh
 
-# Create user and set permissions
+# Create user and set permissions. The original sudo replaces sudo-rs,
+# which ignores the -E that entrypoint.sh relies on to keep DAGU_* settings.
 RUN set -eux; \
+    update-alternatives --set sudo /usr/bin/sudo.ws && \
     echo 'dagu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/99-dagu && \
     chmod 0440 /etc/sudoers.d/99-dagu && \
     visudo -cf /etc/sudoers.d/99-dagu
