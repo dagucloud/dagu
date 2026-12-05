@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -258,7 +259,7 @@ func newCoordinator(
 	httpHealthServer := healthcheck.NewServer("coordinator", cfg.Coordinator.HealthPort)
 
 	// Create listener
-	addr := net.JoinHostPort(cfg.Coordinator.Host, strconv.Itoa(cfg.Coordinator.Port))
+	addr := net.JoinHostPort(unbracketed(cfg.Coordinator.Host), strconv.Itoa(cfg.Coordinator.Port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
@@ -322,6 +323,14 @@ func newCoordinator(
 		svc.ServeBuiltinTLS(peerCA.ca, cfg.Core.Peer.PublishedCAFile, peerCA.failed)
 	}
 	return svc, handler, nil
+}
+
+// unbracketed returns host without the brackets of an IPv6 address.
+func unbracketed(host string) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return host[1 : len(host)-1]
+	}
+	return host
 }
 
 // preparedPeerCA is the peer CA of a coordinator, if any, and how the

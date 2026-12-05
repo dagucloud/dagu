@@ -39,6 +39,24 @@ func TestDesktopCoordinatorAt(t *testing.T) {
 	assert.Equal(t, "built-in TLS (from peer.ca_cert_file)", start)
 }
 
+// The desktop coordinator binds the literal loopback address that its host
+// names, so a resolver cannot move it off loopback.
+func TestLoopbackIP(t *testing.T) {
+	for host, want := range map[string]string{
+		"localhost": "127.0.0.1",
+		"127.0.0.2": "127.0.0.2",
+		"::1":       "::1",
+		"[::1]":     "::1",
+		"0.0.0.0":   "",
+		"":          "",
+		"dagu.test": "",
+	} {
+		got, ok := loopbackIP(host)
+		assert.Equal(t, want != "", ok, host)
+		assert.Equal(t, want, got, host)
+	}
+}
+
 // registeringRegistry records the services registered in it.
 type registeringRegistry struct {
 	serviceregistry.ServiceRegistry

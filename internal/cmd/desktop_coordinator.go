@@ -71,10 +71,11 @@ func prepareDesktopCoordinator(cfg *config.Config) (*desktopCoordinator, error) 
 	if peer := cfg.Core.Peer; peer.CertFile != "" || peer.KeyFile != "" {
 		return nil, desktopServiceError(desktopOwnCertificatesMessage)
 	}
-	if !isLoopbackHost(coord.Host) {
+	host, ok := loopbackIP(coord.Host)
+	if !ok {
 		return nil, desktopServiceError(fmt.Sprintf(desktopLoopbackFormat, "coordinator.host", coord.Host))
 	}
-	coord.Advertise = coord.Host
+	coord.Host, coord.Advertise = host, host
 	coord.RequireTLS = true
 	coord.RequireToken = true
 	return &desktopCoordinator{}, nil
@@ -194,12 +195,17 @@ func (r desktopCoordinatorRegistry) GetServiceMembers(ctx context.Context, name 
 	return nil, nil
 }
 
-// isLoopbackHost reports whether host is a loopback address: an IP address
-// in 127.0.0.0/8, ::1, or the name localhost.
-func isLoopbackHost(host string) bool {
+// loopbackIP returns the IP address of host, a loopback address: an IP
+// address in 127.0.0.0/8 or ::1, bracketed or not, or the name localhost,
+// which gives 127.0.0.1 whatever the resolver says. It reports false for
+// another host.
+func loopbackIP(host string) (string, bool) {
 	if strings.EqualFold(host, "localhost") {
-		return true
+		return "127.0.0.1", true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	ip := net.ParseIP(unbracketed(host))
+	if ip == nil || !ip.IsLoopback() {
+		return "", false
+	}
+	return ip.String(), true
 }
