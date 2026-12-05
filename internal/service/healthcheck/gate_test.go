@@ -6,6 +6,7 @@ package healthcheck
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,13 +19,13 @@ import (
 func TestMigrationGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	// An open listener, as of a local socket, is served like an address.
-	open, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+	unavailable := errors.New("unavailable")
 	gate, err := StartMigrationGate(ctx,
 		[]GateEndpoint{
 			{Addr: "127.0.0.1:0", HealthPath: "/api/v1/health"},
-			{Listener: open, HealthPath: "/api/v1/health"},
+			// An endpoint may open its own listener, as the local socket does.
+			{Listen: func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }, HealthPath: "/api/v1/health"},
+			{Listen: func() (net.Listener, error) { return nil, unavailable }, Optional: true},
 		},
 		func() any { return map[string]any{"phase": "moving", "moved": 3} },
 		WithInstance("instance-1", "profile-1"), WithAdmission())
@@ -37,9 +38,17 @@ func TestMigrationGate(t *testing.T) {
 	})
 	base := "http://" + gate.listeners[0].Addr().String()
 
+	t.Run("OptionalEndpointFails", func(t *testing.T) {
+		addr, err := gate.Listening(2)
+		assert.Nil(t, addr)
+		assert.ErrorIs(t, err, unavailable)
+	})
+
 	t.Run("HealthReportsProgress", func(t *testing.T) {
-		for _, listener := range gate.listeners {
-			resp, err := http.Get("http://" + listener.Addr().String() + "/api/v1/health")
+		for i := range 2 {
+			addr, err := gate.Listening(i)
+			require.NoError(t, err)
+			resp, err := http.Get("http://" + addr.String() + "/api/v1/health")
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			var body struct {

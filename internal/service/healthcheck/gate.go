@@ -45,9 +45,11 @@ type MigrationGate struct {
 	// admission is set when the health body reports admission.
 	admission bool
 	servers   []*http.Server
-	// listeners are the bound addresses, in the order of the endpoints.
-	listeners []net.Listener
-	serving   sync.WaitGroup
+	// listeners are the bound addresses, in the order of the endpoints, nil
+	// for an optional endpoint that failed with the error in listenErrs.
+	listeners  []net.Listener
+	listenErrs []error
+	serving    sync.WaitGroup
 }
 
 // GateEndpoint is an address the gate listens on, and the path of the
@@ -57,9 +59,19 @@ type GateEndpoint struct {
 	HealthPath string
 	// TLS, when set, serves HTTPS.
 	TLS *tls.Config
-	// Listener, when set, is an open listener that the gate serves in place
-	// of listening on Addr. The gate closes it.
-	Listener net.Listener
+	// Listen, when set, opens the listener in place of listening on Addr.
+	// The gate closes it.
+	Listen func() (net.Listener, error)
+	// Optional lets the gate start without the endpoint when it cannot
+	// listen; Listening then reports why.
+	Optional bool
+}
+
+func (e GateEndpoint) listen() (net.Listener, error) {
+	if e.Listen != nil {
+		return e.Listen()
+	}
+	return net.Listen("tcp", e.Addr)
 }
 
 // GateOption configures a MigrationGate.
@@ -101,19 +113,16 @@ func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report fu
 	for _, opt := range opts {
 		opt(g)
 	}
-	for i, endpoint := range endpoints {
-		listener := endpoint.Listener
-		if listener == nil {
-			var err error
-			if listener, err = net.Listen("tcp", endpoint.Addr); err != nil {
+	for _, endpoint := range endpoints {
+		listener, err := endpoint.listen()
+		if err != nil {
+			if !endpoint.Optional {
 				_ = g.Stop(ctx)
-				for _, rest := range endpoints[i+1:] {
-					if rest.Listener != nil {
-						_ = rest.Listener.Close()
-					}
-				}
 				return nil, fmt.Errorf("listen on %s while migrating state: %w", endpoint.Addr, err)
 			}
+			g.listeners = append(g.listeners, nil)
+			g.listenErrs = append(g.listenErrs, err)
+			continue
 		}
 		server := &http.Server{
 			Handler:           g.handler(endpoint.HealthPath),
@@ -124,10 +133,21 @@ func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report fu
 		}
 		g.servers = append(g.servers, server)
 		g.listeners = append(g.listeners, listener)
+		g.listenErrs = append(g.listenErrs, nil)
 		g.serving.Add(1)
 		go g.serve(ctx, server, listener)
 	}
 	return g, nil
+}
+
+// Listening returns the address that endpoint i, in the order given to
+// StartMigrationGate, listens on, or nil and why an optional endpoint does
+// not listen.
+func (g *MigrationGate) Listening(i int) (net.Addr, error) {
+	if g.listeners[i] == nil {
+		return nil, g.listenErrs[i]
+	}
+	return g.listeners[i].Addr(), nil
 }
 
 func (g *MigrationGate) serve(ctx context.Context, server *http.Server, listener net.Listener) {

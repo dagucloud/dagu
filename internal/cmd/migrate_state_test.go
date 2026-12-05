@@ -81,7 +81,7 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	cfg := v2StopperConfig(t)
 	cfg.Desktop = &config.DesktopMode{}
 
-	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, serverInstance{}, nil)
+	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{})
 
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
 		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
