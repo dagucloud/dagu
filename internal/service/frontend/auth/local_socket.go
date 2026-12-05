@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
 	"time"
 
@@ -124,6 +123,6 @@ func serveSocketUser(w http.ResponseWriter, r *http.Request, socketUser SocketUs
 // grants.
 func sameAccess(a, b *auth.User) bool {
 	return a.ID == b.ID && a.Role == b.Role &&
-		reflect.DeepEqual(auth.NormalizeWorkspaceAccess(a.WorkspaceAccess), auth.NormalizeWorkspaceAccess(b.WorkspaceAccess)) &&
+		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
 		slices.Equal(a.ProjectGrants, b.ProjectGrants)
 }

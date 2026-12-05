@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -166,26 +167,17 @@ func TestDesktopUserRevoked(t *testing.T) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		close(streamClosed)
 	}()
-	terminal, upgrade, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws", &websocket.DialOptions{HTTPClient: service.socket})
-	if upgrade != nil && upgrade.Body != nil {
-		_ = upgrade.Body.Close()
+	open := []chan struct{}{streamClosed}
+	// The web terminal starts no shell on Windows.
+	if runtime.GOOS != "windows" {
+		open = append(open, holdTerminal(ctx, t, service))
 	}
-	require.NoError(t, err)
-	terminalClosed := make(chan struct{})
-	go func() {
-		defer close(terminalClosed)
-		for {
-			if _, _, err := terminal.Read(ctx); err != nil {
-				return
-			}
+	for _, closed := range open {
+		select {
+		case <-closed:
+			t.Fatal("a stream closed before the demotion")
+		default:
 		}
-	}()
-	select {
-	case <-streamClosed:
-		t.Fatal("the stream closed before the demotion")
-	case <-terminalClosed:
-		t.Fatal("the terminal closed before the demotion")
-	default:
 	}
 
 	userRecord{ID: "alice", Role: "viewer"}.write(t, p.usersDir)
@@ -194,7 +186,7 @@ func TestDesktopUserRevoked(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, openTerminal(ctx, t, service))
 	status, _, _ = request(t, service.socket, http.MethodGet, service.socketAPI+"/dags", nil, nil)
 	assert.Equal(t, http.StatusOK, status)
-	for _, closed := range []chan struct{}{streamClosed, terminalClosed} {
+	for _, closed := range open {
 		select {
 		case <-closed:
 		case <-ctx.Done():
@@ -233,6 +225,27 @@ func (d *desktopInstall) startUserService(t *testing.T, p serverProfile) *deskto
 		socketAPI: socketOrigin + "/api/v1",
 		socket:    socketClient(filepath.Join(d.folder, runtimeFolder, p.key(t)+".sock")),
 	}
+}
+
+// holdTerminal opens the terminal of the service on the local socket without
+// a token and returns a channel that closes once the server closes it.
+func holdTerminal(ctx context.Context, t *testing.T, service *desktopService) chan struct{} {
+	t.Helper()
+	terminal, upgrade, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws", &websocket.DialOptions{HTTPClient: service.socket})
+	if upgrade != nil && upgrade.Body != nil {
+		_ = upgrade.Body.Close()
+	}
+	require.NoError(t, err)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		for {
+			if _, _, err := terminal.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	return closed
 }
 
 // openTerminal opens the terminal of the service on the local socket without
