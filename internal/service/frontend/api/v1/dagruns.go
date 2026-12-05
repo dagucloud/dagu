@@ -3760,25 +3760,49 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 }
 
 func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunRequestObject) (api.DequeueDAGRunResponseObject, error) {
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+	if err := a.dequeueDAGRun(ctx, request.Name, request.DagRunId, false); err != nil {
 		return nil, err
 	}
-	dagRun := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	return api.DequeueDAGRun200Response{}, nil
+}
+
+// DequeueDAGRunUnlessRetry dequeues a queued DAG-run as DequeueDAGRun does,
+// but refuses with a conflict, reason queued_retry, a retry queued on an
+// attempt that already ran, since dequeuing it removes that attempt from the
+// run's history.
+func (a *API) DequeueDAGRunUnlessRetry(ctx context.Context, name, dagRunID string) error {
+	return a.dequeueDAGRun(ctx, name, dagRunID, true)
+}
+
+// dequeueReasonQueuedRetry is the reason DequeueDAGRunUnlessRetry gives for
+// refusing a queued retry.
+const dequeueReasonQueuedRetry = "queued_retry"
+
+func (a *API) dequeueDAGRun(ctx context.Context, name, dagRunID string, refuseRetry bool) error {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return err
+	}
+	dagRun := ir.NewDAGRunRef(name, dagRunID)
 	workspaceName, err := a.workspaceNameForDAGRun(ctx, dagRun)
 	if err != nil {
-		return nil, mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
+		return mapAbortQueuedDAGRunAPIError(name, dagRunID, err)
 	}
 	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
-		return nil, err
+		return err
 	}
 	queueName, err := a.queueNameForDAGRun(ctx, dagRun)
 	if err != nil {
-		return nil, mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
+		return mapAbortQueuedDAGRunAPIError(name, dagRunID, err)
 	}
 
 	err = a.procRepository.WithLock(ctx, queueName, func() error {
+		if refuseRetry {
+			if err := a.refuseQueuedRetry(ctx, dagRun); err != nil {
+				return err
+			}
+		}
 		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun); err != nil {
-			return mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
+			return mapAbortQueuedDAGRunAPIError(name, dagRunID, err)
 		}
 		if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, dagRun); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {
 			return fmt.Errorf("error dequeueing dag-run: %w", err)
@@ -3787,17 +3811,38 @@ func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunReques
 	})
 	if err != nil {
 		if persis.IsProcLockError(err) {
-			return nil, fmt.Errorf("failed to lock process group %s: %w", queueName, err)
+			return fmt.Errorf("failed to lock process group %s: %w", queueName, err)
 		}
-		return nil, err
+		return err
 	}
 
 	a.logAudit(ctx, audit.CategoryDAG, "dag_dequeue", map[string]any{
-		"dag_name":   request.Name,
-		"dag_run_id": request.DagRunId,
+		"dag_name":   name,
+		"dag_run_id": dagRunID,
 	})
+	return nil
+}
 
-	return api.DequeueDAGRun200Response{}, nil
+// refuseQueuedRetry refuses a retry queued on an attempt that already ran: the
+// retry is queued on that attempt, and the dequeue hides it.
+func (a *API) refuseQueuedRetry(ctx context.Context, dagRun ir.DAGRunRef) error {
+	attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
+	if err != nil {
+		return mapAbortQueuedDAGRunAPIError(dagRun.Name, dagRun.ID, err)
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return mapAbortQueuedDAGRunAPIError(dagRun.Name, dagRun.ID, err)
+	}
+	if status.Status != ir.Queued || status.TriggerType != ir.TriggerTypeRetry || status.StartedAt == "" {
+		return nil
+	}
+	return &Error{
+		HTTPStatus: http.StatusConflict,
+		Code:       api.ErrorCodeConflict,
+		Message:    "The run is a queued retry of an attempt that already ran. Dequeuing it would remove that attempt with its steps and logs; stop the retry once it starts instead.",
+		Details:    map[string]any{"reason": dequeueReasonQueuedRetry},
+	}
 }
 
 func (a *API) RescheduleDAGRun(ctx context.Context, request api.RescheduleDAGRunRequestObject) (api.RescheduleDAGRunResponseObject, error) {

@@ -4,6 +4,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -71,25 +73,48 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 
 	dag, err := spec.LoadYAML(ctx, []byte("name: "+dequeueDAGName+"\nsteps:\n  - name: main\n    run: \"true\"\n"))
 	require.NoError(t, err)
-	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), dequeueDAGRunID, persis.DAGRunCreateAttemptOptions{})
+
+	fixture := &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dag: dag, dataDir: dataDir}
+	fixture.addRun(t, dequeueDAGRunID, status, time.Now())
+	return fixture
+}
+
+// addRun writes a run created at createdAt in status, after mutate, and
+// queues it while it is active. A failed run has started and has a failed
+// step.
+func (f *dequeueFixture) addRun(t *testing.T, dagRunID string, status ir.Status, createdAt time.Time, mutate ...func(*ir.DAGRunStatus)) {
+	t.Helper()
+
+	ctx := context.Background()
+	attempt, err := f.runs.CreateAttempt(ctx, f.dag, createdAt, dagRunID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
-	runStatus := ir.InitialStatus(dag)
-	runStatus.DAGRunID = dequeueDAGRunID
+	runStatus := ir.InitialStatus(f.dag)
+	runStatus.DAGRunID = dagRunID
 	runStatus.AttemptID = attempt.ID()
 	runStatus.Status = status
 	if status == ir.Failed {
-		runStatus.StartedAt = time.Now().UTC().Format(time.RFC3339)
+		runStatus.StartedAt = createdAt.UTC().Format(time.RFC3339)
 		runStatus.FinishedAt = runStatus.StartedAt
 		runStatus.Nodes[0].Status = ir.NodeFailed
+	}
+	for _, fn := range mutate {
+		fn(&runStatus)
 	}
 	require.NoError(t, attempt.Write(ctx, runStatus))
 	require.NoError(t, attempt.Close(ctx))
 	if status.IsActive() {
-		require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
+		require.NoError(t, f.queues.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dagRunID)))
 	}
+}
 
-	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dag: dag, dataDir: dataDir}
+// queuedRetry marks a queued run as a retry queued on an attempt that ran, as
+// a retry leaves it.
+func queuedRetry(status *ir.DAGRunStatus) {
+	status.TriggerType = ir.TriggerTypeRetry
+	status.StartedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	status.FinishedAt = status.StartedAt
+	status.Nodes[0].Status = ir.NodeFailed
 }
 
 // dequeue calls dagu_execute action=dequeue for dagRunID and returns whether
@@ -134,8 +159,13 @@ func (f *dequeueFixture) status(t *testing.T) ir.Status {
 
 func (f *dequeueFixture) runStatus(t *testing.T) *ir.DAGRunStatus {
 	t.Helper()
+	return f.runStatusOf(t, dequeueDAGRunID)
+}
 
-	attempt, err := f.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID))
+func (f *dequeueFixture) runStatusOf(t *testing.T, dagRunID string) *ir.DAGRunStatus {
+	t.Helper()
+
+	attempt, err := f.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dagRunID))
 	require.NoError(t, err)
 	status, err := attempt.ReadStatus(context.Background())
 	require.NoError(t, err)
@@ -236,7 +266,7 @@ func TestDequeueRefusesQueuedRetry(t *testing.T) {
 	dequeueFailed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
 	require.True(t, dequeueFailed)
 	require.Equal(t, executeErrorConflict, output["code"])
-	require.Equal(t, executeReasonQueuedRetry, output["reason"])
+	require.Equal(t, "queued_retry", output["reason"])
 	require.Equal(t, 1, fixture.queueLen(t))
 	status := fixture.runStatus(t)
 	require.Equal(t, failed.AttemptID, status.AttemptID)
@@ -268,4 +298,59 @@ func TestDequeueEditRetryRun(t *testing.T) {
 	require.Equal(t, daguapi.StatusLabelAborted, output["statusLabel"])
 	require.Zero(t, fixture.queueLen(t))
 	require.Equal(t, ir.Failed, fixture.status(t))
+}
+
+// A run ID of latest names that run, not the newest run: the refusal must
+// check the run the dequeue would act on.
+func TestDequeueLiteralLatestRunID(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued)
+	fixture.addRun(t, "latest", ir.Queued, time.Now().Add(-time.Hour), queuedRetry)
+
+	failed, output := fixture.dequeue(t, context.Background(), "latest")
+	require.True(t, failed)
+	require.Equal(t, executeErrorConflict, output["code"])
+	require.Equal(t, "queued_retry", output["reason"])
+	require.Equal(t, ir.Queued, fixture.runStatusOf(t, "latest").Status)
+	require.Equal(t, ir.Queued, fixture.status(t))
+	require.Equal(t, 2, fixture.queueLen(t))
+}
+
+// A viewer is refused for its role before the run's state is judged.
+func TestDequeueViewerQueuedRetry(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued, frontendapi.WithAuthService(viewerAuth{}))
+	fixture.addRun(t, "retried", ir.Queued, time.Now().Add(-time.Hour), queuedRetry)
+	ctx := auth.WithUser(context.Background(), auth.NewUser("viewer", "", auth.RoleViewer))
+
+	failed, output := fixture.dequeue(t, ctx, "retried")
+	require.True(t, failed)
+	require.Equal(t, executeErrorUnauthorized, output["code"])
+	status := fixture.runStatusOf(t, "retried")
+	require.Equal(t, ir.Queued, status.Status)
+	require.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
+}
+
+// A status file that cannot be read is a storage failure, not a missing run.
+func TestDequeueUnreadableStatus(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued)
+	require.NoError(t, filepath.WalkDir(fixture.dataDir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "status.jsonl" {
+			return os.WriteFile(path, []byte("{not json\n"), 0o600)
+		}
+		return err
+	}))
+	var logs bytes.Buffer
+	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(&logs)))
+
+	failed, output := fixture.dequeue(t, ctx, dequeueDAGRunID)
+	require.True(t, failed)
+	require.Equal(t, executeErrorInternal, output["code"])
+	require.NotContains(t, output["message"], fixture.dataDir)
+	require.Contains(t, logs.String(), "Failed to dequeue DAG-run")
+	require.Equal(t, 1, fixture.queueLen(t))
 }
