@@ -38,6 +38,16 @@ type Settings struct {
 	StoreKeys map[string]string `json:"storeKeys"`
 	// File is the settings file these settings came from.
 	File string `json:"-"`
+	// desktopUser is read only by the desktop service, so its form fails
+	// no other process.
+	desktopUser json.RawMessage
+}
+
+// UserBinding names the desktop user: the identity of its user store and its
+// user ID.
+type UserBinding struct {
+	StoreID string `json:"storeId"`
+	UserID  string `json:"userId"`
 }
 
 // Profile is the config file and the folders that Dagu Desktop records for
@@ -111,10 +121,15 @@ func ReadSettings() (Settings, error) {
 	if err != nil {
 		return Settings{}, &SettingsError{Path: path, Err: err}
 	}
-	var settings Settings
-	if err := json.Unmarshal(data, &settings); err != nil {
+	var file struct {
+		Settings
+		DesktopUser json.RawMessage `json:"desktopUser"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
 		return Settings{}, &SettingsError{Path: path, Err: err}
 	}
+	settings := file.Settings
+	settings.desktopUser = file.DesktopUser
 	if err := settings.Profile.validate(); err != nil {
 		return Settings{}, &SettingsError{Path: path, Err: err}
 	}
@@ -145,6 +160,20 @@ func (s Settings) StoreKeyFingerprint(dataDir string) string {
 		}
 	}
 	return ""
+}
+
+// DesktopUser returns the binding of the desktop user that the settings
+// record, or nil when they record none. A member of another form gives a
+// *SettingsError.
+func (s Settings) DesktopUser() (*UserBinding, error) {
+	if len(s.desktopUser) == 0 {
+		return nil, nil
+	}
+	var binding *UserBinding
+	if err := json.Unmarshal(s.desktopUser, &binding); err != nil {
+		return nil, &SettingsError{Path: s.File, Err: fmt.Errorf("desktopUser: %w", err)}
+	}
+	return binding, nil
 }
 
 func (p *Profile) validate() error {

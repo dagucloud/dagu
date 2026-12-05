@@ -38,6 +38,24 @@ func TestReadSettings(t *testing.T) {
 		assert.Equal(t, settingsFile, settings.File)
 	})
 
+	// desktopUser fails only the desktop service, which reads it.
+	t.Run("DesktopUser", func(t *testing.T) {
+		writeSettings(t, settingsFile, `{"desktopUser": {"storeId": "c0b7e5d2f81a4e39", "userId": "7f3a91e0"}}`)
+		settings, err := ReadSettings()
+		require.NoError(t, err)
+		binding, err := settings.DesktopUser()
+		require.NoError(t, err)
+		assert.Equal(t, &UserBinding{StoreID: "c0b7e5d2f81a4e39", UserID: "7f3a91e0"}, binding)
+
+		writeSettings(t, settingsFile, `{"desktopUser": "7f3a91e0"}`)
+		settings, err = ReadSettings()
+		require.NoError(t, err)
+		_, err = settings.DesktopUser()
+		var settingsErr *SettingsError
+		require.ErrorAs(t, err, &settingsErr)
+		assert.True(t, strings.HasPrefix(err.Error(), "Cannot read Dagu Desktop settings "+settingsFile+": desktopUser: "), err.Error())
+	})
+
 	t.Run("StoreKeys", func(t *testing.T) {
 		writeSettings(t, settingsFile, `{"storeKeys": {"`+jsonPath(dataDir+string(filepath.Separator))+`": "fingerprint"}}`)
 		settings, err := ReadSettings()

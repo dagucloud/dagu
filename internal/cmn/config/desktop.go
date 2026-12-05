@@ -44,6 +44,9 @@ type DesktopMode struct {
 	// StoreKeyFingerprint is the fingerprint of the store key that Dagu
 	// Desktop records for Paths.DataDir, or empty when it records none.
 	StoreKeyFingerprint string
+	// User is the binding of the desktop user that Dagu Desktop records,
+	// read in the desktop service only; nil when it records none.
+	User *desktop.UserBinding
 }
 
 // WithoutDesktopProfile makes Load resolve as for a binary without the
@@ -244,10 +247,16 @@ func (l *ConfigLoader) desktopMode(cfg *Config) (*DesktopMode, error) {
 	if err != nil || settings == nil {
 		return nil, err
 	}
-	return &DesktopMode{
+	mode := &DesktopMode{
 		Service:             l.desktopService,
 		StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir),
-	}, nil
+	}
+	if mode.Service {
+		if mode.User, err = settings.DesktopUser(); err != nil {
+			return nil, err
+		}
+	}
+	return mode, nil
 }
 
 // applyDesktopPaths gives each paths.* setting of the desktop profile its
