@@ -4,6 +4,9 @@
 package spec_test
 
 import (
+	"errors"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -12,9 +15,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// agentRunRefused is the end of the error that refuses an agent.run step.
+const agentRunRefused = "agent.run is not supported by this version of Dagu yet: Dagu checks the step but cannot run it"
+
+// loadAgentRun loads the DAG with its build errors attached, so that a test
+// can read the compiled form of a refused step. It returns the build errors,
+// or nil when there is none. Each agent.run step is refused after its checks,
+// so the last error of a DAG with one is a refusal.
 func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 	t.Helper()
-	return spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir))
+	dag, err := spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
+	if err != nil {
+		return nil, err
+	}
+	if len(dag.BuildErrors) == 0 {
+		return dag, nil
+	}
+	if strings.Contains(yamlText, "action: agent.run") {
+		last := dag.BuildErrors[len(dag.BuildErrors)-1]
+		require.True(t, strings.HasSuffix(last.Error(), agentRunRefused), "the refusal comes last: %v", last)
+	}
+	return dag, errors.Join(dag.BuildErrors...)
+}
+
+// requireRefusedOnly checks that each agent.run step passed its checks: the
+// only errors are the refusals of the steps.
+func requireRefusedOnly(t *testing.T, err error, msgAndArgs ...any) {
+	t.Helper()
+	require.Error(t, err, msgAndArgs...)
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		require.Regexp(t, `^field '(steps|handler_on)\.[^']+\.action': `+regexp.QuoteMeta(agentRunRefused)+`$`, line, msgAndArgs...)
+	}
 }
 
 // loadAgentRunStep loads a DAG with one agent.run step whose with is the text.
@@ -40,7 +71,7 @@ steps:
       max_tool_iterations: 20
       max_tool_calls: 7
 `)
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 	require.Len(t, dag.Steps, 1)
 	step := dag.Steps[0]
 
@@ -62,7 +93,7 @@ func TestAgentRunDefaults(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello }")
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 	run := dag.Steps[0].AgentRun
 	assert.Equal(t, 100, run.MaxToolCalls)
 	assert.Nil(t, run.MaxToolIterations)
@@ -116,7 +147,7 @@ steps:
 				}
 				return
 			}
-			require.NoError(t, err)
+			requireRefusedOnly(t, err)
 			require.NotNil(t, dag.Steps[0].AgentRun)
 		})
 	}
@@ -244,7 +275,7 @@ steps:
       provider: claude
       prompt: 'the text \$API_TOKEN is not a reference; nor is $API_TOKEN_ID'
 `)
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 }
 
 // A reference in the prompt or the system text to an output of another step
@@ -265,7 +296,7 @@ steps:
       provider: claude
       system: "Context ${steps.fetch.outputs.TITLE}"
 `)
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 	review := dag.Steps[1]
 	require.NotEmpty(t, review.InferredDepends)
 	assert.Equal(t, "fetch", review.InferredDepends[0].Step)
@@ -293,7 +324,7 @@ func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, model: gpt-x, prompt: hello }")
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 	config := dag.Steps[0].ExecutorConfig.Config
 	assert.Equal(t, "codex", config["provider"])
 	assert.Equal(t, "gpt-x", config["model"])
@@ -309,7 +340,7 @@ func TestAgentRunModelKeys(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, connection: cle1, model: sonnet, effort: high, prompt: hello }")
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 	run := dag.Steps[0].AgentRun
 	assert.Equal(t, "cle1", run.Connection)
 	assert.Equal(t, "sonnet", run.Model)
@@ -322,7 +353,7 @@ func TestAgentRunModelKeys(t *testing.T) {
 		"{ provider: my-cli, connection: cle1, model: m, prompt: hello }",
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), "harnesses:\n  my-cli:\n    binary: my-agent\nsteps:\n  - action: agent.run\n    with: "+with+"\n")
-		require.NoError(t, err, with)
+		requireRefusedOnly(t, err, with)
 	}
 
 	for _, tc := range []struct {
@@ -410,7 +441,7 @@ steps:
 	}
 
 	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
-	require.NoError(t, err)
+	requireRefusedOnly(t, err)
 }
 
 // Every error of the with block shows, not only the first, so that dagu
@@ -474,5 +505,44 @@ steps:
 	_, err = loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
-	assert.NotContains(t, err.Error(), "not supported by this version")
+	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
+}
+
+// No version runs agent.run yet, so the load of a DAG with the action fails,
+// with one refusal for each agent.run step: in the steps, in a handler and in
+// the body of a foreach step. A step with other errors gets its refusal after
+// them.
+func TestAgentRunIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const yamlText = `
+handler_on:
+  exit:
+    action: agent.run
+    with: { provider: claude, prompt: report }
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: item
+          action: agent.run
+          with: { provider: codex, prompt: "check ${foreach.item}" }
+`
+	_, err := spec.LoadYAML(t.Context(), []byte(yamlText))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), agentRunRefused)
+
+	dag, err := loadAgentRun(t, t.TempDir(), yamlText)
+	requireRefusedOnly(t, err)
+	assert.Len(t, dag.BuildErrors, 3)
+	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
+
+	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: claude }")
+	require.Error(t, err)
+	assert.Equal(t, 1, strings.Count(err.Error(), agentRunRefused))
+	assert.Less(t, strings.Index(err.Error(), "agent.run needs a prompt"), strings.Index(err.Error(), agentRunRefused))
 }

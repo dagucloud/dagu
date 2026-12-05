@@ -107,7 +107,6 @@ func TestActionNameRoundTrip(t *testing.T) {
 	// These actions load as another action's step, or as a run step, which
 	// has no action name.
 	loadsAs := map[string]string{
-		"agent.run":        "harness.run",
 		"browser.extract":  "browser.run",
 		"computer.extract": "computer.run",
 		"exec":             "",
@@ -125,6 +124,11 @@ func TestActionNameRoundTrip(t *testing.T) {
 			want, ok := loadsAs[action]
 			if !ok {
 				want = action
+			}
+			if action == "agent.run" {
+				// The action is refused at load, after its checks.
+				assert.Equal(t, want, refusedActionName(t, yaml))
+				return
 			}
 			assert.Equal(t, want, loadedActionName(t, yaml))
 		})
@@ -183,6 +187,18 @@ func TestActionNameOutsideBuiltinTable(t *testing.T) {
 			assert.Equal(t, tt.want, loadedActionName(t, tt.yaml))
 		})
 	}
+}
+
+// refusedActionName loads a DAG of one step that only the refusal of its
+// action fails, and returns the step's action name.
+func refusedActionName(t *testing.T, yaml string) string {
+	t.Helper()
+	dag, err := LoadYAML(context.Background(), []byte(yaml), WithAllowBuildErrors())
+	require.NoError(t, err)
+	require.Len(t, dag.BuildErrors, 1)
+	require.ErrorIs(t, dag.BuildErrors[0], errAgentRunRefused)
+	require.Len(t, dag.Steps, 1)
+	return ActionName(&dag.Steps[0])
 }
 
 // loadedActionName loads a DAG of one step and returns the step's action name.

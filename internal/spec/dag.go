@@ -1285,6 +1285,8 @@ func (s *dagBuildState) validateResult() {
 			s.errs = append(s.errs, ir.NewValidationError("name", s.result.Name, err))
 		}
 	}
+
+	s.errs = append(s.errs, validateAgentRunSteps(s.result)...)
 }
 
 func (s *dagBuildState) capturePresolvedBuildEnv() {

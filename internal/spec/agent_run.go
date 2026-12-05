@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -15,8 +16,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/llm"
 )
 
-// Spec 091 defines the action agent.run. The loader compiles a step with this
-// action into harness.run and keeps an ir.AgentRun with the step.
+// Spec 091 defines the action agent.run. The loader checks a step with this
+// action, compiles it into harness.run and keeps an ir.AgentRun with the step.
+// No version runs the action yet, so the loader then refuses the step:
+// dagu validate shows every error of the step, and no DAG with the action is
+// saved, queued or run.
+
+// errAgentRunRefused refuses an agent.run step after its checks.
+var errAgentRunRefused = errors.New("agent.run is not supported by this version of Dagu yet: Dagu checks the step but cannot run it")
 
 // agentRunWithKeys lists the keys of the with of an agent.run step. Spec 093
 // gives connection, model and effort to every CLI provider.
@@ -31,6 +38,9 @@ var agentRunClaudeKeys = []string{"system", "dags", "tools", "skills", "max_tool
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
 // read yet. A step with one fails with an error that names the key.
 var agentRunPendingKeys = []string{"dags", "tools", "skills", "mcp_servers"}
+
+// agentRunAction is the name of the action.
+const agentRunAction = "agent.run"
 
 // claudeProvider is the only CLI provider whose flags Spec 091 defines.
 const claudeProvider = "claude"
@@ -165,7 +175,8 @@ func (a agentRunSource) enum(key string, values ...string) (string, bool, error)
 // compileAgentRun checks an agent.run step and returns the step that it
 // compiles to, with the compiled form to keep. The returned step runs as
 // harness.run. The loader never changes the step it reads. A step with an
-// error returns each error that it has.
+// error returns each error that it has, then the refusal of the action;
+// validateAgentRunSteps refuses a step with no error.
 func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error) {
 	draft := s.AgentRun
 	if draft == nil || !draft.ok {
@@ -175,7 +186,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, errs
+		return nil, nil, append(errs, ir.NewValidationError("action", nil, errAgentRunRefused))
 	}
 
 	compiled := *s
@@ -187,6 +198,19 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		compiled.With["model"] = run.Model
 	}
 	return &compiled, run, nil
+}
+
+// validateAgentRunSteps refuses each agent.run step of the DAG, at any depth.
+// The build of the DAG calls it after its other checks, so that the refusal
+// comes after every other error of the step.
+func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.AgentRun != nil {
+			errs = append(errs, ir.NewValidationError(path+".action", nil, errAgentRunRefused))
+		}
+	})
+	return errs
 }
 
 // readAgentRun reads the with of the step and the step keys that agent.run
