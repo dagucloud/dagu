@@ -1,0 +1,14 @@
+{
+  "identifier": "settings",
+  "description": "The commands of Settings, which only the Settings window may call.",
+  "windows": ["settings"],
+  "permissions": [
+    "allow-read-settings",
+    "allow-save-port",
+    "allow-save-coordinator",
+    "allow-save-open-at-login",
+    "allow-show-peer-token",
+    "allow-show-browser-password",
+    "allow-change-browser-password"
+  ]
+}

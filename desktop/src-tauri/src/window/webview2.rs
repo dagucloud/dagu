@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::thread;
 
 use rfd::MessageButtons;
-use tauri::{AppHandle, Url, WebviewUrl};
+use tauri::{AppHandle, Manager, Url, WebviewUrl};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_22;
 use windows_core::Interface;
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -27,7 +27,7 @@ use super::socket::Locator;
 /// The browser arguments of the window: wry's defaults, which these replace,
 /// then no proxy and a host resolver rule under which a request that
 /// WebView2 does not intercept fails before it connects.
-pub(super) const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
     --no-proxy-server \
     --host-resolver-rules=\"MAP dagu.localhost ~NOTFOUND, MAP ipc.localhost ~NOTFOUND\"";
 /// The variable whose arguments WebView2 would use instead.
@@ -36,7 +36,7 @@ const ARGUMENTS_VARIABLE: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 const ARGUMENTS_POLICY: &str =
     r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
 const OPEN_IN_BROWSER: &str = "Open in Browser";
-const QUIT: &str = "Quit";
+const CLOSE: &str = "Close";
 
 /// Removes the variable that would replace the window's browser arguments.
 /// The caller runs before any other thread starts.
@@ -90,7 +90,8 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
 }
 
 /// Offers to open Dagu in the browser, since the window cannot show it for
-/// reason, and quits.
+/// reason, and closes the window. The app then stays in the tray, or quits
+/// without one.
 fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
     let (app, locator) = (app.clone(), Arc::clone(locator));
     thread::spawn(move || {
@@ -98,22 +99,29 @@ fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
         let (message, buttons) = match &url {
             Some(url) => (
                 format!("{reason}\n\nOpen Dagu in your browser at {url}?"),
-                MessageButtons::OkCancelCustom(OPEN_IN_BROWSER.to_owned(), QUIT.to_owned()),
+                MessageButtons::OkCancelCustom(OPEN_IN_BROWSER.to_owned(), CLOSE.to_owned()),
             ),
             None => (
                 format!("{reason}\n\nDagu has no browser address now."),
-                MessageButtons::OkCustom(QUIT.to_owned()),
+                MessageButtons::OkCustom(CLOSE.to_owned()),
             ),
         };
         let quitting = app.clone();
         policy::ask(&app, message, buttons, move |result| {
             if let Some(url) = url
                 && policy::chose(&result, OPEN_IN_BROWSER)
-                && let Err(err) = policy::open_in_browser(&url)
+                && let Err(err) = policy::open(&url)
             {
                 eprintln!("Dagu Desktop: cannot open the browser: {err}");
             }
-            quitting.exit(0);
+            for (label, window) in quitting.webview_windows() {
+                if label.starts_with(super::LABEL_PREFIX) {
+                    let _ = window.destroy();
+                }
+            }
+            if !crate::tray::shown(&quitting) {
+                quitting.exit(0);
+            }
         });
     });
 }

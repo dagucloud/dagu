@@ -5,6 +5,7 @@
 //! only in the default browser, after a native confirmation that names
 //! them (RFC 033 §Desktop window).
 
+use std::ffi::OsStr;
 use std::io;
 use std::thread;
 
@@ -65,7 +66,7 @@ pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
     let buttons = MessageButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned());
     ask(app, message, buttons, move |result| {
         if chose(&result, OPEN)
-            && let Err(err) = open_in_browser(&url)
+            && let Err(err) = open(&url)
         {
             eprintln!("Dagu Desktop: cannot open the browser: {err}");
         }
@@ -74,7 +75,7 @@ pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
 
 /// Shows a native dialog with message and buttons, and passes the answer to
 /// then on a thread of its own.
-pub(super) fn ask(
+pub(crate) fn ask(
     app: &AppHandle,
     message: String,
     buttons: MessageButtons,
@@ -93,7 +94,7 @@ pub(super) fn ask(
 
 /// Reports whether result is the button labeled label of OkCancelCustom,
 /// which rfd reports as Ok on Linux.
-pub(super) fn chose(result: &MessageDialogResult, label: &str) -> bool {
+pub(crate) fn chose(result: &MessageDialogResult, label: &str) -> bool {
     match result {
         MessageDialogResult::Ok => true,
         MessageDialogResult::Custom(chosen) => chosen == label,
@@ -101,16 +102,18 @@ pub(super) fn chose(result: &MessageDialogResult, label: &str) -> bool {
     }
 }
 
-/// Opens url, an http, https, or mailto URL, in the default browser.
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
 #[cfg(target_os = "macos")]
-pub(super) fn open_in_browser(url: &str) -> io::Result<()> {
-    run_opener(std::process::Command::new("/usr/bin/open").arg(url))
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
+    run_opener(std::process::Command::new("/usr/bin/open").arg(target.as_ref()))
 }
 
-/// Opens url, an http, https, or mailto URL, in the default browser.
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(super) fn open_in_browser(url: &str) -> io::Result<()> {
-    run_opener(std::process::Command::new("xdg-open").arg(url))
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
+    run_opener(std::process::Command::new("xdg-open").arg(target.as_ref()))
 }
 
 #[cfg(unix)]
@@ -122,10 +125,10 @@ fn run_opener(command: &mut std::process::Command) -> io::Result<()> {
     Ok(())
 }
 
-/// Opens url, an http, https, or mailto URL, in the default browser.
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
 #[cfg(windows)]
-pub(super) fn open_in_browser(url: &str) -> io::Result<()> {
-    use std::ffi::OsStr;
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
 
@@ -138,8 +141,8 @@ pub(super) fn open_in_browser(url: &str) -> io::Result<()> {
     /// ShellExecuteW returns a value above this on success.
     const SHELL_EXECUTE_ERROR_MAX: isize = 32;
 
-    let wide = |text: &str| -> Vec<u16> { OsStr::new(text).encode_wide().chain([0]).collect() };
-    let (verb, file) = (wide("open"), wide(url));
+    let wide = |text: &OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
+    let (verb, file) = (wide(OsStr::new("open")), wide(target.as_ref()));
     // Shell extensions that open the URL may use COM.
     // SAFETY: the call has no preconditions; a success is undone below.
     let initialized = unsafe {

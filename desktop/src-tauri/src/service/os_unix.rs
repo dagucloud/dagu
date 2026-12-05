@@ -20,6 +20,8 @@ use std::time::Duration;
 const SOCKET_NAME: &str = "host.sock";
 /// How long the host waits for a client to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the app waits for the host to take its request and answer.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const PRIVATE_FOLDER_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 /// The largest buffer the host offers getpwuid_r.
@@ -44,7 +46,7 @@ pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
 
 /// Returns the home folder that the account database records for the user,
 /// never `HOME`.
-fn account_home() -> io::Result<PathBuf> {
+pub(crate) fn account_home() -> io::Result<PathBuf> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let mut buffer: Vec<libc::c_char> = vec![0; 1024];
@@ -182,8 +184,63 @@ impl Listener {
     }
 }
 
-/// Connects to the IPC socket in run.
-#[cfg(test)]
+/// Connects to the IPC socket in run, the runtime folder.
 pub(super) fn connect(run: &Path) -> io::Result<Connection> {
-    UnixStream::connect(run.join(SOCKET_NAME))
+    let connection = connect_as_user(&run.join(SOCKET_NAME))?;
+    connection.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
+    connection.set_write_timeout(Some(RESPONSE_TIMEOUT))?;
+    Ok(connection)
+}
+
+/// Connects to the Unix socket at path. It fails before anything is sent
+/// when the server runs as another account (Spec 110, Peer Checks).
+pub(crate) fn connect_as_user(path: &Path) -> io::Result<UnixStream> {
+    let socket = UnixStream::connect(path)?;
+    // SAFETY: geteuid has no preconditions.
+    if peer_uid(&socket)? != unsafe { libc::geteuid() } {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("The socket {} belongs to another account", path.display()),
+        ));
+    }
+    Ok(socket)
+}
+
+/// Returns the effective user ID of the server of socket, as the OS
+/// recorded it when the server listened.
+#[cfg(target_os = "macos")]
+fn peer_uid(socket: &UnixStream) -> io::Result<libc::uid_t> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: the descriptor is open, and uid and gid outlive the call.
+    if unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+/// Returns the effective user ID of the server of socket, as the OS
+/// recorded it when the server listened.
+#[cfg(not(target_os = "macos"))]
+fn peer_uid(socket: &UnixStream) -> io::Result<libc::uid_t> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the descriptor is open, and credentials and size outlive the
+    // call, which fills credentials.
+    let read = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut credentials).cast(),
+            &mut size,
+        )
+    };
+    if read != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(credentials.uid)
 }

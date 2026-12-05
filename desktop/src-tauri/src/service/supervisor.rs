@@ -16,6 +16,8 @@
 //!
 //! An exit that the host did not ask for, from `starting` or `running`,
 //! counts as a failure. `start` clears the failures and leaves `failed`.
+//! `restart` stops the service and starts it again, so that it reads the
+//! settings again, and leaves the desired state as it is.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -43,18 +45,19 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_DELAY: Duration = Duration::from_secs(1);
 
 /// A request of the app.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Command {
+pub(crate) enum Command {
     Start,
     Stop,
+    Restart,
     Status,
 }
 
 /// The state of the service.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum State {
+pub(crate) enum State {
     #[default]
     Stopped,
     Starting,
@@ -64,23 +67,23 @@ pub(super) enum State {
 }
 
 /// What the host reports to the app. It holds no credential.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Status {
-    state: State,
+pub(crate) struct Status {
+    pub(crate) state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    instance_id: Option<String>,
+    pub(crate) instance_id: Option<String>,
     /// The address a browser opens, or None when TCP does not listen.
-    url: Option<String>,
+    pub(crate) url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tcp_error: Option<String>,
+    pub(crate) tcp_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    socket_error: Option<String>,
+    pub(crate) socket_error: Option<String>,
     /// Why the service last stopped without being asked to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
+    pub(crate) message: Option<String>,
 }
 
 /// Sends the app's requests to the supervisor.
@@ -214,6 +217,19 @@ impl Supervisor {
                     self.schedule_start(Instant::now());
                 }
             }
+            // A stopped service starts again once it exits.
+            Command::Restart if self.desired == DesiredState::Running => {
+                self.failures.clear();
+                match &mut self.service {
+                    Some(service) => {
+                        service.lifeline = None;
+                        self.status.state = State::Stopping;
+                    }
+                    None if self.start_at.is_none() => self.schedule_start(Instant::now()),
+                    None => {}
+                }
+            }
+            Command::Restart => {}
             Command::Stop => {
                 self.set_desired(DesiredState::Stopped)?;
                 self.start_at = None;
@@ -527,6 +543,15 @@ exit 1
         let saved = fs::read_to_string(dir.0.join("settings.json")).unwrap();
         assert!(!saved.contains(SECRET));
         assert!(!status.to_string().contains(SECRET));
+
+        let restarting = ipc::request(&run, r#"{"command": "restart"}"#);
+
+        assert_eq!(restarting["status"]["state"], "stopping");
+        wait_for(&run, "running");
+        let saved = read_json(&dir.0.join("settings.json"));
+        assert_eq!(saved.get("desiredState"), None);
+        let relaunched = read_json(&dir.0.join("service-launch.json"))["launchId"].clone();
+        assert_ne!(relaunched, launch_id);
 
         let stopping = ipc::request(&run, r#"{"command": "stop"}"#);
 

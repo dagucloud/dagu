@@ -16,13 +16,13 @@
 //! app asks for, and ending the host closes the lifeline, which stops the
 //! service without ending its runs.
 
-mod credentials;
+pub(crate) mod credentials;
 mod ipc;
 mod launch;
 #[cfg_attr(unix, path = "os_unix.rs")]
 #[cfg_attr(windows, path = "os_windows.rs")]
 mod os;
-mod settings;
+pub(crate) mod settings;
 mod supervisor;
 
 use std::fs::{self, File, TryLockError};
@@ -30,10 +30,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use credentials::Keychain;
+pub(crate) use ipc::{NOT_RUNNING, send};
 pub(crate) use os::desktop_folder;
 #[cfg(unix)]
-pub(crate) use os::owned_folder;
+pub(crate) use os::{account_home, connect_as_user, owned_folder};
 use supervisor::Supervisor;
+pub(crate) use supervisor::{Command, State, Status};
 
 /// The argument that runs the app as the service host.
 pub(crate) const FLAG: &str = "--service";
@@ -66,6 +68,16 @@ fn serve() -> io::Result<()> {
     Ok(())
 }
 
+/// The settings file in the Desktop folder desktop.
+pub(crate) fn settings_file(desktop: &Path) -> PathBuf {
+    desktop.join("settings.json")
+}
+
+/// The log of the service in the Desktop folder desktop.
+pub(crate) fn log_file(desktop: &Path) -> PathBuf {
+    desktop.join("logs").join("service.log")
+}
+
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
 struct Paths {
     /// The settings file, which the app writes.
@@ -85,10 +97,10 @@ struct Paths {
 impl Paths {
     fn new(desktop: &Path, dagu: PathBuf) -> Self {
         Self {
-            settings: desktop.join("settings.json"),
+            settings: settings_file(desktop),
             run: desktop.join("run"),
             launch: desktop.join("service-launch.json"),
-            log: desktop.join("logs").join("service.log"),
+            log: log_file(desktop),
             dagu,
             lock: desktop.join("service-host.lock"),
         }

@@ -15,7 +15,7 @@ use std::time::Duration;
 use std::{mem, ptr, slice, thread};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_PIPE_CONNECTED, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_PIPE_CONNECTED, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
     SetHandleInformation, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
@@ -28,12 +28,12 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, OpenProcessToken,
-    PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
@@ -242,11 +242,18 @@ fn pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\dagu-desktop-{sid}")
 }
 
-/// Returns the security identifier of the user who runs the host.
+/// Returns the security identifier of the user who runs this process.
 fn user_sid() -> io::Result<String> {
+    // SAFETY: the pseudo handle of the current process needs no closing.
+    process_sid(unsafe { GetCurrentProcess() })
+}
+
+/// Returns the security identifier of the user who runs process, an open
+/// process handle.
+fn process_sid(process: HANDLE) -> io::Result<String> {
     let mut token = ptr::null_mut();
-    // SAFETY: the token, if any, is owned below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: process is open; the token, if any, is owned below.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: token is an open handle that nothing else owns.
@@ -307,11 +314,32 @@ unsafe fn wide_string(text: *const u16) -> OsString {
     OsString::from_wide(unsafe { slice::from_raw_parts(text, len) })
 }
 
-/// Connects to the IPC pipe of the user.
-#[cfg(test)]
+/// Connects to the IPC pipe of the user. It fails before anything is sent
+/// when the process that serves the pipe runs as another account, which
+/// could have created a pipe of that name before the host.
 pub(super) fn connect(_run: &Path) -> io::Result<Connection> {
-    OpenOptions::new()
+    let sid = user_sid()?;
+    let pipe = OpenOptions::new()
         .read(true)
         .write(true)
-        .open(pipe_name(&user_sid()?))
+        .open(pipe_name(&sid))?;
+    let mut pid = 0;
+    // SAFETY: pipe is the open client end of a named pipe.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle, if any, is owned below.
+    let server = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if server.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: server is an open process handle that nothing else owns.
+    let server = unsafe { OwnedHandle::from_raw_handle(server) };
+    if process_sid(server.as_raw_handle())? != sid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The pipe of the Dagu Desktop service belongs to another account",
+        ));
+    }
+    Ok(pipe)
 }

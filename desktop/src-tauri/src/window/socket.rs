@@ -20,17 +20,21 @@ use super::os::{self, Socket};
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest health reply that the check reads.
 const MAX_HEALTH_SIZE: u64 = 64 << 10;
+/// The longest error reply that the app reads for its own requests.
+const MAX_ERROR_SIZE: u64 = 64 << 10;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
 /// The profile key, which names the socket, is the start of the profile ID.
 const PROFILE_KEY_LENGTH: usize = 16;
 /// The folder of the private discovery records in the runtime folder.
 const RECORDS_FOLDER: &str = "web-servers";
+/// The path of the REST API without `base_path` or `api_base_path`.
+const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
 
 /// Why the window cannot reach Dagu, in words for the user.
 #[derive(Debug)]
-pub(super) struct Unavailable(pub(super) String);
+pub(crate) struct Unavailable(pub(crate) String);
 
 /// A checked connection to the server.
 pub(super) struct Connection {
@@ -43,7 +47,7 @@ pub(super) struct Connection {
 
 /// Finds and checks the server that serves the local socket of the desktop
 /// profile.
-pub(super) struct Locator {
+pub(crate) struct Locator {
     desktop: PathBuf,
     run: PathBuf,
     /// The ID of the desktop profile, or why there is none.
@@ -59,8 +63,22 @@ struct Server {
     api_path: String,
     base_path: String,
     /// The address a browser opens, or None without a TCP listener.
-    #[cfg_attr(not(windows), allow(dead_code))]
     url: Option<String>,
+    /// The address of the coordinator that the server runs, if any.
+    coordinator: Option<String>,
+}
+
+/// What a server that a check accepted reports of itself.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Report {
+    pub(crate) health: Health,
+    /// The address a browser opens, or None without a TCP listener.
+    pub(crate) url: Option<String>,
+    /// The address of the coordinator that the server runs, if any.
+    pub(crate) coordinator: Option<String>,
+    /// Why the socket does not accept the desktop user, or None when it
+    /// does.
+    pub(crate) refused: Option<String>,
 }
 
 /// The members of the settings file that the window reads.
@@ -87,20 +105,47 @@ struct Record {
     #[serde(default)]
     local_socket: bool,
     url: Option<String>,
+    coordinator: Option<String>,
 }
 
-/// The fields of the health reply that the check reads.
-#[derive(Deserialize)]
+/// The fields of the health reply that the check and the tray read
+/// (Spec 110, Health and Migration Wait).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Health {
+pub(crate) struct Health {
     instance_id: Option<String>,
     profile_id: Option<String>,
+    /// `migrating` while a migration waits.
+    pub(crate) status: Option<String>,
+    /// `starting`, `standby`, or `active`, when the server runs a scheduler.
+    pub(crate) scheduler: Option<String>,
+    /// While `standby`, the host of the active scheduler, when known.
+    pub(crate) active_scheduler: Option<String>,
+    /// `open` or `closed`, in the desktop service.
+    pub(crate) admission: Option<String>,
+    pub(crate) admission_reason: Option<String>,
+    pub(crate) migration: Option<Migration>,
+}
+
+/// The migration that a server waits to run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Migration {
+    /// The running runs that the migration waits for.
+    #[serde(default)]
+    pub(crate) waiting_for: Vec<String>,
+}
+
+/// The error reply of the REST API.
+#[derive(Deserialize)]
+struct ApiError {
+    message: String,
 }
 
 impl Locator {
     /// Returns a locator for the profile that the settings file of the
     /// user's Desktop folder records. It reads the file once.
-    pub(super) fn open() -> Self {
+    pub(crate) fn open() -> Self {
         match crate::service::desktop_folder() {
             Ok(desktop) => Self::new(desktop),
             Err(err) => Self {
@@ -113,7 +158,7 @@ impl Locator {
     }
 
     fn new(desktop: PathBuf) -> Self {
-        let profile = read_profile(&desktop.join("settings.json"));
+        let profile = read_profile(&crate::service::settings_file(&desktop));
         Self {
             run: desktop.join("run"),
             desktop,
@@ -122,39 +167,95 @@ impl Locator {
         }
     }
 
-    /// Connects to the server and checks it. It tries the server it found
-    /// before first, and reads the discovery records again when that one no
-    /// longer answers.
+    /// Connects to the server and checks it.
     pub(super) fn connect(&self) -> Result<Connection, Unavailable> {
+        let (socket, server, _) = self.reach()?;
+        Ok(server.connection(socket))
+    }
+
+    /// Checks the server and returns its report, with whether the socket
+    /// accepts the desktop user, which the window needs to be ready (RFC 033
+    /// §Port, discovery and readiness).
+    pub(crate) fn report(&self) -> Result<Report, Unavailable> {
+        let (socket, server, health) = self.reach()?;
+        let target = format!("{}/auth/me", server.api_path.trim_end_matches('/'));
+        Ok(Report {
+            health,
+            url: server.url,
+            coordinator: server.coordinator,
+            refused: call(&socket, "GET", &target, &[]).err(),
+        })
+    }
+
+    /// Checks the desktop service that the host started as instance_id, at
+    /// the default API path, and returns its health. It needs no discovery
+    /// record, which a service writes only after a migration wait (Spec
+    /// 110, Migration Wait).
+    pub(crate) fn service_health(&self, instance_id: &str) -> Result<Health, Unavailable> {
+        let profile = self
+            .profile
+            .as_deref()
+            .map_err(|err| Unavailable(err.clone()))?;
+        let server = Server {
+            instance_id: instance_id.to_owned(),
+            api_path: DEFAULT_API_PATH.to_owned(),
+            base_path: String::new(),
+            url: None,
+            coordinator: None,
+        };
+        Ok(self.dial(profile, &server)?.1)
+    }
+
+    /// Returns the address a browser opens, of the server that a check
+    /// accepts, or None when no server answers or it has no TCP listener.
+    #[cfg(windows)]
+    pub(super) fn browser_url(&self) -> Option<String> {
+        self.report().ok()?.url
+    }
+
+    /// Sets the password of the user user_id to password, as the desktop
+    /// user, over a checked connection. Only the app sends this request;
+    /// the window refuses it to pages.
+    pub(crate) fn reset_password(&self, user_id: &str, password: &str) -> Result<(), String> {
+        if user_id.is_empty()
+            || !user_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err("The desktop user ID of the settings file is not valid.".to_owned());
+        }
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/users/{user_id}/reset-password",
+            connection.api_path.trim_end_matches('/')
+        );
+        let body = serde_json::to_vec(&serde_json::json!({ "newPassword": password }))
+            .map_err(|err| err.to_string())?;
+        call(&connection.socket, "POST", &target, &body)
+    }
+
+    /// Returns a checked connection to the server, with the server and its
+    /// health. It tries the server it found before first, and reads the
+    /// discovery records again when that one no longer answers.
+    fn reach(&self) -> Result<(Socket, Server, Health), Unavailable> {
         let profile = self
             .profile
             .as_deref()
             .map_err(|err| Unavailable(err.clone()))?;
         let known = self.server.lock().unwrap().clone();
         if let Some(server) = known
-            && let Ok(socket) = self.dial(profile, &server)
+            && let Ok((socket, health)) = self.dial(profile, &server)
         {
-            return Ok(server.connection(socket));
+            return Ok((socket, server, health));
         }
-        let (socket, server) = self.locate(profile)?;
-        let connection = server.connection(socket);
-        *self.server.lock().unwrap() = Some(server);
-        Ok(connection)
-    }
-
-    /// Returns the address a browser opens, of the server that a check
-    /// accepts, or None when no server answers or it has no TCP listener.
-    // Only Windows offers the browser yet, when WebView2 cannot show the
-    // window.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub(super) fn browser_url(&self) -> Option<String> {
-        self.connect().ok()?;
-        self.server.lock().unwrap().as_ref()?.url.clone()
+        let (socket, server, health) = self.locate(profile)?;
+        *self.server.lock().unwrap() = Some(server.clone());
+        Ok((socket, server, health))
     }
 
     /// Returns a checked connection to the server that a discovery record of
-    /// profile names, with that server.
-    fn locate(&self, profile: &str) -> Result<(Socket, Server), Unavailable> {
+    /// profile names, with that server and its health.
+    fn locate(&self, profile: &str) -> Result<(Socket, Server, Health), Unavailable> {
         // The records count only in a private runtime folder.
         os::check_folders(&self.desktop, &self.run)?;
         let records = self.records(profile).map_err(|err| {
@@ -169,9 +270,10 @@ impl Locator {
                 api_path: record.api_path,
                 base_path: record.base_path,
                 url: record.url,
+                coordinator: record.coordinator,
             };
             match self.dial(profile, &server) {
-                Ok(socket) => return Ok((socket, server)),
+                Ok((socket, health)) => return Ok((socket, server, health)),
                 Err(err) => last = err,
             }
         }
@@ -210,8 +312,8 @@ impl Locator {
     }
 
     /// Connects to the local socket of profile and checks that server
-    /// answers on it.
-    fn dial(&self, profile: &str, server: &Server) -> Result<Socket, Unavailable> {
+    /// answers on it, with the health it reports.
+    fn dial(&self, profile: &str, server: &Server) -> Result<(Socket, Health), Unavailable> {
         let path = self
             .run
             .join(format!("{}.sock", &profile[..PROFILE_KEY_LENGTH]));
@@ -246,7 +348,12 @@ impl Server {
 /// local socket at path, without a credential. It fails unless the server
 /// serves profile and is the instance of server, and leaves the connection
 /// ready for the next request.
-fn check(socket: Socket, profile: &str, server: &Server, path: &Path) -> io::Result<Socket> {
+fn check(
+    socket: Socket,
+    profile: &str,
+    server: &Server,
+    path: &Path,
+) -> io::Result<(Socket, Health)> {
     socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
     socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
     let target = format!("{}/health", server.api_path.trim_end_matches('/'));
@@ -284,7 +391,42 @@ fn check(socket: Socket, profile: &str, server: &Server, path: &Path) -> io::Res
     }
     socket.set_read_timeout(None)?;
     socket.set_write_timeout(None)?;
-    Ok(socket)
+    Ok((socket, health))
+}
+
+/// Sends method for target on socket, with body as JSON unless it is empty,
+/// and returns Ok when the server answers 200, else the server's message.
+fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), String> {
+    let (status, reply) = exchange(socket, method, target, body)
+        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+    if status == 200 {
+        return Ok(());
+    }
+    Err(serde_json::from_slice::<ApiError>(&reply)
+        .map(|err| err.message)
+        .unwrap_or_else(|_| format!("Dagu answered {status}")))
+}
+
+/// Sends a request on socket, and returns the status of the reply, with
+/// its body unless the status is 200.
+fn exchange(
+    socket: &Socket,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> io::Result<(u16, Vec<u8>)> {
+    socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
+    socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
+    let json: &[(&str, &[u8])] = &[("Content-Type", b"application/json")];
+    let headers: &[(&str, &[u8])] = if body.is_empty() { &[] } else { json };
+    http::write_request(&mut &*socket, method, target, headers, body, true)?;
+    let mut reader = BufReader::new(socket);
+    let head = http::read_head(&mut reader)?;
+    if head.status == 200 {
+        return Ok((head.status, Vec::new()));
+    }
+    let reply = http::read_limited(http::body(reader, &head, method)?, MAX_ERROR_SIZE)?;
+    Ok((head.status, reply))
 }
 
 /// Reads the ID of the desktop profile from the settings file at path, or
@@ -329,7 +471,7 @@ pub(super) mod testing {
 
     pub(in crate::window) const PROFILE: &str =
         "3c9e000000000000000000000000000000000000000000000000000000000a41";
-    const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
+    pub(in crate::window) const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
 
     /// A request that the fake server received.
     #[derive(Debug)]
@@ -371,7 +513,7 @@ pub(super) mod testing {
                 .create(run.join("web-servers"))
                 .unwrap();
             let record = format!(
-                r#"{{"instanceId": "{INSTANCE}", "profileId": "{PROFILE}", "basePath": "{base_path}", "apiPath": "{base_path}/api/v1", "localSocket": true, "url": "http://127.0.0.1:8080"}}"#
+                r#"{{"instanceId": "{INSTANCE}", "profileId": "{PROFILE}", "basePath": "{base_path}", "apiPath": "{base_path}/api/v1", "localSocket": true, "url": "http://127.0.0.1:8080", "coordinator": "127.0.0.1:50055"}}"#
             );
             std::fs::write(
                 run.join("web-servers").join(format!("{INSTANCE}.json")),
@@ -431,7 +573,9 @@ pub(super) mod testing {
             reader.read_exact(&mut body).unwrap();
             let request = Received { head, body };
             if request.head.starts_with(health) {
-                let health = format!(r#"{{"instanceId": "{INSTANCE}", "profileId": "{profile}"}}"#);
+                let health = format!(
+                    r#"{{"instanceId": "{INSTANCE}", "profileId": "{profile}", "scheduler": "active"}}"#
+                );
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{health}",
                     health.len()
@@ -458,14 +602,25 @@ mod tests {
         Vec::new()
     }
 
+    fn ok(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec()
+    }
+
     #[test]
     fn connect_checks_the_server() {
-        let desktop = Desktop::new(PROFILE, no_reply);
+        let desktop = Desktop::new(PROFILE, ok);
         let connection = desktop.locator().connect().unwrap();
         assert_eq!(connection.api_path, "/api/v1");
-        assert_eq!(
-            desktop.locator().browser_url().as_deref(),
-            Some("http://127.0.0.1:8080")
+        let report = desktop.locator().report().unwrap();
+        assert_eq!(report.url.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(report.coordinator.as_deref(), Some("127.0.0.1:50055"));
+        assert_eq!(report.health.scheduler.as_deref(), Some("active"));
+        assert_eq!(report.refused, None);
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request.head.starts_with("GET /api/v1/auth/me "),
+            "{}",
+            request.head
         );
 
         let other = Desktop::new(
@@ -479,5 +634,47 @@ mod tests {
         fs::set_permissions(shared.run(), fs::Permissions::from_mode(0o755)).unwrap();
         let err = shared.locator().connect().err().unwrap();
         assert!(err.0.contains("must be private"), "{}", err.0);
+    }
+
+    // A service that waits to migrate answers health before it writes its
+    // discovery record.
+    #[test]
+    fn service_health_needs_no_record() {
+        let desktop = Desktop::new(PROFILE, no_reply);
+        let records = desktop.run().join(RECORDS_FOLDER);
+        fs::remove_dir_all(&records).unwrap();
+
+        let health = desktop.locator().service_health(testing::INSTANCE).unwrap();
+
+        assert_eq!(health.scheduler.as_deref(), Some("active"));
+        assert!(desktop.locator().report().is_err());
+        assert!(desktop.locator().service_health("other").is_err());
+    }
+
+    #[test]
+    fn reset_password_posts_the_password() {
+        let desktop = Desktop::new(PROFILE, ok);
+
+        desktop
+            .locator()
+            .reset_password("7f3a91e0", "password-1")
+            .unwrap();
+
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("POST /api/v1/users/7f3a91e0/reset-password "),
+            "{}",
+            request.head
+        );
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["newPassword"], "password-1");
+        assert!(
+            desktop
+                .locator()
+                .reset_password("../x", "password-1")
+                .is_err()
+        );
     }
 }

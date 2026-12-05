@@ -1,0 +1,82 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The Settings page. It may call only the commands that
+// capabilities/settings.json grants, and receives no credential: the app
+// shows the peer token and the browser password in native dialogs.
+'use strict';
+
+(() => {
+  const invoke = (command, args) =>
+    window.__TAURI_INTERNALS__.invoke(command, args);
+  const element = (id) => document.getElementById(id);
+  const say = (text) => {
+    element('status').textContent = text;
+  };
+
+  // Whether the port field holds an edit that is not saved yet.
+  let portEdited = false;
+
+  async function load() {
+    const view = await invoke('read_settings');
+    element('open-at-login').checked = view.openAtLogin;
+    if (!portEdited) {
+      element('port').value = view.port ?? '';
+    }
+    element('url').textContent = view.url
+      ? `Browsers open Dagu at ${view.url}.`
+      : 'Browsers cannot reach Dagu now.';
+    element('coordinator').checked = view.coordinator;
+    element('coordinator-address').textContent =
+      view.coordinatorAddress ?? 'Not running';
+    element('ca-file').textContent = view.caFile ?? 'Not created yet';
+  }
+
+  // Runs command, then says done and shows the settings again, or says
+  // why it failed. A save that restarts Dagu returns once Dagu runs again.
+  async function run(command, args, done = '') {
+    say(done ? 'Saving…' : '');
+    try {
+      await invoke(command, args);
+      say(done);
+      await load();
+    } catch (err) {
+      say(String(err));
+    }
+  }
+
+  element('open-at-login').addEventListener('change', (event) =>
+    run('save_open_at_login', { enabled: event.target.checked }, 'Saved.'),
+  );
+  element('port').addEventListener('input', () => {
+    portEdited = true;
+  });
+  element('port-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    portEdited = false;
+    const port = Number(element('port').value);
+    run('save_port', { port }, 'Saved.');
+  });
+  element('coordinator').addEventListener('change', (event) =>
+    run(
+      'save_coordinator',
+      { enabled: event.target.checked },
+      'Saved.',
+    ),
+  );
+  // Each button's ID is its command's name, with hyphens.
+  for (const command of [
+    'show_peer_token',
+    'show_browser_password',
+    'change_browser_password',
+  ]) {
+    element(command.replaceAll('_', '-')).addEventListener('click', () =>
+      run(command),
+    );
+  }
+
+  // Dagu may have changed since the page last read it, as when the tray
+  // started it.
+  window.addEventListener('focus', () => load().catch(() => {}));
+  load().catch((err) => say(String(err)));
+})();
