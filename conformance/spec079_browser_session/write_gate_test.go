@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -432,8 +433,10 @@ func TestSessionWriteGateHolds(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gate.Kill())
 
-	require.Eventually(t, func() bool {
+	var last atomic.Pointer[harness.Result]
+	if !assert.Eventually(t, func() bool {
 		listed := g.session("", "list")
+		last.Store(listed)
 		var sessions struct {
 			Sessions []struct {
 				ID    string `json:"id"`
@@ -449,7 +452,26 @@ func TestSessionWriteGateHolds(t *testing.T) {
 			}
 		}
 		return false
-	}, 20*time.Second, 200*time.Millisecond, "the session ends")
+	}, 20*time.Second, 200*time.Millisecond, "the session ends") {
+		// Retiring closes the browser, removes its profile, and then marks the
+		// session ended, but reports no error. What is left shows the step it
+		// had not finished, so a slow retire can be told from a stuck one.
+		if listed := last.Load(); listed != nil {
+			t.Logf("last list:\n%s%s", listed.Stdout(), listed.Stderr())
+		}
+		var left struct {
+			State       string `json:"state"`
+			UserDataDir string `json:"userDataDir"`
+		}
+		data, _ = os.ReadFile(matches[0])
+		_ = json.Unmarshal(data, &left)
+		_, profileErr := os.Stat(left.UserDataDir)
+		response, probeErr := http.Get(opened.CDPURL + "/json/version") //nolint:noctx // a probe of a local browser
+		if probeErr == nil {
+			_ = response.Body.Close()
+		}
+		t.Fatalf("record state %q; browser probe: %v; profile %s: %v", left.State, probeErr, left.UserDataDir, profileErr)
+	}
 	if response, err := http.Get(opened.CDPURL + "/json/version"); err == nil { //nolint:noctx // a probe of a local browser
 		_ = response.Body.Close()
 		t.Error("the browser still answers")
