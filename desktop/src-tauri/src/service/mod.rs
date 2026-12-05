@@ -30,6 +30,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use credentials::Keychain;
+pub(crate) use os::desktop_folder;
+#[cfg(unix)]
+pub(crate) use os::owned_folder;
 use supervisor::Supervisor;
 
 /// The argument that runs the app as the service host.
@@ -137,16 +140,16 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod testing {
+pub(crate) mod testing {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A Desktop folder of a test, removed when the test ends.
-    pub(super) struct TestDir(pub(super) PathBuf);
+    pub(crate) struct TestDir(pub(crate) PathBuf);
 
     impl TestDir {
-        pub(super) fn new() -> Self {
+        pub(crate) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let name = format!(
                 "dagu-desktop-{}-{}",

@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod service;
+mod window;
 
 fn main() {
     if std::env::args_os()
@@ -13,7 +14,5 @@ fn main() {
     {
         std::process::exit(service::run());
     }
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("Dagu Desktop failed to start");
+    window::run();
 }
