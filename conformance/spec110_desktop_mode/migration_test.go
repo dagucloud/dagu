@@ -45,7 +45,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the step is a POSIX command")
 	}
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	root := t.TempDir()
 	started, release := filepath.Join(root, "started"), filepath.Join(root, "release")
@@ -94,9 +94,9 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 }
 
 // migrationEnv is the environment of a desktop service with projects on,
-// which serves the local socket and listens on port of 127.0.0.1.
+// whose web server listens on port of 127.0.0.1.
 func migrationEnv(port int) []string {
-	return append(append(serverEnv(port), projectsEnv...), socketServerEnv...)
+	return append(serverEnv(port), projectsEnv...)
 }
 
 // pollHealth waits until the health of api, which client reaches, answers
