@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
@@ -452,6 +453,117 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 	require.EqualError(t, err, "includeDownstream requires stepName")
 }
 
+// retryFixture serves the Dagu API over file stores holding one failed run
+// that a retry already moved from an earlier attempt to a latest one. A queue
+// for the DAG makes a retry enqueue instead of launching a process.
+type retryFixture struct {
+	svc     *Service
+	runs    *persis.DAGRunRepository
+	earlier string
+	latest  string
+}
+
+const retryFixtureDAGName = "nightly"
+
+func newRetryFixture(t *testing.T) *retryFixture {
+	t.Helper()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
+	cfg.Paths.QueueDir = filepath.Join(dataDir, "queue")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	cfg.Queues.Enabled = true
+	cfg.Queues.Config = []config.QueueConfig{{Name: retryFixtureDAGName, MaxActiveRuns: 1}}
+
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	queueStore := persiststore.NewQueueStore(persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionQueue))
+	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	api := frontendapi.New(dags, runs, queueStore, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+
+	dag, err := spec.LoadYAML(ctx, []byte("name: "+retryFixtureDAGName+"\nsteps:\n  - name: main\n    run: \"false\"\n"))
+	require.NoError(t, err)
+	fixture := &retryFixture{svc: &Service{api: api}, runs: runs}
+	for i, retry := range []bool{false, true} {
+		attempt, err := runs.CreateAttempt(ctx, dag, time.Now().Add(time.Duration(i-2)*time.Minute), "run-1", persis.DAGRunCreateAttemptOptions{Retry: retry})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		status := ir.InitialStatus(dag)
+		status.DAGRunID = "run-1"
+		status.AttemptID = attempt.ID()
+		status.Status = ir.Failed
+		status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+		if retry {
+			fixture.latest = attempt.ID()
+		} else {
+			fixture.earlier = attempt.ID()
+		}
+	}
+	return fixture
+}
+
+func (f *retryFixture) status(t *testing.T) ir.Status {
+	t.Helper()
+
+	attempt, err := f.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(retryFixtureDAGName, "run-1"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatusUncached(context.Background())
+	require.NoError(t, err)
+	return status.Status
+}
+
+// A retry bound to an attempt is queued only while that attempt is the run's
+// latest; otherwise it changes nothing and names the latest attempt.
+func TestRetryBoundToAttempt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		attemptID  func(*retryFixture) string
+		wantReason string
+	}{
+		{name: "unbound", attemptID: func(*retryFixture) string { return "" }},
+		{name: "latest", attemptID: func(f *retryFixture) string { return f.latest }},
+		{name: "earlier", attemptID: func(f *retryFixture) string { return f.earlier }, wantReason: "attempt_superseded"},
+		{name: "unknown", attemptID: func(*retryFixture) string { return "no-such-attempt" }, wantReason: "attempt_not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRetryFixture(t)
+			args := map[string]any{"action": executeActionRetry, "name": retryFixtureDAGName, "dagRunId": "run-1"}
+			if attemptID := tt.attemptID(fixture); attemptID != "" {
+				args["attemptId"] = attemptID
+			}
+			raw, err := json.Marshal(args)
+			require.NoError(t, err)
+
+			result, err := fixture.svc.executeTool(context.Background(), &mcpsdk.CallToolRequest{
+				Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw},
+			})
+			require.NoError(t, err)
+
+			output := structuredMap(t, result)
+			if tt.wantReason == "" {
+				require.False(t, result.IsError, output["message"])
+				require.Equal(t, ir.Queued, fixture.status(t))
+				return
+			}
+			require.True(t, result.IsError)
+			require.Equal(t, executeErrorConflict, output["code"])
+			require.Equal(t, tt.wantReason, output["reason"])
+			require.Equal(t, map[string]any{"attemptId": fixture.latest}, output["details"])
+			require.Equal(t, ir.Failed, fixture.status(t))
+		})
+	}
+}
+
 func TestExecuteInputValidation(t *testing.T) {
 	t.Parallel()
 
@@ -491,7 +603,7 @@ func TestExecuteInputValidation(t *testing.T) {
 		{name: "reject rejects inputs", input: `{"action":"reject","name":"etl","dagRunId":"run-1","stepName":"gate","inputs":{}}`, wantField: executeFieldInputs},
 		{name: "approve rejects reason", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","reason":"no"}`, wantField: executeFieldReason},
 		{name: "approve rejects downstream", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","includeDownstream":true}`, wantField: executeFieldIncludeDownstream},
-		{name: "retry rejects attempt ID", input: `{"action":"retry","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldAttemptID},
+		{name: "stop rejects attempt ID", input: `{"action":"stop","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldAttemptID},
 		{name: "stop rejects sub-DAG run ID", input: `{"action":"stop","name":"etl","dagRunId":"run-1","subDAGRunId":"child-1"}`, wantField: executeFieldSubDAGRunID},
 	}
 

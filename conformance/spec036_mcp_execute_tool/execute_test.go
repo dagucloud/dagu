@@ -443,6 +443,49 @@ func TestExecuteRefusesDecisionFromEarlierAttempt(t *testing.T) {
 	require.False(t, result.IsError)
 }
 
+// A retry records a new attempt, so a later retry based on the attempt read
+// before it is refused and starts nothing.
+func TestExecuteRefusesRetryFromEarlierAttempt(t *testing.T) {
+	t.Parallel()
+	const dagName = "mcp_execute_retry_attempt"
+
+	server := mcptest.NewServer(t)
+	dagRunID := server.CreateCompletedRun(t, dagName)
+	session := server.Connect(t, "")
+	earlier := requireAttemptID(t, readRun(t, session, dagName, dagRunID, ""))
+
+	result := callExecute(t, session, map[string]any{
+		"action":    "retry",
+		"name":      dagName,
+		"dagRunId":  dagRunID,
+		"attemptId": earlier,
+	})
+	require.False(t, result.IsError)
+
+	var current string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		run, ok := pollRun(t, c, session, dagName, dagRunID)
+		if !ok {
+			return
+		}
+		current, _ = run["attemptId"].(string)
+		assert.NotEqual(c, earlier, current)
+		assert.Equal(c, "succeeded", run["statusLabel"])
+	}, mcptest.Timeout, 250*time.Millisecond, "the retried run never succeeded in a new attempt")
+
+	result = callExecute(t, session, map[string]any{
+		"action":    "retry",
+		"name":      dagName,
+		"dagRunId":  dagRunID,
+		"attemptId": earlier,
+	})
+	requireExecuteError(t, result, "conflict", "")
+	output := mcptest.StructuredMap(t, result)
+	require.Equal(t, "attempt_superseded", output["reason"])
+	require.Equal(t, map[string]any{"attemptId": current}, output["details"])
+	require.Equal(t, current, requireAttemptID(t, readRun(t, session, dagName, dagRunID, "")))
+}
+
 func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	t.Parallel()
 	const (

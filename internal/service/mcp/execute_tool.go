@@ -180,7 +180,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"attemptId": {
 				"type": "string",
-				"description": "For approve, reject, and push_back: the attemptId from the dagu_read run details the decision is based on. The decision is refused with conflict when the run has moved to another attempt since that read."
+				"description": "For retry, approve, reject, and push_back: the attemptId from the dagu_read run details the action is based on. The action is refused with conflict, and details.attemptId names the run's current attempt, when the run has moved to another attempt since that read. Without it, retry applies to the run's latest attempt."
 			},
 			"wait": {
 				"type": "boolean",
@@ -724,8 +724,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		switch {
 		case input.SubDAGRunID != "":
 			return executeInputError("The subDAGRunId field is only valid for approve, reject, and push_back.", executeFieldSubDAGRunID)
-		case input.AttemptID != "":
-			return executeInputError("The attemptId field is only valid for approve, reject, and push_back.", executeFieldAttemptID)
+		case input.AttemptID != "" && input.Action != executeActionRetry:
+			return executeInputError("The attemptId field is only valid for retry, approve, reject, and push_back.", executeFieldAttemptID)
 		}
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {

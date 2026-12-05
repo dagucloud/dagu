@@ -61,7 +61,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `subDAGRunId` | string | Optional for `approve`, `reject`, and `push_back`. | Sub-DAG run of `dagRunId` that owns the waiting step. |
 | `inputs` | object | Optional for `approve` and `push_back`. | Values for the waiting step. |
 | `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
-| `attemptId` | string | Optional for `approve`, `reject`, and `push_back`. | Attempt the decision is based on. |
+| `attemptId` | string | Optional for `retry`, `approve`, `reject`, and `push_back`. | Attempt the retry or decision is based on. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
 | `from`, `to`, `by`, `slots`, `rerun` | string, string, string, array of strings, string | Optional for `backfill`. | The slots to backfill, as for `dagu backfill start` ([Spec 086](086-backfill.md)). |
 | `maxConcurrency`, `onFailure` | integer, string | Optional for `backfill` and `backfill_resume`. | Runs of the backfill at once, and `stop` or `continue` after a slot fails. |
@@ -85,8 +85,9 @@ Rules:
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
   `targetType=dag`; `queue` is valid only for `enqueue`; `includeDownstream` is
   valid only for `retry`; `stepName` is valid only for `retry`, `approve`,
-  `reject`, and `push_back`; `subDAGRunId` and `attemptId` are valid only for
-  `approve`, `reject`, and `push_back`; `inputs` is valid only for `approve`
+  `reject`, and `push_back`; `subDAGRunId` is valid only for `approve`,
+  `reject`, and `push_back`; `attemptId` is valid only for `retry`, `approve`,
+  `reject`, and `push_back`; `inputs` is valid only for `approve`
   and `push_back`; and `reason` is valid only for `reject`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
@@ -115,6 +116,28 @@ Rules:
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
 | `add_worker` | Returns join readiness and, with `address`, creates a worker invite, as [Spec 108](108-peer-transport.md) §MCP Action states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+
+### Retry
+
+`retry` retries the latest attempt of the run that `name` and `dagRunId`
+identify.
+
+Rules:
+
+- Without `attemptId`, the retry applies to whichever attempt is the run's
+  latest when the call is handled.
+- When `attemptId` is given and is not the run's latest attempt, which the
+  Spec 021 run detail reports as `attemptId`, the call fails with `conflict`,
+  starts nothing, and reports the latest attempt as `details.attemptId`.
+  `reason` is `attempt_superseded` when `attemptId` names an earlier attempt
+  of the run, and `attempt_not_found` when the run has no such attempt. A
+  client passes the `attemptId` it read, so a retry based on that read does
+  not retry an attempt made after it, such as one an automatic retry or
+  another caller started.
+- A retry of a DAG that runs through a queue admits the named attempt only
+  while it is still the latest. A retry that starts a process or dispatches
+  to a worker checks the attempt just before it starts, so an attempt created
+  between that check and the start is not detected.
 
 ### Backfill actions
 
@@ -285,6 +308,32 @@ Retry one step and its downstream steps:
   "dagRunId": "20260701T010000Z",
   "stepName": "load",
   "includeDownstream": true
+}
+```
+
+Retry a run based on a read of attempt `att-2`:
+
+```json
+{
+  "action": "retry",
+  "name": "nightly-report",
+  "dagRunId": "20260701T010000Z",
+  "attemptId": "att-2"
+}
+```
+
+When the run has moved to attempt `att-3` since that read, the call fails:
+
+```json
+{
+  "code": "conflict",
+  "message": "DAG-run nightly-report:20260701T010000Z is at attempt att-3, not att-2; read the run again before retrying",
+  "action": "retry",
+  "targetType": "run",
+  "dagName": "nightly-report",
+  "dagRunId": "20260701T010000Z",
+  "reason": "attempt_superseded",
+  "details": {"attemptId": "att-3"}
 }
 ```
 

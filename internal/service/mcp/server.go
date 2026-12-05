@@ -249,7 +249,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result.",
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; pass the run's attemptId from dagu_read so a retry based on a stale read is refused instead of retrying a newer attempt; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result.",
 		InputSchema: executeToolInputSchema(),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
@@ -780,19 +780,43 @@ func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) error {
 	if input.IncludeDownstream {
 		body.IncludeDownstream = &input.IncludeDownstream
 	}
+	if input.AttemptID != "" {
+		body.AttemptId = &input.AttemptID
+	}
 	resp, err := svc.api.RetryDAGRun(ctx, daguapi.RetryDAGRunRequestObject{
 		Name:     daguapi.DAGName(input.Name),
 		DagRunId: daguapi.DAGRunId(input.DAGRunID),
 		Body:     body,
 	})
 	if err != nil {
-		return err
+		return retryAttemptConflict(err)
 	}
 	switch resp.(type) {
 	case daguapi.RetryDAGRun200Response, *daguapi.RetryDAGRun200Response:
 		return nil
 	default:
 		return fmt.Errorf("unexpected retry DAG-run response %T", resp)
+	}
+}
+
+// retryAttemptConflict reports a retry refused because its attempt is not the
+// run's latest as a conflict that names the latest attempt, the way a step
+// decision does. Other errors pass through.
+func retryAttemptConflict(err error) error {
+	apiErr, ok := errors.AsType[*frontendapi.Error](err)
+	if !ok || apiErr.HTTPStatus != http.StatusConflict {
+		return err
+	}
+	latest, ok := apiErr.Details["attemptId"].(string)
+	if !ok {
+		return err
+	}
+	reason, _ := apiErr.Details["reason"].(string)
+	return &executeToolError{
+		Code:    executeErrorConflict,
+		Message: apiErr.Message,
+		Reason:  reason,
+		Details: map[string]any{"attemptId": latest},
 	}
 }
 
