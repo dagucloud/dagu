@@ -62,9 +62,10 @@ func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
 // setEffectiveTrust gives each step its effective value of Untrusted (Spec 103,
 // "Default of the key"). In a DAG that has an agent.run step, a step that runs a
 // process is untrusted, unless it has untrusted: false. Secrets do not change
-// the default. In another DAG, the key decides alone.
+// the default. In another DAG, the key decides alone. A DAG of type: agent
+// refuses agent.run, so the default does not apply there.
 func setEffectiveTrust(dag *ir.DAG) {
-	if !dag.HasAgentRunStep() {
+	if !dag.HasAgentRunStep() || dag.IsAgent() {
 		return
 	}
 	eachTrustStep(dag, func(_ string, step *ir.Step) {
@@ -246,8 +247,12 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
 		}
 		// The runtime path of an untrusted step is not yet tested for the
-		// agent loop, so the key is refused there.
-		if step.IsUntrusted() && dag.IsAgent() {
+		// agent loop, so the key and agent.run are refused there.
+		switch {
+		case step.AgentRun != nil && dag.IsAgent():
+			errs = append(errs, ir.NewValidationError(ts.path+".action", nil,
+				errors.New("agent.run is not supported in a DAG of type: agent")))
+		case step.IsUntrusted() && dag.IsAgent():
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
 		}

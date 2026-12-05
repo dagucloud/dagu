@@ -1969,3 +1969,34 @@ tasks:
 		`field 'steps[2].run': step "gate" refers to the secret "GIT_TOKEN", which it does not get; add GIT_TOKEN to the secrets of the step`,
 	}, got)
 }
+
+// agent.run in a DAG of type: agent gets an error that names the action, and
+// the other steps of that DAG keep the key as the only source of their trust.
+func TestStepTrustAgentRunInAgentDAG(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: check
+    run: ./check.sh
+tasks:
+  - name: done
+    description: The review is done.
+`)
+	require.Error(t, err)
+	var got []string
+	for _, buildErr := range dag.BuildErrors {
+		got = append(got, buildErr.Error())
+	}
+	assert.Equal(t, []string{
+		"field 'steps[0].action': agent.run is not supported in a DAG of type: agent",
+		"field 'steps.review.action': " + agentRunRefused,
+	}, got)
+}
