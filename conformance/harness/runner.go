@@ -213,6 +213,20 @@ func (r *Runner) RunWithStdin(env []string, stdin io.Reader, args ...string) *Re
 // StartWithEnv starts the configured Dagu binary and returns without waiting.
 func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	r.t.Helper()
+	return r.start(env, nil, args...)
+}
+
+// StartWithStdin starts the configured Dagu binary with stdin as its
+// standard input and returns without waiting. The caller retains ownership
+// of stdin. A file, rather than a reader, lets the command's exit end the
+// wait for it whether or not stdin reaches its end.
+func (r *Runner) StartWithStdin(env []string, stdin *os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, args...)
+}
+
+func (r *Runner) start(env []string, stdin *os.File, args ...string) *Process {
+	r.t.Helper()
 
 	stdout := &lockedBuffer{}
 	stderr := &lockedBuffer{}
@@ -220,6 +234,9 @@ func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	proc, err := cmdutil.StartManagedProcess(cmd)

@@ -84,6 +84,11 @@ type Context struct {
 	// desktopCoordinator is the coordinator of the Dagu Desktop service
 	// that clients of this process reach, or nil.
 	desktopCoordinator *desktopCoordinator
+	// stopping ends the desktop service, when its lifeline closes or a
+	// stopping signal arrives, and unwatchStop stops watching for both.
+	// Both are nil for any other command.
+	stopping    context.Context
+	unwatchStop context.CancelFunc
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -311,6 +316,18 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
 		logPeerTransport(ctx, commandName, desktopCoord.clientConfig(cfg))
 	}
+	// The desktop service watches its lifeline and the stopping signals from
+	// here, so that a stop also ends a wait for the profile's locks or for a
+	// migration, and none is lost before its services start.
+	var (
+		stopping    context.Context
+		unwatchStop context.CancelFunc
+	)
+	startCtx := ctx
+	if isDesktopService(cfg) {
+		stopping, unwatchStop = watchStop(ctx, watchLifeline(os.Stdin))
+		startCtx = stopping
+	}
 	// Before any listener opens, the migration gate included, and before the
 	// scheduler takes its lock.
 	if commandName == "start-all" {
@@ -331,8 +348,8 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		if instance, err = newServerInstance(ctx, cfg, locks); err != nil {
 			return nil, err
 		}
-		if profile, err = holdProfile(ctx, cfg, instance.profileID, locks); err != nil {
-			return nil, err
+		if profile, err = holdProfile(startCtx, cfg, instance.profileID, locks); err != nil {
+			return nil, startError(startCtx, err)
 		}
 		defer func() {
 			if !built {
@@ -346,8 +363,8 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(ctx, cmd.Name(), scope, cfg); err != nil {
-			return nil, err
+		if err := migrateState(startCtx, cmd.Name(), scope, cfg); err != nil {
+			return nil, startError(startCtx, err)
 		}
 	}
 	serverStores := file.NewServerStores(cfg)
@@ -514,6 +531,8 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		profile:             profile,
 		records:             records,
 		desktopCoordinator:  desktopCoord,
+		stopping:            stopping,
+		unwatchStop:         unwatchStop,
 	}, nil
 }
 
@@ -546,6 +565,13 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 	}
 
 	configLoaderOpts = append(configLoaderOpts, config.WithFlags(setFlags(cmd, flags)))
+	service, err := runsDesktopService(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if service {
+		configLoaderOpts = append(configLoaderOpts, config.WithDesktopService())
+	}
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
@@ -893,6 +919,10 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		ctx, err := NewContext(cmd, flags)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
+		}
+		if errors.Is(err, errStoppedStarting) {
+			// The desktop service stopped before it started.
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("initialization error: %w", err)

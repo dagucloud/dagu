@@ -116,6 +116,7 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.serviceRegistry = nil
 	unit.SetClock(s.clock)
 	unit.dagExecutor.openCodeHost = s.dagExecutor.openCodeHost
+	unit.SetAdmission(s.admission)
 	return unit, nil
 }
 
@@ -534,7 +535,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 // scheduler may not dispatch, or holds its ticks after a wake, the unit
 // waits for the scheduler's next tick, which recovers what it missed.
 func (u *projectUnits) firstTick(r *unit) {
-	if u.parent.leaseExpired(r.ctx) || u.parent.wakeHeld(r.ctx) {
+	if u.parent.leaseExpired(r.ctx) || u.parent.admissionClosed() || u.parent.wakeHeld(r.ctx) {
 		return
 	}
 	r.ticked = r.scheduler.tickUnit(r.ctx, r.scheduler.clock().Truncate(time.Minute))

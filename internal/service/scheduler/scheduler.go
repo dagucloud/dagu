@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -143,6 +144,9 @@ type Scheduler struct {
 	incidentMonitor   *chatbridge.NotificationMonitor
 	publicWebhooks    *publicwebhook.Service
 	folderWatcher     *folderWatcher // Starts runs for files arriving in watched folders
+	// admission, while closed, holds every tick and every queued run; nil
+	// admits them.
+	admission *intake.Gate
 	// scope is the project the scheduler schedules.
 	scope scope
 	// events records the run events of the scheduler's project; nil when
@@ -642,6 +646,14 @@ func (s *Scheduler) DisableSignalHandling() {
 // SetOpenCodeHost enables the process-owned managed OpenCode service.
 func (s *Scheduler) SetOpenCodeHost(host *opencodehost.Host) {
 	s.dagExecutor.openCodeHost = host
+}
+
+// SetAdmission makes the scheduler, and the units of the other projects,
+// fire no schedule and dequeue no queued run while gate refuses admission.
+// Queued runs stay queued. It is called before Start.
+func (s *Scheduler) SetAdmission(gate *intake.Gate) {
+	s.admission = gate
+	s.queueProcessor.admission = gate
 }
 
 func (s *Scheduler) registerStartupCancel(cancel context.CancelFunc) bool {
@@ -1236,7 +1248,7 @@ func (s *Scheduler) waitForTick(ctx context.Context, sig chan os.Signal, timer *
 }
 
 func (s *Scheduler) runTickSafely(ctx context.Context, tickTime time.Time) time.Time {
-	if s.leaseExpired(ctx) {
+	if s.leaseExpired(ctx) || s.admissionClosed() {
 		return tickTime
 	}
 	processed := s.tickUnit(ctx, tickTime)
@@ -1281,7 +1293,7 @@ func (s *Scheduler) runTick(ctx context.Context, tickTime time.Time) {
 // first, as a late tick recovers it. A unit that started during the hold
 // runs them from the minute it started in. It returns the last tick run.
 func (s *Scheduler) runHeldTicks(ctx context.Context, since time.Time) time.Time {
-	if s.leaseExpired(ctx) {
+	if s.leaseExpired(ctx) || s.admissionClosed() {
 		return since.Truncate(time.Minute)
 	}
 	processed := s.heldTicksUnit(ctx, since)
@@ -1329,6 +1341,13 @@ func (s *Scheduler) leaseExpired(ctx context.Context) bool {
 	}
 	logger.Warn(ctx, "Skipping scheduler tick: scheduler lock lease expired")
 	return true
+}
+
+// admissionClosed reports whether the service admits no run, so that no
+// tick runs, as when the scheduler has stopped.
+func (s *Scheduler) admissionClosed() bool {
+	_, closed := s.admission.Closed()
+	return closed
 }
 
 // wakeHeld reports whether the scheduler holds its ticks after a wake.

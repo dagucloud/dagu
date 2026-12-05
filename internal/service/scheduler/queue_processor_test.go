@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
@@ -506,6 +507,27 @@ func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
 	assert.Empty(t, items)
+}
+
+// While the service admits no run, a pass hands out no queued run and leaves
+// it queued.
+func TestQueueProcessor_ProcessQueueItems_HoldsRunsWhileAdmissionClosed(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admission-closed-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	f.enqueueRuns(1)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	f.processor.admission = gate
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	assert.Zero(t, dispatcher.callCount.Load())
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
 }
 
 func TestQueueProcessor_ProcessQueueItems_FailsClosedOnLeaseCountError(t *testing.T) {
