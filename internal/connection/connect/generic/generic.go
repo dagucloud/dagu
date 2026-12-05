@@ -187,29 +187,27 @@ func transportMayPass(err error) bool {
 
 // AuthorizationParams returns the app's authorization parameters over the
 // defaults of the host of its authorization URL, so a value the app sets
-// wins.
+// wins. A name that the authorization URL's own query has keeps that
+// value, since a request sends each parameter once (RFC 6749, section
+// 3.1).
 func (p *Provider) AuthorizationParams(app *connection.App, _ *connection.Connection) []oauth2.AuthCodeOption {
+	var host string
+	var query url.Values
+	if app.Endpoints != nil {
+		if u, err := url.Parse(app.Endpoints.Authorize); err == nil {
+			host, query = strings.ToLower(u.Hostname()), u.Query()
+		}
+	}
 	params := make(map[string]string)
-	maps.Copy(params, hostAuthorizationParams[authorizeHost(app)])
+	maps.Copy(params, hostAuthorizationParams[host])
 	maps.Copy(params, app.AuthorizationParams)
 	opts := make([]oauth2.AuthCodeOption, 0, len(params))
 	for key, value := range params {
-		opts = append(opts, oauth2.SetAuthURLParam(key, value))
+		if !query.Has(key) {
+			opts = append(opts, oauth2.SetAuthURLParam(key, value))
+		}
 	}
 	return opts
-}
-
-// authorizeHost returns the lowercase host name of app's authorization
-// URL, without a port, or "".
-func authorizeHost(app *connection.App) string {
-	if app.Endpoints == nil {
-		return ""
-	}
-	u, err := url.Parse(app.Endpoints.Authorize)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(u.Hostname())
 }
 
 // Exchange trades code for tokens.

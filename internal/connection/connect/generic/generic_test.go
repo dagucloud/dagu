@@ -110,7 +110,8 @@ func TestConnect(t *testing.T) {
 // An authorization URL carries the app's authorization parameters. One on
 // accounts.google.com also asks for offline access and consent, so Google
 // returns a refresh token on every connect, unless the app sets its own
-// value; another server gets nothing beyond what the app sets.
+// value; another server gets nothing beyond what the app sets. A name in
+// the authorization URL's own query keeps that value and is sent once.
 func TestAuthorizationParams(t *testing.T) {
 	t.Parallel()
 	const googleAuthorize = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -132,6 +133,11 @@ func TestAuthorizationParams(t *testing.T) {
 			params: map[string]string{"prompt": "select_account", "hd": "example.com"},
 			want:   map[string]string{"access_type": "offline", "prompt": "select_account", "hd": "example.com"},
 		},
+		{
+			name: "AuthorizeURLQueryWins", authorize: googleAuthorize + "?access_type=online&prompt=none",
+			params: map[string]string{"prompt": "login"},
+			want:   map[string]string{"access_type": "online", "prompt": "none"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,8 +153,13 @@ func TestAuthorizationParams(t *testing.T) {
 			require.NoError(t, err)
 			u, err := url.Parse(auth.URL)
 			require.NoError(t, err)
+			// Each parameter is sent once, or not at all for an empty want.
 			for key, want := range tt.want {
-				assert.Equal(t, want, u.Query().Get(key), key)
+				var values []string
+				if want != "" {
+					values = []string{want}
+				}
+				assert.Equal(t, values, u.Query()[key], key)
 			}
 			assert.Equal(t, clientID, u.Query().Get("client_id"))
 			assert.Equal(t, "read write", u.Query().Get("scope"))
