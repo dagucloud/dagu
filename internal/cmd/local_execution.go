@@ -49,6 +49,9 @@ type runOptions struct {
 	// retried is the status of a run that a retry dispatches to the
 	// coordinator.
 	retried *ir.DAGRunStatus
+	// expectedAttemptID binds a dispatched retry to the attempt it is based
+	// on, or is empty.
+	expectedAttemptID string
 	// retriedSubRun is the sub-run that a retry along a retry path reruns a
 	// step in.
 	retriedSubRun *ir.DAGRunStatus

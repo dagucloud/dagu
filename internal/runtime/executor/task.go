@@ -277,6 +277,15 @@ func ResolveBaseConfig(baseConfigData []byte, fallbackPath string) string {
 	return string(data)
 }
 
+// WithExpectedAttemptID binds a retry to the attempt it is based on: the
+// retry's attempt is created only while that attempt is the run's newest.
+// An empty ID binds nothing.
+func WithExpectedAttemptID(attemptID string) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.ExpectedAttemptID = attemptID
+	}
+}
+
 // WithPreviousStatus sets the previous status for retry operations.
 // When set, workers can retry without querying local DAG-run persistence.
 // The task keeps the node list of the run it retries.

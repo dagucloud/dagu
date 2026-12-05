@@ -254,6 +254,9 @@ message Task {
   // Skills that the steps of the definition list, as JSON: the snapshot the
   // run received when it was admitted. Empty when no step lists a skill.
   string skills_json = 53;
+  // Attempt an OPERATION_RETRY is based on. When set, the coordinator creates
+  // the retry's attempt only while this is the run's newest attempt.
+  string expected_attempt_id = 54;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or

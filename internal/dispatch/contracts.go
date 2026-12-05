@@ -62,6 +62,9 @@ type DispatchTask struct {
 	TriggerType    ir.TriggerType
 
 	PreviousStatus *ir.DAGRunStatus
+	// ExpectedAttemptID, for a retry, is the attempt the retry is based on.
+	// The retry's attempt is created only while it is the run's newest one.
+	ExpectedAttemptID string `json:",omitempty"`
 
 	BaseConfig          string
 	BaseConfigWorkspace *string

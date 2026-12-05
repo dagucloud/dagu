@@ -1062,6 +1062,19 @@ func queueDispatchStatusForTask(task *coordinatorv1.Task) (*ir.DAGRunStatus, err
 	return status, nil
 }
 
+// expectedRetryAttemptID returns the attempt a retry's new attempt must
+// follow: the one the caller bound the retry to, or else the queued attempt a
+// queue dispatch checked.
+func expectedRetryAttemptID(task *coordinatorv1.Task, queueDispatchStatus *ir.DAGRunStatus) string {
+	if id := task.GetExpectedAttemptId(); id != "" {
+		return id
+	}
+	if queueDispatchStatus != nil {
+		return queueDispatchStatus.AttemptID
+	}
+	return ""
+}
+
 func staleQueueDispatchError(reason string) error {
 	return &queue.StaleQueueDispatchError{Reason: reason}
 }
@@ -1179,8 +1192,17 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	// Create new attempt (either first attempt or retry)
 	isRetry := task.Operation == coordinatorv1.Operation_OPERATION_RETRY || findErr == nil
 	opts := persis.DAGRunCreateAttemptOptions{Retry: isRetry, AttemptID: task.AttemptId, UniqueAttemptID: true}
+	if isRetry {
+		opts.ExpectedLatestAttemptID = expectedRetryAttemptID(task, queueDispatchStatus)
+	}
 
 	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), task.DagRunId, opts)
+	if errors.Is(err, dagrun.ErrAttemptSuperseded) {
+		if queueDispatchStatus != nil {
+			return nil, staleQueueDispatchError("queued attempt was superseded")
+		}
+		return nil, fmt.Errorf("%w: %w", errDispatchSuperseded, err)
+	}
 	if errors.Is(err, dagrun.ErrAttemptIDExists) {
 		// Another coordinator may have admitted the same dispatch meanwhile.
 		latest, findErr := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, ref)

@@ -89,6 +89,19 @@ func TestRetryBypassRoundTrips(t *testing.T) {
 	}
 }
 
+func TestDispatchTaskExpectedAttemptRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{ExpectedAttemptID: "att-2"}
+	protoTask, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	assert.Equal(t, "att-2", protoTask.ExpectedAttemptId)
+
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, task, got)
+}
+
 func TestDispatchTaskTargetWorkerRoundTrips(t *testing.T) {
 	t.Parallel()
 

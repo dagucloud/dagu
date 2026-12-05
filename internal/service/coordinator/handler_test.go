@@ -778,6 +778,44 @@ func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
 	assert.Equal(t, "ops", *dag.BaseConfigWorkspace)
 }
 
+// A retry bound to the attempt it is based on gets no attempt once a newer
+// one exists, including one whose creator has not written its status yet.
+func TestCreateAttemptForTaskRefusesSupersededRetry(t *testing.T) {
+	t.Parallel()
+
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	definition := "name: bound\nsteps:\n  - name: step1\n    run: echo hello"
+	dag := &ir.DAG{Name: "bound"}
+	first, err := repository.CreateAttempt(ctx, dag, time.Now().Add(-time.Minute), "run-bound", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	failed := ir.InitialStatus(dag)
+	failed.DAGRunID, failed.AttemptID, failed.Status = "run-bound", first.ID(), ir.Failed
+	require.NoError(t, first.Open(ctx))
+	require.NoError(t, first.Write(ctx, failed))
+	require.NoError(t, first.Close(ctx))
+	earlier := first.ID()
+	newer, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-bound", persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+
+	retry := &coordinatorv1.Task{
+		Operation:         coordinatorv1.Operation_OPERATION_RETRY,
+		DagRunId:          "run-bound",
+		Target:            "bound",
+		Definition:        definition,
+		ExpectedAttemptId: earlier,
+	}
+	_, err = NewHandler(HandlerConfig{DAGRunRepository: repository}).createAttemptForTask(ctx, retry)
+	require.ErrorIs(t, err, errDispatchSuperseded)
+	require.Equal(t, codes.FailedPrecondition, prepareAttemptErrorCode(err))
+	attempts, err := repository.ListAttempts(ctx, ir.NewDAGRunRef("bound", "run-bound"))
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+	require.Equal(t, newer.ID(), attempts[0].ID())
+}
+
 // A task dispatched with its own selector is persisted with it, so a retry or
 // a queued re-dispatch of the attempt routes the way the run was routed.
 func TestCreateAttemptForTaskAppliesWorkerSelector(t *testing.T) {

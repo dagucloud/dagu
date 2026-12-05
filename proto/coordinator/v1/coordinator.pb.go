@@ -955,9 +955,12 @@ type Task struct {
 	Project *ProjectScope `protobuf:"bytes,52,opt,name=project,proto3" json:"project,omitempty"`
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
-	SkillsJson    string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SkillsJson string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
+	// Attempt an OPERATION_RETRY is based on. When set, the coordinator creates
+	// the retry's attempt only while this is the run's newest attempt.
+	ExpectedAttemptId string `protobuf:"bytes,54,opt,name=expected_attempt_id,json=expectedAttemptId,proto3" json:"expected_attempt_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
@@ -1349,6 +1352,13 @@ func (x *Task) GetSkillsJson() string {
 	return ""
 }
 
+func (x *Task) GetExpectedAttemptId() string {
+	if x != nil {
+		return x.ExpectedAttemptId
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.Operation = v
 }
@@ -1557,6 +1567,10 @@ func (x *Task) SetSkillsJson(v string) {
 	x.SkillsJson = v
 }
 
+func (x *Task) SetExpectedAttemptId(v string) {
+	x.ExpectedAttemptId = v
+}
+
 func (x *Task) HasPreviousStatus() bool {
 	if x == nil {
 		return false
@@ -1686,6 +1700,9 @@ type Task_builder struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
+	// Attempt an OPERATION_RETRY is based on. When set, the coordinator creates
+	// the retry's attempt only while this is the run's newest attempt.
+	ExpectedAttemptId string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1744,6 +1761,7 @@ func (b0 Task_builder) Build() *Task {
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Project = b.Project
 	x.SkillsJson = b.SkillsJson
+	x.ExpectedAttemptId = b.ExpectedAttemptId
 	return m0
 }
 
@@ -10692,7 +10710,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xfc\x11\n" +
+	"\x10DispatchResponse\"\xac\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -10760,7 +10778,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
 	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
-	"skillsJson\x1aA\n" +
+	"skillsJson\x12.\n" +
+	"\x13expected_attempt_id\x186 \x01(\tR\x11expectedAttemptId\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

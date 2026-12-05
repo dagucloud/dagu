@@ -67,7 +67,17 @@ var retryFlags = []commandLineFlag{
 	defaultWorkingDirFlag,
 	retryWorkerIDFlag,
 	attemptIDFlag,
+	expectedAttemptIDFlag,
 	triggerActorFlag,
+}
+
+// expectedAttemptIDFlag binds a retry to the attempt it is based on. The
+// server sets it; a retry it binds runs only while that attempt is the run's
+// newest.
+var expectedAttemptIDFlag = commandLineFlag{
+	name:   "expected-attempt-id",
+	usage:  "[internal] attempt the retry is based on",
+	hidden: true,
 }
 
 var retryWorkerIDFlag = commandLineFlag{
@@ -89,6 +99,7 @@ func runRetry(ctx *Context, args []string) error {
 			defaultWorkingDirFlag,
 			retryWorkerIDFlag,
 			attemptIDFlag,
+			expectedAttemptIDFlag,
 			triggerActorFlag,
 		} {
 			if ctx.Command.Flags().Changed(flag.name) {
@@ -137,6 +148,10 @@ func runRetry(ctx *Context, args []string) error {
 	attemptID, err := requireWorkerAttemptID(ctx, workerID)
 	if err != nil {
 		return err
+	}
+	expectedAttemptID, err := ctx.StringParam("expected-attempt-id")
+	if err != nil {
+		return fmt.Errorf("failed to get expected attempt ID: %w", err)
 	}
 
 	var rootRun ir.DAGRunRef
@@ -187,6 +202,9 @@ func runRetry(ctx *Context, args []string) error {
 	}
 	if err := queue.CheckRetryable(status); err != nil {
 		return err
+	}
+	if expectedAttemptID != "" && attempt.ID() != expectedAttemptID {
+		return retrySupersededError(queueDispatchRetry, expectedAttemptID)
 	}
 	if queueDispatchRetry && triggerActor == "" {
 		triggerActor = status.TriggerActor
@@ -287,6 +305,7 @@ func runRetry(ctx *Context, args []string) error {
 		includeDownstream:   includeDownstream,
 		bypassPreconditions: bypassPreconditions,
 		retryPath:           retryPath,
+		expectedAttemptID:   expectedAttemptID,
 	}
 
 	// A top-level run is retried where the rules place it. The queue places
@@ -322,11 +341,20 @@ func runRetry(ctx *Context, args []string) error {
 						return queuedAttempt, nil
 					}
 				}
-				opts := persis.DAGRunCreateAttemptOptions{Retry: true}
+				opts := persis.DAGRunCreateAttemptOptions{
+					Retry:                   true,
+					AttemptID:               attemptID,
+					UniqueAttemptID:         attemptID != "",
+					ExpectedLatestAttemptID: expectedAttemptID,
+				}
 				if !rootRun.Zero() && rootRun.ID != dagRunID {
 					opts.RootDAGRun = rootRun
 				}
-				return ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
+				created, err := ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
+				if errors.Is(err, dagrun.ErrAttemptSuperseded) {
+					return nil, retrySupersededError(queueDispatchRetry, expectedAttemptID)
+				}
+				return created, err
 			},
 			func(preparedAttempt dagrun.Attempt) error {
 				prepared := run
@@ -548,6 +576,16 @@ func findRetryAttempt(
 		return dagRunRepository.FindAttempt(ctx, ref)
 	}
 	return dagRunRepository.FindSubAttempt(ctx, rootRun, ref.ID)
+}
+
+// retrySupersededError refuses a retry whose expected attempt is no longer the
+// run's newest. A queue dispatch reports it as a run that is no longer queued,
+// so the queue drops the item.
+func retrySupersededError(queueDispatchRetry bool, expectedAttemptID string) error {
+	if queueDispatchRetry {
+		return newQueueDispatchNotQueuedError(nil)
+	}
+	return fmt.Errorf("%w: %s", dagrun.ErrAttemptSuperseded, expectedAttemptID)
 }
 
 func newQueueDispatchNotQueuedError(status *ir.DAGRunStatus) *queue.DAGRunNotQueuedError {
@@ -821,7 +859,10 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 // retryTaskOptions returns the options of a retry that the command sends to
 // the coordinator.
 func retryTaskOptions(opts runOptions) []executor.TaskOption {
-	taskOpts := []executor.TaskOption{executor.WithPreviousStatus(opts.retried)}
+	taskOpts := []executor.TaskOption{
+		executor.WithPreviousStatus(opts.retried),
+		executor.WithExpectedAttemptID(opts.expectedAttemptID),
+	}
 	// A retry that resumes agent sessions goes to the worker that holds them,
 	// as the API routes it.
 	if opts.boundWorker == "" {

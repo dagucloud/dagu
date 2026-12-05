@@ -392,6 +392,12 @@ func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 	if path := opts.RetryPath.Encode(); path != "" {
 		args = append(args, "--retry-path="+path)
 	}
+	if opts.AttemptID != "" {
+		args = append(args, "--attempt-id="+opts.AttemptID)
+	}
+	if opts.ExpectedAttemptID != "" {
+		args = append(args, "--expected-attempt-id="+opts.ExpectedAttemptID)
+	}
 
 	args = append(args, b.projectArgs()...)
 	if b.configFile != "" {
@@ -511,6 +517,12 @@ type RetryOptions struct {
 	RetryPath           dagrun.RetryPath
 	TriggerActor        string
 	QueueDispatch       bool
+	// AttemptID names the attempt the retry creates, or is empty for a
+	// generated one.
+	AttemptID string
+	// ExpectedAttemptID binds the retry to the attempt it is based on: the
+	// retry runs only while that attempt is the run's newest.
+	ExpectedAttemptID string
 }
 
 // RestartOptions contains options for restarting a dag-run.
