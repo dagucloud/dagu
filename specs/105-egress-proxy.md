@@ -207,7 +207,7 @@ dagu egress-proxy serve --listen 0.0.0.0:8081 \
 
 A request to `http://example.com/` through this proxy gets the status 403.
 
-A proxy with key injection, for a CLI provider other than `claude` that uses the OpenAI API:
+A proxy with key injection, for a CLI with no adapter that uses the OpenAI API:
 
 ```text
 dagu egress-proxy serve --listen 0.0.0.0:8081 \

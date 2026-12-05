@@ -543,8 +543,8 @@ worker:
   can read a file that holds a secret of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` of a step that uses the relay. The deployment
   does not need to set them for this step.
-- The worker reports the connection consumer `model` ([Spec 107](107-connections.md#workers)). A
-  run with a step that uses a model connection goes only to a worker that reports it.
+- The worker reports the connection consumer `model` ([Spec 094](094-ai-gateway.md#version-check)).
+  A run with a step that uses a model connection goes only to a worker that reports it.
 - The coordinator checks each relay stream as it checks a connection token request of Spec 107:
   the claim token or the worker certificate of the attempt, and its lease. With
   `coordinator.worker_pools`, the checks of [Worker pools](#worker-pools) apply too.

@@ -162,9 +162,11 @@ CLI --HTTP--> relay (127.0.0.1) --stream--> coordinator --HTTPS--> provider
 4. The coordinator streams the answer back, and the relay writes it to the
    CLI.
 
+The stream uses the link that the worker already has to the coordinator,
+so the gateway adds no port.
+
 In a local run, the relay passes the request to the gateway in its own
-process. The stream uses the link that the worker already has to the
-coordinator, so the gateway adds no port.
+process.
 
 ### The Relay
 
@@ -214,7 +216,10 @@ adapter gives the CLI the relay address as its base URL.
   `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, and
   `openai-beta`. It adds the header of the protocol's `auth` with the key,
   and `accept-encoding: identity`. A request with `content-encoding` gets
-  `host_not_allowed`.
+  `request_not_allowed`.
+- A `POST /responses` body with a top-level `background` of `true` gets
+  `request_not_allowed`. The provider would keep running and billing the
+  response after its stream ends.
 - With a non-empty `allowed_models`, the gateway reads the body of each
   `POST` as JSON. These bodies get `model_not_allowed`:
   - a body that is not a JSON object
@@ -242,8 +247,8 @@ adapter gives the CLI the relay address as its base URL.
   one byte.
 - The gateway follows no redirect. An answer with a status 3xx fails the
   request with `upstream_error`.
-- The gateway never changes the status of an answer. It records a reason
-  for the attempt that sent the request:
+- The gateway passes the status of every other answer unchanged. It
+  records a reason for the attempt that sent the request:
   - 401: `key_rejected`. The gateway reports the rejected key to the
     broker, and the connection changes status as Spec 093
     [Connection Status](093-model-connections.md#connection-status)
@@ -273,7 +278,7 @@ message RelayClientMessage {
 
 message RelayOpen {
   string worker_id = 1;
-  string attempt_key = 2;
+  string attempt_key = 2;    // The attempt whose lease check 2 reads
   string attempt_id = 3;
   string claim_token = 4;    // Empty when the worker certificate proves the dispatch
   string dag_name = 5;
@@ -294,7 +299,7 @@ message RelayHeader {
 
 message RelayBody {
   bytes data = 1; // At most 65536 bytes
-  bool end = 2;
+  bool end = 2;   // The last chunk of the request body. The coordinator never sets it
 }
 
 message RelayCancel {}
@@ -305,7 +310,7 @@ message RelayServerMessage {
     RelayResponseHead head = 2;
     RelayBody body = 3;
     RelayError error = 4;       // A refusal, or a failed call
-    RelayEnd end = 5;           // The last message of a good answer
+    RelayEnd end = 5;           // The last message of a whole answer
   }
 }
 
@@ -325,9 +330,7 @@ message RelayError {
   string message = 2; // No key, no header value
 }
 
-message RelayEnd {
-  int64 response_bytes = 1;
-}
+message RelayEnd {}
 ```
 
 The coordinator reports a refusal of the identity checks 1 to 3 as a gRPC
@@ -335,6 +338,9 @@ error with the code `PermissionDenied`, which the relay reports as
 `connection_forbidden`. It reports every other refusal as a `RelayError`.
 Its message starts with the reason and a colon, as in
 `connection_forbidden: the step "fix" does not name the connection`.
+
+An answer that the stream ends without `RelayEnd` was cut short, and the
+relay closes the client's connection without ending the answer.
 
 ### Identity Checks
 
@@ -345,8 +351,8 @@ failure ends the call.
    token or the worker certificate that accepted it, as Spec 107
    [Workers](107-connections.md#workers) states. A worker on the peer token
    sends the claim token.
-2. The lease of the attempt exists, matches the worker ID and the attempt
-   ID, and is fresh.
+2. The lease of the attempt that `attempt_key` names exists, matches
+   `worker_id` and `attempt_id`, and is fresh.
 3. The attempt has not ended, and the step has not ended by the status
    that the worker reports.
 4. `dag_name` names the DAG of the attempt, or a child DAG of it, and
@@ -383,11 +389,13 @@ A local run uses the same keys.
 
 - The relay sends the body in chunks of at most 65536 bytes. A receiver
   accepts a message of at most 1 MiB. A larger first message gets the code
-  `ResourceExhausted`, and a larger later message ends the stream. A
-  response message over the limit gives `response_too_large`.
+  `ResourceExhausted`, which the relay reports as `request_too_large`. A
+  larger later message ends the stream. A response message over the limit
+  gives `response_too_large`.
 - The coordinator reads the whole request body before it calls the
-  provider, so that it can send a `content-length`. A body over
-  `max_request_bytes` gives `request_too_large`. A body that arrives too
+  provider, so that it can send a `content-length`. A `content_length`
+  over `max_request_bytes` gives `request_too_large` before the body is
+  read, and so does a body that grows past it. A body that arrives too
   slowly gives `upstream_timeout`.
 - The request headers that the relay forwards have at most
   `max_header_bytes` bytes together. A larger set gives
@@ -435,7 +443,8 @@ The kind is the kind of an `agent.run` attempt that fails with the reason
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |
 | `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in two headers |
-| `host_not_allowed` | 403 | `error` | The `Host` header or the form of the request is not allowed |
+| `host_not_allowed` | 403 | `error` | The `Host` header is not allowed, or the request is in absolute form or is a `CONNECT` |
+| `request_not_allowed` | 400 | `error` | The request has a `content-encoding`, or asks for a response that outlives its stream |
 | `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
 | `method_not_allowed` | 405 | `error` | The method is not in the list of the path |
 | `connection_forbidden` | 403 | `error` | The step does not name the connection, or the caller does not hold the attempt or its lease |
@@ -541,7 +550,7 @@ reads none.
 | --- | --- | --- | --- |
 | `ai.relay.max_request_bytes` | integer | 16777216 | 1024 to 268435456 |
 | `ai.relay.max_response_bytes` | integer | 268435456 | 1024 to 1073741824 |
-| `ai.relay.max_header_bytes` | integer | 32768 | 1024 to 1048576 |
+| `ai.relay.max_header_bytes` | integer | 32768 | 1024 to 262144 |
 | `ai.relay.max_streams_per_run` | integer | 8 | 1 to 256 |
 | `ai.relay.max_streams` | integer | 128 | 1 to 65536 |
 | `ai.relay.connect_timeout_sec` | integer | 10 | 1 to 120 |
@@ -665,7 +674,9 @@ Each item has a default. The default applies until the owner decides.
 
 | Item | Default |
 | --- | --- |
-| A step on a worker in a project other than the default project, before Spec 102 reaches workers | Refused, as its connection token requests are |
+| A step on a worker in a project other than the default project | Refused, as today's coordinator refuses the connection token requests of such a run. Neither Spec 102 nor Spec 107 states this limit, and Spec 102 lets v3.0 workers serve every project |
+| An inherited `llm.connection` on a `harness.run` step whose `provider` is a reference. The coordinator cannot read the consumer from the DAG | Check 7 checks only that the connection serves the protocol. The worker checks the consumer after the reference resolves, as Spec 093 [Keys](093-model-connections.md#keys) states |
+| An OpenAI Responses request with `background: true`, which keeps a billed response running after its stream ends | Refused with `request_not_allowed` |
 | Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |
 | One audit line for each request. The volume can be high | One line for each request. No sampling and no count |
