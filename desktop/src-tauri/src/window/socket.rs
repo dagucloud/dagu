@@ -51,9 +51,20 @@ pub(crate) struct Locator {
     desktop: PathBuf,
     run: PathBuf,
     /// The ID of the desktop profile, or why there is none.
-    profile: Result<String, String>,
+    profile: Mutex<Result<String, String>>,
     /// The server that the latest check accepted.
     server: Mutex<Option<Server>>,
+}
+
+/// A server that a private discovery record of the profile names, whose
+/// process runs.
+pub(crate) struct Listed {
+    /// The record, which the server removes when it exits.
+    pub(crate) path: PathBuf,
+    pub(crate) pid: u32,
+    /// The address a browser opens, or None without a TCP listener.
+    pub(crate) url: Option<String>,
+    pub(crate) local_socket: bool,
 }
 
 /// A server that a private discovery record names.
@@ -99,6 +110,8 @@ struct SettingsProfile {
 struct Record {
     instance_id: String,
     profile_id: String,
+    #[serde(default)]
+    pid: u32,
     api_path: String,
     #[serde(default)]
     base_path: String,
@@ -151,7 +164,7 @@ impl Locator {
             Err(err) => Self {
                 desktop: PathBuf::new(),
                 run: PathBuf::new(),
-                profile: Err(format!("Cannot find the Dagu Desktop folder: {err}")),
+                profile: Mutex::new(Err(format!("Cannot find the Dagu Desktop folder: {err}"))),
                 server: Mutex::default(),
             },
         }
@@ -162,15 +175,51 @@ impl Locator {
         Self {
             run: desktop.join("run"),
             desktop,
-            profile,
+            profile: Mutex::new(profile),
             server: Mutex::default(),
         }
+    }
+
+    /// Makes id the profile whose server the locator finds, in place of the
+    /// one the settings file recorded when the app started.
+    pub(crate) fn set_profile(&self, id: &str) {
+        *self.profile.lock().unwrap() = Ok(id.to_owned());
+        *self.server.lock().unwrap() = None;
     }
 
     /// Connects to the server and checks it.
     pub(super) fn connect(&self) -> Result<Connection, Unavailable> {
         let (socket, server, _) = self.reach()?;
         Ok(server.connection(socket))
+    }
+
+    /// Fails unless a server of the profile answers on the local socket and
+    /// passes the check.
+    pub(crate) fn verify(&self) -> Result<(), Unavailable> {
+        self.reach().map(drop)
+    }
+
+    /// Returns the servers that the private discovery records of the profile
+    /// name, whose processes run, whether or not they serve the local socket.
+    pub(crate) fn servers(&self) -> Result<Vec<Listed>, Unavailable> {
+        let profile = self.profile()?;
+        // The records count only in a private runtime folder.
+        os::check_folders(&self.desktop, &self.run)?;
+        let records = self.records(&profile).map_err(unreadable_records)?;
+        Ok(records
+            .into_iter()
+            .filter(|(_, record)| crate::service::process_runs(record.pid))
+            .map(|(path, record)| Listed {
+                path,
+                pid: record.pid,
+                url: record.url,
+                local_socket: record.local_socket,
+            })
+            .collect())
+    }
+
+    fn profile(&self) -> Result<String, Unavailable> {
+        self.profile.lock().unwrap().clone().map_err(Unavailable)
     }
 
     /// Checks the server and returns its report, with whether the socket
@@ -192,10 +241,7 @@ impl Locator {
     /// record, which a service writes only after a migration wait (Spec
     /// 110, Migration Wait).
     pub(crate) fn service_health(&self, instance_id: &str) -> Result<Health, Unavailable> {
-        let profile = self
-            .profile
-            .as_deref()
-            .map_err(|err| Unavailable(err.clone()))?;
+        let profile = self.profile()?;
         let server = Server {
             instance_id: instance_id.to_owned(),
             api_path: DEFAULT_API_PATH.to_owned(),
@@ -203,7 +249,7 @@ impl Locator {
             url: None,
             coordinator: None,
         };
-        Ok(self.dial(profile, &server)?.1)
+        Ok(self.dial(&profile, &server)?.1)
     }
 
     /// Returns the address a browser opens, of the server that a check
@@ -238,17 +284,14 @@ impl Locator {
     /// health. It tries the server it found before first, and reads the
     /// discovery records again when that one no longer answers.
     fn reach(&self) -> Result<(Socket, Server, Health), Unavailable> {
-        let profile = self
-            .profile
-            .as_deref()
-            .map_err(|err| Unavailable(err.clone()))?;
+        let profile = self.profile()?;
         let known = self.server.lock().unwrap().clone();
         if let Some(server) = known
-            && let Ok((socket, health)) = self.dial(profile, &server)
+            && let Ok((socket, health)) = self.dial(&profile, &server)
         {
             return Ok((socket, server, health));
         }
-        let (socket, server, health) = self.locate(profile)?;
+        let (socket, server, health) = self.locate(&profile)?;
         *self.server.lock().unwrap() = Some(server.clone());
         Ok((socket, server, health))
     }
@@ -258,13 +301,12 @@ impl Locator {
     fn locate(&self, profile: &str) -> Result<(Socket, Server, Health), Unavailable> {
         // The records count only in a private runtime folder.
         os::check_folders(&self.desktop, &self.run)?;
-        let records = self.records(profile).map_err(|err| {
-            Unavailable(format!(
-                "Cannot read the Dagu Desktop runtime folder: {err}"
-            ))
-        })?;
+        let records = self.records(profile).map_err(unreadable_records)?;
         let mut last = Unavailable(NOT_RUNNING.to_owned());
-        for record in records {
+        for (_, record) in records {
+            if !record.local_socket {
+                continue;
+            }
             let server = Server {
                 instance_id: record.instance_id,
                 api_path: record.api_path,
@@ -280,10 +322,10 @@ impl Locator {
         Err(last)
     }
 
-    /// Returns the private discovery records of profile that name the local
-    /// socket. Records that cannot be read are left out, as their server
-    /// may be removing them.
-    fn records(&self, profile: &str) -> io::Result<Vec<Record>> {
+    /// Returns the private discovery records of profile, with their paths.
+    /// Records that cannot be read are left out, as their server may be
+    /// removing them.
+    fn records(&self, profile: &str) -> io::Result<Vec<(PathBuf, Record)>> {
         let entries = match fs::read_dir(self.run.join(RECORDS_FOLDER)) {
             Ok(entries) => entries,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -302,10 +344,9 @@ impl Locator {
                 continue;
             };
             if let Ok(record) = serde_json::from_slice::<Record>(&data)
-                && record.local_socket
                 && record.profile_id == profile
             {
-                records.push(record);
+                records.push((entry.path(), record));
             }
         }
         Ok(records)
@@ -321,6 +362,12 @@ impl Locator {
         let socket = os::connect(&path)?;
         Ok(check(socket, profile, server, &path)?)
     }
+}
+
+fn unreadable_records(err: io::Error) -> Unavailable {
+    Unavailable(format!(
+        "Cannot read the Dagu Desktop runtime folder: {err}"
+    ))
 }
 
 impl From<io::Error> for Unavailable {
@@ -634,6 +681,31 @@ mod tests {
         fs::set_permissions(shared.run(), fs::Permissions::from_mode(0o755)).unwrap();
         let err = shared.locator().connect().err().unwrap();
         assert!(err.0.contains("must be private"), "{}", err.0);
+    }
+
+    // The startup decision reads every record of the profile whose process
+    // runs, with or without the local socket.
+    #[test]
+    fn servers_lists_running_servers() {
+        let desktop = Desktop::new(PROFILE, no_reply);
+        // The fixture's record names no process, so this one alone runs.
+        let record = desktop.run().join(RECORDS_FOLDER).join("browser.json");
+        let browser = format!(
+            r#"{{"instanceId": "b", "profileId": "{PROFILE}", "pid": {}, "apiPath": "/api/v1", "url": "http://127.0.0.1:8090"}}"#,
+            std::process::id()
+        );
+        fs::write(&record, browser).unwrap();
+        let locator = desktop.locator();
+
+        let servers = locator.servers().unwrap();
+
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].path, record);
+        assert_eq!(servers[0].url.as_deref(), Some("http://127.0.0.1:8090"));
+        assert!(!servers[0].local_socket);
+        locator.set_profile(&"0".repeat(PROFILE_ID_LENGTH));
+        assert!(locator.servers().unwrap().is_empty());
+        assert!(locator.verify().is_err());
     }
 
     // A service that waits to migrate answers health before it writes its

@@ -14,8 +14,8 @@
 //! commands of the stream adapter (`capabilities/window.json`), and reach
 //! other origins only through the default browser.
 //!
-//! This module also runs the app: the window, and the tray and Settings of
-//! [`crate::tray`].
+//! This module also runs the app: the window, the tray and Settings of
+//! [`crate::tray`], and the startup of [`crate::startup`].
 
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -37,10 +37,10 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::tray;
+use crate::{startup, tray};
 use policy::Destination;
 pub(crate) use policy::{ask, chose, open};
-pub(crate) use socket::{Locator, Report};
+pub(crate) use socket::{Listed, Locator, Report};
 use streams::Streams;
 
 /// The custom protocol that serves the window's pages.
@@ -118,6 +118,7 @@ pub(crate) fn run(hidden: bool) {
             if !tray::setup(app.handle()) || !hidden {
                 show(app.handle());
             }
+            startup::begin(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -144,6 +145,16 @@ pub(crate) fn show(app: &AppHandle) {
     let opened = open_window(app, WebviewUrl::CustomProtocol(start_url()), true).map(drop);
     if let Err(err) = opened {
         eprintln!("Dagu Desktop: cannot open the window: {err}");
+    }
+}
+
+/// Loads the page of each window of Dagu again, as when the server it
+/// shows changed.
+pub(crate) fn reload(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.reload();
+        }
     }
 }
 

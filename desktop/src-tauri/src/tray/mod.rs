@@ -20,6 +20,7 @@ pub(crate) mod settings;
 mod status;
 
 use std::net::{Ipv4Addr, TcpListener};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -34,6 +35,7 @@ use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, State, Status};
 use crate::window::{self, Locator, Report};
+pub(crate) use port::listens;
 use status::{Control, Observation, View};
 
 /// The argument with which the app starts in the tray, without a window.
@@ -72,6 +74,17 @@ struct Tray {
     view: Mutex<View>,
     /// Asks the poller to poll at once.
     poll: Sender<()>,
+    /// Another Dagu that serves the profile without the local socket.
+    other: Mutex<Option<OtherServer>>,
+}
+
+/// A server of the profile that another Dagu runs, which the app leaves
+/// alone and offers to open in the browser.
+struct OtherServer {
+    url: String,
+    pid: u32,
+    /// Its private discovery record, which it removes when it exits.
+    record: PathBuf,
 }
 
 /// Adds the tray icon to app, or the same controls to the menu bar of its
@@ -91,6 +104,7 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
         shown,
         view: Mutex::new(view),
         poll,
+        other: Mutex::default(),
     });
     app.on_menu_event(on_menu_event);
     let poller = app.clone();
@@ -110,6 +124,15 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
 /// Reports whether the tray icon of app shows.
 pub(crate) fn shown(app: &AppHandle) -> bool {
     app.try_state::<Tray>().is_some_and(|tray| tray.shown)
+}
+
+/// Shows that another Dagu, the process pid, serves the profile at url
+/// without the local socket, and offers it in the browser until the process
+/// ends or its discovery record, at record, goes (RFC 033 §Existing Dagu
+/// install).
+pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
+    *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer { url, pid, record });
+    poll_now(app);
 }
 
 /// Handles the events of the app that concern the tray.
@@ -231,17 +254,29 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 /// Polls every POLL, and at once when asked, until the app exits.
 fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
+    let tray = app.state::<Tray>();
     let mut holders = port::Holders::default();
     loop {
-        show_view(app, observe(&locator, &mut holders));
+        let other = {
+            let mut other = tray.other.lock().unwrap();
+            if other
+                .as_ref()
+                .is_some_and(|other| !other.record.exists() || !service::process_runs(other.pid))
+            {
+                *other = None;
+            }
+            other.as_ref().map(|other| other.url.clone())
+        };
+        show_view(app, observe(&locator, &mut holders, other.as_deref()));
         if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
         }
     }
 }
 
-/// Asks the host and the server how Dagu is.
-fn observe(locator: &Locator, holders: &mut port::Holders) -> View {
+/// Asks the host and the server how Dagu is. other is the address of
+/// another Dagu that serves the profile without the local socket.
+fn observe(locator: &Locator, holders: &mut port::Holders, other: Option<&str>) -> View {
     let settings = read_settings();
     let host = service::send(Command::Status);
     // A stopped service has no server to ask, but another Dagu may serve
@@ -264,6 +299,7 @@ fn observe(locator: &Locator, holders: &mut port::Holders) -> View {
         port,
         holder: holder.as_deref(),
         data_dir: settings.as_ref().and_then(|settings| settings.data_dir()),
+        other,
     })
 }
 
@@ -441,7 +477,8 @@ fn read_settings() -> Option<service::settings::Settings> {
     service::settings::read(&service::settings_file(&desktop)).ok()
 }
 
-fn poll_now(app: &AppHandle) {
+/// Asks the poller to poll at once.
+pub(crate) fn poll_now(app: &AppHandle) {
     let _ = app.state::<Tray>().poll.send(());
 }
 

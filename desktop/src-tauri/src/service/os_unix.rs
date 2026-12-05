@@ -47,6 +47,17 @@ pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
 /// Returns the home folder that the account database records for the user,
 /// never `HOME`.
 pub(crate) fn account_home() -> io::Result<PathBuf> {
+    account(|account| account.pw_dir, "home folder")
+}
+
+/// Returns the login shell that the account database records for the user.
+pub(super) fn account_shell() -> io::Result<PathBuf> {
+    account(|account| account.pw_shell, "login shell")
+}
+
+/// Returns the path that field reads from the account database's record of
+/// the user, which names it what.
+fn account(field: fn(&libc::passwd) -> *mut libc::c_char, what: &str) -> io::Result<PathBuf> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let mut buffer: Vec<libc::c_char> = vec![0; 1024];
@@ -74,18 +85,23 @@ pub(crate) fn account_home() -> io::Result<PathBuf> {
         if found.is_null() {
             return Err(io::Error::other(format!("user {uid} has no account")));
         }
-        // SAFETY: getpwuid_r found the account, so pw_dir points to a
-        // string in buffer.
-        let home = unsafe { CStr::from_ptr((*found).pw_dir) };
-        if home.is_empty() {
-            return Err(io::Error::other(format!("user {uid} has no home folder")));
+        // SAFETY: getpwuid_r found the account, so its fields point to
+        // strings in buffer, or are null.
+        let value = unsafe { field(&*found) };
+        if value.is_null() {
+            return Err(io::Error::other(format!("user {uid} has no {what}")));
         }
-        return Ok(PathBuf::from(OsStr::from_bytes(home.to_bytes())));
+        // SAFETY: value points to a NUL-terminated string in buffer.
+        let value = unsafe { CStr::from_ptr(value) };
+        if value.is_empty() {
+            return Err(io::Error::other(format!("user {uid} has no {what}")));
+        }
+        return Ok(PathBuf::from(OsStr::from_bytes(value.to_bytes())));
     }
 }
 
 /// Creates folder and its missing parents, owner-only.
-pub(super) fn create_private_dir(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(folder: &Path) -> io::Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(PRIVATE_FOLDER_MODE)
@@ -93,7 +109,7 @@ pub(super) fn create_private_dir(folder: &Path) -> io::Result<()> {
 }
 
 /// Returns options that create files owner-only.
-pub(super) fn private_options() -> OpenOptions {
+pub(crate) fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.mode(PRIVATE_FILE_MODE);
     options
@@ -105,7 +121,7 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Reports whether the process pid runs.
-pub(super) fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     // Zero and negative IDs name process groups.
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;

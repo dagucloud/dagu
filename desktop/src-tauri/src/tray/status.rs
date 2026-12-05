@@ -11,6 +11,7 @@ use crate::window::Report;
 /// The health status of a server that waits to migrate its state.
 pub(super) const MIGRATING: &str = "migrating";
 const ADMISSION_CLOSED: &str = "closed";
+const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
 
 /// The state of the web UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,9 @@ pub(super) struct Observation<'a> {
     /// The program that holds the port, when TCP failed and it is known.
     pub(super) holder: Option<&'a str>,
     pub(super) data_dir: Option<&'a str>,
+    /// The address of another Dagu that serves the profile without the
+    /// local socket, which the app leaves alone.
+    pub(super) other: Option<&'a str>,
 }
 
 impl Default for View {
@@ -123,6 +127,19 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
     let mut notices = Vec::new();
     let mut port_failed = false;
     let (web, control, url) = match seen.host {
+        // Another server serves the profile while Dagu Desktop's service is
+        // stopped or failed.
+        Ok(status)
+            if matches!(status.state, State::Stopped | State::Failed) && seen.other.is_some() =>
+        {
+            notices.push(OTHER_SERVER.to_owned());
+            let web = if status.state == State::Failed {
+                Web::Failed
+            } else {
+                Web::Stopped
+            };
+            (web, Some(Control::Start), seen.other.map(str::to_owned))
+        }
         Ok(status) => {
             let web = match status.state {
                 State::Stopped => Web::Stopped,
@@ -155,6 +172,10 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
                 }
             }
             (web, Some(control), status.url.clone())
+        }
+        Err(_) if health.is_none() && seen.other.is_some() => {
+            notices.push(OTHER_SERVER.to_owned());
+            (Web::Ready, None, seen.other.map(str::to_owned))
         }
         Err(why) => {
             if health.is_none() {
@@ -254,6 +275,7 @@ mod tests {
             port: Some(8080),
             holder: None,
             data_dir: Some("/data"),
+            other: None,
         });
 
         assert_eq!(
@@ -307,6 +329,7 @@ mod tests {
                 port: Some(8080),
                 holder,
                 data_dir: None,
+                other: None,
             });
 
             assert_eq!((view.web, view.scheduler), states, "{notice}");
@@ -345,18 +368,34 @@ mod tests {
         let starting = (Web::Starting, Scheduler::Active);
         check(&running, Some(&refused), None, starting, no_user);
 
-        let unreachable = describe(&Observation {
+        let mut unreachable = Observation {
             host: Err("The Dagu Desktop service is not running."),
             server: None,
             port: None,
             holder: None,
             data_dir: None,
-        });
-        assert_eq!(unreachable.web, Web::Stopped);
-        assert_eq!(unreachable.control, None);
+            other: None,
+        };
+        let view = describe(&unreachable);
+        assert_eq!(view.web, Web::Stopped);
+        assert_eq!(view.control, None);
+        assert_eq!(view.notices, ["The Dagu Desktop service is not running."]);
+
+        // Another Dagu without the local socket opens in the browser, also
+        // while the user keeps Dagu Desktop's stopped.
+        unreachable.other = Some("http://127.0.0.1:8090");
+        let view = describe(&unreachable);
+        assert_eq!(view.web, Web::Ready);
+        assert_eq!(view.url.as_deref(), Some("http://127.0.0.1:8090"));
+        assert_eq!(view.notices, [OTHER_SERVER]);
+        let stopped = host(json!({"state": "stopped", "url": null}));
+        unreachable.host = Ok(&stopped);
+        let view = describe(&unreachable);
         assert_eq!(
-            unreachable.notices,
-            ["The Dagu Desktop service is not running."]
+            (view.web, view.control),
+            (Web::Stopped, Some(Control::Start))
         );
+        assert_eq!(view.url.as_deref(), Some("http://127.0.0.1:8090"));
+        assert_eq!(view.notices, [OTHER_SERVER]);
     }
 }
