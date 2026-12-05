@@ -1145,16 +1145,10 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 	}
 
 	if dagRunId == "latest" {
-		attempt, err := a.dagRunRepository.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{})
+		attempt, err := a.findRunAttempt(ctx, dag.Name, dagRunId)
 		if err != nil {
-			if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-				return nil, &Error{
-					HTTPStatus: http.StatusNotFound,
-					Code:       api.ErrorCodeNotFound,
-					Message:    fmt.Sprintf("no dag-runs found for DAG %s", dag.Name),
-				}
-			}
-			return nil, fmt.Errorf("error getting latest attempt: %w", err)
+			return nil, dagRunLookupError(fmt.Errorf("error getting latest attempt: %w", err),
+				"no dag-runs found for DAG %s", dag.Name)
 		}
 
 		latestStatus, err := a.dagRunMgr.GetLatestStatus(ctx, dag)
@@ -1172,27 +1166,14 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, dagRunId))
 	if err != nil {
-		// An attempt with no status yet is a run that is still starting.
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting DAG run attempt: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting DAG run attempt: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus, err := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunId)
 	if err != nil {
-		if errors.Is(err, dagrun.ErrNoStatusData) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting status by dag-run ID: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting status by dag-run ID: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus = a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID())

@@ -1025,6 +1025,9 @@ func (a *API) GetDAGRunLog(ctx context.Context, request api.GetDAGRunLogRequestO
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetDAGRunLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -1062,6 +1065,9 @@ func (a *API) DownloadDAGRunLog(ctx context.Context, request api.DownloadDAGRunL
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.DownloadDAGRunLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -1188,16 +1194,15 @@ func (a *API) DownloadDAGRunArtifact(ctx context.Context, request api.DownloadDA
 // and checks that its workspace is visible. A non-empty notFound message means
 // that the run does not exist.
 func (a *API) findVisibleAttempt(ctx context.Context, name, dagRunID string) (attempt dagrun.Attempt, notFound string, err error) {
-	if dagRunID == "latest" {
-		attempt, err = a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
-		if err != nil {
+	attempt, err = a.findRunAttempt(ctx, name, dagRunID)
+	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, "", err
+		}
+		if dagRunID == "latest" {
 			return nil, fmt.Sprintf("no dag-runs found for DAG %s", name), nil
 		}
-	} else {
-		attempt, err = a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(name, dagRunID))
-		if err != nil {
-			return nil, fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name), nil
-		}
+		return nil, fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name), nil
 	}
 	workspaceName, err := workspaceNameForAttempt(ctx, attempt)
 	if err != nil {
@@ -1325,6 +1330,9 @@ func (a *API) GetDAGRunStepLog(ctx context.Context, request api.GetDAGRunStepLog
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetDAGRunStepLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -1372,6 +1380,9 @@ func (a *API) DownloadDAGRunStepLog(ctx context.Context, request api.DownloadDAG
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.DownloadDAGRunStepLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -1769,6 +1780,9 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetDAGRunStepMessages404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -1788,6 +1802,9 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetDAGRunStepMessages404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run attempt not found for %s/%s", request.Name, request.DagRunId),
@@ -1813,6 +1830,9 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 	rootRef := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.getReferencedDAGRunStatus(ctx, rootRef, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetSubDAGRunStepMessages404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -1832,6 +1852,9 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 
 	attempt, err := a.getReferencedAttempt(ctx, rootRef, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return api.GetSubDAGRunStepMessages404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run attempt not found for %s", request.SubDAGRunId),
@@ -2386,10 +2409,7 @@ func (a *API) GetDAGRunDetails(ctx context.Context, request api.GetDAGRunDetails
 				Body:       dagRunReadTimeoutResponse("dag-run details request timed out"),
 			}, nil
 		}
-		return &api.GetDAGRunDetails404JSONResponse{
-			Code:    api.ErrorCodeNotFound,
-			Message: err.Error(),
-		}, nil
+		return nil, err
 	}
 	return &resp, nil
 }
@@ -2418,7 +2438,7 @@ func (a *API) DeleteDAGRun(ctx context.Context, request api.DeleteDAGRunRequestO
 		return nil, err
 	}
 	if err := a.dagRunRepository.RemoveDAGRun(ctx, ref, persis.DAGRunRemoveOptions{RejectActive: true}); err != nil {
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		if isDAGRunLookupNotFound(err) {
 			return api.DeleteDAGRun404JSONResponse{
 				Code:    api.ErrorCodeNotFound,
 				Message: fmt.Sprintf("DAG run %s not found", request.DagRunId),
@@ -2448,8 +2468,39 @@ func (a *API) DeleteDAGRun(ctx context.Context, request api.DeleteDAGRunRequestO
 	return api.DeleteDAGRun204Response{}, nil
 }
 
+// isDAGRunLookupNotFound reports whether a lookup confirmed that the run does
+// not exist. Any other failure, including a run without readable status
+// (ErrNoStatusData), leaves the run's existence unknown.
 func isDAGRunLookupNotFound(err error) bool {
-	return errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData)
+	return errors.Is(err, dagrun.ErrDAGRunIDNotFound)
+}
+
+// dagRunLookupError converts a failed run lookup into the error a handler
+// returns: a 404 with the given message when the run is confirmed absent, and
+// err itself, which answers 500, otherwise.
+func dagRunLookupError(err error, format string, args ...any) error {
+	if !isDAGRunLookupNotFound(err) {
+		return err
+	}
+	return &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    fmt.Sprintf(format, args...),
+	}
+}
+
+// findRunAttempt finds the attempt of a run ID, where "latest" selects the
+// newest run of the DAG.
+func (a *API) findRunAttempt(ctx context.Context, name, dagRunID string) (dagrun.Attempt, error) {
+	if dagRunID != "latest" {
+		return a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(name, dagRunID))
+	}
+	attempt, err := a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
+	// The latest lookup reports a DAG that has no run as ErrNoStatusData.
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		return nil, fmt.Errorf("%w: %w", dagrun.ErrDAGRunIDNotFound, err)
+	}
+	return attempt, err
 }
 
 // rootDAGRunDetails is a root run details response together with the attempt
@@ -2482,9 +2533,9 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	dagName, dagRunId string,
 ) (dagrun.Attempt, *ir.DAGRunStatus, error) {
 	if dagRunId == "latest" {
-		attempt, err := a.dagRunRepository.LatestAttempt(ctx, dagName, persis.DAGRunLatestAttemptOptions{})
+		attempt, err := a.findRunAttempt(ctx, dagName, dagRunId)
 		if err != nil {
-			return nil, nil, fmt.Errorf("no dag-runs found for DAG %s", dagName)
+			return nil, nil, dagRunLookupError(err, "no dag-runs found for DAG %s", dagName)
 		}
 
 		status, err := attempt.ReadStatus(ctx)
@@ -2513,12 +2564,12 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	ref := ir.NewDAGRunRef(dagName, dagRunId)
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dag-run ID %s not found for DAG %s", dagRunId, dagName)
+		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
 
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dag-run ID %s not found for DAG %s", dagRunId, dagName)
+		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
 	if err := a.requireWorkspaceVisible(ctx, statusWorkspaceName(dagStatus)); err != nil {
 		return nil, nil, err
@@ -2627,19 +2678,16 @@ func (a *API) backfillRunSlot(ctx context.Context, status ir.DAGRunStatus) *api.
 // It reads from the DAG-run attempt's YamlData field to ensure we return
 // the exact spec used at execution time, not the current spec.
 func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecRequestObject) (api.GetDAGRunSpecResponseObject, error) {
-	var attempt dagrun.Attempt
-	var err error
-	var notFoundMsg string
-
+	notFoundMsg := fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name)
 	if request.DagRunId == "latest" {
-		attempt, err = a.dagRunRepository.LatestAttempt(ctx, request.Name, persis.DAGRunLatestAttemptOptions{})
 		notFoundMsg = fmt.Sprintf("no dag-runs found for DAG %s", request.Name)
-	} else {
-		attempt, err = a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(request.Name, request.DagRunId))
-		notFoundMsg = fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name)
 	}
 
+	attempt, err := a.findRunAttempt(ctx, request.Name, request.DagRunId)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.GetDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: notFoundMsg,
@@ -2694,10 +2742,7 @@ func (a *API) GetSubDAGRunDetails(ctx context.Context, request api.GetSubDAGRunD
 				Body:       dagRunReadTimeoutResponse("sub dag-run details request timed out"),
 			}, nil
 		}
-		return &api.GetSubDAGRunDetails404JSONResponse{
-			Code:    api.ErrorCodeNotFound,
-			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
-		}, nil
+		return nil, dagRunLookupError(err, "sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name)
 	}
 	if err := a.requireDAGRunStatusVisible(ctx, dagStatus); err != nil {
 		return nil, err
@@ -2712,6 +2757,9 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	attempt, err := a.getReferencedAttempt(ctx, root, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.GetSubDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -2752,6 +2800,9 @@ func (a *API) GetSubDAGRunLog(ctx context.Context, request api.GetSubDAGRunLogRe
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.getReferencedDAGRunStatus(ctx, root, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.GetSubDAGRunLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -2789,6 +2840,9 @@ func (a *API) DownloadSubDAGRunLog(ctx context.Context, request api.DownloadSubD
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.getReferencedDAGRunStatus(ctx, root, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.DownloadSubDAGRunLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -2915,6 +2969,9 @@ func (a *API) GetSubDAGRunStepLog(ctx context.Context, request api.GetSubDAGRunS
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.getReferencedDAGRunStatus(ctx, root, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.GetSubDAGRunStepLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -2962,6 +3019,9 @@ func (a *API) DownloadSubDAGRunStepLog(ctx context.Context, request api.Download
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	dagStatus, err := a.getReferencedDAGRunStatus(ctx, root, request.SubDAGRunId, "")
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, err
+		}
 		return &api.DownloadSubDAGRunStepLog404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name),
@@ -4189,6 +4249,9 @@ func (a *API) GetSubDAGRuns(ctx context.Context, request api.GetSubDAGRunsReques
 	if parentSubDAGRunId != nil && *parentSubDAGRunId != "" {
 		dagStatus, err = a.getReferencedDAGRunStatus(ctx, rootRef, *parentSubDAGRunId, "")
 		if err != nil {
+			if !isDAGRunLookupNotFound(err) {
+				return nil, err
+			}
 			return &api.GetSubDAGRuns404JSONResponse{
 				Code:    api.ErrorCodeNotFound,
 				Message: fmt.Sprintf("sub dag-run ID %s not found for root DAG %s/%s", *parentSubDAGRunId, request.Name, request.DagRunId),
@@ -4200,6 +4263,9 @@ func (a *API) GetSubDAGRuns(ctx context.Context, request api.GetSubDAGRunsReques
 	} else {
 		dagStatus, err = a.dagRunMgr.GetSavedStatus(ctx, rootRef)
 		if err != nil {
+			if !isDAGRunLookupNotFound(err) {
+				return nil, err
+			}
 			return &api.GetSubDAGRuns404JSONResponse{
 				Code:    api.ErrorCodeNotFound,
 				Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", request.DagRunId, request.Name),
@@ -4273,9 +4339,11 @@ func (a *API) getReferencedDAGRunStatusWithRef(ctx context.Context, parentRef ir
 	subErr := err
 
 	if strings.TrimSpace(dagName) == "" {
-		if resolved, ok := a.findReferencedDAGName(ctx, parentRef, subRunID); ok {
-			dagName = resolved
+		resolved, err := a.findReferencedDAGName(ctx, parentRef, subRunID)
+		if err != nil && isDAGRunLookupNotFound(subErr) {
+			return ir.DAGRunRef{}, nil, err
 		}
+		dagName = resolved
 	}
 	if strings.TrimSpace(dagName) == "" {
 		return ir.DAGRunRef{}, nil, subErr
@@ -4305,9 +4373,11 @@ func (a *API) getReferencedAttemptWithRoot(ctx context.Context, parentRef ir.DAG
 	subErr := err
 
 	if strings.TrimSpace(dagName) == "" {
-		if resolved, ok := a.findReferencedDAGName(ctx, parentRef, subRunID); ok {
-			dagName = resolved
+		resolved, err := a.findReferencedDAGName(ctx, parentRef, subRunID)
+		if err != nil && isDAGRunLookupNotFound(subErr) {
+			return nil, ir.DAGRunRef{}, err
 		}
+		dagName = resolved
 	}
 	if strings.TrimSpace(dagName) == "" {
 		return nil, ir.DAGRunRef{}, subErr
@@ -4316,28 +4386,40 @@ func (a *API) getReferencedAttemptWithRoot(ctx context.Context, parentRef ir.DAG
 	ref := ir.NewDAGRunRef(dagName, subRunID)
 	attempt, err = a.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return nil, ir.DAGRunRef{}, err
+		}
 		return nil, ir.DAGRunRef{}, subErr
 	}
 	return attempt, ref, nil
 }
 
-func (a *API) findReferencedDAGName(ctx context.Context, parentRef ir.DAGRunRef, subRunID string) (string, bool) {
+// findReferencedDAGName returns the DAG name that the parent run records for a
+// child run, or "" when it records none. It fails when the parent run exists
+// but cannot be read.
+func (a *API) findReferencedDAGName(ctx context.Context, parentRef ir.DAGRunRef, subRunID string) (string, error) {
 	status, err := a.dagRunMgr.GetSavedStatus(ctx, parentRef)
-	if err != nil || status == nil {
-		return "", false
+	if err != nil {
+		if isDAGRunLookupNotFound(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if status == nil {
+		return "", nil
 	}
 	for _, node := range status.Nodes {
 		if node == nil {
 			continue
 		}
 		if dagName, ok := findDAGNameInSubRuns(node.SubRuns, subRunID); ok {
-			return dagName, true
+			return dagName, nil
 		}
 		if dagName, ok := findDAGNameInSubRuns(node.SubRunsRepeated, subRunID); ok {
-			return dagName, true
+			return dagName, nil
 		}
 	}
-	return "", false
+	return "", nil
 }
 
 func findDAGNameInSubRuns(subRuns []ir.SubDAGRun, subRunID string) (string, bool) {
@@ -5352,15 +5434,7 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 }
 
 func (a *API) getDAGRunArtifactStatus(ctx context.Context, dagName, dagRunID string) (*ir.DAGRunStatus, error) {
-	var (
-		attempt dagrun.Attempt
-		err     error
-	)
-	if dagRunID == "latest" {
-		attempt, err = a.dagRunRepository.LatestAttempt(ctx, dagName, persis.DAGRunLatestAttemptOptions{})
-	} else {
-		attempt, err = a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dagName, dagRunID))
-	}
+	attempt, err := a.findRunAttempt(ctx, dagName, dagRunID)
 	if err != nil {
 		return nil, err
 	}
@@ -5392,9 +5466,7 @@ func (a *API) getSubDAGRunArtifactStatus(ctx context.Context, dagName, dagRunID,
 }
 
 func isArtifactStatusNotFound(err error) bool {
-	return errors.Is(err, dagrun.ErrDAGRunIDNotFound) ||
-		errors.Is(err, dagrun.ErrNoStatusData) ||
-		errors.Is(err, errArtifactUnavailable)
+	return isDAGRunLookupNotFound(err) || errors.Is(err, errArtifactUnavailable)
 }
 
 func artifactListRecursive(recursive *api.ArtifactRecursive) bool {
