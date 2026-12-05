@@ -83,6 +83,7 @@ func TestCheckLaunchFlags(t *testing.T) {
 		{name: "LaunchIDForm", args: []string{"--lifeline=stdin", "--launch-id=a_b"}, wantErr: `launch ID "a_b" must be 1 to 64 letters, digits, and hyphens`},
 		{name: "EmptyLaunchID", args: []string{"--lifeline=stdin", "--launch-id="}, wantErr: "must be 1 to 64"},
 		{name: "ReportPipeForm", args: []string{"--lifeline=stdin", "--report-pipe=fd3"}, wantErr: `--report-pipe takes the number of an inherited pipe, not "fd3"`},
+		{name: "ReportPipeRange", args: []string{"--lifeline=stdin", "--report-pipe=4294967300"}, wantErr: `not "4294967300"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

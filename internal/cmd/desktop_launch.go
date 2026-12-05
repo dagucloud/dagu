@@ -93,7 +93,9 @@ func flagChanged(cmd *cobra.Command, name string) bool {
 
 func reportPipeNumber(cmd *cobra.Command) (uintptr, error) {
 	value, _ := cmd.Flags().GetString(reportPipeFlag.name)
-	n, err := strconv.ParseUint(value, 10, 0)
+	// Descriptors and handles both fit 31 bits; a larger number would be
+	// cut short to another one.
+	n, err := strconv.ParseUint(value, 10, 31)
 	if err != nil {
 		return 0, fmt.Errorf("--%s takes the number of an inherited pipe, not %q", reportPipeFlag.name, value)
 	}
