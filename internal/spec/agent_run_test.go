@@ -464,6 +464,9 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	for _, yamlText := range []string{
 		"steps:\n  - action: agent.run\n    container: { image: " + secret + " }\n    with: { provider: claude, prompt: hello }\n",
 		"steps:\n  - action: agent.run\n    with: " + secret + "\n",
+		"steps:\n  - action: agent.run\n    output_schema: " + secret + "\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    output_schema: { type: " + secret + ", properties: {} }\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    output_schema: { type: object, additionalProperties: " + secret + ", properties: { a: {} } }\n    with: { provider: claude, prompt: hello }\n",
 		// A reusable build step has no runtime outputs on reuse, and the error
 		// of that check names the field, not its text.
 		"type: build\nworking_dir: .\nsteps:\n" +

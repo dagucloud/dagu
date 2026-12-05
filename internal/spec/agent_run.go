@@ -291,7 +291,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if s.OutputSchema != nil && !otherProvider {
 		schema, ok := s.OutputSchema.(map[string]any)
 		if !ok {
-			add(ir.NewValidationError("output_schema", s.OutputSchema,
+			add(ir.NewValidationError("output_schema", nil,
 				fmt.Errorf("output_schema must be an inline JSON Schema object")))
 		} else if err := validateAgentOutputSchema(schema); err != nil {
 			add(ir.NewValidationError("output_schema", nil, err))

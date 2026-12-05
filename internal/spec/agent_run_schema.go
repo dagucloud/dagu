@@ -22,14 +22,14 @@ const maxAgentSchemaBytes = 100000
 func validateAgentOutputSchema(schema map[string]any) error {
 	data, err := json.Marshal(schema)
 	if err != nil {
-		return fmt.Errorf("output_schema cannot be encoded as JSON: %w", err)
+		return fmt.Errorf("output_schema cannot be encoded as JSON")
 	}
 	if len(data) > maxAgentSchemaBytes {
 		return fmt.Errorf("output_schema is %d bytes as one line of JSON, above the limit of %d bytes",
 			len(data), maxAgentSchemaBytes)
 	}
 	if schema["type"] != "object" {
-		return fmt.Errorf("output_schema must declare type: object, got %v", schema["type"])
+		return fmt.Errorf("output_schema must declare type: object")
 	}
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok || len(properties) == 0 {
@@ -46,8 +46,7 @@ func validateAgentOutputSchema(schema map[string]any) error {
 func validateClosedSchemaNode(node map[string]any, path string) error {
 	if isObjectSchema(node) {
 		if additional, ok := node["additionalProperties"].(bool); !ok || additional {
-			return fmt.Errorf("%s is an object schema and must set additionalProperties: false, got %v",
-				path, node["additionalProperties"])
+			return fmt.Errorf("%s is an object schema and must set additionalProperties: false", path)
 		}
 		properties, _ := node["properties"].(map[string]any)
 		for _, name := range requiredNameList(node["required"]) {
