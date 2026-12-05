@@ -24,10 +24,20 @@ pub(super) fn apply(enabled: bool) -> io::Result<()> {
     os::apply(&executable()?, enabled)
 }
 
+/// Removes the login item when it starts executable, and leaves one that
+/// the other installation wrote. Debug builds leave the entry alone.
+#[cfg(target_os = "linux")]
+pub(super) fn remove_if_starts(executable: &std::path::Path) -> io::Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    os::xdg::remove_if_starts(executable)
+}
+
 /// Returns the executable that the entry starts: for an AppImage, the stable
 /// link to the active version once there is one, else the AppImage itself,
 /// not the copy it mounts; otherwise the running executable.
-fn executable() -> io::Result<PathBuf> {
+pub(super) fn executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if let Some(image) = std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
         return Ok(crate::service::systemd::launcher().unwrap_or_else(|| PathBuf::from(image)));
@@ -133,6 +143,16 @@ mod os {
         pub(in super::super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
             let path = config_home()?.join("autostart").join(ENTRY);
             super::write_or_remove(&path, &entry(executable), enabled)
+        }
+
+        /// Removes the autostart entry when it starts executable.
+        #[cfg(target_os = "linux")]
+        pub(in super::super) fn remove_if_starts(executable: &Path) -> io::Result<()> {
+            let path = config_home()?.join("autostart").join(ENTRY);
+            if std::fs::read(&path).is_ok_and(|current| current == entry(executable).as_bytes()) {
+                super::write_or_remove(&path, "", false)?;
+            }
+            Ok(())
         }
 
         /// Returns the autostart entry, which starts executable at login.

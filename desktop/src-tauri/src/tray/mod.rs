@@ -113,16 +113,19 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
     app.on_menu_event(on_menu_event);
     let poller = app.clone();
     thread::spawn(move || run_poller(&poller, &polls));
-    thread::spawn(|| {
-        // Unreadable settings leave the entry as it is.
-        let Some(settings) = read_settings() else {
-            return;
-        };
-        if let Err(err) = login::apply(settings.open_at_login != Some(false)) {
-            eprintln!("Dagu Desktop: cannot update the login item: {err}");
-        }
-    });
+    thread::spawn(apply_login_item);
     shown
+}
+
+/// Makes the login item start the app as Settings says.
+fn apply_login_item() {
+    // Unreadable settings leave the entry as it is.
+    let Some(settings) = read_settings() else {
+        return;
+    };
+    if let Err(err) = login::apply(settings.open_at_login != Some(false)) {
+        eprintln!("Dagu Desktop: cannot update the login item: {err}");
+    }
 }
 
 /// Reports whether the tray icon of app shows.
@@ -139,9 +142,12 @@ pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: 
     poll_now(app);
 }
 
-/// Shows how the OS service manager runs the host for this app.
+/// Shows how the OS service manager runs the host for this app. The login
+/// item then starts an AppImage from the link that registering made, so
+/// that deleting the downloaded image leaves it working.
 #[cfg(target_os = "linux")]
 pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
+    apply_login_item();
     *app.state::<Tray>().registration.lock().unwrap() = registration;
     poll_now(app);
 }

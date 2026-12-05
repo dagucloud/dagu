@@ -30,7 +30,7 @@ use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 
 use serde_json::Value;
@@ -55,6 +55,10 @@ const ACTIVE_VERSION: &str = "activeVersion";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The variable in which the AppImage runtime names the image it runs.
 const APPIMAGE: &str = "APPIMAGE";
+
+/// Orders registering and removing in this process. It turns true once the
+/// service is removed, after which the process registers nothing.
+static REMOVED: Mutex<bool> = Mutex::new(false);
 
 /// An installation of the app.
 #[derive(Debug)]
@@ -114,23 +118,28 @@ impl Manager for Systemctl {
 /// Registers the service of the running app with the systemd user manager
 /// and starts it, unless the other installation owns the service. Without a
 /// user manager, it starts the host as a child of the app, which ends with
-/// the app. It returns how the service runs.
+/// the app. It returns how the service runs, and registers nothing once
+/// remove succeeded in this process.
 pub(crate) fn register() -> Result<Registration, String> {
-    let Some(installation) = Installation::current() else {
+    register_as(false)
+}
+
+/// Moves the service from the other installation to the running app, as
+/// register does otherwise.
+pub(crate) fn switch() -> Result<Registration, String> {
+    register_as(true)
+}
+
+fn register_as(switching: bool) -> Result<Registration, String> {
+    let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(installation) = Installation::current().filter(|_| !*removed) else {
         return Ok(Registration::Registered);
     };
-    let registration = register_with(&installation, &places()?, &Systemctl, VERSION, false)?;
+    let registration = register_with(&installation, &places()?, &Systemctl, VERSION, switching)?;
     if registration == Registration::WhileOpen {
         run_while_open()?;
     }
     Ok(registration)
-}
-
-/// Moves the service from the other installation to the running app.
-pub(crate) fn switch() -> Result<Registration, String> {
-    let installation =
-        Installation::current().ok_or("Only an installed Dagu Desktop runs the service.")?;
-    register_with(&installation, &places()?, &Systemctl, VERSION, true)
 }
 
 /// Reports whether the running app is an AppImage, which only Settings can
@@ -143,7 +152,10 @@ pub(crate) fn removable() -> bool {
 /// deletes it, the link, and every copy. Runs in progress keep running, and
 /// the data stays.
 pub(crate) fn remove() -> Result<(), String> {
-    remove_with(&places()?, &Systemctl)
+    let mut removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    remove_with(&places()?, &Systemctl)?;
+    *removed = true;
+    Ok(())
 }
 
 /// Returns the link to the image of the active version, once there is one,
@@ -197,8 +209,8 @@ fn places() -> Result<Places, String> {
 
 /// Registers the service of installation, whose version is version, as
 /// register does, with the folders places and the user manager manager.
-/// With switching, it first stops and disables the unit of the other
-/// installation, when that one owns the service.
+/// With switching, it stops and disables the unit of the other installation,
+/// when that one owns the service, once this one is ready to start.
 fn register_with(
     installation: &Installation,
     places: &Places,
@@ -210,13 +222,9 @@ fn register_with(
         return Ok(Registration::WhileOpen);
     }
     let (other, owner) = installation.other();
-    if manager.enabled(other) {
-        if !switching {
-            return Ok(Registration::Other(owner));
-        }
-        // A host that finds another running exits without failing, and
-        // systemd does not start it again, so the other one stops first.
-        manager.systemctl(&["disable", "--now", other])?;
+    let other_owns = manager.enabled(other);
+    if other_owns && !switching {
+        return Ok(Registration::Other(owner));
     }
     if let Installation::AppImage(image) = installation {
         let owned = manager.enabled(APPIMAGE_UNIT);
@@ -230,7 +238,19 @@ fn register_with(
             manager.systemctl(&["daemon-reload"])?;
         }
     }
-    manager.systemctl(&["enable", "--now", installation.unit()])?;
+    // A host that finds another running exits without failing, and systemd
+    // does not start it again, so the other one stops first; it stops once
+    // this unit is ready to start.
+    if other_owns {
+        manager.systemctl(&["disable", "--now", other])?;
+    }
+    if let Err(err) = manager.systemctl(&["enable", "--now", installation.unit()]) {
+        // The other installation keeps the service when this one fails.
+        if other_owns {
+            let _ = manager.systemctl(&["enable", "--now", other]);
+        }
+        return Err(err);
+    }
     Ok(Registration::Registered)
 }
 
@@ -340,8 +360,15 @@ fn quote(path: &Path) -> String {
 fn remove_with(places: &Places, manager: &dyn Manager) -> Result<(), String> {
     let unit = places.units.join(APPIMAGE_UNIT);
     let registered = unit.exists();
-    let answers = manager.answers();
-    if registered && answers {
+    // Only the user manager stops the host of the unit and removes the links
+    // that enable it.
+    if registered {
+        if !manager.answers() {
+            return Err(
+                "Cannot stop the Dagu Desktop service: the systemd user manager does not answer."
+                    .to_owned(),
+            );
+        }
         manager.systemctl(&["disable", "--now", APPIMAGE_UNIT])?;
     }
     let removed = gone(fs::remove_file(&unit))
@@ -349,7 +376,7 @@ fn remove_with(places: &Places, manager: &dyn Manager) -> Result<(), String> {
         .and_then(|()| gone(fs::remove_dir_all(places.desktop.join(VERSIONS))))
         .and_then(|()| set_active_version(&settings_file(&places.desktop), None));
     removed.map_err(|err| format!("Cannot remove Dagu Desktop: {err}"))?;
-    if registered && answers {
+    if registered {
         manager.systemctl(&["daemon-reload"])?;
     }
     Ok(())
@@ -448,6 +475,8 @@ mod tests {
     /// A user manager that records each command, with the units it enables.
     struct Fake {
         answers: bool,
+        /// A unit that fails to start.
+        refused: Option<&'static str>,
         enabled: RefCell<BTreeSet<String>>,
         commands: RefCell<Vec<String>>,
     }
@@ -456,6 +485,7 @@ mod tests {
         fn new(enabled: &[&str]) -> Self {
             Self {
                 answers: true,
+                refused: None,
                 enabled: RefCell::new(enabled.iter().map(|unit| (*unit).to_owned()).collect()),
                 commands: RefCell::default(),
             }
@@ -474,6 +504,7 @@ mod tests {
             let done = match args {
                 ["show", ..] => self.answers,
                 ["is-enabled", "--quiet", unit] => enabled.contains(*unit),
+                ["enable", "--now", unit] if self.refused == Some(*unit) => false,
                 ["enable", "--now", unit] => {
                     enabled.insert((*unit).to_owned());
                     true
@@ -581,9 +612,11 @@ mod tests {
         assert_eq!(switched, Ok(Registration::Registered));
         let commands = manager.commands();
         let position = |command: &str| commands.iter().position(|run| run == command).unwrap();
+        // The package's service stops only once the AppImage's unit is ready.
+        let disabled = position("disable --now dagu-desktop.service");
+        assert!(position("daemon-reload") < disabled, "{commands:?}");
         assert!(
-            position("disable --now dagu-desktop.service")
-                < position("enable --now dagu-desktop-appimage.service"),
+            disabled < position("enable --now dagu-desktop-appimage.service"),
             "{commands:?}"
         );
         assert_eq!(
@@ -596,6 +629,19 @@ mod tests {
         assert_eq!(
             registered,
             Ok(Registration::Other("the Dagu Desktop AppImage"))
+        );
+
+        // A switch that fails leaves the service with the package.
+        let other = TestDir::new();
+        let (places, appimage) = fixture(&other);
+        let refusing = Fake {
+            refused: Some(APPIMAGE_UNIT),
+            ..Fake::new(&[PACKAGE_UNIT])
+        };
+        assert!(register_with(&appimage, &places, &refusing, "1.0.0", true).is_err());
+        assert_eq!(
+            *refusing.enabled.borrow(),
+            BTreeSet::from([PACKAGE_UNIT.to_owned()])
         );
     }
 
@@ -628,6 +674,14 @@ mod tests {
         })
         .unwrap();
         manager.commands();
+        // Without the user manager, nothing could stop the unit's host, so
+        // nothing goes.
+        let unreachable = Fake {
+            answers: false,
+            ..Fake::new(&[APPIMAGE_UNIT])
+        };
+        assert!(remove_with(&places, &unreachable).is_err());
+        assert!(places.units.join(APPIMAGE_UNIT).exists());
 
         remove_with(&places, &manager).unwrap();
 

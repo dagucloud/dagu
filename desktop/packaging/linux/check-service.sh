@@ -85,6 +85,7 @@ cp "$1" "$image"
 chmod 755 "$image"
 Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
 export DISPLAY=:99
+wait_for 30 test -S /tmp/.X11-unix/X99 || fail "Xvfb did not start"
 
 env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS "$image" >"$logs/app-1.log" 2>&1 &
 app=$!

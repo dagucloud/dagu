@@ -224,8 +224,14 @@ pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
 /// Removes what the AppImage installed.
 fn remove() -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    crate::service::systemd::remove()?;
-    login::apply(false).map_err(|err| format!("Cannot remove the login item: {err}"))
+    {
+        let not_removed = |err: std::io::Error| format!("Cannot remove the login item: {err}");
+        // The login item may start the link that removing deletes.
+        let started = login::executable().map_err(not_removed)?;
+        crate::service::systemd::remove()?;
+        login::remove_if_starts(&started).map_err(not_removed)?;
+    }
+    Ok(())
 }
 
 /// Sets a new password for the desktop user, and returns what to tell the
