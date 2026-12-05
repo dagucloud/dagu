@@ -20,6 +20,7 @@ type Definition struct {
 	CORSAllowedOrigins []string     `mapstructure:"cors_allowed_origins"`
 	AllowedHosts       []string     `mapstructure:"allowed_hosts"`
 	IPAccess           *IPAccessDef `mapstructure:"ip_access"`
+	Server             *ServerDef   `mapstructure:"server"`
 
 	// Core settings
 	Debug                  bool         `mapstructure:"debug"`
@@ -165,6 +166,11 @@ type TLSDef struct {
 type IPAccessDef struct {
 	AllowedIPs     []string `mapstructure:"allowed_ips"`
 	TrustedProxies []string `mapstructure:"trusted_proxies"`
+}
+
+// ServerDef holds the settings under server.
+type ServerDef struct {
+	LocalSocket *bool `mapstructure:"local_socket"`
 }
 
 // -----------------------------------------------------------------------------

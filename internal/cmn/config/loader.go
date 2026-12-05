@@ -988,6 +988,9 @@ func (l *ConfigLoader) loadServerFlags(cfg *Config, def Definition) {
 	if def.LatestStatusToday != nil {
 		cfg.Server.LatestStatusToday = *def.LatestStatusToday
 	}
+	if def.Server != nil && def.Server.LocalSocket != nil {
+		cfg.Server.LocalSocket = *def.Server.LocalSocket
+	}
 }
 
 func (l *ConfigLoader) loadServerTLS(cfg *Config, def Definition) {
@@ -2681,6 +2684,7 @@ var envBindings = []envBinding{
 	{key: "ip_access.trusted_proxies", env: "IP_ACCESS_TRUSTED_PROXIES", requires: SectionServer},
 	{key: "latest_status_today", env: "LATEST_STATUS_TODAY"},
 	{key: "metrics", env: "SERVER_METRICS"},
+	{key: "server.local_socket", env: "SERVER_LOCAL_SOCKET"},
 	{key: "cache", env: "CACHE"},
 
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},

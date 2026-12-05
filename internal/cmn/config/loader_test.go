@@ -3378,6 +3378,17 @@ terminal:
 	})
 }
 
+func TestLoad_LocalSocket(t *testing.T) {
+	assert.False(t, loadFromYAML(t, "# empty").Server.LocalSocket)
+	assert.True(t, loadFromYAML(t, `
+server:
+  local_socket: true
+`).Server.LocalSocket)
+	assert.True(t, loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_SERVER_LOCAL_SOCKET": "true",
+	}).Server.LocalSocket)
+}
+
 func TestLoad_CheckUpdates(t *testing.T) {
 	t.Run("CheckUpdatesDefault", func(t *testing.T) {
 		cfg := loadFromYAML(t, "# empty")
