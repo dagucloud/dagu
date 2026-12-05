@@ -1403,7 +1403,7 @@ func validateHarnessStep(step ir.Step) error {
 }
 
 func validatePromptCommand(step ir.Step) error {
-	if step.Agent != nil {
+	if step.AgentRun != nil {
 		// An agent.run step keeps its prompt in the compiled form, not in the
 		// command, so that no command substitution can run on it.
 		return nil

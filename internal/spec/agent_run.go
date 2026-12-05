@@ -31,6 +31,18 @@ var agentRunClaudeKeys = []string{"system", "max_tool_iterations", "max_tool_cal
 // claudeProvider is the only CLI provider whose flags Spec 091 defines.
 const claudeProvider = "claude"
 
+const (
+	// agentRunDefaultMaxToolCalls is the default of max_tool_calls.
+	agentRunDefaultMaxToolCalls = 100
+	// agentRunToolCallsOutput is the output with the normalized tool calls of
+	// an agent.run step.
+	agentRunToolCallsOutput = "tool_calls"
+)
+
+// agentRunEffortLevels are the values of the key effort, from the lowest to
+// the highest (Spec 093, "Keys").
+var agentRunEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
 // agentRunAdapterProviders lists the built-in CLI providers that have an
 // adapter of Spec 093 ("CLIs"). Another built-in CLI cannot use a model
 // connection.
@@ -62,24 +74,24 @@ func normalizeAgentRunAction(normalized map[string]any, with map[string]any) err
 	return nil
 }
 
-// agentSource is the with of an agent.run step.
-type agentSource struct {
+// agentRunSource is the with of an agent.run step.
+type agentRunSource struct {
 	// label names the layer in errors, for example "with".
 	label string
 	raw   map[string]any
 }
 
-func (a agentSource) field(key string) string {
+func (a agentRunSource) field(key string) string {
 	return a.label + "." + key
 }
 
-func (a agentSource) has(key string) bool {
+func (a agentRunSource) has(key string) bool {
 	_, ok := a.raw[key]
 	return ok
 }
 
 // str reads a key that must be a non-empty string.
-func (a agentSource) str(key string) (string, bool, error) {
+func (a agentRunSource) str(key string) (string, bool, error) {
 	raw, present := a.raw[key]
 	if !present {
 		return "", false, nil
@@ -92,7 +104,7 @@ func (a agentSource) str(key string) (string, bool, error) {
 }
 
 // text reads a key that must be a string. The string can be empty.
-func (a agentSource) text(key string) (string, bool, error) {
+func (a agentRunSource) text(key string) (string, bool, error) {
 	raw, present := a.raw[key]
 	if !present {
 		return "", false, nil
@@ -105,7 +117,7 @@ func (a agentSource) text(key string) (string, bool, error) {
 }
 
 // integer reads a key that must be an integer of at least min.
-func (a agentSource) integer(key string, minimum int) (int, bool, error) {
+func (a agentRunSource) integer(key string, minimum int) (int, bool, error) {
 	raw, present := a.raw[key]
 	if !present {
 		return 0, false, nil
@@ -120,13 +132,13 @@ func (a agentSource) integer(key string, minimum int) (int, bool, error) {
 
 // notSupported builds the error of a key that the provider cannot run. The form
 // is fixed by Spec 091.
-func notSupported(field, key, provider, reason string, value any) error {
+func agentRunNotSupported(field, key, provider, reason string, value any) error {
 	return ir.NewValidationError(field, value,
 		fmt.Errorf("key %q is not supported by the provider %q: %s", key, provider, reason))
 }
 
 // enum reads a key that must be one of the values.
-func (a agentSource) enum(key string, values ...string) (string, bool, error) {
+func (a agentRunSource) enum(key string, values ...string) (string, bool, error) {
 	raw, present := a.raw[key]
 	if !present {
 		return "", false, nil
@@ -139,13 +151,13 @@ func (a agentSource) enum(key string, values ...string) (string, bool, error) {
 	return text, true, nil
 }
 
-// validateAgentRunSettings checks the type and the range of each key of Spec 091.
-func validateAgentRunSettings(src agentSource) error {
+// validateAgentRunKeys checks the type and the range of each key of Spec 091.
+func validateAgentRunKeys(src agentRunSource) error {
 	for _, check := range []func() error{
-		func() error { return validateAgentProvider(src) },
-		func() error { return validateAgentConnection(src) },
+		func() error { return validateAgentRunProvider(src) },
+		func() error { return validateAgentRunConnection(src) },
 		func() error { _, _, err := src.str("model"); return err },
-		func() error { _, _, err := src.enum("effort", ir.AgentEffortLevels...); return err },
+		func() error { _, _, err := src.enum("effort", agentRunEffortLevels...); return err },
 		func() error { _, _, err := src.str("prompt"); return err },
 		func() error { _, _, err := src.text("system"); return err },
 		func() error { _, _, err := src.integer("max_tool_iterations", 1); return err },
@@ -158,10 +170,10 @@ func validateAgentRunSettings(src agentSource) error {
 	return nil
 }
 
-// validateAgentProvider checks that the provider is a literal name. The route of
+// validateAgentRunProvider checks that the provider is a literal name. The route of
 // a run depends on it, so a reference such as ${NAME} is not valid (Spec 091,
 // "Provider").
-func validateAgentProvider(src agentSource) error {
+func validateAgentRunProvider(src agentRunSource) error {
 	provider, present, err := src.str("provider")
 	if err != nil || !present {
 		return err
@@ -173,9 +185,9 @@ func validateAgentProvider(src agentSource) error {
 	return nil
 }
 
-// validateAgentConnection checks that the connection is the literal name of a
+// validateAgentRunConnection checks that the connection is the literal name of a
 // connection (Spec 093, "Keys").
-func validateAgentConnection(src agentSource) error {
+func validateAgentRunConnection(src agentRunSource) error {
 	name, present, err := src.str("connection")
 	if err != nil || !present {
 		return err
@@ -191,8 +203,8 @@ func validateAgentConnection(src agentSource) error {
 	return nil
 }
 
-// checkAgentStepKeys checks the closed set of keys of the with of the step.
-func checkAgentStepKeys(src agentSource) error {
+// checkAgentRunKeys checks the closed set of keys of the with of the step.
+func checkAgentRunKeys(src agentRunSource) error {
 	return checkClosedKeys(src.label, src.raw, "agent.run", agentRunWithKeys)
 }
 
@@ -207,10 +219,10 @@ func checkClosedKeys(path string, raw map[string]any, block string, valid []stri
 	return nil
 }
 
-// checkAgentProvider checks that the provider is a CLI provider (Spec 091,
+// checkAgentRunProvider checks that the provider is a CLI provider (Spec 091,
 // "Provider"): a harnesses entry of the DAG, except an ACP entry, or a built-in
 // CLI provider that is not also a chat provider.
-func checkAgentProvider(ctx stepBuildContext, provider string) error {
+func checkAgentRunProvider(ctx stepBuildContext, provider string) error {
 	var defs ir.HarnessDefinitions
 	if ctx.dag != nil {
 		defs = ctx.dag.Harnesses
@@ -221,18 +233,18 @@ func checkAgentProvider(ctx stepBuildContext, provider string) error {
 		}
 		return nil
 	}
-	if ir.IsAgentCLIProvider(provider) {
+	if isAgentRunCLIProvider(provider) {
 		return nil
 	}
 	if _, err := llm.ParseProviderType(provider); err == nil {
 		return fmt.Errorf("the provider %q is a chat provider, and agent.run runs a CLI provider; use chat.completion to call a model API", provider)
 	}
 	return fmt.Errorf("the provider %q is not a CLI provider or a harnesses entry; the CLI providers are %s",
-		provider, strings.Join(ir.AgentCLIProviderNames(), ", "))
+		provider, strings.Join(agentRunCLIProviderNames(), ", "))
 }
 
-// isClaudeCLI reports whether the provider is the built-in CLI claude.
-func isClaudeCLI(ctx stepBuildContext, provider string) bool {
+// isAgentRunClaude reports whether the provider is the built-in CLI claude.
+func isAgentRunClaude(ctx stepBuildContext, provider string) bool {
 	var defs ir.HarnessDefinitions
 	if ctx.dag != nil {
 		defs = ctx.dag.Harnesses
@@ -240,18 +252,18 @@ func isClaudeCLI(ctx stepBuildContext, provider string) bool {
 	return provider == claudeProvider && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
 }
 
-// agentSelection is the provider that applies to a step, and its model.
-type agentSelection struct {
+// agentRunSelection is the provider that applies to a step, and its model.
+type agentRunSelection struct {
 	provider   string
 	connection string
 	model      string
 	effort     string
 }
 
-// selectAgentProvider checks the provider of the step. The key provider is
+// selectAgentRunProvider checks the provider of the step. The key provider is
 // required.
-func selectAgentProvider(ctx stepBuildContext, step agentSource) (agentSelection, error) {
-	var selection agentSelection
+func selectAgentRunProvider(ctx stepBuildContext, step agentRunSource) (agentRunSelection, error) {
+	var selection agentRunSelection
 	provider, present, err := step.str("provider")
 	if err != nil {
 		return selection, err
@@ -260,20 +272,20 @@ func selectAgentProvider(ctx stepBuildContext, step agentSource) (agentSelection
 		return selection, ir.NewValidationError(step.field("provider"), nil,
 			fmt.Errorf("agent.run needs a provider; it names the CLI provider"))
 	}
-	if err := checkAgentProvider(ctx, provider); err != nil {
+	if err := checkAgentRunProvider(ctx, provider); err != nil {
 		return selection, ir.NewValidationError(step.field("provider"), provider, err)
 	}
 	selection.provider = provider
 	selection.connection, _, _ = step.str("connection")
 	selection.model, _, _ = step.str("model")
-	selection.effort, _, _ = step.enum("effort", ir.AgentEffortLevels...)
-	return selection, checkAgentModel(ctx, step, selection)
+	selection.effort, _, _ = step.enum("effort", agentRunEffortLevels...)
+	return selection, checkAgentRunModel(ctx, step, selection)
 }
 
-// checkAgentModel checks the keys of Spec 093 against the provider: a built-in
+// checkAgentRunModel checks the keys of Spec 093 against the provider: a built-in
 // CLI with no adapter cannot use a connection, the CLI must accept the effort
 // level, and a connection needs a model.
-func checkAgentModel(ctx stepBuildContext, step agentSource, selection agentSelection) error {
+func checkAgentRunModel(ctx stepBuildContext, step agentRunSource, selection agentRunSelection) error {
 	var defs ir.HarnessDefinitions
 	if ctx.dag != nil {
 		defs = ctx.dag.Harnesses
@@ -294,8 +306,8 @@ func checkAgentModel(ctx stepBuildContext, step agentSource, selection agentSele
 	return nil
 }
 
-// agentSettings is the value of the keys of the with that the step reads.
-type agentSettings struct {
+// agentRunSettings is the value of the keys of the with that the step reads.
+type agentRunSettings struct {
 	prompt            string
 	system            string
 	maxToolIterations *int
@@ -318,9 +330,9 @@ func secretReferenceIn(ctx stepBuildContext, text string) (string, bool) {
 	return "", false
 }
 
-// readAgentSettings reads the keys of the with of the step.
-func readAgentSettings(ctx stepBuildContext, step agentSource) (*agentSettings, error) {
-	settings := &agentSettings{}
+// readAgentRunSettings reads the keys of the with of the step.
+func readAgentRunSettings(ctx stepBuildContext, step agentRunSource) (*agentRunSettings, error) {
+	settings := &agentRunSettings{}
 
 	prompt, ok, err := step.str("prompt")
 	if err != nil {
@@ -343,7 +355,7 @@ func readAgentSettings(ctx stepBuildContext, step agentSource) (*agentSettings, 
 	if number, ok, _ := step.integer("max_tool_iterations", 1); ok {
 		settings.maxToolIterations = &number
 	}
-	settings.maxToolCalls = ir.DefaultAgentMaxToolCalls
+	settings.maxToolCalls = agentRunDefaultMaxToolCalls
 	if number, ok, _ := step.integer("max_tool_calls", 1); ok {
 		settings.maxToolCalls = number
 	}
@@ -359,19 +371,19 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		return nil, nil, ir.NewValidationError("agent_run", nil,
 			fmt.Errorf("agent_run is not a key of a step; write the step with action: agent.run"))
 	}
-	stepSrc := agentSource{label: "with", raw: draft.with}
-	if err := checkAgentStepKeys(stepSrc); err != nil {
+	stepSrc := agentRunSource{label: "with", raw: draft.with}
+	if err := checkAgentRunKeys(stepSrc); err != nil {
 		return nil, nil, err
 	}
-	if err := validateAgentRunSettings(stepSrc); err != nil {
+	if err := validateAgentRunKeys(stepSrc); err != nil {
 		return nil, nil, err
 	}
 
-	selection, err := selectAgentProvider(ctx, stepSrc)
+	selection, err := selectAgentRunProvider(ctx, stepSrc)
 	if err != nil {
 		return nil, nil, err
 	}
-	settings, err := readAgentSettings(ctx, stepSrc)
+	settings, err := readAgentRunSettings(ctx, stepSrc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -391,14 +403,14 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		MaxToolIterations: settings.maxToolIterations,
 		MaxToolCalls:      settings.maxToolCalls,
 	}
-	if err := compileAgentCLI(ctx, &compiled, stepSrc, run); err != nil {
+	if err := compileAgentRunCLI(ctx, &compiled, stepSrc, run); err != nil {
 		return nil, nil, err
 	}
 	return &compiled, run, nil
 }
 
-// compileAgentCLI fills the step: a harness.run step.
-func compileAgentCLI(ctx stepBuildContext, compiled *step, stepSrc agentSource, run *ir.AgentRun) error {
+// compileAgentRunCLI fills the step: a harness.run step.
+func compileAgentRunCLI(ctx stepBuildContext, compiled *step, stepSrc agentRunSource, run *ir.AgentRun) error {
 	if compiled.Container != nil {
 		return ir.NewValidationError("container", compiled.Container,
 			fmt.Errorf("an agent.run step does not run in a container"))
@@ -409,8 +421,8 @@ func compileAgentCLI(ctx stepBuildContext, compiled *step, stepSrc agentSource, 
 		config["model"] = run.Model
 	}
 
-	if !isClaudeCLI(ctx, run.Provider) {
-		if err := checkAgentOtherCLIProvider(stepSrc, compiled, run); err != nil {
+	if !isAgentRunClaude(ctx, run.Provider) {
+		if err := checkAgentRunOtherProvider(stepSrc, compiled, run); err != nil {
 			return err
 		}
 	}
@@ -419,20 +431,42 @@ func compileAgentCLI(ctx stepBuildContext, compiled *step, stepSrc agentSource, 
 	return nil
 }
 
-// checkAgentOtherCLIProvider rejects the keys that a CLI provider other than
+// checkAgentRunOtherProvider rejects the keys that a CLI provider other than
 // claude cannot run. Such a provider supports prompt, the keys of Spec 093
 // and timeout_sec only.
-func checkAgentOtherCLIProvider(stepSrc agentSource, compiled *step, run *ir.AgentRun) error {
+func checkAgentRunOtherProvider(stepSrc agentRunSource, compiled *step, run *ir.AgentRun) error {
 	reason := fmt.Sprintf("the provider %q supports only prompt, connection, model, effort and timeout_sec; Spec 091 defines the flags of claude only", run.Provider)
 	for _, key := range agentRunClaudeKeys {
 		if stepSrc.has(key) {
-			return notSupported(stepSrc.field(key), key, run.Provider, reason, stepSrc.raw[key])
+			return agentRunNotSupported(stepSrc.field(key), key, run.Provider, reason, stepSrc.raw[key])
 		}
 	}
 	if compiled.OutputSchema != nil {
-		return notSupported("output_schema", "output_schema", run.Provider, reason, nil)
+		return agentRunNotSupported("output_schema", "output_schema", run.Provider, reason, nil)
 	}
 	return nil
+}
+
+// isAgentRunCLIProvider reports whether the name is a built-in CLI provider of
+// Spec 091: a built-in CLI harness provider that is not also a chat provider.
+func isAgentRunCLIProvider(name string) bool {
+	if !ir.IsBuiltinCLIHarnessProvider(name) {
+		return false
+	}
+	_, err := llm.ParseProviderType(name)
+	return err != nil
+}
+
+// agentRunCLIProviderNames returns the built-in CLI providers of Spec 091,
+// sorted.
+func agentRunCLIProviderNames() []string {
+	var names []string
+	for _, name := range ir.BuiltinCLIHarnessProviderNames() {
+		if isAgentRunCLIProvider(name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func asInt(value any) (int, bool) {

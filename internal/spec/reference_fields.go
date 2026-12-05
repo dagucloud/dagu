@@ -169,7 +169,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkContainer(path+".container", step.Container, base)
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
-	w.walkAgentRun(path, step.Agent, base)
+	w.walkAgentRun(path, step.AgentRun, base)
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker

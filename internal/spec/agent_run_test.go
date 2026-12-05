@@ -44,12 +44,12 @@ steps:
 	require.Len(t, dag.Steps, 1)
 	step := dag.Steps[0]
 
-	require.NotNil(t, step.Agent)
-	assert.Equal(t, "claude", step.Agent.Provider)
-	assert.Equal(t, "Review the patch ${PATCH_ID}.", step.Agent.Prompt)
-	assert.Equal(t, "Report only real defects.", step.Agent.System)
-	assert.Equal(t, 20, *step.Agent.MaxToolIterations)
-	assert.Equal(t, 7, step.Agent.MaxToolCalls)
+	require.NotNil(t, step.AgentRun)
+	assert.Equal(t, "claude", step.AgentRun.Provider)
+	assert.Equal(t, "Review the patch ${PATCH_ID}.", step.AgentRun.Prompt)
+	assert.Equal(t, "Report only real defects.", step.AgentRun.System)
+	assert.Equal(t, 20, *step.AgentRun.MaxToolIterations)
+	assert.Equal(t, 7, step.AgentRun.MaxToolCalls)
 	assert.Equal(t, "harness", step.ExecutorConfig.Type)
 	assert.Equal(t, "claude", step.ExecutorConfig.Config["provider"])
 	assert.Equal(t, int64(120_000_000_000), int64(step.Timeout))
@@ -63,8 +63,7 @@ func TestAgentRunDefaults(t *testing.T) {
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello }")
 	require.NoError(t, err)
-	run := dag.Steps[0].Agent
-	assert.Equal(t, ir.DefaultAgentMaxToolCalls, run.MaxToolCalls)
+	run := dag.Steps[0].AgentRun
 	assert.Equal(t, 100, run.MaxToolCalls)
 	assert.Nil(t, run.MaxToolIterations)
 }
@@ -118,7 +117,7 @@ steps:
 				return
 			}
 			require.NoError(t, err)
-			require.NotNil(t, dag.Steps[0].Agent)
+			require.NotNil(t, dag.Steps[0].AgentRun)
 		})
 	}
 }
@@ -181,7 +180,7 @@ steps:
 	require.NoError(t, err)
 	require.NotNil(t, dag.Steps[0].LLM.MaxToolIterations)
 	assert.Equal(t, 3, *dag.Steps[0].LLM.MaxToolIterations)
-	assert.Nil(t, dag.Steps[0].Agent, "a chat.completion step is not an agent.run step")
+	assert.Nil(t, dag.Steps[0].AgentRun, "a chat.completion step is not an agent.run step")
 
 	_, err = loadAgentRun(t, t.TempDir(), `
 steps:
@@ -317,7 +316,7 @@ func TestAgentRunModelKeys(t *testing.T) {
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, connection: cle1, model: sonnet, effort: high, prompt: hello }")
 	require.NoError(t, err)
-	run := dag.Steps[0].Agent
+	run := dag.Steps[0].AgentRun
 	assert.Equal(t, "cle1", run.Connection)
 	assert.Equal(t, "sonnet", run.Model)
 	assert.Equal(t, "high", run.Effort)
