@@ -25,6 +25,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
 		step("", "provider: pi, effort: xhigh"),
 		step("", "provider: copilot, model: m"),
+		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
 		// A harnesses entry, of the DAG or of the base config, can take the
 		// name of a built-in CLI, so the loader alone checks the rules of
 		// Spec 093 that depend on the CLI.
@@ -38,9 +39,9 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		"steps:\n  - action: agent.run\n    with: { prompt: hi }\n",
 		step("", "provider: '${PROVIDER}'"),
 		step("", "provider: claude, bogus: 1"),
-		step("", "provider: claude, dags: [{ name: lookup }]"),
-		step("", "provider: claude, tools: { builtin: { read: true } }"),
-		step("", "provider: claude, skills: [tone]"),
+		step("", "provider: codex, dags: [{ name: lookup }]"),
+		step("", "provider: codex, tools: { builtin: { read: true } }"),
+		step("", "provider: codex, skills: [tone]"),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
@@ -52,5 +53,36 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    secrets: [TOKEN]\n", "provider: claude"),
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
+	}
+}
+
+// The tool map of agent.run is closed: it has the category builtin only, with
+// the keys and the values of Spec 090. The list form of tools is not valid.
+func TestDAGSchemaAgentRunTools(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	const head = "steps:\n  - action: agent.run\n    with:\n      provider: claude\n      prompt: hi\n      "
+	for name, with := range map[string]string{
+		"tool entry if":     "dags: [{ name: a, if: ['true'] }]",
+		"dags in tools":     "tools: { dags: [{ name: a }] }",
+		"dags not a list":   "dags: { name: a }",
+		"mcp category":      "tools: { mcp: [{ name: docs, url: 'http://x' }] }",
+		"unknown category":  "tools: { toolsets: [{ name: a }] }",
+		"shell true":        "tools: { builtin: { shell: true } }",
+		"shell star":        "tools: { builtin: { shell: { allow: ['*'] } } }",
+		"shell spaced star": "tools: { builtin: { shell: { allow: ['ls', ' * '] } } }",
+		"shell blank deny":  "tools: { builtin: { shell: { allow: ['ls'], deny: ['  '] } } }",
+		"shell no allow":    "tools: { builtin: { shell: { deny: ['rm *'] } } }",
+		"builtin key":       "tools: { builtin: { delete: true } }",
+		"builtin false":     "tools: { builtin: { read: false } }",
+		"builtin empty":     "tools: { builtin: {} }",
+		"tools list":        "tools: [lookup]",
+		"skill object":      "skills: [{ name: tone }]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, resolved.Validate(mustParseYAMLDocument(t, head+with+"\n")))
+		})
 	}
 }

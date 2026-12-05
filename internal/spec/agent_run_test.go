@@ -392,6 +392,17 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
 		"{ provider: codex, prompt: hello, system: " + secret + " }",
+		"{ provider: claude, prompt: hello, tools: " + secret + " }",
+		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
+		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: " + secret + " } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { read: " + secret + " } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: " + secret + " } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: " + secret + " } } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: [ls], bogus: " + secret + " } } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: [{ a: " + secret + " }] } } } }",
+		"{ provider: claude, prompt: hello, dags: [{ name: a, bogus: " + secret + " }] }",
+		"{ provider: claude, prompt: hello, skills: [{ name: " + secret + " }] }",
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), with)
 		require.Error(t, err, with)
@@ -455,6 +466,73 @@ steps:
 	requireRefusedOnly(t, err)
 }
 
+// A claude step reads its skills from the skills directory at load, as a chat
+// step does, and the errors of the key are those of chat.completion. A step of
+// another provider reads no skill.
+func TestAgentRunSkills(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	dag, err := loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: [tone, tone]")
+	requireRefusedOnly(t, err)
+	skills := dag.Steps[0].AgentRun.CLI.Skills
+	require.Len(t, skills, 1)
+	assert.Equal(t, "tone", skills[0].Name)
+	assert.Equal(t, "Be kind.\n", skills[0].Body)
+
+	for _, tc := range []struct{ skills, want string }{
+		{"code-style", "field 'with.skills': skills must be a list of skill names, got a string"},
+		{"[missing]", "field 'with.skills[0]'"},
+		{"[{ name: tone }]", "field 'with.skills[0]': a skill item must be a skill name"},
+	} {
+		_, err := loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: "+tc.skills)
+		require.Error(t, err, tc.skills)
+		assert.Contains(t, err.Error(), tc.want, tc.skills)
+	}
+
+	_, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: codex\n      skills: [missing]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `key "skills" is not supported by the provider "codex"`)
+	assert.NotContains(t, err.Error(), "with.skills[0]")
+}
+
+// A fixed input of a DAG tool of an agent.run step takes no data of an
+// untrusted step either (Spec 104), whole or deep in an object. An input that
+// the model sets is not checked at load.
+func TestAgentRunRejectsAgentDataInAToolInput(t *testing.T) {
+	t.Parallel()
+
+	const head = `
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: judge
+    depends: [review]
+    action: agent.run
+    with:
+      provider: claude
+      prompt: judge
+      dags:
+        - name: lookup
+          params:
+`
+	for _, tc := range []struct{ params, field string }{
+		{"ID: \"${steps.review.outputs.verdict}\"", "with.dags[0].params.ID"},
+		{"FILTER: { by: \"${steps.review.outputs.verdict}\" }", "with.dags[0].params.FILTER.by"},
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), head+"            "+tc.params+"\n")
+		require.Error(t, err, tc.params)
+		assert.Contains(t, err.Error(), "steps[1]."+tc.field, tc.params)
+		assert.Contains(t, err.Error(),
+			`step "judge" refers to ${steps.review.outputs.verdict}, data of the untrusted step "review": a fixed input of a DAG tool of agent.run takes no data of an untrusted step`, tc.params)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), head+"            ID: { from_ai: true }\n")
+	requireRefusedOnly(t, err)
+}
+
 // Every error of the with block shows, not only the first, so that dagu
 // validate prints them all.
 func TestAgentRunReportsEveryError(t *testing.T) {
@@ -470,10 +548,14 @@ steps:
       effort: extreme
       max_tool_calls: 0
       bogus: 1
+      dags: [{ name: a, bogus: 1 }]
+      tools: { builtin: { read: false } }
 `)
 	require.Error(t, err)
 	for _, part := range []string{
 		`with.bogus: unknown field "bogus"`,
+		`with.dags[0]: unknown field "bogus"`,
+		"with.tools.builtin.read",
 		"agent.run needs a prompt",
 		"with.effort",
 		"with.max_tool_calls",
@@ -490,10 +572,6 @@ func TestAgentRunKeysOfLaterVersions(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ with, field, key string }{
-		{"provider: claude\n      dags: [{ name: lookup }]", "with.dags", "dags"},
-		{"provider: claude\n      tools: { builtin: { read: true } }", "with.tools", "tools"},
-		{"provider: claude\n      tools: [lookup]", "with.tools", "tools"},
-		{"provider: claude\n      skills: [tone]", "with.skills", "skills"},
 		{"provider: claude\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 		{"provider: codex\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 	} {
@@ -517,6 +595,98 @@ steps:
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
 	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
+}
+
+// The tool map of a claude step keeps the builtin category apart from the DAG
+// tools.
+func TestAgentRunKeepsTheBuiltinTools(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      max_tool_calls: 5
+      tools:
+        builtin:
+          read: true
+          shell: { allow: ['git diff *'], deny: ['git push *'] }
+`)
+	requireRefusedOnly(t, err)
+	run := dag.Steps[0].AgentRun
+	assert.Equal(t, 5, run.MaxToolCalls)
+	cli := run.CLI
+	require.NotNil(t, cli)
+	assert.Empty(t, cli.Tools, "the builtin category is not a tool entry")
+	builtin := cli.Builtin
+	require.NotNil(t, builtin)
+	assert.True(t, builtin.Read)
+	assert.Equal(t, []string{"git diff *"}, builtin.Shell.Allow)
+	assert.Equal(t, []string{"git push *"}, builtin.Shell.Deny)
+}
+
+// Each rule of the tool map reports its own error. Every agent.run step is
+// refused at load, so a test that checks only for an error would pass even
+// when the loader accepted the map.
+func TestAgentRunToolMapErrors(t *testing.T) {
+	t.Parallel()
+
+	const pattern = "a command pattern must be a command prefix; an empty pattern and * are not valid"
+	for _, tc := range []struct{ tools, want string }{
+		{"[lookup]", "field 'with.tools': the list form of tools is valid on chat.completion only"},
+		{"lookup", "field 'with.tools': tools must be a map with the category builtin, got a string"},
+		{"{ bogus: 1 }", `with.tools: unknown field "bogus".`},
+		{"{ builtin: {} }", "field 'with.tools.builtin': builtin selects no tool"},
+		{"{ builtin: { read: false } }", "field 'with.tools.builtin.read': read must be true"},
+		{"{ builtin: { shell: true } }", "field 'with.tools.builtin.shell': shell must be an object with allow and deny"},
+		{"{ builtin: { shell: { deny: [x] } } }", "field 'with.tools.builtin.shell.allow': shell needs allow"},
+		{"{ builtin: { shell: { allow: [] } } }", "field 'with.tools.builtin.shell.allow': shell needs allow"},
+		{"{ builtin: { shell: { allow: ['*'] } } }", "field 'with.tools.builtin.shell.allow[0]': " + pattern},
+		{"{ builtin: { shell: { allow: [' * '] } } }", "field 'with.tools.builtin.shell.allow[0]': " + pattern},
+		{"{ builtin: { shell: { allow: [ls], deny: ['  '] } } }", "field 'with.tools.builtin.shell.deny[0]': " + pattern},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, tools: "+tc.tools+" }")
+		require.Error(t, err, tc.tools)
+		assert.Contains(t, err.Error(), tc.want, tc.tools)
+	}
+}
+
+// The entries of dags keep their order and their params.
+func TestAgentRunKeepsTheDaguTools(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      tools:
+        builtin: { read: true }
+      dags:
+        - name: lookup
+        - name: refund
+          params:
+            CUSTOMER_ID: c-42
+            AMOUNT: { from_ai: true }
+`)
+	requireRefusedOnly(t, err)
+	cli := dag.Steps[0].AgentRun.CLI
+	require.NotNil(t, cli)
+
+	require.Len(t, cli.Tools, 2)
+	for _, entry := range cli.Tools {
+		assert.Equal(t, ir.ToolEntryDAG, entry.Kind)
+	}
+	assert.True(t, cli.Builtin.Read)
+	assert.Equal(t, "lookup", cli.Tools[0].DAG)
+	assert.Equal(t, "refund", cli.Tools[1].DAG)
+	assert.Equal(t, "c-42", cli.Tools[1].Params["CUSTOMER_ID"].Value)
+	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
 // No version runs agent.run yet, so the load of a DAG with the action fails,
