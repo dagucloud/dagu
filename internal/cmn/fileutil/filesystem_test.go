@@ -59,3 +59,12 @@ func TestFreeSpace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, free, "judged by the nearest existing ancestor")
 }
+
+// The temporary folder of a test is on a local disk on every runner.
+func TestOnNetworkFileSystem(t *testing.T) {
+	t.Parallel()
+
+	remote, err := OnNetworkFileSystem(t.TempDir())
+	require.NoError(t, err)
+	assert.False(t, remote)
+}

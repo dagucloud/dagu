@@ -6,12 +6,26 @@ package fileutil
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"strconv"
+	"strings"
 )
 
 // ErrLocked is the error of TryLockFile on a file that another holder has
 // locked.
 var ErrLocked = errors.New("the file is locked by another process")
+
+const (
+	// holderOffset is where a lock file records the process ID of its
+	// holder: past the first byte, which the lock covers and which Windows
+	// keeps every other handle from reading.
+	holderOffset = 1
+	// holderWidth is the width of the recorded process ID, so a record
+	// overwrites any earlier one.
+	holderWidth = 20
+)
 
 // FileLock is an exclusive lock on a file. The operating system keeps it
 // while the process lives, also while the process is paused, and releases it
@@ -45,4 +59,26 @@ func TryLockFile(ctx context.Context, path string, perm os.FileMode) (*FileLock,
 // Unlock releases the lock.
 func (l *FileLock) Unlock() error {
 	return errors.Join(unlockFile(l.file), l.file.Close())
+}
+
+// RecordHolder records the process ID of this process in the locked file,
+// where LockHolder reads it.
+func (l *FileLock) RecordHolder() error {
+	_, err := fmt.Fprintf(io.NewOffsetWriter(l.file, 0), "\n%-*d\n", holderWidth, os.Getpid())
+	return err
+}
+
+// LockHolder returns the process ID that the holder of the lock file at path
+// recorded with RecordHolder.
+func LockHolder(path string) (int, error) {
+	file, err := Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.NewSectionReader(file, holderOffset, holderWidth))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(data)))
 }
