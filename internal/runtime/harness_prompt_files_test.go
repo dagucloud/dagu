@@ -141,7 +141,46 @@ func TestHarnessPromptFilesRequireUpstreamProducer(t *testing.T) {
 		_, err := resolveStepCommandArgs(WithEnv(ctx, env), step)
 		require.ErrorContains(t, err, "declare depends")
 		upstream := env
-		upstream.StepMap = map[string]cmnvalue.StepInfo{"build": {}}
-		require.NoError(t, validateHarnessPromptDependencies(upstream, cmnvalue.Field{}, prompt))
+		declared := `{"image":"image:latest"}`
+		upstream.StepMap = map[string]cmnvalue.StepInfo{
+			"build": {Stdout: "image:latest", DeclaredOutputs: &declared},
+		}
+		got, err := resolveStepCommandArgs(WithEnv(ctx, upstream), step)
+		require.NoError(t, err)
+		require.Len(t, got.Commands, 1)
+		require.Equal(t, "image:latest", got.Commands[0].CmdWithArgs)
+	}
+}
+
+func TestHarnessPromptFilesMatchInlineForProviderModes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "common.md"), []byte("Common"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte("Review ${TARGET}"), 0o600))
+	for _, managed := range []bool{false, true} {
+		step := ir.Step{
+			Name:               "review",
+			HarnessPromptFiles: []string{"common.md", "task.md"},
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "harness",
+				Config: map[string]any{"provider": "opencode", "managed": managed},
+			},
+		}
+		ctx := NewContextForTest(context.Background(), &ir.DAG{
+			Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+		}, "run-1", "test.log")
+		env := NewEnv(ctx, step)
+		env.Scope = env.Scope.WithEntries(map[string]string{"TARGET": "the patch"}, cmnvalue.EnvSourceStepEnv)
+		ctx = WithEnv(ctx, env)
+		fromFiles, err := resolveStepCommandArgs(ctx, step)
+		require.NoError(t, err)
+		inline := step
+		inline.HarnessPromptFiles = nil
+		inline.Commands = []ir.CommandEntry{{CmdWithArgs: "Common\n\nReview ${TARGET}"}}
+		fromInline, err := resolveStepCommandArgs(ctx, inline)
+		require.NoError(t, err)
+		require.Equal(t, fromInline.Commands, fromFiles.Commands)
+		require.Equal(t, fromInline.ExecutorConfig, fromFiles.ExecutorConfig)
+		require.Equal(t, "Common\n\nReview the patch", fromFiles.Commands[0].CmdWithArgs)
 	}
 }
