@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -100,7 +101,9 @@ func TestPublishSkillLockRecovery(t *testing.T) {
 	require.NoError(t, os.Mkdir(root, 0o750))
 	lock, err := fileutil.TryLockFile(ctx, filepath.Join(root, ".dagu-skill-install.lock"), 0o600)
 	require.NoError(t, err)
-	require.ErrorIs(t, publishSkill(ctx, workDir, source, ".agents", "implement"), fileutil.ErrLocked)
+	blockedCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, publishSkill(blockedCtx, workDir, source, ".agents", "implement"), context.DeadlineExceeded)
 	require.NoFileExists(t, filepath.Join(root, "skills", "implement", "SKILL.md"))
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement"))
@@ -157,4 +160,75 @@ func TestSkillInstallerDiagnosticsAndStop(t *testing.T) {
 			t.Fatal("installer did not stop promptly")
 		}
 	})
+}
+
+func TestPublishSkillConcurrentReuse(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	root := filepath.Join(workDir, ".agents")
+	require.NoError(t, os.Mkdir(root, 0o750))
+	lock, err := fileutil.TryLockFile(ctx, filepath.Join(root, ".dagu-skill-install.lock"), 0o600)
+	require.NoError(t, err)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- publishSkill(ctx, workDir, source, ".agents", "implement") }()
+	}
+	select {
+	case err := <-done:
+		_ = lock.Unlock()
+		t.Fatalf("publisher returned before lock release: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.NoError(t, lock.Unlock())
+	for range 2 {
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal("publisher did not finish")
+		}
+	}
+	require.FileExists(t, filepath.Join(root, "skills", "implement", "SKILL.md"))
+}
+
+func TestSkillInstallerPreservesRequestedStopCode(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell-based subprocess test")
+	}
+	for _, tc := range []struct {
+		name   string
+		intent cmdutil.TerminationIntent
+		code   int
+	}{
+		{name: "graceful", intent: cmdutil.TerminationFromSignal(syscall.SIGTERM), code: 143},
+		{name: "forced", intent: cmdutil.ForceTermination(), code: 137},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, timeout := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{}), 10*time.Second)
+			defer timeout()
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			e := &harnessExecutor{skillCancel: cancel}
+			cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60")
+			cmd.Cancel = nil
+			done := make(chan error, 1)
+			go func() { done <- e.runSkillInstaller(ctx, cmd) }()
+			require.Eventually(t, func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return e.process != nil
+			}, 3*time.Second, 10*time.Millisecond)
+			require.NoError(t, e.Stop(tc.intent))
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				require.Equal(t, tc.code, e.acpStopCode)
+			case <-time.After(5 * time.Second):
+				t.Fatal("installer did not stop promptly")
+			}
+		})
+	}
 }

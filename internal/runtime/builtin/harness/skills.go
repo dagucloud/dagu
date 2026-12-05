@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -245,11 +246,14 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	lock, err := fileutil.TryLockFile(ctx, lockPath, 0o600)
+	lock, err := waitSkillLock(ctx, lockPath)
 	if err != nil {
 		return fmt.Errorf("acquire skill installation lock: %w", err)
 	}
 	defer func() { _ = lock.Unlock() }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	wanted, err := skillTree(source)
 	if err != nil {
@@ -285,6 +289,26 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		return err
 	}
 	return fileutil.Rename(temp, dest)
+}
+
+// waitSkillLock waits for the current publisher without blocking cancellation.
+func waitSkillLock(ctx context.Context, path string) (*fileutil.FileLock, error) {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lock, err := fileutil.TryLockFile(ctx, path, 0o600)
+		if !errors.Is(err, fileutil.ErrLocked) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func ensureSkillDirectory(path string) error {

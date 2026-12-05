@@ -955,6 +955,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		return nil, formatProcessFailure(err, tw.Tail(), "")
 	}
 	e.process = process
+	provisioning := e.skillCancel != nil
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
 		if err := guard.AssignProcess(process.PID()); err != nil {
 			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
@@ -970,7 +971,13 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 
 	select {
 	case <-ctx.Done():
-		_ = e.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
+		req := cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout}
+		if provisioning {
+			// Internal cleanup must not overwrite the externally requested stop code.
+			_, _ = process.Stop(req)
+		} else {
+			_ = e.stop(req)
+		}
 		<-waitDone
 		e.exitCode = 124
 		_ = cleanupStdoutSpool(stdout)
