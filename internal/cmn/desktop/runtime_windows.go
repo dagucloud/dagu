@@ -126,7 +126,9 @@ func (s *folderSecurity) forEachGrant(fn func(*windows.SID, *windows.ACCESS_ALLO
 		default:
 			return errors.New(s.dir + " has an access entry of an unknown kind")
 		}
-		if err := fn((*windows.SID)(unsafe.Pointer(&ace.SidStart)), ace); err != nil {
+		// The SID of an ACCESS_ALLOWED_ACE starts at SidStart.
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // See above.
+		if err := fn(sid, ace); err != nil {
 			return err
 		}
 	}
