@@ -398,9 +398,14 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		assert.NotContains(t, err.Error(), secret, with)
 	}
 
-	_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    container: { image: "+secret+" }\n    with: { provider: claude, prompt: hello }\n")
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), secret)
+	for _, yamlText := range []string{
+		"steps:\n  - action: agent.run\n    container: { image: " + secret + " }\n    with: { provider: claude, prompt: hello }\n",
+		"steps:\n  - action: agent.run\n    with: " + secret + "\n",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), yamlText)
+		require.Error(t, err, yamlText)
+		assert.NotContains(t, err.Error(), secret, yamlText)
+	}
 }
 
 // The prompt and the system text of an agent.run step take no data of an

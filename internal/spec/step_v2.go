@@ -395,7 +395,7 @@ func actionWith(raw map[string]any) (map[string]any, error) {
 	}
 	with, ok := withRaw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError("with", withRaw, fmt.Errorf("with must be an object"))
+		return nil, ir.NewValidationError("with", nil, fmt.Errorf("with must be an object"))
 	}
 	return cloneMap(with), nil
 }
