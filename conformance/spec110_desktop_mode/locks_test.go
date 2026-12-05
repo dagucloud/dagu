@@ -145,6 +145,42 @@ func TestStartLockOrdersStop(t *testing.T) {
 	}
 }
 
+// TestQuietServerReleasesStartLock shows a server that prints no banner
+// releasing the start lock once it listens, and serving on.
+func TestQuietServerReleasesStartLock(t *testing.T) {
+	t.Parallel()
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	port := harness.FreePort(t)
+	server := install.startAll(t, port, "--quiet")
+	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	require.Eventually(t, func() bool {
+		conn, err := net.DialTimeout("tcp", address, time.Second)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		lock, err := fileutil.TryLockFile(t.Context(), startLock, 0o600)
+		if err != nil {
+			return false
+		}
+		_ = lock.Unlock()
+		return true
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
+
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case <-server.Done():
+		t.Fatalf("the server exited: %s", server.FailureOutput())
+	default:
+	}
+}
+
 // TestStartAllWithoutMarker shows a start-all of a binary without the marker
 // leaving the runtime folder alone.
 func TestStartAllWithoutMarker(t *testing.T) {

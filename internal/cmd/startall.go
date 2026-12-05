@@ -245,7 +245,10 @@ func runStartAll(ctx *Context, _ []string) error {
 	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
 	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
 		profile.started()
-		printBanner(url)
+		// Quiet and headless servers print no banner.
+		if printBanner != nil {
+			printBanner(url)
+		}
 	}))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
