@@ -60,8 +60,7 @@ func TestDesktopServiceRefuses(t *testing.T) {
 // TestDesktopServiceOverrides shows the desktop service, under builtin
 // authentication with an empty users folder, binding host localhost as
 // 127.0.0.1, ignoring auth.builtin.initial_admin, with trusted-proxy login
-// off, and serving the local socket without server.local_socket, where
-// server.local_socket_user binds no one.
+// off, and serving the local socket without server.local_socket.
 func TestDesktopServiceOverrides(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
@@ -76,7 +75,6 @@ func TestDesktopServiceOverrides(t *testing.T) {
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD="+adminPassword,
 		"DAGU_AUTH_PROXY_ENABLED=true",
 		"DAGU_AUTH_PROXY_HEADERS_USER=X-Auth-User",
-		"DAGU_SERVER_LOCAL_SOCKET_USER=admin",
 	))
 	api := awaitAPI(t, service, port)
 
@@ -86,11 +84,32 @@ func TestDesktopServiceOverrides(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, proxyLogin(t, port), "trusted-proxy login is off")
 	client := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
 	assert.Equal(t, http.StatusOK, send(t, client, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, nil))
-	assert.Equal(t, http.StatusUnauthorized, send(t, client, http.MethodGet, socketOrigin+"/api/v1/auth/me", "", nil, nil))
 
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
 	assert.NotContains(t, service.Output(), adminPassword)
+}
+
+// TestDesktopServiceIgnoresSocketUser shows server.local_socket_user binding
+// no one in the desktop service: a socket request without a credential gets
+// 401, where a socket server that opts in acts as the user
+// (TestLocalSocketUser).
+func TestDesktopServiceIgnoresSocketUser(t *testing.T) {
+	t.Parallel()
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	userRecord{ID: "alice", Role: "admin"}.write(t, p.usersDir)
+	port := harness.FreePort(t)
+	service, _ := install.startDesktopService(t, append(serverEnv(port),
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BASIC_USERNAME=",
+		"DAGU_AUTH_BASIC_PASSWORD=",
+		"DAGU_SERVER_LOCAL_SOCKET_USER=alice",
+	))
+	awaitAPI(t, service, port)
+	client := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+
+	assert.Equal(t, http.StatusUnauthorized, send(t, client, http.MethodGet, socketOrigin+"/api/v1/auth/me", "", nil, nil))
 }
 
 // proxyLogin asks the server on port to sign in the user that the
