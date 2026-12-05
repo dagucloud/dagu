@@ -184,6 +184,29 @@ func TestLoad_DesktopProfileFlagFolder(t *testing.T) {
 	assert.Equal(t, flagDAGs, cfg.Paths.DAGsDir)
 }
 
+// TestLoad_DesktopStoreKey shows a desktop binary taking the fingerprint
+// recorded for the data folder it resolves, with or without the desktop
+// profile, and another binary taking none.
+func TestLoad_DesktopStoreKey(t *testing.T) {
+	home := isolateHome(t)
+	flagHome := filepath.Join(home, "flag-home")
+	useDesktopSettings(t, &desktop.Settings{
+		StoreKeys: map[string]string{filepath.Join(flagHome, "data"): "fingerprint"},
+	}, nil)
+
+	cfg, _, _ := loadDesktop(t, viper.New(), WithAppHomeDir(flagHome))
+	require.NotNil(t, cfg.Desktop)
+	assert.Equal(t, "fingerprint", cfg.Desktop.StoreKeyFingerprint)
+
+	cfg, _, _ = loadDesktop(t, viper.New())
+	require.NotNil(t, cfg.Desktop)
+	assert.Empty(t, cfg.Desktop.StoreKeyFingerprint)
+
+	useDesktopSettings(t, nil, nil)
+	cfg, _, _ = loadDesktop(t, viper.New(), WithAppHomeDir(flagHome))
+	assert.Nil(t, cfg.Desktop)
+}
+
 func TestLoad_DesktopSettingsError(t *testing.T) {
 	isolateHome(t)
 	settingsErr := &desktop.SettingsError{Path: "/desktop/settings.json", Err: errors.New("unexpected end of JSON input")}

@@ -60,6 +60,9 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// undocumented experimental_connections key and is off by default.
 	ConnectionsEnabled bool
+	// Desktop is what a process in desktop mode reads from the Dagu Desktop
+	// settings, or nil outside desktop mode (Spec 110).
+	Desktop *DesktopMode
 }
 
 // OpenCodeConfig configures the process-local managed OpenCode service.

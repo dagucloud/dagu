@@ -256,7 +256,13 @@ func writeSample(t *testing.T, stores *persisfile.ProjectStores, value string) s
 	_, err = stores.StateStore.Put(ctx, sampleState, raw, dagrun.StatePutOptions{})
 	require.NoError(t, err)
 	require.NoError(t, stores.QueueStore.Enqueue(ctx, sampleDAG, queue.QueuePriorityLow, ir.NewDAGRunRef(sampleDAG, value)))
+	return writeSecret(t, stores, value)
+}
 
+// writeSecret writes a secret whose value is value, and returns its ID.
+func writeSecret(t *testing.T, stores *persisfile.ProjectStores, value string) string {
+	t.Helper()
+	ctx := context.Background()
 	secrets := stores.SecretStore(ctx)
 	require.NotNil(t, secrets)
 	sec, err := secret.New(secret.CreateInput{Ref: "db", ProviderType: secret.ProviderDaguManaged, CreatedBy: "test"}, time.Now())

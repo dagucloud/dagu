@@ -196,6 +196,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	)
 
 	if isContextCommand(cmd) || scope != commandScopeStatic {
+		if err := checkStoreKey(ctx, cfg); err != nil {
+			return nil, err
+		}
 		contextStore, err = newCLIContextStore(cfg.Paths.DataDir, cfg.Paths.ContextsDir)
 		if err != nil {
 			if shouldFailForContextStoreError(cmd, scope, requestedContextName) {
