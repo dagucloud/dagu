@@ -9,14 +9,13 @@ mod service;
 mod tray;
 
 fn main() {
-    if let Some(arg) = std::env::args_os().nth(1) {
-        if arg == service::FLAG {
-            std::process::exit(service::run());
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(code) = service::agent::run_command(&arg) {
-            std::process::exit(code);
-        }
+    let arg = std::env::args_os().nth(1);
+    if arg.as_deref().is_some_and(|arg| arg == service::FLAG) {
+        std::process::exit(service::run());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(code) = arg.as_deref().and_then(service::agent::run_command) {
+        std::process::exit(code);
     }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]

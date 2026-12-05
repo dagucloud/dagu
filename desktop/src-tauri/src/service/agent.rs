@@ -133,7 +133,7 @@ fn manage(command: &str) -> Result<AgentStatus, String> {
         _ => AgentStatus::NotFound,
     };
     // Registering an agent that is registered, or that the user has not
-    // allowed, and unregistering one that is not registered, fail with
+    // allowed, and unregistering one that is not registered, can fail with
     // the status the command asked for already in place.
     let reached = match command {
         REGISTER => matches!(status, AgentStatus::Enabled | AgentStatus::RequiresApproval),
@@ -147,9 +147,9 @@ fn manage(command: &str) -> Result<AgentStatus, String> {
 }
 
 /// Registers the service of the active version. With none active, it
-/// first copies the service bundle and `dagu` of this app to
-/// `versions/<version>/` and makes that version active. It leaves the
-/// service of another active version as it is.
+/// copies the service bundle and `dagu` of this app to
+/// `versions/<version>/`, registers that copy, and makes its version
+/// active. It leaves the service of another active version as it is.
 pub(crate) fn ensure() -> io::Result<AgentStatus> {
     let contents = app_contents()?;
     install(&contents, &os::desktop_folder()?, VERSION)
@@ -203,13 +203,17 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         return run(&versions.join(active), STATUS);
     }
     let copy = make_copy(contents, &versions, version)?;
-    if active.is_none() {
+    let status = run(&copy, REGISTER)?;
+    // A copy that failed to register leaves a later app free to register
+    // its own.
+    let registered = matches!(status, AgentStatus::Enabled | AgentStatus::RequiresApproval);
+    if active.is_none() && registered {
         settings::update(&settings, |settings| {
             settings.insert(ACTIVE_VERSION.to_owned(), version.into());
             true
         })?;
     }
-    run(&copy, REGISTER)
+    Ok(status)
 }
 
 fn remove_from(desktop: &Path) -> io::Result<()> {
@@ -386,10 +390,27 @@ mod tests {
         assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
     }
 
+    /// A copy that fails to register stays inactive, so the app of a
+    /// later version registers its own.
+    #[test]
+    fn install_leaves_a_failed_copy_inactive() {
+        let dir = TestDir::new();
+        let desktop = dir.0.join("desktop");
+        let failing = fake_app(&dir.0.join("1.0.0"), AgentStatus::NotFound);
+        let fixed = fake_app(&dir.0.join("1.1.0"), AgentStatus::Enabled);
+        install(&failing, &desktop, "1.0.0").unwrap();
+
+        let status = install(&fixed, &desktop, "1.1.0").unwrap();
+
+        assert_eq!(status, AgentStatus::Enabled);
+        assert_eq!(calls(&dir.0.join("1.1.0")), format!("{REGISTER}\n"));
+        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.1.0");
+    }
+
     #[test]
     fn remove_unregisters_and_deletes_the_copies() {
         let dir = TestDir::new();
-        let contents = fake_app(&dir.0, AgentStatus::NotRegistered);
+        let contents = fake_app(&dir.0, AgentStatus::Enabled);
         let desktop = dir.0.join("desktop");
         install(&contents, &desktop, "1.0.0").unwrap();
 
