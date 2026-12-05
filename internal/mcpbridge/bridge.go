@@ -164,9 +164,17 @@ func (b *bridge) handle(msg *message) {
 		b.mu.Lock()
 		b.initialize = msg
 		b.mu.Unlock()
-		if err := b.handshake(b.ctx, msg, true); err != nil && b.ctx.Err() == nil {
-			b.fail(msg, err)
+		session, revision, reply, err := b.handshake(b.ctx, msg)
+		if err != nil {
+			if b.ctx.Err() == nil {
+				b.fail(msg, err)
+			}
+			return
 		}
+		if revision != "" {
+			b.useSession(session, revision)
+		}
+		b.writeLine(reply)
 	case msg.isCall():
 		group := &b.calls
 		if msg.method == methodListen {
@@ -219,31 +227,32 @@ func (b *bridge) notify(msg *message) {
 	}
 }
 
-// handshake sends the initialize request msg without a session. From the
-// reply, the bridge takes the session that the server assigns and the
-// revision it negotiates, and opens the standalone event stream of a
-// revision with sessions before the handshake goes on, since the server
-// drops what it sends while no stream is open. relay writes the reply to
-// the client.
-func (b *bridge) handshake(ctx context.Context, msg *message, relay bool) error {
-	resp, err := b.post(ctx, msg, "")
+// handshake sends the initialize request msg without a session, and
+// returns the reply, the session that the server assigns, which may be
+// empty, and the revision it negotiates, which is empty when the server
+// refused msg. It returns once the standalone event stream of a revision
+// with sessions is open, since the server drops what it sends while no
+// stream is open.
+func (b *bridge) handshake(ctx context.Context, msg *message) (session, revision string, reply []byte, err error) {
+	resp, err := b.post(ctx, msg, "", "")
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	write := b.writeLine
-	if !relay {
-		write = func([]byte) {}
+	if err := b.relayReply(resp, msg, func(data []byte) { reply = data }); err != nil {
+		return "", "", nil, err
 	}
-	return b.relayReply(resp, msg, func(reply []byte) {
-		if revision, ok := negotiatedRevision(reply); ok {
-			select {
-			case <-b.startSession(resp.Header.Get(sessionIDHeader), revision):
-			case <-ctx.Done():
-			}
-		}
-		write(reply)
-	})
+	revision, ok := negotiatedRevision(reply)
+	if !ok {
+		return "", "", reply, nil
+	}
+	session = resp.Header.Get(sessionIDHeader)
+	select {
+	case <-b.openStream(session, revision):
+		return session, revision, reply, nil
+	case <-ctx.Done():
+		return "", "", nil, ctx.Err()
+	}
 }
 
 // relayReply writes the messages of resp, the reply of the server to msg, to
@@ -274,15 +283,21 @@ func (b *bridge) relayReply(resp *http.Response, msg *message, onReply func([]by
 	}
 }
 
-// startSession makes session, which may be empty, the session of the
-// bridge, with revision, and opens its standalone event stream. The channel
-// it returns is closed once the server has answered the request for the
-// stream, or the session has none.
-func (b *bridge) startSession(session, revision string) <-chan struct{} {
-	opened := make(chan struct{})
+// useSession makes session, which may be empty, the session of the bridge,
+// with revision.
+func (b *bridge) useSession(session, revision string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.session, b.revision = session, revision
+}
+
+// openStream opens the standalone event stream of session, in place of the
+// one before. The channel it returns is closed once the server has answered
+// the request for the stream, or at once when the session has none.
+func (b *bridge) openStream(session, revision string) <-chan struct{} {
+	opened := make(chan struct{})
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.endStream != nil {
 		b.endStream()
 		b.endStream = nil
@@ -337,7 +352,7 @@ func (b *bridge) listen(ctx context.Context, session, revision string, opened ch
 // once more.
 func (b *bridge) send(ctx context.Context, msg *message) (*http.Response, error) {
 	session := b.sessionOf(msg)
-	resp, err := b.post(ctx, msg, session)
+	resp, err := b.post(ctx, msg, session, b.revisionOf(msg))
 	if err != nil || resp.StatusCode != http.StatusNotFound || session == "" {
 		return resp, err
 	}
@@ -345,12 +360,13 @@ func (b *bridge) send(ctx context.Context, msg *message) (*http.Response, error)
 	if err := b.renew(ctx, session); err != nil {
 		return nil, err
 	}
-	return b.post(ctx, msg, b.sessionOf(msg))
+	return b.post(ctx, msg, b.sessionOf(msg), b.revisionOf(msg))
 }
 
 // renew replaces the lost session stale: it replays the client's initialize
-// request and notifications/initialized, which reopens the event stream. A
-// session that another request renewed already is kept.
+// request, which reopens the event stream, and notifications/initialized.
+// The new session becomes the bridge's only then, so that other requests
+// wait for it here. A session that another request renewed already is kept.
 func (b *bridge) renew(ctx context.Context, stale string) error {
 	b.renewMu.Lock()
 	defer b.renewMu.Unlock()
@@ -360,11 +376,14 @@ func (b *bridge) renew(ctx context.Context, stale string) error {
 	if current != stale {
 		return nil
 	}
-	if err := b.handshake(ctx, initialize, false); err != nil {
+	session, revision, _, err := b.handshake(ctx, initialize)
+	if err != nil {
 		return err
 	}
-	initialized := parseMessage(initializedNotification)
-	resp, err := b.post(ctx, initialized, b.sessionOf(initialized))
+	if revision == "" {
+		return errInitializeRefused
+	}
+	resp, err := b.post(ctx, parseMessage(initializedNotification), session, revision)
 	if err != nil {
 		return err
 	}
@@ -372,6 +391,7 @@ func (b *bridge) renew(ctx context.Context, stale string) error {
 	if !succeeded(resp) {
 		return refusal(resp)
 	}
+	b.useSession(session, revision)
 	return nil
 }
 
@@ -387,10 +407,8 @@ func (b *bridge) sessionOf(msg *message) string {
 	return b.session
 }
 
-// post sends msg in session, which may be empty, with the revision the
-// client uses.
-func (b *bridge) post(ctx context.Context, msg *message, session string) (*http.Response, error) {
-	revision := b.revisionOf(msg)
+// post sends msg in session with revision, either of which may be empty.
+func (b *bridge) post(ctx context.Context, msg *message, session, revision string) (*http.Response, error) {
 	return b.do(ctx, func(endpoint string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(msg.raw))
 		if err != nil {

@@ -33,6 +33,10 @@ const (
 // the request, as when the server stops while it handles the request.
 var errNoReply = errors.New("the server sent no reply to the request")
 
+// errInitializeRefused reports a replayed initialize request that the
+// server answered with an error.
+var errInitializeRefused = errors.New("the server refused the replayed initialize request")
+
 // message is a line of the client, as the bridge reads it.
 type message struct {
 	raw []byte

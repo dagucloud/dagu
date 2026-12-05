@@ -115,6 +115,28 @@ func TestRenewsLostSession(t *testing.T) {
 	assert.Equal(t, sessionCounts{seen: 2, initialized: 2, open: 1}, server.sessions())
 }
 
+// A call that starts while the bridge renews a session waits for the new
+// session to be ready: its event stream open and its handshake complete.
+func TestRenewalHidesSessionUntilReady(t *testing.T) {
+	t.Parallel()
+	server := newTestServer(t)
+	relay := startRelay(t, server)
+	session := relay.connect(t, sessionRevision, make(chan struct{}, 1))
+	requireEcho(t, session, "before")
+	server.restart()
+	server.streamDelay.Store(int64(300 * time.Millisecond))
+
+	var calls sync.WaitGroup
+	calls.Go(func() { requireEcho(t, session, "renews") })
+	time.Sleep(100 * time.Millisecond)
+	calls.Go(func() { requireEcho(t, session, "waits") })
+	calls.Wait()
+
+	require.Zero(t, server.sessions().early)
+	require.NoError(t, session.Close())
+	require.NoError(t, relay.wait(t))
+}
+
 // While no server runs, each request gets an error and the bridge keeps
 // running, so the client works again once the server is back.
 func TestReportsUndeliveredRequest(t *testing.T) {
@@ -241,15 +263,17 @@ type testServer struct {
 	mu sync.Mutex
 	// seen are the sessions that requests went in, initialized the ones
 	// that got notifications/initialized, and ended the ones that a client
-	// ended.
+	// ended. early counts the messages that went in a session before its
+	// notifications/initialized.
 	seen        map[string]bool
 	initialized map[string]bool
 	ended       map[string]bool
+	early       int
 }
 
 // sessionCounts counts the sessions of a test server.
 type sessionCounts struct {
-	seen, initialized, open int
+	seen, initialized, open, early int
 }
 
 func newTestServer(t *testing.T) *testServer {
@@ -301,8 +325,11 @@ func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		s.mu.Lock()
 		s.seen[session] = true
-		if parseMessage(body).method == methodInitialized {
+		switch {
+		case parseMessage(body).method == methodInitialized:
 			s.initialized[session] = true
+		case r.Method == http.MethodPost && !s.initialized[session]:
+			s.early++
 		}
 		if r.Method == http.MethodDelete {
 			s.ended[session] = true
@@ -315,7 +342,7 @@ func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *testServer) sessions() sessionCounts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return sessionCounts{seen: len(s.seen), initialized: len(s.initialized), open: len(s.seen) - len(s.ended)}
+	return sessionCounts{seen: len(s.seen), initialized: len(s.initialized), open: len(s.seen) - len(s.ended), early: s.early}
 }
 
 // stop makes the server drop each connection, and the locator find none.
