@@ -1209,6 +1209,11 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 
 	configs := make([]providerConfig, 0, len(attempts))
 	for i := range attempts {
+		if i > 0 {
+			if _, ok := attempts[i]["skills"]; ok {
+				return nil, errors.New("harness: declare skills on the step, not the fallback")
+			}
+		}
 		resolved, err := resolveProvider(attempts[i], defs)
 		if err != nil {
 			if i == 0 {

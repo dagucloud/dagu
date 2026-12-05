@@ -188,3 +188,66 @@ steps:
 	require.True(t, dag.Tools.Packages[0].InferredForHarnessSkills)
 	require.NotNil(t, dag.Steps[1].Container)
 }
+
+func TestHarnessSkillsInferOnlyFromEffectiveHandlers(t *testing.T) {
+	t.Parallel()
+	base := []byte(`
+handler_on:
+  success:
+    action: harness.run
+    with:
+      provider: codex
+      skills:
+        - source: owner/repo
+          name: implement
+      prompt: Implement
+`)
+	child := []byte("steps:\n  - run: echo done\n")
+	dag, err := LoadYAML(context.Background(), child, WithBaseConfigContent(base))
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Success)
+	require.True(t, dag.Tools.HasOnlyInferredHarnessSkills())
+
+	dag, err = LoadYAML(context.Background(), child, WithBaseConfigContent(base), WithSkipBaseHandlers())
+	require.NoError(t, err)
+	require.Nil(t, dag.HandlerOn.Success)
+	require.Nil(t, dag.Tools)
+
+	containerChild := append([]byte("container: {image: alpine}\n"), child...)
+	dag, err = LoadYAML(context.Background(), containerChild, WithBaseConfigContent(base), WithSkipBaseHandlers())
+	require.NoError(t, err)
+	require.Nil(t, dag.Tools)
+	require.NotNil(t, dag.Container)
+
+	explicitBase := append([]byte("tools: [cli/cli@v2.80.0]\n"), base...)
+	dag, err = LoadYAML(context.Background(), child, WithBaseConfigContent(explicitBase), WithSkipBaseHandlers())
+	require.NoError(t, err)
+	require.NotNil(t, dag.Tools)
+	require.Len(t, dag.Tools.Packages, 1)
+	require.Equal(t, "cli/cli", dag.Tools.Packages[0].Package)
+
+	overrideChild := append([]byte("handler_on:\n  success:\n    run: echo replaced\n"), child...)
+	dag, err = LoadYAML(context.Background(), overrideChild, WithBaseConfigContent(base))
+	require.NoError(t, err)
+	require.Nil(t, dag.Tools)
+}
+
+func TestHarnessSkillsRejectFallbackOnlyDeclarations(t *testing.T) {
+	t.Parallel()
+	for _, primary := range []string{"", "      skills: []\n", "      skills: [{source: owner/repo, name: implement}]\n"} {
+		_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Implement
+`+primary+`      fallback:
+        - provider: codex
+          skills:
+            - source: owner/repo
+              name: implement
+`))
+		require.ErrorContains(t, err, "declare skills on the step, not the fallback")
+	}
+}

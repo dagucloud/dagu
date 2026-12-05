@@ -1248,8 +1248,12 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
-		if err := inferHarnessSkillTools(s.result); err != nil {
-			s.errs = append(s.errs, err)
+		// Base handlers can be removed or replaced when composing a concrete
+		// DAG. Infer dependencies only from the effective action graph.
+		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			if err := inferHarnessSkillTools(s.result); err != nil {
+				s.errs = append(s.errs, err)
+			}
 		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)

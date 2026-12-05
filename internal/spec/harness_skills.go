@@ -24,6 +24,15 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 			continue
 		}
 		cfg := step.ExecutorConfig.Config
+		fallbacks, err := extractHarnessFallback(cloneMap(cfg))
+		if err != nil {
+			return err
+		}
+		for _, fallback := range fallbacks {
+			if _, ok := fallback["skills"]; ok {
+				return fmt.Errorf("step %q: declare skills on the step, not the fallback", step.Name)
+			}
+		}
 		raw, ok := cfg["skills"]
 		if !ok {
 			continue
@@ -41,14 +50,7 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		if err := validateSkillProvider(dag.Harnesses, cfg); err != nil {
 			return fmt.Errorf("step %q: %w", step.Name, err)
 		}
-		fallbacks, err := extractHarnessFallback(cloneMap(cfg))
-		if err != nil {
-			return err
-		}
 		for _, fallback := range fallbacks {
-			if _, ok := fallback["skills"]; ok {
-				return fmt.Errorf("step %q: declare skills on the step, not the fallback", step.Name)
-			}
 			if err := validateSkillProvider(dag.Harnesses, fallback); err != nil {
 				return fmt.Errorf("step %q fallback: %w", step.Name, err)
 			}

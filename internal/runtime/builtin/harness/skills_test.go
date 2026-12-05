@@ -398,3 +398,15 @@ func TestStoppedHostHarnessPreservesExitCode(t *testing.T) {
 		})
 	}
 }
+
+func TestFallbackSkillsRejectedAtRuntime(t *testing.T) {
+	t.Parallel()
+	_, err := buildProviderConfigs(map[string]any{
+		"provider": "claude",
+		"fallback": []map[string]any{{
+			"provider": "codex",
+			"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
+		}},
+	}, nil)
+	require.ErrorContains(t, err, "declare skills on the step, not the fallback")
+}

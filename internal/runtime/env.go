@@ -103,17 +103,19 @@ func withInferredSkillToolEnvs(scope *cmnvalue.EnvScope, toolEnvs map[string]str
 		return scope
 	}
 	bin, _, _ := strings.Cut(workerPath, string(os.PathListSeparator))
-	path, ok := scope.GetEntry("PATH")
-	if !ok {
-		// On Windows the effective key may be spelled Path.
-		if os.PathSeparator == '\\' {
-			for key := range scope.ToMap() {
-				if strings.EqualFold(key, "PATH") {
-					path, ok = scope.GetEntry(key)
-					break
-				}
+	var path cmnvalue.EnvEntry
+	var ok bool
+	if os.PathSeparator == '\\' {
+		// Select the winning spelling first: an exact-key lookup could
+		// otherwise return a lower-precedence uppercase PATH.
+		for key := range scope.ToMap() {
+			if strings.EqualFold(key, "PATH") {
+				path, ok = scope.GetEntry(key)
+				break
 			}
 		}
+	} else {
+		path, ok = scope.GetEntry("PATH")
 	}
 	if !ok {
 		return scope.WithEntry("PATH", workerPath, cmnvalue.EnvSourceDAGEnv)

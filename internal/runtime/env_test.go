@@ -1159,3 +1159,29 @@ func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
 	other := runtime.NewEnv(ctx, ir.Step{})
 	require.Equal(t, "/secret/bin", other.UserEnvsMap()["PATH"])
 }
+
+func TestInferredSkillToolsUseEffectiveWindowsPath(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "windows" {
+		t.Skip("Windows environment keys are case-insensitive")
+	}
+	base := cmnvalue.NewEnvScope(nil, false).WithEntry("PATH", "C:\\base", cmnvalue.EnvSourceOS)
+	scope := base.WithEntry("Path", "C:\\project\\bin", cmnvalue.EnvSourceSecret)
+	ctx := runtime.WithDAGContext(t.Context(), runctx.Context{
+		DAG:      &ir.DAG{WorkingDir: t.TempDir()},
+		EnvScope: scope,
+		HarnessSkillToolEnvs: map[string]string{
+			"PATH": "C:\\worker\\bin;C:\\base",
+		},
+	})
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	env := runtime.NewEnv(ctx, step)
+	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.UserEnvsMap()["PATH"])
+	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.Scope.AllSecrets()["PATH"])
+	require.Equal(t, "C:\\project\\bin", env.Scope.AllSecrets()["inferred_skill_original_path"])
+}
