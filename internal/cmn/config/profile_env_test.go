@@ -124,13 +124,16 @@ func TestExposedCredential(t *testing.T) {
 
 // TestExposedCredentialPasswordForms shows a password found when it ends in a
 // colon, which the user part must not take, and in the form Load gives it
-// when it expands a $VAR.
+// when it expands a $VAR, also one that names a whole URL.
 func TestExposedCredentialPasswordForms(t *testing.T) {
 	t.Setenv("REPORT_TOKEN", "expanded-2")
+	t.Setenv("REPORT_URL", "https://dagu:whole-3@example.com/data")
 	env := SortProfileEnv([]string{
 		"DAGU_LOG_DIR=https://dagu:colon-1:@example.com/logs",
 		"DAGU_HOME=https://dagu:${REPORT_TOKEN}@example.com/home",
+		"DAGU__DATA=$REPORT_URL",
 	})
+	assert.Equal(t, []string{"DAGU_HOME", "DAGU_LOG_DIR", "DAGU__DATA"}, env.Credentials)
 
 	name, exposed := env.ExposedCredential("/work/https:/dagu:colon-1:@example.com/logs")
 	assert.True(t, exposed)
@@ -139,4 +142,8 @@ func TestExposedCredentialPasswordForms(t *testing.T) {
 	name, exposed = env.ExposedCredential("/work/https:/dagu:expanded-2@example.com/home")
 	assert.True(t, exposed)
 	assert.Equal(t, "DAGU_HOME", name)
+
+	name, exposed = env.ExposedCredential("/work/https:/dagu:whole-3@example.com/data")
+	assert.True(t, exposed)
+	assert.Equal(t, "DAGU__DATA", name)
 }

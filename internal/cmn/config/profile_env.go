@@ -102,9 +102,11 @@ func SortProfileEnv(environ []string) ProfileEnv {
 			continue
 		}
 		kind, read := readable[key]
+		// Load expands a $VAR in some paths, so a URL or password that only
+		// the expanded value holds can show.
 		urls := urlWithPassword.FindAllStringSubmatch(value, -1)
+		urls = append(urls, urlWithPassword.FindAllStringSubmatch(os.ExpandEnv(value), -1)...)
 		for _, url := range urls {
-			// Load expands a $VAR in a path, so the expanded password can show.
 			for _, password := range []string{url[1], os.ExpandEnv(url[1])} {
 				if password != "" && !slices.Contains(env.passwords[name], password) {
 					env.passwords[name] = append(env.passwords[name], password)
