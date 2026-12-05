@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"sync"
 
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
@@ -35,28 +34,6 @@ const (
 func WithLocalSocket(listen func(context.Context) (net.Listener, error)) ServerOption {
 	return func(s *Server) {
 		s.listenLocalSocket = listen
-	}
-}
-
-// boundSocketUser returns the SocketUser that makes a request on the local
-// socket act as the enabled user named username, read from users for each
-// request, so a change to the user applies at once.
-func boundSocketUser(users authmodel.UserStore, username string) auth.SocketUser {
-	return func(ctx context.Context) (*authmodel.User, error) {
-		user, err := users.GetByUsername(ctx, username)
-		if err != nil {
-			return nil, err
-		}
-		// The store finds the user through an index of this process, which
-		// another process sharing the users folder may have made stale by a
-		// rename.
-		if user.Username != username {
-			return nil, authmodel.ErrUserNotFound
-		}
-		if user.IsDisabled {
-			return nil, authmodel.ErrUserDisabled
-		}
-		return user, nil
 	}
 }
 

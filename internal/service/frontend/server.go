@@ -604,10 +604,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		authSvc = stores.AuthService
 		setupRequired = stores.AuthSetupRequired
 		apiOpts = append(apiOpts, apiv1.WithAuthService(stores.AuthService))
-		if username := cfg.Server.LocalSocketUser; cfg.Server.LocalSocket && username != "" {
-			socketUser = boundSocketUser(stores.UserStore, username)
-			apiOpts = append(apiOpts, apiv1.WithSocketUser(socketUser))
+		switch username := cfg.Server.LocalSocketUser; {
+		case stores.BoundUser != nil:
+			socketUser = stores.BoundUser.Resolve
+			apiOpts = append(apiOpts, apiv1.WithDesktopUser(stores.BoundUser))
+		case cfg.Server.LocalSocket && username != "":
+			socketUser = authservice.NewNamedUser(stores.UserStore, username).Resolve
 			logger.Info(ctx, "Requests on the local socket without a credential act as a user", tag.User(username))
+		}
+		if socketUser != nil {
+			apiOpts = append(apiOpts, apiv1.WithSocketUser(socketUser))
 		}
 
 		trustedProxy := cfg.Server.Auth.Proxy
@@ -1797,9 +1803,9 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.socketUser)
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell)
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
-	r.Get(wsPath, termHandler.ServeHTTP)
+	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 

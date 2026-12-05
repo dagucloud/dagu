@@ -177,6 +177,8 @@ type API struct {
 	// socketUser gives the user that a request on the local socket without
 	// a credential acts as, or is nil.
 	socketUser frontendauth.SocketUser
+	// desktopUser is the desktop user of the desktop service, or nil.
+	desktopUser DesktopUser
 }
 
 type processRepository interface {
@@ -774,6 +776,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(a.projectsOffMiddleware(mountedAPIPath))
+		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
 		if !a.config.ConnectionsEnabled {
@@ -1030,6 +1033,10 @@ func (a *API) buildAuthOptions(mountedAPIPath string) (frontendauth.Options, err
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "health"),
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "auth/login"),
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "auth/setup"),
+		// Served on the local socket of the desktop service only, whatever
+		// the state of the desktop user.
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/setup"),
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/bind"),
 	}
 	if a.config.Server.Metrics == config.MetricsAccessPublic {
 		publicPaths = append(publicPaths, pathutil.BuildPublicEndpointPath(mountedAPIPath, "metrics"))

@@ -55,7 +55,8 @@ type Options struct {
 	// but unauthenticated requests are allowed through.
 	AuthRequired bool
 	// SocketUser, when set, gives the user that a request on the local socket
-	// without a credential acts as. Such a request gets 401 when it fails.
+	// without a credential acts as. Such a request gets 401 when it fails,
+	// and while it stays open, its context ends once that user changes.
 	SocketUser SocketUser
 }
 
@@ -156,13 +157,10 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 			}
 
 			if ActsAsSocketUser(r, opts.SocketUser) {
-				user, err := opts.SocketUser(r.Context())
-				if err != nil {
+				serveSocketUser(w, r, opts.SocketUser, next, func() {
 					callDenied(opts, r, DenialReasonAuthFailed, nil)
 					requireBearerAuth(w, opts.Realm)
-					return
-				}
-				next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), user)))
+				})
 				return
 			}
 

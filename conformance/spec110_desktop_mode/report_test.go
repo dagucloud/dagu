@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // profileReport is what dagu desktop report prints.
@@ -299,8 +301,20 @@ func TestDesktopReportConfigError(t *testing.T) {
 	assert.Empty(t, result.Stdout())
 }
 
+// userPassword is the password of each user that userRecord writes.
+const userPassword = "desktop-user-password"
+
+// userPasswordHash returns the bcrypt hash of userPassword.
+var userPasswordHash = sync.OnceValue(func() string {
+	hash, err := bcrypt.GenerateFromPassword([]byte(userPassword), bcrypt.MinCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(hash)
+})
+
 // userRecord is a user of builtin authentication as the users folder holds
-// it. Every user has a password.
+// it, whose password is userPassword.
 type userRecord struct {
 	ID         string `json:"id"`
 	Role       string `json:"role"`
@@ -319,7 +333,7 @@ func (u userRecord) write(t *testing.T, usersDir string) {
 		userRecord
 		Username     string `json:"username"`
 		PasswordHash string `json:"password_hash"`
-	}{u, username, "$2a$10$notarealbcrypthash"})
+	}{u, username, userPasswordHash()})
 	require.NoError(t, err)
 	writeFile(t, filepath.Join(usersDir, u.ID+".json"), string(data))
 }

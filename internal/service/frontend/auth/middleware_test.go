@@ -575,8 +575,8 @@ func TestMiddleware_SocketUser(t *testing.T) {
 	bound := &auth.User{ID: "u1", Username: "alice", Role: auth.RoleViewer}
 	tokens := newMockTokenValidator()
 	tokens.AddUser("valid-token", &auth.User{ID: "u2", Username: "bob", Role: auth.RoleAdmin})
-	available := func(context.Context) (*auth.User, error) { return bound, nil }
-	gone := func(context.Context) (*auth.User, error) { return nil, auth.ErrUserNotFound }
+	available := func(context.Context, string) (*auth.User, string, error) { return bound, "g1", nil }
+	gone := func(context.Context, string) (*auth.User, string, error) { return nil, "", auth.ErrUserNotFound }
 
 	tests := []struct {
 		name       string

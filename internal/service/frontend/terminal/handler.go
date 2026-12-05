@@ -23,22 +23,18 @@ type Handler struct {
 	licenseChecker license.Checker
 	manager        *Manager
 	shell          string
-	// socketUser gives the user that a connection on the local socket
-	// without a token acts as, or is nil.
-	socketUser frontendauth.SocketUser
 }
 
-// NewHandler creates a new terminal handler. A connection on the local
-// socket without a token acts as the user that socketUser gives, when it is
-// set.
-func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, socketUser frontendauth.SocketUser) *Handler {
+// NewHandler creates a new terminal handler. A connection that acts as the
+// socket user acts as the user that frontendauth.SocketUserMiddleware puts in
+// its context.
+func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string) *Handler {
 	return &Handler{
 		authService:    authSvc,
 		auditService:   auditSvc,
 		licenseChecker: licenseChecker,
 		manager:        manager,
 		shell:          shell,
-		socketUser:     socketUser,
 	}
 }
 
@@ -46,16 +42,9 @@ func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseCh
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	var (
-		user *auth.User
-		err  error
-	)
-	if frontendauth.ActsAsSocketUser(r, h.socketUser) {
-		if user, err = h.socketUser(ctx); err != nil {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-	} else {
+	user, socketUser := auth.UserFromContext(ctx)
+	var err error
+	if !socketUser {
 		// Extract token from query parameter (WebSocket doesn't support custom headers during handshake)
 		token := r.URL.Query().Get("token")
 		if token == "" {
