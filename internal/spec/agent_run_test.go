@@ -142,7 +142,7 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 		{"max_tool_calls below 1", "provider: claude\n      max_tool_calls: 0", []string{"with.max_tool_calls", "max_tool_calls must be an integer of at least 1"}},
 		{"max_tool_iterations below 1", "provider: claude\n      max_tool_iterations: 0", []string{"with.max_tool_iterations", "at least 1"}},
 		{"max_turns is not a key", "provider: claude\n      max_turns: 3", []string{`unknown key "max_turns" in agent.run`, "max_tool_iterations"}},
-		{"other CLI provider with system", "provider: codex\n      system: be brief", []string{`key "system" is not supported by the provider "codex"`, "only model, prompt and timeout_sec"}},
+		{"other CLI provider with system", "provider: codex\n      system: be brief", []string{`key "system" is not supported by the provider "codex"`, "only prompt, connection, model, effort and timeout_sec"}},
 		{"other CLI provider with max_tool_calls", "provider: codex\n      max_tool_calls: 5", []string{`key "max_tool_calls" is not supported by the provider "codex"`}},
 		{"missing prompt", "provider: claude\n      prompt: \"\"", []string{"prompt"}},
 	} {
@@ -306,5 +306,48 @@ func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	assert.Equal(t, "gpt-x", config["model"])
 	for _, key := range []string{"max_tool_iterations", "max_tool_calls", "permission_mode", "prompt", "fallback"} {
 		assert.NotContains(t, config, key)
+	}
+}
+
+// The keys connection, model and effort of Spec 093 apply to every CLI
+// provider. A connection is a literal name and needs a model, a built-in CLI
+// with no adapter cannot use one, and the CLI must accept the effort level.
+func TestAgentRunModelKeys(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, connection: cle1, model: sonnet, effort: high, prompt: hello }")
+	require.NoError(t, err)
+	run := dag.Steps[0].Agent
+	assert.Equal(t, "cle1", run.Connection)
+	assert.Equal(t, "sonnet", run.Model)
+	assert.Equal(t, "high", run.Effort)
+
+	for _, with := range []string{
+		"{ provider: codex, connection: openai-team, model: gpt-x, effort: max, prompt: hello }",
+		"{ provider: pi, effort: xhigh, prompt: hello }",
+		"{ provider: claude, model: '${MODEL}', prompt: hello }",
+		"{ provider: my-cli, connection: cle1, model: m, prompt: hello }",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "harnesses:\n  my-cli:\n    binary: my-agent\nsteps:\n  - action: agent.run\n    with: "+with+"\n")
+		require.NoError(t, err, with)
+	}
+
+	for _, tc := range []struct {
+		with string
+		want []string
+	}{
+		{"{ provider: claude, connection: '${CONN}', model: m, prompt: hello }", []string{"with.connection", "literal name"}},
+		{"{ provider: claude, connection: Bad_Name, model: m, prompt: hello }", []string{"with.connection", "lowercase letters"}},
+		{"{ provider: claude, connection: cle1, prompt: hello }", []string{"with.model", "needs a model"}},
+		{"{ provider: copilot, connection: cle1, model: m, prompt: hello }", []string{"with.connection", "adapter_missing", `"copilot"`}},
+		{"{ provider: claude, effort: extreme, prompt: hello }", []string{"with.effort", "effort must be one of low, medium, high, xhigh, max"}},
+		{"{ provider: claude, effort: High, prompt: hello }", []string{"with.effort", "effort must be one of"}},
+		{"{ provider: pi, effort: max, prompt: hello }", []string{"with.effort", "effort_unsupported", `"pi"`}},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), tc.with)
+		require.Error(t, err, tc.with)
+		for _, part := range tc.want {
+			assert.Contains(t, err.Error(), part, tc.with)
+		}
 	}
 }

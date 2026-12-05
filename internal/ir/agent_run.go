@@ -18,7 +18,7 @@ const (
 )
 
 // AgentEffortLevels are the values of the key effort of an agent.run step, from
-// the lowest to the highest. They are the values of --effort of the CLI claude.
+// the lowest to the highest (Spec 093, "Keys").
 var AgentEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // AgentFailureKind is the result class of one attempt of an agent.run step.
@@ -45,8 +45,13 @@ const (
 type AgentRun struct {
 	// Provider is the literal provider of the step. It is a CLI provider.
 	Provider string `json:"provider,omitempty"`
+	// Connection is the model connection of the step (Spec 093). It is empty
+	// when the step names none.
+	Connection string `json:"connection,omitempty"`
 	// Model is the model of the step. It is empty when no key sets it.
 	Model string `json:"model,omitempty"`
+	// Effort is the effort level of the step. It is empty when no key sets it.
+	Effort string `json:"effort,omitempty"`
 	// Prompt is the prompt template. A value reference in it resolves when the
 	// step runs.
 	Prompt string `json:"prompt,omitempty"`

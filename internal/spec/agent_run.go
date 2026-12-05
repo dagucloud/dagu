@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 )
@@ -17,18 +18,29 @@ import (
 // Spec 091 defines the action agent.run. The loader compiles a step with this
 // action into harness.run and keeps an ir.AgentRun with the step.
 
-// agentRunWithKeys lists the keys of the with of an agent.run step of the
-// provider claude.
+// agentRunWithKeys lists the keys of the with of an agent.run step. Spec 093
+// gives connection, model and effort to every CLI provider.
 var agentRunWithKeys = []string{
-	"prompt", "system", "provider", "max_tool_iterations", "max_tool_calls",
+	"prompt", "system", "provider", "connection", "model", "effort",
+	"max_tool_iterations", "max_tool_calls",
 }
 
-// agentRunOtherCLIKeys lists the keys of the with of a step of another CLI
-// provider. Such a provider takes the model in the with.
-var agentRunOtherCLIKeys = slices.Insert(slices.Clone(agentRunWithKeys), 3, "model")
+// agentRunClaudeKeys lists the keys that only the provider claude runs.
+var agentRunClaudeKeys = []string{"system", "max_tool_iterations", "max_tool_calls"}
 
 // claudeProvider is the only CLI provider whose flags Spec 091 defines.
 const claudeProvider = "claude"
+
+// agentRunAdapterProviders lists the built-in CLI providers that have an
+// adapter of Spec 093 ("CLIs"). Another built-in CLI cannot use a model
+// connection.
+var agentRunAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
+
+// agentRunCLIEffortLevels lists the effort levels of a CLI that accepts fewer
+// than the levels of Spec 093 ("CLIs"). Another CLI accepts each level.
+var agentRunCLIEffortLevels = map[string][]string{
+	"pi": {"low", "medium", "high", "xhigh"},
+}
 
 // agentRunDraft carries the with of an agent.run step from the normalization
 // of the action to the build of the step. Only the normalizer creates it, and
@@ -113,11 +125,27 @@ func notSupported(field, key, provider, reason string, value any) error {
 		fmt.Errorf("key %q is not supported by the provider %q: %s", key, provider, reason))
 }
 
+// enum reads a key that must be one of the values.
+func (a agentSource) enum(key string, values ...string) (string, bool, error) {
+	raw, present := a.raw[key]
+	if !present {
+		return "", false, nil
+	}
+	text, ok := raw.(string)
+	if !ok || !slices.Contains(values, text) {
+		return "", true, ir.NewValidationError(a.field(key), raw,
+			fmt.Errorf("%s must be one of %s", key, strings.Join(values, ", ")))
+	}
+	return text, true, nil
+}
+
 // validateAgentRunSettings checks the type and the range of each key of Spec 091.
 func validateAgentRunSettings(src agentSource) error {
 	for _, check := range []func() error{
 		func() error { return validateAgentProvider(src) },
+		func() error { return validateAgentConnection(src) },
 		func() error { _, _, err := src.str("model"); return err },
+		func() error { _, _, err := src.enum("effort", ir.AgentEffortLevels...); return err },
 		func() error { _, _, err := src.str("prompt"); return err },
 		func() error { _, _, err := src.text("system"); return err },
 		func() error { _, _, err := src.integer("max_tool_iterations", 1); return err },
@@ -145,13 +173,27 @@ func validateAgentProvider(src agentSource) error {
 	return nil
 }
 
-// checkAgentStepKeys checks the closed set of keys of the with of the step.
-func checkAgentStepKeys(src agentSource, claude bool) error {
-	valid := agentRunOtherCLIKeys
-	if claude {
-		valid = agentRunWithKeys
+// validateAgentConnection checks that the connection is the literal name of a
+// connection (Spec 093, "Keys").
+func validateAgentConnection(src agentSource) error {
+	name, present, err := src.str("connection")
+	if err != nil || !present {
+		return err
 	}
-	return checkClosedKeys(src.label, src.raw, "agent.run", valid)
+	if value.HasAnyReference(name) {
+		return ir.NewValidationError(src.field("connection"), name,
+			fmt.Errorf("connection must be a literal name, not a reference"))
+	}
+	if connection.ValidateName(name) != nil {
+		return ir.NewValidationError(src.field("connection"), name,
+			fmt.Errorf("connection must be up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit"))
+	}
+	return nil
+}
+
+// checkAgentStepKeys checks the closed set of keys of the with of the step.
+func checkAgentStepKeys(src agentSource) error {
+	return checkClosedKeys(src.label, src.raw, "agent.run", agentRunWithKeys)
 }
 
 // checkClosedKeys rejects a key of raw that valid does not list.
@@ -198,10 +240,12 @@ func isClaudeCLI(ctx stepBuildContext, provider string) bool {
 	return provider == claudeProvider && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
 }
 
-// agentSelection is the provider that applies to a step, and the model.
+// agentSelection is the provider that applies to a step, and its model.
 type agentSelection struct {
-	provider string
-	model    string
+	provider   string
+	connection string
+	model      string
+	effort     string
 }
 
 // selectAgentProvider checks the provider of the step. The key provider is
@@ -220,8 +264,34 @@ func selectAgentProvider(ctx stepBuildContext, step agentSource) (agentSelection
 		return selection, ir.NewValidationError(step.field("provider"), provider, err)
 	}
 	selection.provider = provider
-	selection.model, _, err = step.str("model")
-	return selection, err
+	selection.connection, _, _ = step.str("connection")
+	selection.model, _, _ = step.str("model")
+	selection.effort, _, _ = step.enum("effort", ir.AgentEffortLevels...)
+	return selection, checkAgentModel(ctx, step, selection)
+}
+
+// checkAgentModel checks the keys of Spec 093 against the provider: a built-in
+// CLI with no adapter cannot use a connection, the CLI must accept the effort
+// level, and a connection needs a model.
+func checkAgentModel(ctx stepBuildContext, step agentSource, selection agentSelection) error {
+	var defs ir.HarnessDefinitions
+	if ctx.dag != nil {
+		defs = ctx.dag.Harnesses
+	}
+	builtin := ir.IsEffectiveBuiltinCLIHarnessProvider(selection.provider, defs)
+	if selection.connection != "" && builtin && !slices.Contains(agentRunAdapterProviders, selection.provider) {
+		return ir.NewValidationError(step.field("connection"), nil,
+			fmt.Errorf("adapter_missing: the provider %q has no adapter, so it cannot use a model connection", selection.provider))
+	}
+	if levels, ok := agentRunCLIEffortLevels[selection.provider]; ok && builtin && selection.effort != "" && !slices.Contains(levels, selection.effort) {
+		return ir.NewValidationError(step.field("effort"), nil,
+			fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", selection.provider, strings.Join(levels, ", ")))
+	}
+	if selection.connection != "" && selection.model == "" {
+		return ir.NewValidationError(step.field("model"), nil,
+			fmt.Errorf("a step with connection needs a model; name a model of the connection"))
+	}
+	return nil
 }
 
 // agentSettings is the value of the keys of the with that the step reads.
@@ -290,11 +360,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 			fmt.Errorf("agent_run is not a key of a step; write the step with action: agent.run"))
 	}
 	stepSrc := agentSource{label: "with", raw: draft.with}
-	claude := false
-	if provider, ok := stepSrc.raw["provider"].(string); ok {
-		claude = isClaudeCLI(ctx, strings.TrimSpace(provider))
-	}
-	if err := checkAgentStepKeys(stepSrc, claude); err != nil {
+	if err := checkAgentStepKeys(stepSrc); err != nil {
 		return nil, nil, err
 	}
 	if err := validateAgentRunSettings(stepSrc); err != nil {
@@ -317,7 +383,9 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 
 	run := &ir.AgentRun{
 		Provider:          selection.provider,
+		Connection:        selection.connection,
 		Model:             selection.model,
+		Effort:            selection.effort,
 		Prompt:            settings.prompt,
 		System:            settings.system,
 		MaxToolIterations: settings.maxToolIterations,
@@ -352,11 +420,11 @@ func compileAgentCLI(ctx stepBuildContext, compiled *step, stepSrc agentSource, 
 }
 
 // checkAgentOtherCLIProvider rejects the keys that a CLI provider other than
-// claude cannot run. Such a provider supports model, prompt and timeout_sec
-// only.
+// claude cannot run. Such a provider supports prompt, the keys of Spec 093
+// and timeout_sec only.
 func checkAgentOtherCLIProvider(stepSrc agentSource, compiled *step, run *ir.AgentRun) error {
-	reason := fmt.Sprintf("the provider %q supports only model, prompt and timeout_sec; Spec 091 defines the flags of claude only", run.Provider)
-	for _, key := range []string{"system", "max_tool_iterations", "max_tool_calls"} {
+	reason := fmt.Sprintf("the provider %q supports only prompt, connection, model, effort and timeout_sec; Spec 091 defines the flags of claude only", run.Provider)
+	for _, key := range agentRunClaudeKeys {
 		if stepSrc.has(key) {
 			return notSupported(stepSrc.field(key), key, run.Provider, reason, stepSrc.raw[key])
 		}
