@@ -87,16 +87,19 @@ service_processes() {
 }
 
 stop() {
+	# The marker outlasts only a stop that succeeds; the package scripts
+	# clear it once the package is gone.
+	trap 'rm -f "$marker"' EXIT
+	trap 'exit 1' HUP INT TERM
 	: >"$marker"
 	# The wait below tells whether the service stopped.
 	for uid in $(user_managers); do
 		user_systemctl "$uid" stop --no-block "$unit" 2>/dev/null || :
 	done
-	waited=0
+	deadline=$(($(date +%s) + stop_seconds))
 	remaining=$(service_processes)
 	while [ -n "$remaining" ]; do
-		if [ "$waited" -ge "$stop_seconds" ]; then
-			rm -f "$marker"
+		if [ "$(date +%s)" -ge "$deadline" ]; then
 			echo "$remaining" | while read -r uid pid; do
 				say "The Dagu Desktop service of $(user_name "$uid") did not stop: process $pid still runs."
 			done
@@ -104,9 +107,9 @@ stop() {
 			exit 1
 		fi
 		sleep 1
-		waited=$((waited + 1))
 		remaining=$(service_processes)
 	done
+	trap - EXIT HUP INT TERM
 }
 
 case ${1:-} in
