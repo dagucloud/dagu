@@ -134,10 +134,16 @@ func TestIsDesktopExecutable(t *testing.T) {
 func useFolder(t *testing.T) string {
 	t.Helper()
 	folder := t.TempDir()
+	useFolderAt(t, folder)
+	return folder
+}
+
+// useFolderAt points the Desktop folder at folder for the test.
+func useFolderAt(t *testing.T, folder string) {
+	t.Helper()
 	previous := folderOverride
 	folderOverride = folder
 	t.Cleanup(func() { folderOverride = previous })
-	return folder
 }
 
 func writeSettings(t *testing.T, path, content string) {

@@ -12,13 +12,13 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | Sections | Part | Status |
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
-| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Not implemented |
+| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
 | [Lifeline](#lifeline) | D7 | Not implemented |
 | [Local Socket](#local-socket) | D8 | Not implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
-| [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Not implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
@@ -226,7 +226,9 @@ The runtime folder is `run/` in the Desktop folder.
   have no permission on it; on Windows its DACL is protected from
   inheritance and grants access only to the user.
 - The Desktop folder that holds it is owned by the user, and no other
-  account can write it.
+  account can write it. On Windows, SYSTEM and the Administrators group,
+  which can take over any file, may own either folder and write the
+  Desktop folder.
 - It is on a file system that the OS reports as local. A network-mounted
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
@@ -278,6 +280,10 @@ Rules:
   this spec.
 
 ### Profile Locks
+
+Each lock is an exclusive lock on its file in the runtime folder: `flock`
+on macOS and Linux, and on Windows `LockFileEx` over a range that holds the
+first byte.
 
 #### Profile Lock
 
