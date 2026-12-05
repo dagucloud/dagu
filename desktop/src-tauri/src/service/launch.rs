@@ -1,0 +1,329 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Launches of `dagu start-all` as the desktop service, and what each
+//! launch leaves for the next host (Spec 110: Lifeline, Launch Record,
+//! Report Pipe).
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, PipeReader, Read};
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::credentials::Credentials;
+use super::settings::Settings;
+use super::{Paths, os};
+
+/// The port that the first start takes when it is free.
+pub(super) const FIRST_PORT: u16 = 8080;
+/// The prefix of the variables that Dagu reads.
+const DAGU_PREFIX: &str = "DAGU_";
+const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
+/// Steps get the `PATH` of the login shell (Spec 109).
+const LOGIN_SHELL_PATH: &str = "DAGU_LOGIN_SHELL_PATH";
+/// Ends the file name of a launch record in the runtime folder.
+const LAUNCH_RECORD_SUFFIX: &str = ".launch.json";
+/// A log larger than this moves to `<log>.1` when a launch starts.
+const MAX_LOG_SIZE: u64 = 10 << 20;
+/// The longest report line that the host reads.
+const MAX_REPORT_SIZE: u64 = 64 << 10;
+
+/// A started `dagu start-all`.
+pub(super) struct Launch {
+    pub(super) child: Child,
+    /// The standard input of the service. Dropping it closes the lifeline.
+    pub(super) lifeline: ChildStdin,
+    /// The read end of the report pipe.
+    pub(super) report: PipeReader,
+}
+
+/// What the service reports once its listeners are up.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Report {
+    pub(super) instance_id: String,
+    /// The address a browser opens, or None when TCP does not listen.
+    pub(super) url: Option<String>,
+    pub(super) tcp_error: Option<String>,
+    pub(super) socket_error: Option<String>,
+    pub(super) store_key_fingerprint: Option<String>,
+}
+
+/// The service of an earlier host, which may still be stopping.
+pub(super) struct Predecessor {
+    pid: u32,
+    /// Its launch record, which it removes when it exits.
+    record: PathBuf,
+    deadline: Instant,
+}
+
+/// The host's record of the latest launch ID it gave the service.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostRecord {
+    launch_id: String,
+}
+
+/// The launch record that the service writes.
+#[derive(Deserialize)]
+struct ServiceRecord {
+    pid: u32,
+}
+
+/// Starts `dagu start-all` as the desktop service under the launch ID id,
+/// listening on port, with env as its whole environment. Its output goes to
+/// the log, a file that its runs can keep writing after the host exits.
+pub(super) fn start(
+    paths: &Paths,
+    id: &str,
+    port: u16,
+    env: Vec<(OsString, OsString)>,
+) -> io::Result<Launch> {
+    let log = open_log(&paths.log)?;
+    let (report, report_end) = io::pipe()?;
+    let mut command = Command::new(&paths.dagu);
+    let pipe = os::pass_pipe(&mut command, &report_end)?;
+    command
+        .args(["start-all", "--lifeline=stdin"])
+        .arg(format!("--launch-id={id}"))
+        .arg(format!("--report-pipe={pipe}"))
+        .arg(format!("--port={port}"))
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::piped())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    os::detach(&mut command);
+    let mut child = command.spawn()?;
+    // The service then holds the only write end, so the pipe ends once it
+    // reports or exits.
+    drop(report_end);
+    let lifeline = child.stdin.take().expect("standard input is piped");
+    Ok(Launch {
+        child,
+        lifeline,
+        report,
+    })
+}
+
+/// Returns the environment of the service: the host's own without the
+/// variables Dagu reads, then the profile's settings and the credentials
+/// that credentials keeps, then the settings the host decides.
+pub(super) fn service_env(
+    inherited: &[(OsString, OsString)],
+    settings: &Settings,
+    credentials: &dyn Credentials,
+) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = inherited
+        .iter()
+        .filter(|(name, _)| !is_dagu_variable(name))
+        .cloned()
+        .collect();
+    if let Some(profile) = &settings.profile {
+        env.extend(
+            profile
+                .environment
+                .iter()
+                .map(|(name, value)| (name.into(), value.into())),
+        );
+        for name in &profile.credentials {
+            match credentials.get(name) {
+                Ok(Some(value)) => env.push((name.into(), value.into())),
+                Ok(None) => eprintln!("Dagu Desktop service: the keychain keeps no {name}"),
+                Err(err) => {
+                    eprintln!("Dagu Desktop service: cannot read {name} from the keychain: {err}");
+                }
+            }
+        }
+    }
+    let coordinator = if settings.coordinator.enabled {
+        "true"
+    } else {
+        "false"
+    };
+    env.push((COORDINATOR_ENABLED.into(), coordinator.into()));
+    if cfg!(unix) {
+        env.push((LOGIN_SHELL_PATH.into(), "always".into()));
+    }
+    env
+}
+
+fn is_dagu_variable(name: &OsStr) -> bool {
+    let Some(prefix) = name.as_encoded_bytes().get(..DAGU_PREFIX.len()) else {
+        return false;
+    };
+    // Windows matches variable names in any letter case.
+    if cfg!(windows) {
+        prefix.eq_ignore_ascii_case(DAGU_PREFIX.as_bytes())
+    } else {
+        prefix == DAGU_PREFIX.as_bytes()
+    }
+}
+
+/// Returns a new launch ID: letters, digits, and hyphens, unique per host.
+pub(super) fn new_id() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{:x}-{:x}", std::process::id(), now.as_nanos())
+}
+
+/// Records id as the latest launch ID, before the host starts the service
+/// with it.
+pub(super) fn record(paths: &Paths, id: &str) -> io::Result<()> {
+    let record = HostRecord {
+        launch_id: id.to_owned(),
+    };
+    super::write_private(&paths.launch, &serde_json::to_vec(&record)?)
+}
+
+/// Finds the service of the latest launch that an earlier host recorded,
+/// when its launch record remains. The wait for it ends after wait.
+pub(super) fn find_predecessor(paths: &Paths, wait: Duration) -> Option<Predecessor> {
+    let HostRecord { launch_id } =
+        serde_json::from_slice::<HostRecord>(&fs::read(&paths.launch).ok()?).ok()?;
+    let suffix = format!(".{launch_id}{LAUNCH_RECORD_SUFFIX}");
+    let record = fs::read_dir(&paths.run)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| name.ends_with(&suffix))
+        })?;
+    let ServiceRecord { pid } =
+        serde_json::from_slice::<ServiceRecord>(&fs::read(&record).ok()?).ok()?;
+    Some(Predecessor {
+        pid,
+        record,
+        deadline: Instant::now() + wait,
+    })
+}
+
+impl Predecessor {
+    /// Reports whether the host should still wait: the service runs and the
+    /// wait has time left. It removes the record of a service that no
+    /// longer runs.
+    pub(super) fn waits(&self) -> bool {
+        if !self.record.exists() {
+            return false;
+        }
+        if !os::process_runs(self.pid) {
+            let _ = fs::remove_file(&self.record);
+            return false;
+        }
+        Instant::now() < self.deadline
+    }
+}
+
+/// Reads the line that the service reports, or None when it closes the
+/// pipe without one.
+pub(super) fn read_report(pipe: PipeReader) -> Option<Report> {
+    let mut line = String::new();
+    BufReader::new(pipe.take(MAX_REPORT_SIZE))
+        .read_line(&mut line)
+        .ok()?;
+    if line.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_str(&line)
+        .inspect_err(|err| eprintln!("Dagu Desktop service: invalid report: {err}"))
+        .ok()
+}
+
+/// Returns preferred when it is free on loopback, else 0, with which the
+/// service listens on a port the OS picks.
+pub(super) fn free_port_or_any(preferred: u16) -> u16 {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, preferred)) {
+        Ok(_) => preferred,
+        Err(_) => 0,
+    }
+}
+
+/// Returns the port of a URL such as `http://127.0.0.1:8080/dagu`.
+pub(super) fn url_port(url: &str) -> Option<u16> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split('/').next()?;
+    authority.rsplit_once(':')?.1.parse().ok()
+}
+
+/// Opens the log for appending, owner-only, after moving a large one to
+/// `<log>.1`.
+fn open_log(path: &Path) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        os::create_private_dir(folder)?;
+    }
+    if fs::metadata(path).is_ok_and(|log| log.len() > MAX_LOG_SIZE) {
+        // Runs of an earlier launch may hold the log; it then keeps growing.
+        let _ = fs::rename(path, path.with_extension("log.1"));
+    }
+    os::private_options().create(true).append(true).open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::settings::{Coordinator, Profile};
+
+    /// Keeps one credential.
+    struct OneCredential;
+
+    impl Credentials for OneCredential {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            Ok((name == "API_TOKEN").then(|| "token-1".to_owned()))
+        }
+    }
+
+    #[test]
+    fn service_env_replaces_dagu_variables() {
+        let inherited = [("PATH", "/usr/bin"), ("DAGU_HOME", "/elsewhere")]
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let settings = Settings {
+            coordinator: Coordinator { enabled: true },
+            profile: Some(Profile {
+                environment: [("DAGU_TZ".to_owned(), "Asia/Tokyo".to_owned())].into(),
+                credentials: vec!["API_TOKEN".to_owned(), "UNKEPT".to_owned()],
+            }),
+            ..Settings::default()
+        };
+
+        let env = service_env(&inherited, &settings, &OneCredential);
+
+        let mut expected = vec![
+            ("PATH", "/usr/bin"),
+            ("DAGU_TZ", "Asia/Tokyo"),
+            ("API_TOKEN", "token-1"),
+            ("DAGU_COORDINATOR_ENABLED", "true"),
+        ];
+        if cfg!(unix) {
+            expected.push(("DAGU_LOGIN_SHELL_PATH", "always"));
+        }
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect();
+        assert_eq!(env, expected);
+    }
+
+    #[test]
+    fn free_port_or_any_avoids_a_taken_port() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        assert_eq!(free_port_or_any(port), 0);
+        drop(taken);
+        assert_eq!(free_port_or_any(port), port);
+    }
+
+    #[test]
+    fn url_port_reads_the_authority() {
+        assert_eq!(url_port("http://127.0.0.1:8080"), Some(8080));
+        assert_eq!(url_port("http://[::1]:49152/dagu"), Some(49152));
+        assert_eq!(url_port("http://localhost/dagu"), None);
+    }
+}
