@@ -29,16 +29,16 @@ export function DesktopSessionNotice() {
   return (
     <div
       role="alert"
-      className="bg-amber-50 dark:bg-amber-950 border-b border-amber-200 dark:border-amber-800 px-4 py-1.5 flex items-center justify-between gap-3 text-sm"
+      className="bg-warning-muted border-b border-warning/30 px-4 py-1.5 flex items-center justify-between gap-3 text-sm text-foreground"
     >
-      <span className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
-        <RefreshCw className="h-4 w-4 shrink-0" />
+      <span className="flex items-center gap-2">
+        <RefreshCw className="h-4 w-4 shrink-0 text-warning" />
         <I18nText text="Dagu restarted. Reload to continue." />
       </span>
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="shrink-0 underline hover:no-underline text-amber-900 dark:text-amber-100"
+        className="shrink-0 underline hover:no-underline"
       >
         <I18nText text="Reload" />
       </button>
