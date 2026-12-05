@@ -321,7 +321,7 @@ Action behavior:
 - enqueue enqueues a stored DAG or inline spec.
 - retry retries an existing DAG-run and may target a step with stepName, optionally including downstream steps.
 - stop stops an existing DAG-run. A queued run has not started, so stop refuses it; use dequeue.
-- dequeue removes a queued DAG-run from its queue before it starts and aborts it. It needs the same role as stop. A run that is not queued is refused with invalid_tool_input. A run queued by a restart policy, or one whose retries are disabled, stays in run history as aborted; any other dequeued run leaves run history, and reads show its earlier attempt when one remains.
+- dequeue removes a queued DAG-run from its queue before it starts and aborts it. It needs the same role as stop. A run that is not queued is refused with invalid_tool_input. A queued retry, a run queued by a restart policy, and a run whose retries are disabled stay in run history as aborted, and a queued retry keeps the attempt that ran with its steps and logs; any other dequeued run leaves run history, and reads show its earlier attempt when one remains.
 - approve, reject, and push_back decide a step that dagu_read target=run reports as waiting with approval or humanTask. For an approval gate, approve lets the step continue with inputs, reject rejects it with reason, and push_back sends it back for re-execution with inputs as feedback. For a human task, approve completes it and push_back pushes it back; human tasks cannot be rejected.
 - Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId and attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
 - add_worker is admin only and takes only address, reusable, expiresIn, and labels. It walks through Add worker as the Workers section of System status does:
@@ -357,7 +357,7 @@ Errors:
 			description: "How completion notification works over MCP resources.",
 			text: `# Dagu MCP notifications
 
-dagu_execute returns resource links for the DAG-run and logs when a run can be identified.
+dagu_execute returns resource links for the DAG-run and logs when a run can be identified, except for dequeue. A dequeue result has no links and needs no subscription or polling: its status aborted is final, and the run may have left run history.
 
 Clients that support MCP resource subscriptions can subscribe to the dagu://runs/{name}/{dagRunId} resource. Dagu sends a resource update notification when the run reaches a terminal state: success, failed, aborted, partial success, or rejected. Dagu also notifies when the run stops at a waiting checkpoint, and keeps watching so the later terminal state is notified too.
 
