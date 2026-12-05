@@ -31,6 +31,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		// Spec 093 that depend on the CLI.
 		step("", "provider: copilot, connection: cle1, model: m"),
 		step("", "provider: pi, effort: max"),
+		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
 			"$defs: { item: { type: object, additionalProperties: false, properties: { b: { type: string } } } } }\n", "provider: claude"),
@@ -64,6 +65,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),
+		step("    untrusted: false\n", "provider: claude"),
+		"steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - action: agent.run\n          with: { provider: claude, prompt: hi }\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}

@@ -4,7 +4,7 @@
 
 Partially implemented.
 
-`dagu validate` rejects a reference to an output of a step with `untrusted: true` in a field whose
+`dagu validate` rejects a reference to an output of an untrusted step in a field whose
 text runs as a command, of any step of the DAG: `run`, `script` and `command` with their arguments,
 `shell` and its arguments, the `command` of a `container`, a `condition` with no `expected` in
 `preconditions` or `repeat_policy`, and an `eval`. In these fields it also rejects a reference by
@@ -131,8 +131,8 @@ A valid trusted step:
     run: printf '%s' "$TOOL_CALLS" | jq -e 'index("shell") != null'
 ```
 
-The step `gate` needs `untrusted: false`, because in an agent DAG a step with `run` is untrusted by
-default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
+The step `gate` needs `untrusted: false`, because in a DAG with an agent node a step with `run` is
+untrusted by default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
 
 ## What the check cannot see
 
