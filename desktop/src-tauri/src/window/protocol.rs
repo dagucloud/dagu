@@ -150,13 +150,14 @@ fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec
 }
 
 /// Answers the root of the origin, where the window opens, with a page that
-/// goes to the UI under base_path, since the UI shows nothing outside it.
-/// A redirect would not do: the custom protocol hands it to the page
-/// unfollowed on macOS and Linux.
+/// goes to the UI at base_path, since the UI shows nothing outside it. A
+/// redirect would not do: the custom protocol hands it to the page
+/// unfollowed on macOS and Linux. The path has no trailing slash, which
+/// the server would redirect away.
 fn to_base_path(base_path: &str) -> Response<Vec<u8>> {
     let page = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"refresh\" content=\"0; url={}/\"><title>{}</title></head></html>",
+         <meta http-equiv=\"refresh\" content=\"0; url={}\"><title>{}</title></head></html>",
         escape(base_path),
         super::TITLE
     );
@@ -321,13 +322,14 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         let page = String::from_utf8(response.body().clone()).unwrap();
-        assert!(page.contains("url=/dagu/"), "{page}");
+        assert!(page.contains("url=/dagu\""), "{page}");
         assert!(desktop.received.try_recv().is_err());
+        // The page goes where the server serves the UI.
         assert_eq!(
-            answer(&locator, &get("/dagu/dags")).status(),
+            answer(&locator, &get("/dagu")).status(),
             StatusCode::CREATED
         );
         let received = desktop.received.try_recv().unwrap();
-        assert!(received.head.starts_with("GET /dagu/dags "), "{received:?}");
+        assert!(received.head.starts_with("GET /dagu "), "{received:?}");
     }
 }
