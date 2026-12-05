@@ -65,6 +65,9 @@ type ToolPackage struct {
 	Version  string   `json:"version"`
 	Commands []string `json:"commands,omitempty"`
 	Registry string   `json:"registry,omitempty"`
+	// InferredForHarnessSkills marks the host-only Node dependency added by
+	// spec normalization, rather than a user-declared DAG tool.
+	InferredForHarnessSkills bool `json:"inferredForHarnessSkills,omitempty"`
 	// Digest pins the sha256 of the downloaded artifact for the platform the
 	// DAG runs on, in "sha256:<64 hex>" form. The install fails when the
 	// artifact hash recorded for this package does not match.

@@ -258,3 +258,31 @@ func (f *fakeInstaller) Install(_ context.Context, cfg *ir.ToolConfig, opts Inst
 	f.opts = opts
 	return f.manifest, f.err
 }
+
+func TestPrepareDAGAllowsInferredSkillToolsWithUnrelatedExecutors(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"docker", "ssh", "k8s", "kubernetes"} {
+		t.Run(typ, func(t *testing.T) {
+			dag := &ir.DAG{
+				Tools: &ir.ToolConfig{
+					Provider: "aqua",
+					Packages: []ir.ToolPackage{{
+						Package:                  "nodejs/node",
+						Version:                  ir.HarnessSkillNodeVersion,
+						InferredForHarnessSkills: true,
+					}},
+				},
+				Steps: []ir.Step{
+					{Name: "local", ExecutorConfig: ir.ExecutorConfig{Type: "harness"}},
+					{Name: "unrelated", ExecutorConfig: ir.ExecutorConfig{Type: typ}},
+				},
+			}
+			installer := &fakeInstaller{}
+			_, err := PrepareDAG(context.Background(), dag, installer, InstallOptions{}, "")
+			require.NoError(t, err)
+			require.Equal(t, 1, installer.calls)
+			dag.Tools.Packages = append(dag.Tools.Packages, ir.ToolPackage{Package: "jqlang/jq", Version: "jq-1.7.1"})
+			require.Error(t, ValidateDAGSupported(dag))
+		})
+	}
+}

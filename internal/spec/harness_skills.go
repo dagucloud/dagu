@@ -101,7 +101,8 @@ func addHarnessSkillNode(dag *ir.DAG) error {
 	if nodeIndex == -1 {
 		cfg.Packages = append(cfg.Packages, ir.ToolPackage{
 			Name: "node", Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, Commands: commands,
-			Registry: ir.HarnessSkillRegistry(cfg.Registry),
+			Registry:                 ir.HarnessSkillRegistry(cfg.Registry),
+			InferredForHarnessSkills: true,
 		})
 	} else {
 		pkg := &cfg.Packages[nodeIndex]

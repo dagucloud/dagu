@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -109,7 +110,27 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	}
 	defer func() { _ = fileutil.RemoveAll(staging) }()
 
-	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", skill.Source, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
+	// The CLI treats a hexadecimal ref as a branch or tag first. For a
+	// full commit pin, fetch and verify the actual commit ourselves, then
+	// let the same installer discover skills from the private checkout.
+	installSource := skill.Source
+	if repo, sha, pinned := strings.Cut(skill.Source, "@"); pinned {
+		git, err := resolveBinaryPath("git", workDir, envs)
+		if err != nil {
+			return fmt.Errorf("resolve git for pinned skill: %w", err)
+		}
+		checkout, err := os.MkdirTemp("", "dagu-skill-source-")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = fileutil.RemoveAll(checkout) }()
+		if err := e.checkoutSkillCommit(ctx, git, "https://github.com/"+repo+".git", sha, checkout); err != nil {
+			return err
+		}
+		installSource = checkout
+	}
+
+	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
 	cmd.Dir = staging
 	cmd.Env = runtime.AllEnvs(ctx)
 	// ManagedProcess owns cancellation of the whole process group.
@@ -141,10 +162,45 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	return nil
 }
 
+// checkoutSkillCommit fetches into a fresh repository and verifies the fetched
+// object before checking it out. A branch/tag named like the requested SHA
+// cannot silently substitute different content.
+func (e *harnessExecutor) checkoutSkillCommit(ctx context.Context, git, remote, sha, checkout string) error {
+	run := func(stdout io.Writer, args ...string) error {
+		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and full SHA are validated by the caller.
+		cmd.Dir = checkout
+		cmd.Env = runtime.AllEnvs(ctx)
+		cmd.Cancel = nil
+		return e.runSkillCommand(ctx, cmd, stdout)
+	}
+	if err := run(nil, "init", "--quiet"); err != nil {
+		return fmt.Errorf("initialize pinned skill checkout: %w", err)
+	}
+	if err := run(nil, "fetch", "--quiet", "--no-tags", "--depth=1", remote, sha); err != nil {
+		return fmt.Errorf("fetch pinned skill commit %s: %w", sha, err)
+	}
+	var actual bytes.Buffer
+	if err := run(&actual, "rev-parse", "--verify", "FETCH_HEAD^{commit}"); err != nil {
+		return fmt.Errorf("resolve fetched skill commit: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(actual.String()), sha) {
+		return fmt.Errorf("pinned skill commit mismatch: requested %s, fetched %s", sha, strings.TrimSpace(actual.String()))
+	}
+	if err := run(nil, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("check out pinned skill commit: %w", err)
+	}
+	return nil
+}
+
 // runSkillInstaller uses the same process registration, resource limits,
 // cancellation, and stderr tail as a host CLI agent. Installer stdout is
 // diagnostic output, not the step's agent result.
 func (e *harnessExecutor) runSkillInstaller(ctx context.Context, cmd *exec.Cmd) error {
+	return e.runSkillCommand(ctx, cmd, nil)
+}
+
+// runSkillCommand optionally captures machine-readable stdout separately.
+func (e *harnessExecutor) runSkillCommand(ctx context.Context, cmd *exec.Cmd, stdout io.Writer) error {
 	e.mu.Lock()
 	if e.stopRequested {
 		e.mu.Unlock()
@@ -154,6 +210,9 @@ func (e *harnessExecutor) runSkillInstaller(ctx context.Context, cmd *exec.Cmd) 
 	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, encoding)
 	e.stderrTail = tw
 	cmd.Stdout = tw
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
 	cmd.Stderr = tw
 	spool, err := newStdoutSpool()
 	if err != nil {
@@ -279,6 +338,24 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 	defer func() { _ = fileutil.RemoveAll(temp) }()
 	if err := os.CopyFS(temp, os.DirFS(source)); err != nil {
 		return fmt.Errorf("copy skill directory: %w", err)
+	}
+	// CopyFS applies the process umask; restore the original execute bits
+	// before publishing so scripts work and repeated installs compare equal.
+	for path, entry := range wanted {
+		if entry.mode.IsDir() {
+			continue
+		}
+		target := filepath.Join(temp, path)
+		info, err := os.Lstat(target)
+		if err != nil {
+			return err
+		}
+		mode := info.Mode().Perm()
+		if mode&0o111 != entry.mode {
+			if err := os.Chmod(target, mode&^0o111|entry.mode); err != nil {
+				return fmt.Errorf("restore skill executable permissions: %w", err)
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

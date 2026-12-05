@@ -164,3 +164,27 @@ func TestHarnessSkillsCustomRegistry(t *testing.T) {
 	require.Empty(t, dag.Tools.Packages[0].Registry)
 	require.Equal(t, ir.HarnessSkillRegistry(registry), dag.Tools.Packages[1].Registry)
 }
+
+func TestHarnessSkillsInferNodeWithUnrelatedContainer(t *testing.T) {
+	t.Parallel()
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: codex
+      skills:
+        - source: owner/repo
+          name: implement
+      prompt: Implement
+  - id: unrelated
+    run: echo hello
+    container:
+      image: alpine:3.20
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Tools)
+	require.Len(t, dag.Tools.Packages, 1)
+	require.True(t, dag.Tools.Packages[0].InferredForHarnessSkills)
+	require.NotNil(t, dag.Steps[1].Container)
+}

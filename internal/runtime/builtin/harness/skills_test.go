@@ -232,3 +232,51 @@ func TestSkillInstallerPreservesRequestedStopCode(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckoutSkillCommit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+	repo := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(git, args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "--quiet")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test")
+	run("config", "commit.gpgsign", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("pinned"), 0o600))
+	run("add", "SKILL.md")
+	run("commit", "--quiet", "-m", "pinned")
+	sha := run("rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("different"), 0o600))
+	run("add", "SKILL.md")
+	run("commit", "--quiet", "-m", "different")
+
+	e := &harnessExecutor{}
+	checkout := t.TempDir()
+	require.NoError(t, e.checkoutSkillCommit(ctx, git, repo, sha, checkout))
+	data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "pinned", string(data))
+
+	// Git allows a branch or tag whose name is a full object ID. Even if
+	// transport resolves that name, different content must never be accepted.
+	run("branch", sha)
+	run("tag", sha)
+	checkout = t.TempDir()
+	if err := e.checkoutSkillCommit(ctx, git, repo, sha, checkout); err == nil {
+		data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
+		require.NoError(t, err)
+		require.Equal(t, "pinned", string(data))
+	} else {
+		require.NoFileExists(t, filepath.Join(checkout, "SKILL.md"))
+	}
+}
