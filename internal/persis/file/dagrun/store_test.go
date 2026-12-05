@@ -1679,6 +1679,66 @@ func TestCreateAttemptUniqueAttemptID(t *testing.T) {
 	require.ErrorIs(t, err, dagrun.ErrAttemptIDExists)
 }
 
+// A retry bound to an attempt creates its attempt only while that attempt is
+// the run's newest. An attempt another creator has made but not yet written a
+// status to counts as newer, since run reads do not show it yet.
+func TestCreateAttemptExpectedLatestAttemptID(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := persis.NewDAGRunRepository(NewStore(baseDir), NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "bound"}
+	ts := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+	retry := func(at time.Time, expected string) (dagrun.Attempt, error) {
+		return repository.CreateAttempt(ctx, dag, at, "run-1", persis.DAGRunCreateAttemptOptions{
+			Retry: true, ExpectedLatestAttemptID: expected,
+		})
+	}
+
+	first, err := repository.CreateAttempt(ctx, dag, ts, "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	second, err := retry(ts.Add(time.Second), first.ID())
+	require.NoError(t, err)
+
+	_, err = retry(ts.Add(2*time.Second), first.ID())
+	require.ErrorIs(t, err, dagrun.ErrAttemptSuperseded)
+	attempts, err := repository.ListAttempts(ctx, ir.NewDAGRunRef(dag.Name, "run-1"))
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+	require.Equal(t, second.ID(), attempts[0].ID())
+
+	_, err = retry(ts.Add(3*time.Second), second.ID())
+	require.NoError(t, err)
+}
+
+// An attempt is known to its run while hidden, as a dequeued one is.
+func TestAttemptExistsIncludesHiddenAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := persis.NewDAGRunRepository(NewStore(baseDir), NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "hidden"}
+	ref := ir.NewDAGRunRef(dag.Name, "run-1")
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC), ref.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	runStatus := ir.InitialStatus(dag)
+	runStatus.DAGRunID = ref.ID
+	runStatus.AttemptID = attempt.ID()
+	require.NoError(t, attempt.Write(ctx, runStatus))
+	require.NoError(t, attempt.Close(ctx))
+	require.NoError(t, attempt.Hide(ctx))
+
+	known, err := repository.AttemptExists(ctx, ref, attempt.ID())
+	require.NoError(t, err)
+	require.True(t, known)
+	known, err = repository.AttemptExists(ctx, ref, "no-such-attempt")
+	require.NoError(t, err)
+	require.False(t, known)
+}
+
 func mustParseLabelFilters(t *testing.T, terms ...string) []ir.LabelFilter {
 	t.Helper()
 	filters, err := ir.ParseLabelFilters(terms)

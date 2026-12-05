@@ -314,6 +314,38 @@ func (dr DAGRun) ensureAttemptIDFree(req persis.DAGRunCreateAttemptRequest) erro
 	return nil
 }
 
+// ensureNewestAttempt refuses a retry based on an attempt other than the run's
+// newest visible one. An attempt whose status is not written yet counts, since
+// its creator may still be preparing it.
+func (dr DAGRun) ensureNewestAttempt(req persis.DAGRunCreateAttemptRequest) error {
+	if req.ExpectedLatestAttemptID == "" {
+		return nil
+	}
+	newest, err := dr.newestAttemptID()
+	if err != nil {
+		return fmt.Errorf("failed to list attempts: %w", err)
+	}
+	if newest != req.ExpectedLatestAttemptID {
+		return fmt.Errorf("%w: %s", dagrun.ErrAttemptSuperseded, req.ExpectedLatestAttemptID)
+	}
+	return nil
+}
+
+// hasAttempt reports whether the run holds an attempt with the ID, hidden or
+// not.
+func (dr DAGRun) hasAttempt(attemptID string) (bool, error) {
+	attDirs, err := dr.listAttemptDirs()
+	if err != nil {
+		return false, fmt.Errorf("failed to list attempts: %w", err)
+	}
+	for _, attDir := range attDirs {
+		if id, ok := attemptIDFromDir(attDir); ok && id == attemptID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // newestAttemptID returns the ID of the newest visible attempt, including an
 // attempt that has no status file yet.
 func (dr DAGRun) newestAttemptID() (string, error) {

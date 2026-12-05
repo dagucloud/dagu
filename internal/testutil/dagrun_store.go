@@ -52,6 +52,10 @@ func (DAGRunStoreStub) ListAttempts(context.Context, ir.DAGRunRef) ([]dagrun.Att
 	panic("unexpected DAG-run store call: ListAttempts")
 }
 
+func (DAGRunStoreStub) AttemptExists(context.Context, ir.DAGRunRef, string) (bool, error) {
+	panic("unexpected DAG-run store call: AttemptExists")
+}
+
 func (DAGRunStoreStub) FindSubAttempt(context.Context, ir.DAGRunRef, string) (dagrun.Attempt, error) {
 	panic("unexpected DAG-run store call: FindSubAttempt")
 }

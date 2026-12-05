@@ -92,7 +92,8 @@ func (r *DAGRunRepository) CreateAttempt(
 		AttemptID:  options.AttemptID,
 		Retry:      options.Retry,
 
-		UniqueAttemptID: options.UniqueAttemptID,
+		UniqueAttemptID:         options.UniqueAttemptID,
+		ExpectedLatestAttemptID: options.ExpectedLatestAttemptID,
 	})
 	if err != nil {
 		return nil, err
@@ -350,6 +351,16 @@ func (r *DAGRunRepository) ListAttempts(ctx context.Context, ref ir.DAGRunRef) (
 		attempts[i] = newEventingAttempt(attempt, nil, ephemeral)
 	}
 	return attempts, nil
+}
+
+// AttemptExists reports whether a root DAG run holds an attempt with the ID,
+// including a hidden one.
+func (r *DAGRunRepository) AttemptExists(ctx context.Context, ref ir.DAGRunRef, attemptID string) (bool, error) {
+	if ref.ID == "" {
+		return false, dagrun.ErrDAGRunIDEmpty
+	}
+	store, _ := r.storeHolding(ctx, ref)
+	return store.AttemptExists(ctx, ref, attemptID)
 }
 
 // FindSubAttempt finds the latest visible attempt for a child DAG run.

@@ -34,6 +34,9 @@ type DAGRunStore interface {
 	// the order the store created them, including attempts that hold no
 	// status yet.
 	ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error)
+	// AttemptExists reports whether a root DAG run holds an attempt with the
+	// ID, including a hidden one.
+	AttemptExists(ctx context.Context, ref ir.DAGRunRef, attemptID string) (bool, error)
 	FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRunID string) (dagrun.Attempt, error)
 	RemoveOldDAGRuns(ctx context.Context, req DAGRunRetentionRequest) ([]ir.DAGRunRef, error)
 	RemoveDAGRun(ctx context.Context, req DAGRunRemoveRequest) error
@@ -91,6 +94,10 @@ type DAGRunCreateAttemptRequest struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// ExpectedLatestAttemptID, for a retry, refuses with
+	// dagrun.ErrAttemptSuperseded unless it names the run's newest visible
+	// attempt, checked atomically with creating the new attempt.
+	ExpectedLatestAttemptID string
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.
@@ -201,6 +208,11 @@ type DAGRunCreateAttemptOptions struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// ExpectedLatestAttemptID, for a retry, refuses with
+	// dagrun.ErrAttemptSuperseded unless it names the run's newest visible
+	// attempt, including one whose status is not written yet. The check and
+	// the new attempt share the lock that serializes attempt creation.
+	ExpectedLatestAttemptID string
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool

@@ -365,6 +365,9 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		run = r
 	}
 
+	if err := run.ensureNewestAttempt(req); err != nil {
+		return nil, err
+	}
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
@@ -412,6 +415,9 @@ func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreate
 		run = r
 	}
 
+	if err := run.ensureNewestAttempt(req); err != nil {
+		return nil, err
+	}
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
@@ -527,6 +533,17 @@ func (store *Store) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagru
 		return nil, err
 	}
 	return run.listAttempts(ctx, store.cache)
+}
+
+// AttemptExists reports whether a root DAG run holds an attempt with the ID,
+// hidden or not.
+func (store *Store) AttemptExists(ctx context.Context, ref ir.DAGRunRef, attemptID string) (bool, error) {
+	root := store.dataRoot(ref.Name)
+	run, err := root.FindByDAGRunID(ctx, ref.ID)
+	if err != nil {
+		return false, err
+	}
+	return run.hasAttempt(attemptID)
 }
 
 // FindSubAttempt finds a sub dag-run by its ID.
