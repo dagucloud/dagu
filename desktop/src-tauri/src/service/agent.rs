@@ -1,0 +1,402 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Registration of the service with launchd on macOS (RFC 033).
+//!
+//! ```text
+//! Dagu Desktop.app/Contents/
+//!   Helpers/Dagu Desktop Service.app ---+  copied as signed
+//!   MacOS/dagu ---------------------+   |
+//!                                   v   v
+//! <Desktop folder>/versions/<version>/
+//!   Dagu Desktop Service.app        registers its own launchd agent
+//!   dagu                            which the host in that bundle starts
+//!   install-owner                   managed-copy
+//! ```
+//!
+//! The settings file names the version whose copy is registered. Replacing
+//! the app leaves that copy registered, so launchd keeps starting it until
+//! a handoff moves the service to another version.
+//!
+//! Only the process of a bundle can register the agent of that bundle, so
+//! the app runs the host of a copy with one of the commands below, and the
+//! host prints the status of its agent.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use objc2_foundation::NSString;
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use serde_json::Value;
+
+use super::{os, settings};
+
+/// Registers the agent of the running bundle.
+const REGISTER: &str = "--register-service";
+/// Unregisters the agent of the running bundle, which stops its host.
+const UNREGISTER: &str = "--unregister-service";
+/// Reads the status of the agent of the running bundle.
+const STATUS: &str = "--service-status";
+
+/// The service bundle, which the app holds in `Contents/Helpers`.
+const SERVICE_BUNDLE: &str = "Dagu Desktop Service.app";
+/// The property list of the agent in `Contents/Library/LaunchAgents` of the
+/// service bundle.
+const AGENT_PLIST: &str = "sh.dagu.desktop.service.plist";
+/// The host in the service bundle.
+const HOST: &str = "Contents/MacOS/dagu-desktop";
+const DAGU: &str = "dagu";
+/// The marker that leaves updating the copied `dagu` to Dagu Desktop
+/// (Spec 110, Install Ownership).
+const INSTALL_OWNER: &str = "install-owner";
+const MANAGED_COPY: &[u8] = b"managed-copy\n";
+const COPY_MODE: u32 = 0o700;
+/// The folder of the copies in the Desktop folder.
+const VERSIONS: &str = "versions";
+const SETTINGS: &str = "settings.json";
+/// The member of the settings file that names the registered version.
+const ACTIVE_VERSION: &str = "activeVersion";
+/// The version of this app, which names its copy.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const DITTO: &str = "/usr/bin/ditto";
+
+/// The status of the agent, as `SMAppService` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentStatus {
+    NotRegistered,
+    Enabled,
+    /// Registered, but the user has not allowed it in Login Items.
+    RequiresApproval,
+    NotFound,
+}
+
+impl AgentStatus {
+    const ALL: [Self; 4] = [
+        Self::NotRegistered,
+        Self::Enabled,
+        Self::RequiresApproval,
+        Self::NotFound,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::NotRegistered => "not-registered",
+            Self::Enabled => "enabled",
+            Self::RequiresApproval => "requires-approval",
+            Self::NotFound => "not-found",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.name() == name)
+    }
+}
+
+/// Runs the command that arg names on the agent of the running bundle,
+/// prints its status after, and returns the exit code. It returns None
+/// when arg names no such command.
+pub(crate) fn run_command(arg: &OsStr) -> Option<i32> {
+    let command = [REGISTER, UNREGISTER, STATUS]
+        .into_iter()
+        .find(|command| arg == *command)?;
+    Some(match manage(command) {
+        Ok(status) => {
+            println!("{}", status.name());
+            0
+        }
+        Err(err) => {
+            eprintln!("Dagu Desktop service: {err}");
+            1
+        }
+    })
+}
+
+fn manage(command: &str) -> Result<AgentStatus, String> {
+    let plist = NSString::from_str(AGENT_PLIST);
+    // SAFETY: the agent methods take no pointer the caller keeps; the
+    // property list must exist in the running bundle, else the status
+    // reports it not found.
+    let agent = unsafe { SMAppService::agentServiceWithPlistName(&plist) };
+    let done = match command {
+        REGISTER => unsafe { agent.registerAndReturnError() },
+        UNREGISTER => unsafe { agent.unregisterAndReturnError() },
+        _ => Ok(()),
+    };
+    let status = match unsafe { agent.status() } {
+        SMAppServiceStatus::NotRegistered => AgentStatus::NotRegistered,
+        SMAppServiceStatus::Enabled => AgentStatus::Enabled,
+        SMAppServiceStatus::RequiresApproval => AgentStatus::RequiresApproval,
+        _ => AgentStatus::NotFound,
+    };
+    // Registering an agent that is registered, or that the user has not
+    // allowed, and unregistering one that is not registered, fail with
+    // the status the command asked for already in place.
+    let reached = match command {
+        REGISTER => matches!(status, AgentStatus::Enabled | AgentStatus::RequiresApproval),
+        UNREGISTER => status == AgentStatus::NotRegistered,
+        _ => true,
+    };
+    match done {
+        Err(err) if !reached => Err(err.localizedDescription().to_string()),
+        _ => Ok(status),
+    }
+}
+
+/// Registers the service of the active version. With none active, it
+/// first copies the service bundle and `dagu` of this app to
+/// `versions/<version>/` and makes that version active. It leaves the
+/// service of another active version as it is.
+pub(crate) fn ensure() -> io::Result<AgentStatus> {
+    let contents = app_contents()?;
+    install(&contents, &os::desktop_folder()?, VERSION)
+}
+
+/// Returns the status of the service of the active version.
+pub(crate) fn status() -> io::Result<AgentStatus> {
+    let desktop = os::desktop_folder()?;
+    match active_version(&desktop.join(SETTINGS))? {
+        Some(active) => run(&desktop.join(VERSIONS).join(active), STATUS),
+        None => Ok(AgentStatus::NotRegistered),
+    }
+}
+
+/// Unregisters the service, which stops its host, and deletes every copy.
+/// Runs in progress keep running, and the data stays.
+pub(crate) fn remove() -> io::Result<()> {
+    remove_from(&os::desktop_folder()?)
+}
+
+/// Opens the Login Items of System Settings, where the user allows the
+/// service.
+pub(crate) fn open_login_items() {
+    // SAFETY: the method takes no argument and only opens System Settings.
+    unsafe { SMAppService::openSystemSettingsLoginItems() };
+}
+
+/// Returns the `Contents` folder of the app bundle that runs this process.
+fn app_contents() -> io::Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    executable
+        .parent()
+        .and_then(Path::parent)
+        .filter(|contents| contents.join("Helpers").join(SERVICE_BUNDLE).is_dir())
+        .map(Path::to_owned)
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "{} is not in an app bundle with {SERVICE_BUNDLE}",
+                executable.display()
+            ))
+        })
+}
+
+/// Registers the service of the active version for the app whose bundle
+/// holds contents, as ensure does, with version as the app's version.
+fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentStatus> {
+    let settings = desktop.join(SETTINGS);
+    let versions = desktop.join(VERSIONS);
+    let active = active_version(&settings)?;
+    if let Some(active) = active.as_deref().filter(|active| *active != version) {
+        return run(&versions.join(active), STATUS);
+    }
+    let copy = make_copy(contents, &versions, version)?;
+    if active.is_none() {
+        settings::update(&settings, |settings| {
+            settings.insert(ACTIVE_VERSION.to_owned(), version.into());
+            true
+        })?;
+    }
+    run(&copy, REGISTER)
+}
+
+fn remove_from(desktop: &Path) -> io::Result<()> {
+    let settings = desktop.join(SETTINGS);
+    let versions = desktop.join(VERSIONS);
+    if let Some(active) = active_version(&settings)? {
+        let copy = versions.join(active);
+        if copy.exists() {
+            run(&copy, UNREGISTER)?;
+        }
+    }
+    settings::update(&settings, |settings| {
+        settings.remove(ACTIVE_VERSION).is_some()
+    })?;
+    match fs::remove_dir_all(&versions) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Returns the active version that the settings file at path names.
+fn active_version(path: &Path) -> io::Result<Option<String>> {
+    match settings::read_object(path)?.remove(ACTIVE_VERSION) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(version)) if is_folder_name(&version) => Ok(Some(version)),
+        Some(value) => Err(io::Error::other(format!(
+            "Invalid {ACTIVE_VERSION} {value} in Dagu Desktop settings {}",
+            path.display()
+        ))),
+    }
+}
+
+fn is_folder_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+/// Copies the service bundle and `dagu` of the app whose bundle holds
+/// contents to version in versions, and returns the copy. A copy appears
+/// whole or not at all, and one that exists stays as it is.
+fn make_copy(contents: &Path, versions: &Path, version: &str) -> io::Result<PathBuf> {
+    let copy = versions.join(version);
+    if copy.exists() {
+        return Ok(copy);
+    }
+    os::create_private_dir(versions)?;
+    let temp = versions.join(format!(".{version}.{}.tmp", std::process::id()));
+    let made = fill_copy(contents, &temp).and_then(|()| fs::rename(&temp, &copy));
+    if made.is_err() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    made.map(|()| copy)
+}
+
+/// The marker lies beside `dagu`, outside the service bundle: a file that
+/// is not code cannot be signed in the code folders of a bundle.
+fn fill_copy(contents: &Path, copy: &Path) -> io::Result<()> {
+    os::create_private_dir(copy)?;
+    ditto(
+        &contents.join("Helpers").join(SERVICE_BUNDLE),
+        &copy.join(SERVICE_BUNDLE),
+    )?;
+    let dagu = copy.join(DAGU);
+    ditto(&contents.join("MacOS").join(DAGU), &dagu)?;
+    fs::set_permissions(&dagu, fs::Permissions::from_mode(COPY_MODE))?;
+    super::write_private(&copy.join(INSTALL_OWNER), MANAGED_COPY)
+}
+
+/// Copies from to to with ditto, which keeps the signature of a bundle.
+/// The copy carries no quarantine: Gatekeeper checked it inside the app
+/// before the app ran, and launchd starts it with no one to answer a
+/// prompt.
+fn ditto(from: &Path, to: &Path) -> io::Result<()> {
+    let output = Command::new(DITTO)
+        .arg("--noqtn")
+        .arg(from)
+        .arg(to)
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "Cannot copy {}: {}",
+        from.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
+/// Runs the host of the copy with command, and returns the status of its
+/// agent that the host prints.
+fn run(copy: &Path, command: &str) -> io::Result<AgentStatus> {
+    let host = copy.join(SERVICE_BUNDLE).join(HOST);
+    let output = Command::new(&host).arg(command).output()?;
+    let printed = String::from_utf8_lossy(&output.stdout);
+    match AgentStatus::from_name(printed.trim()) {
+        Some(status) if output.status.success() => Ok(status),
+        _ => Err(io::Error::other(format!(
+            "{} {command}: {}",
+            host.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    /// Makes an app bundle in dir whose service host records each command
+    /// in dir/calls and prints status, and returns its `Contents` folder.
+    fn fake_app(dir: &Path, status: AgentStatus) -> PathBuf {
+        let contents = dir.join("Dagu Desktop.app").join("Contents");
+        let host = contents.join("Helpers").join(SERVICE_BUNDLE).join(HOST);
+        fs::create_dir_all(host.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> '{}'\necho {}\n",
+            dir.join("calls").display(),
+            status.name()
+        );
+        fs::write(&host, script).unwrap();
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        fs::write(contents.join("MacOS").join(DAGU), "dagu").unwrap();
+        contents
+    }
+
+    fn calls(dir: &Path) -> String {
+        fs::read_to_string(dir.join("calls")).unwrap_or_default()
+    }
+
+    fn settings_of(desktop: &Path) -> Value {
+        serde_json::from_slice(&fs::read(desktop.join(SETTINGS)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn install_registers_a_copy_of_the_app() {
+        let dir = TestDir::new();
+        let contents = fake_app(&dir.0, AgentStatus::RequiresApproval);
+        let desktop = dir.0.join("desktop");
+        fs::create_dir(&desktop).unwrap();
+        fs::write(desktop.join(SETTINGS), r#"{"desiredState": "stopped"}"#).unwrap();
+
+        let status = install(&contents, &desktop, "1.0.0").unwrap();
+
+        assert_eq!(status, AgentStatus::RequiresApproval);
+        assert_eq!(calls(&dir.0), format!("{REGISTER}\n"));
+        let copy = desktop.join(VERSIONS).join("1.0.0");
+        assert!(copy.join(SERVICE_BUNDLE).join(HOST).is_file());
+        let dagu = fs::metadata(copy.join(DAGU)).unwrap();
+        assert_eq!(dagu.permissions().mode() & 0o777, COPY_MODE);
+        assert_eq!(fs::read(copy.join(INSTALL_OWNER)).unwrap(), MANAGED_COPY);
+        let expected = serde_json::json!({"desiredState": "stopped", "activeVersion": "1.0.0"});
+        assert_eq!(settings_of(&desktop), expected);
+    }
+
+    /// An app of a new version leaves the registered copy alone until a
+    /// handoff.
+    #[test]
+    fn install_keeps_another_active_version() {
+        let dir = TestDir::new();
+        let contents = fake_app(&dir.0, AgentStatus::Enabled);
+        let desktop = dir.0.join("desktop");
+        install(&contents, &desktop, "1.0.0").unwrap();
+
+        let status = install(&contents, &desktop, "1.1.0").unwrap();
+
+        assert_eq!(status, AgentStatus::Enabled);
+        assert_eq!(calls(&dir.0), format!("{REGISTER}\n{STATUS}\n"));
+        assert!(!desktop.join(VERSIONS).join("1.1.0").exists());
+        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
+    }
+
+    #[test]
+    fn remove_unregisters_and_deletes_the_copies() {
+        let dir = TestDir::new();
+        let contents = fake_app(&dir.0, AgentStatus::NotRegistered);
+        let desktop = dir.0.join("desktop");
+        install(&contents, &desktop, "1.0.0").unwrap();
+
+        remove_from(&desktop).unwrap();
+
+        assert_eq!(calls(&dir.0), format!("{REGISTER}\n{UNREGISTER}\n"));
+        assert!(!desktop.join(VERSIONS).exists());
+        assert_eq!(settings_of(&desktop), serde_json::json!({}));
+    }
+}

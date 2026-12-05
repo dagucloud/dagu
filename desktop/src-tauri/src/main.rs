@@ -5,15 +5,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod service;
+#[cfg(target_os = "macos")]
+mod tray;
 
 fn main() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == service::FLAG)
-    {
-        std::process::exit(service::run());
+    if let Some(arg) = std::env::args_os().nth(1) {
+        if arg == service::FLAG {
+            std::process::exit(service::run());
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(code) = service::agent::run_command(&arg) {
+            std::process::exit(code);
+        }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.setup(|app| Ok(tray::setup(app.handle())?));
+    builder
         .run(tauri::generate_context!())
         .expect("Dagu Desktop failed to start");
 }

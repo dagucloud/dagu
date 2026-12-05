@@ -16,6 +16,8 @@
 //! app asks for, and ending the host closes the lifeline, which stops the
 //! service without ending its runs.
 
+#[cfg(target_os = "macos")]
+pub(crate) mod agent;
 mod credentials;
 mod ipc;
 mod launch;
@@ -47,9 +49,7 @@ pub(crate) fn run() -> i32 {
 }
 
 fn serve() -> io::Result<()> {
-    let executable = std::env::current_exe()?;
-    let folder = executable.parent().unwrap_or(Path::new(""));
-    let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
+    let dagu = dagu_path(&std::env::current_exe()?);
     let paths = Paths::new(&os::desktop_folder()?, dagu);
     let Some(_lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
@@ -61,6 +61,23 @@ fn serve() -> io::Result<()> {
     ipc::serve(listener, move |command| requests.send(command));
     supervisor.run();
     Ok(())
+}
+
+/// Returns the `dagu` that the host at executable starts: on macOS the one
+/// beside the service bundle that holds the host, else the one beside the
+/// host.
+fn dagu_path(executable: &Path) -> PathBuf {
+    let mut folder = executable.parent().unwrap_or(Path::new(""));
+    // The host of a bundle runs from <bundle>.app/Contents/MacOS.
+    if cfg!(target_os = "macos")
+        && let Some(bundle) = folder.parent().and_then(Path::parent)
+        && bundle
+            .extension()
+            .is_some_and(|extension| extension == "app")
+    {
+        folder = bundle.parent().unwrap_or(bundle);
+    }
+    folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
@@ -182,5 +199,22 @@ mod tests {
         assert!(lock_host(&path).unwrap().is_none());
         drop(first);
         assert!(lock_host(&path).unwrap().is_some());
+    }
+
+    #[test]
+    fn dagu_path_finds_the_dagu_of_the_host() {
+        let dagu = format!("dagu{}", std::env::consts::EXE_SUFFIX);
+        let host = Path::new("opt").join("dagu-desktop").join("dagu-desktop");
+        assert_eq!(
+            dagu_path(&host),
+            Path::new("opt").join("dagu-desktop").join(&dagu)
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            dagu_path(Path::new(
+                "/versions/1.0.0/Dagu Desktop Service.app/Contents/MacOS/dagu-desktop"
+            )),
+            Path::new("/versions/1.0.0/dagu")
+        );
     }
 }
