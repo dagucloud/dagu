@@ -114,7 +114,10 @@ func TestLocalSocketActsAsCredential(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"), resp.Header.Get("Content-Type"))
 
-	conn, _, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws?token="+token, &websocket.DialOptions{HTTPClient: client})
+	conn, upgrade, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws?token="+token, &websocket.DialOptions{HTTPClient: client})
+	if upgrade != nil && upgrade.Body != nil {
+		_ = upgrade.Body.Close()
+	}
 	require.NoError(t, err)
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
