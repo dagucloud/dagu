@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -15,16 +16,18 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/discovery"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
 // profileHold is what a server holds on its profile in the runtime folder:
-// the profile lock until it exits, and the start lock while it opens its
-// listeners and while it closes them. A nil hold, of a server that takes
-// neither, does nothing.
+// the start lock while it opens its listeners and while it closes them, and
+// for a server that locks its profile, the profile lock until it exits. A nil
+// hold, of a server that takes neither, does nothing.
 type profileHold struct {
-	folder  *desktop.RuntimeFolder
-	id      desktop.ProfileID
+	folder *desktop.RuntimeFolder
+	id     desktop.ProfileID
+	// profile is the profile lock, or nil for a server that takes none.
 	profile *fileutil.FileLock
 	// socket is set for a socket server, which serves the local socket of
 	// the profile.
@@ -41,17 +44,22 @@ type profileHold struct {
 	stopping bool
 }
 
-// holdProfile takes the start lock and then the profile lock of the profile
-// of cfg, for a start-all in desktop mode and for a socket server: a
-// start-all or server with server.local_socket. Other servers get a nil hold.
-func holdProfile(ctx context.Context, command string, cfg *config.Config) (*profileHold, error) {
-	desktopMode := command == "start-all" && desktop.IsDesktopBinary()
-	if !desktopMode && !cfg.Server.LocalSocket {
-		return nil, nil
-	}
-	id, err := profileID(cfg)
-	if err != nil {
-		return nil, err
+// locksProfile reports whether a server of command with cfg takes the
+// profile lock: a start-all in desktop mode, and a socket server, a
+// start-all or server with server.local_socket.
+func locksProfile(command string, cfg *config.Config) bool {
+	return command == "start-all" && desktop.IsDesktopBinary() || cfg.Server.LocalSocket
+}
+
+// holdProfile takes the start lock of the profile id of cfg and, with
+// lockProfile, the profile lock after it. Under the start lock, a server
+// that locks its profile fails when a private discovery record of the
+// profile names another process that runs. A server that takes no profile
+// lock uses the runtime folder only when it exists and follows its rules,
+// and gets a nil hold otherwise.
+func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, lockProfile bool) (*profileHold, error) {
+	if !lockProfile {
+		return holdStart(ctx, id)
 	}
 	folder, err := desktop.OpenRuntimeFolder()
 	if err != nil {
@@ -62,6 +70,12 @@ func holdProfile(ctx context.Context, command string, cfg *config.Config) (*prof
 		return nil, err
 	}
 	profile, err := folder.LockProfile(ctx, id)
+	if err == nil {
+		err = refuseRecordedServer(ctx, folder, id)
+		if err != nil {
+			_ = profile.Unlock()
+		}
+	}
 	if err != nil {
 		_ = start.Unlock()
 		return nil, err
@@ -79,6 +93,52 @@ func (h *profileHold) serverOptions() []frontend.ServerOption {
 	return []frontend.ServerOption{frontend.WithLocalSocket(func(ctx context.Context) (net.Listener, error) {
 		return h.folder.ListenSocket(ctx, h.id)
 	})}
+}
+
+// holdStart takes the start lock of the profile id when the runtime folder
+// exists and follows its rules, waiting while another process holds it. It
+// creates no folder, so installs without Dagu Desktop see none, and a
+// runtime folder it cannot use gives a nil hold rather than an error.
+func holdStart(ctx context.Context, id desktop.ProfileID) (*profileHold, error) {
+	if id == "" {
+		return nil, nil
+	}
+	folder, err := desktop.OpenExistingRuntimeFolder()
+	if err != nil {
+		logger.Debug(ctx, "Writing no private discovery record", tag.Error(err))
+		return nil, nil
+	}
+	if folder == nil {
+		return nil, nil
+	}
+	start, err := folder.LockStart(ctx, id)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		// The runtime folder is optional here, so one this server cannot
+		// lock in, such as a read-only one, does not stop it.
+		logger.Debug(ctx, "Writing no private discovery record", tag.Error(err))
+		return nil, nil
+	}
+	return &profileHold{folder: folder, id: id, start: start}, nil
+}
+
+// refuseRecordedServer fails with *desktop.ProfileLockedError when a private
+// discovery record of the profile id names another process that runs, such
+// as a server outside desktop mode that started after Dagu Desktop decided
+// to start its own. A record that cannot be read names no server.
+func refuseRecordedServer(ctx context.Context, folder *desktop.RuntimeFolder, id desktop.ProfileID) error {
+	running, err := discovery.Private(folder.Path()).Running(string(id))
+	if err != nil {
+		logger.Warn(ctx, "Failed to read private discovery records", tag.Error(err))
+	}
+	for _, record := range running {
+		if record.PID != os.Getpid() {
+			return &desktop.ProfileLockedError{PID: record.PID}
+		}
+	}
+	return nil
 }
 
 // profileID returns the ID of the profile that cfg resolves.
@@ -181,7 +241,9 @@ func (h *profileHold) release() {
 	h.stopOnce.Do(func() {})
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_ = h.profile.Unlock()
+	if h.profile != nil {
+		_ = h.profile.Unlock()
+	}
 	h.releaseStart()
 }
 

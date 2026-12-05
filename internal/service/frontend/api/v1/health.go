@@ -9,15 +9,75 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/metrics"
+	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-func (a *API) GetHealthStatus(_ context.Context, _ api.GetHealthStatusRequestObject) (api.GetHealthStatusResponseObject, error) {
-	return &api.GetHealthStatus200JSONResponse{
-		Status:    api.HealthResponseStatusHealthy,
-		Version:   config.Version,
-		Uptime:    int(metrics.GetUptime()),
-		Timestamp: stringutil.FormatTime(time.Now()),
-	}, nil
+// serverProcess is what health reports of the process that serves the API.
+// Each field is read from memory.
+type serverProcess struct {
+	instanceID string
+	profileID  string
+	// schedulerState reports the state of the scheduler of the process, or
+	// is nil when the process runs none.
+	schedulerState func() scheduler.State
+}
+
+// WithServerInstance makes health report the instance ID of the process and
+// the ID of the profile it serves. An empty ID is not reported.
+func WithServerInstance(instanceID, profileID string) APIOption {
+	return func(a *API) {
+		a.process.instanceID = instanceID
+		a.process.profileID = profileID
+	}
+}
+
+// WithSchedulerState makes health report the state of the scheduler that
+// runs in the process, which state returns.
+func WithSchedulerState(state func() scheduler.State) APIOption {
+	return func(a *API) {
+		a.process.schedulerState = state
+	}
+}
+
+func (a *API) GetHealthStatus(ctx context.Context, _ api.GetHealthStatusRequestObject) (api.GetHealthStatusResponseObject, error) {
+	resp := &api.GetHealthStatus200JSONResponse{
+		Status:     api.HealthResponseStatusHealthy,
+		Version:    config.Version,
+		Uptime:     int(metrics.GetUptime()),
+		Timestamp:  stringutil.FormatTime(time.Now()),
+		InstanceId: optionalString(a.process.instanceID),
+		ProfileId:  optionalString(a.process.profileID),
+	}
+	if a.process.schedulerState != nil {
+		state := a.process.schedulerState()
+		resp.Scheduler = ptrOf(api.HealthResponseScheduler(state))
+		if state == scheduler.StateStandby {
+			resp.ActiveScheduler = a.activeSchedulerHost(ctx)
+		}
+	}
+	return resp, nil
+}
+
+// activeSchedulerHost returns the host name of the scheduler that the
+// service registry lists as active, or nil when it lists none.
+func (a *API) activeSchedulerHost(ctx context.Context) *string {
+	if a.serviceRegistry == nil {
+		return nil
+	}
+	members, err := a.serviceRegistry.GetServiceMembers(ctx, serviceregistry.ServiceNameScheduler)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read scheduler instances", tag.Error(err))
+		return nil
+	}
+	for _, member := range members {
+		if member.Status == serviceregistry.ServiceStatusActive {
+			return &member.Host
+		}
+	}
+	return nil
 }

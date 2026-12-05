@@ -18,7 +18,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Desktop User](#desktop-user) | D9 | Not implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
 | [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
-| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Not implemented |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented, except `admission`, which comes with the [Lifeline](#lifeline) |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
@@ -232,7 +232,9 @@ The runtime folder is `run/` in the Desktop folder.
 - It is on a file system that the OS reports as local. A network-mounted
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
-  folder, private when they are missing.
+  folder, private when they are missing. A server that takes no
+  [profile lock](#profile-lock) uses it only when it exists, so installs
+  without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
@@ -309,11 +311,11 @@ The start lock orders the starts, stops, and discovery of one profile.
   closes its listeners and removes its records. It holds it at no other
   time.
 - A socket server takes the start lock before the profile lock. Under the
-  start lock, before it opens a listener, the desktop service exits with
-  code 1 and `Another Dagu serves this profile (process <pid>)` when a
-  private discovery record of its profile names a process that runs, so a
-  server that started after the app's decision is not joined by a second
-  one.
+  start lock, before it opens a listener, a server that takes the profile
+  lock exits with code 1 and
+  `Another Dagu serves this profile (process <pid>)` when a private
+  discovery record of its profile names a process that runs, so a server
+  that started after the app's decision is not joined by a second one.
 - A process that reads discovery records to decide whether to start a
   server, such as the app's startup decision, holds the start lock while it
   reads and decides.

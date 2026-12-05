@@ -137,8 +137,9 @@ func runStartAll(ctx *Context, _ []string) error {
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
 
-	// NewContext took the profile lock and the start lock.
-	profile := ctx.profile
+	// NewContext took the start lock, and the profile lock in desktop mode
+	// or of a socket server.
+	profile, records := ctx.profile, ctx.records
 	defer profile.release()
 
 	// Create a signal-aware context for services (used for auth init and all service operations)
@@ -233,6 +234,8 @@ func runStartAll(ctx *Context, _ []string) error {
 		frontend.WithAPIOption(apiv1.WithOpenCodeHost(openCodeHost)),
 		// The scheduler delivers DAG-run notifications and incidents.
 		frontend.WithoutNotificationMonitors(),
+		ctx.instance.apiOption(),
+		frontend.WithAPIOption(apiv1.WithSchedulerState(scheduler.State)),
 	}
 	cloudMonitoring := newCloudReportMonitoring(serviceCtx)
 	if cloudMonitoring != nil {
@@ -243,7 +246,14 @@ func runStartAll(ctx *Context, _ []string) error {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
 	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
+	// server and coordinatorAddr are set before the web server starts, once
+	// the coordinator listens.
+	var (
+		server          *frontend.Server
+		coordinatorAddr string
+	)
 	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
+		records.publish(serviceCtx, url, server.ServesLocalSocket(), coordinatorAddr)
 		profile.started()
 		// Quiet and headless servers print no banner.
 		if printBanner != nil {
@@ -272,7 +282,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
+	server, err = newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -288,6 +298,7 @@ func runStartAll(ctx *Context, _ []string) error {
 			return fmt.Errorf("failed to initialize coordinator: %w", withPortInUseHint(err, coordinatorPortInUseHint))
 		}
 		coord.DisableHealthServer()
+		coordinatorAddr = coord.Addr()
 		// The server and the scheduler dial this coordinator with the same
 		// peer settings.
 		warnPeerClientAuth(serviceCtx, ctx.Config.Core.Peer)
@@ -416,6 +427,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err := resourceService.Stop(ctx); err != nil {
 		logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
 	}
+	records.withdraw(ctx)
 	profile.closed(webStopped, webReturned, serviceStopTimeout)
 
 	if awaitStop(runsDone, &wg, serviceStopTimeout) {

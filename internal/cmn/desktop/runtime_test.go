@@ -39,6 +39,31 @@ func TestOpenRuntimeFolder(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A missing runtime folder is no runtime folder to a process that creates
+// none, and an existing one is checked as OpenRuntimeFolder checks it.
+func TestOpenExistingRuntimeFolder(t *testing.T) {
+	desktopFolder := filepath.Join(t.TempDir(), "Dagu Desktop")
+	useFolderAt(t, desktopFolder)
+
+	folder, err := OpenExistingRuntimeFolder()
+
+	require.NoError(t, err)
+	assert.Nil(t, folder)
+	assert.NoDirExists(t, desktopFolder)
+
+	created, err := OpenRuntimeFolder()
+	require.NoError(t, err)
+	folder, err = OpenExistingRuntimeFolder()
+	require.NoError(t, err)
+	assert.Equal(t, created.Path(), folder.Path())
+
+	require.NoError(t, os.Remove(created.Path()))
+	require.NoError(t, os.Mkdir(created.Path(), 0o750))
+	require.NoError(t, os.Chmod(created.Path(), 0o750))
+	_, err = OpenExistingRuntimeFolder()
+	require.EqualError(t, err, "Runtime folder "+created.Path()+" must be private to this account")
+}
+
 // A runtime folder that another account may use is refused. os.Mkdir gives
 // the folder what its parent passes on: the mode without the umask, or on
 // Windows an access list inherited from the parent, not a protected one.

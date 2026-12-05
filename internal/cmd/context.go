@@ -76,9 +76,11 @@ type Context struct {
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
 	runPlaced bool
-	// profile is what a start-all in desktop mode, or a socket server, holds
-	// on its profile.
-	profile *profileHold
+	// instance identifies a server process; profile is what it holds on its
+	// profile, and records are its discovery records.
+	instance serverInstance
+	profile  *profileHold
+	records  *serverRecords
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -298,9 +300,27 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	}
 	// Before any listener opens, the migration gate included, and before the
 	// scheduler takes its lock.
-	var profile *profileHold
+	var (
+		instance serverInstance
+		profile  *profileHold
+		records  *serverRecords
+		// built is set once the Context, which takes over the hold, is made.
+		built bool
+	)
 	if commandName == "start-all" || commandName == "server" {
-		if profile, err = holdProfile(ctx, commandName, cfg); err != nil {
+		locks := locksProfile(commandName, cfg)
+		if instance, err = newServerInstance(ctx, cfg, locks); err != nil {
+			return nil, err
+		}
+		if profile, err = holdProfile(ctx, cfg, instance.profileID, locks); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if !built {
+				profile.release()
+			}
+		}()
+		if records, err = openServerRecords(ctx, cfg, instance, profile); err != nil {
 			return nil, err
 		}
 	}
@@ -447,6 +467,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		}
 	}
 
+	built = true
 	return &Context{
 		Context:             ctx,
 		Command:             cmd,
@@ -469,7 +490,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		CLIContext:          selectedContext,
 		ContextName:         selectedContextName,
 		Scope:               scope,
+		instance:            instance,
 		profile:             profile,
+		records:             records,
 	}, nil
 }
 
