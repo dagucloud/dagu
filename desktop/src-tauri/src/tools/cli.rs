@@ -3,7 +3,7 @@
 
 //! "Install the Command Line Tool": the link `~/.local/bin/dagu` to the copy
 //! of the app's `dagu`, and the block that adds `~/.local/bin` to the `PATH`
-//! of the login shell, as `installer.sh` adds its own. A `dagu` that another
+//! of new terminals, in the form of `installer.sh`. A `dagu` that another
 //! method installed there stays.
 
 use std::ffi::OsString;
@@ -11,6 +11,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use rfd::MessageButtons;
 use tauri::AppHandle;
@@ -34,6 +35,9 @@ const PATH_BLOCK: &str = "\n# >>> dagu desktop >>>\n\
 const ADD_TO_PATH: &str = "Add to PATH";
 const NOT_NOW: &str = "Not Now";
 
+/// Orders the installs of this process, which share a temporary link name.
+static LINKING: Mutex<()> = Mutex::new(());
+
 /// Links `~/.local/bin/dagu` to the copy of the app's `dagu`, and offers to
 /// add `~/.local/bin` to the `PATH` of the login shell when it lacks it. It
 /// returns what to tell the user.
@@ -53,7 +57,13 @@ pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
     if environment::login_environment().is_ok_and(|env| on_path(&env, &folder)) {
         return Ok(format!("{installed} Open a new terminal and run dagu."));
     }
-    let profile = profile_file(&home, &environment::login_shell().unwrap_or_default());
+    let manual = format!(
+        "{installed} Add {} to your PATH to run dagu in a terminal.",
+        folder.display()
+    );
+    let Some(profile) = profile_file(&home, &environment::login_shell().unwrap_or_default()) else {
+        return Ok(manual);
+    };
     let question = format!(
         "Add {} to your PATH?\n\nTerminals then find dagu. Dagu Desktop adds a line to {}.",
         folder.display(),
@@ -61,10 +71,7 @@ pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
     );
     let buttons = MessageButtons::OkCancelCustom(ADD_TO_PATH.to_owned(), NOT_NOW.to_owned());
     if !window::chose(&startup::ask(&app, question, buttons), ADD_TO_PATH) {
-        return Ok(format!(
-            "{installed} Add {} to your PATH to run dagu in a terminal.",
-            folder.display()
-        ));
+        return Ok(manual);
     }
     add_to_path(&profile).map_err(|err| format!("Cannot change {}: {err}", profile.display()))?;
     Ok(format!("{installed} Open a new terminal and run dagu."))
@@ -79,6 +86,7 @@ fn link_folder(home: &Path) -> PathBuf {
 /// Links dagu in the link folder of home to copy, and returns the link. It
 /// replaces only a link to a copy that Dagu Desktop made.
 fn link(home: &Path, copy: &Path) -> Result<PathBuf, String> {
+    let _linking = LINKING.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = link_folder(home);
     let link = folder.join(LINK);
     match fs::symlink_metadata(&link) {
@@ -128,15 +136,25 @@ fn on_path(env: &[(OsString, OsString)], folder: &Path) -> bool {
         .is_some_and(|(_, path)| std::env::split_paths(path).any(|entry| entry == folder))
 }
 
-/// Returns the startup file in home of shell that gets the `PATH` block, as
-/// `installer.sh` chooses it.
-fn profile_file(home: &Path, shell: &Path) -> PathBuf {
-    match shell.file_name().and_then(|name| name.to_str()) {
-        Some("zsh") => home.join(".zprofile"),
-        Some("bash") if home.join(".bash_profile").is_file() => home.join(".bash_profile"),
-        Some("bash") => home.join(".bashrc"),
-        _ => home.join(".profile"),
-    }
+/// Returns the startup file in home that shell reads in a new terminal, which
+/// gets the `PATH` block, or None for a shell that reads none of them, such
+/// as fish. Terminals start login shells on macOS, and interactive shells
+/// that are not login shells on Linux.
+fn profile_file(home: &Path, shell: &Path) -> Option<PathBuf> {
+    let macos = cfg!(target_os = "macos");
+    let file = match shell.file_name()?.to_str()? {
+        "zsh" if macos => ".zprofile",
+        "zsh" => ".zshrc",
+        // A bash login shell reads only the first of these that exists.
+        "bash" if macos => [".bash_profile", ".bash_login"]
+            .into_iter()
+            .find(|file| home.join(file).is_file())
+            .unwrap_or(".profile"),
+        "bash" => ".bashrc",
+        "sh" | "dash" | "ksh" => ".profile",
+        _ => return None,
+    };
+    Some(home.join(file))
 }
 
 /// Appends the `PATH` block to the startup file profile, unless it holds it.
@@ -208,21 +226,16 @@ mod tests {
         ));
         assert!(!on_path(&env("/usr/bin"), &folder));
 
-        let zsh = profile_file(&home.0, Path::new("/bin/zsh"));
-        assert_eq!(zsh, home.0.join(".zprofile"));
-        assert_eq!(
-            profile_file(&home.0, Path::new("/bin/bash")),
-            home.0.join(".bashrc")
-        );
-        fs::write(home.0.join(".bash_profile"), "").unwrap();
-        assert_eq!(
-            profile_file(&home.0, Path::new("/usr/local/bin/bash")),
-            home.0.join(".bash_profile")
-        );
-        assert_eq!(
-            profile_file(&home.0, Path::new("/usr/bin/fish")),
-            home.0.join(".profile")
-        );
+        let macos = cfg!(target_os = "macos");
+        let file = |shell: &str| profile_file(&home.0, Path::new(shell));
+        let zsh = file("/bin/zsh").unwrap();
+        assert_eq!(zsh, home.0.join(if macos { ".zprofile" } else { ".zshrc" }));
+        let bash = if macos { ".profile" } else { ".bashrc" };
+        assert_eq!(file("/bin/bash"), Some(home.0.join(bash)));
+        fs::write(home.0.join(".bash_login"), "").unwrap();
+        let bash = if macos { ".bash_login" } else { ".bashrc" };
+        assert_eq!(file("/usr/local/bin/bash"), Some(home.0.join(bash)));
+        assert_eq!(file("/usr/bin/fish"), None);
 
         fs::write(&zsh, "export EDITOR=vi\n").unwrap();
         add_to_path(&zsh).unwrap();

@@ -187,15 +187,18 @@ fn set_up(
     // A link, as from a folder of dotfiles, keeps naming the file.
     let file = client.file(home);
     let file = fs::canonicalize(&file).unwrap_or(file);
-    // The configuration is read before the key exists, so that a file that
-    // cannot take Dagu leaves no key behind.
     let unusable = |err: String| format!("Cannot add Dagu to {}: {err}", file.display());
-    let existing = match fs::read(&file) {
-        Ok(data) => Some(data),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => return Err(unusable(err.to_string())),
+    let read = || {
+        let data = match fs::read(&file) {
+            Ok(data) => Some(data),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(unusable(err.to_string())),
+        };
+        parse(data.as_deref(), client.servers).map_err(unusable)
     };
-    let mut config = parse(existing.as_deref(), client.servers).map_err(unusable)?;
+    // The configuration is checked before the key exists, so that a file
+    // that cannot take Dagu leaves no key behind.
+    read()?;
     let command = super::copy(desktop, source)
         .map_err(|err| format!("Cannot copy dagu to the Dagu Desktop folder: {err}"))?;
     let command = command
@@ -204,6 +207,8 @@ fn set_up(
     let key = locator
         .create_mcp_key(&format!("{} (Dagu Desktop)", client.name), role)
         .map_err(|err| format!("Cannot create an API key for {}: {err}", client.name))?;
+    // Read again, so that what the client saved meanwhile stays.
+    let mut config = read()?;
     if let Some(servers) = config
         .get_mut(client.servers)
         .and_then(Value::as_object_mut)

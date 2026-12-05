@@ -54,12 +54,16 @@
     element('cli-section').hidden = !view.commandLineTool;
   }
 
-  element('install-cli').addEventListener('click', async () => {
+  element('install-cli').addEventListener('click', async (event) => {
+    // One install at a time, so that the PATH question comes once.
+    event.target.disabled = true;
     say('Installing…');
     try {
       say(await invoke('install_cli'));
     } catch (err) {
       say(String(err));
+    } finally {
+      event.target.disabled = false;
     }
   });
 

@@ -81,22 +81,27 @@
       'Saved.',
     ),
   );
-  // Runs command, which returns what to tell the user.
-  async function tell(command, args, pending) {
+  // Runs command, which returns what to tell the user, with button off
+  // until it returns, so that it runs once at a time.
+  async function tell(button, command, args, pending) {
+    button.disabled = true;
     say(pending);
     try {
       say(await invoke(command, args));
     } catch (err) {
       say(String(err));
+    } finally {
+      button.disabled = false;
     }
   }
 
-  element('install-cli').addEventListener('click', () =>
-    tell('install_cli', {}, 'Installing…'),
+  element('install-cli').addEventListener('click', (event) =>
+    tell(event.target, 'install_cli', {}, 'Installing…'),
   );
   element('mcp-form').addEventListener('submit', (event) => {
     event.preventDefault();
     tell(
+      element('set-up-mcp'),
       'set_up_mcp_client',
       { client: element('mcp-client').value, role: element('mcp-role').value },
       'Setting up…',
