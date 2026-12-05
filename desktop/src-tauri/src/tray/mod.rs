@@ -22,7 +22,7 @@ mod status;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,10 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
 
 /// Makes the login item start the app as Settings says.
 fn apply_login_item() {
+    // Each update writes what it found then, so that the last one, after
+    // registering, names the link.
+    static UPDATES: Mutex<()> = Mutex::new(());
+    let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
     // Unreadable settings leave the entry as it is.
     let Some(settings) = read_settings() else {
         return;
