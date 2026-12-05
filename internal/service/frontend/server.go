@@ -1551,6 +1551,12 @@ func HealthPath(ctx context.Context, cfg *config.Config) (string, error) {
 	return pathutil.BuildMountedAPIEndpointPath(basePath, cfg.Server.APIBasePath, "health"), nil
 }
 
+// BasePath returns the path under which a server with cfg serves the web UI,
+// empty for the root.
+func BasePath(ctx context.Context, cfg *config.Config) (string, error) {
+	return evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
+}
+
 // APIPath returns the path under which a server with cfg serves its REST
 // API.
 func APIPath(ctx context.Context, cfg *config.Config) (string, error) {

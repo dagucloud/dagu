@@ -1,0 +1,210 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/spf13/cobra"
+)
+
+// Verdicts of a profile's eligibility for Dagu Desktop.
+const (
+	// desktopVerdictWindow runs the profile in Dagu Desktop and shows it in
+	// the window and the browser.
+	desktopVerdictWindow = "window"
+	// desktopVerdictBrowser runs the profile in Dagu Desktop and shows it in
+	// the browser only.
+	desktopVerdictBrowser = "browser"
+	// desktopVerdictNone leaves the profile to its existing service.
+	desktopVerdictNone = "none"
+)
+
+// desktopReport is the profile that dagu desktop report prints, which Dagu
+// Desktop records on its first start. It holds no credential.
+type desktopReport struct {
+	ProfileID  string `json:"profileId"`
+	ConfigFile string `json:"configFile"`
+	// Paths holds, by paths.* setting, the absolute folder or file.
+	Paths    map[string]string `json:"paths"`
+	BasePath string            `json:"basePath"`
+	APIPath  string            `json:"apiPath"`
+	// Kept, Credentials, and Unsupported sort the DAGU_* variables of the
+	// environment, as config.ProfileEnv does.
+	Kept        map[string]string `json:"kept"`
+	Credentials []string          `json:"credentials"`
+	Unsupported []string          `json:"unsupported"`
+	// StoreKeyFingerprint is the fingerprint of the store key, or nil when
+	// there is no key.
+	StoreKeyFingerprint *string            `json:"storeKeyFingerprint"`
+	Eligibility         desktopEligibility `json:"eligibility"`
+}
+
+// desktopEligibility is whether Dagu Desktop runs a profile, and where it
+// shows it.
+type desktopEligibility struct {
+	// Verdict is one of the desktopVerdict values.
+	Verdict string `json:"verdict"`
+	// Reason names the condition that decided the verdict.
+	Reason string `json:"reason"`
+	// Message tells the user why the profile does not open in the window,
+	// and is empty for desktopVerdictWindow.
+	Message string `json:"message"`
+}
+
+// Desktop returns the hidden commands that Dagu Desktop runs.
+func Desktop() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:    "desktop",
+		Short:  "Commands that Dagu Desktop runs",
+		Hidden: true,
+	}
+	cmd.AddCommand(desktopReportCommand())
+	return cmd
+}
+
+func desktopReportCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "report",
+		Short: "Print the profile that Dagu Desktop records, as JSON",
+		Long: `Print the profile that Dagu Desktop records on its first start, as JSON:
+the resolved paths, the profile ID, the DAGU_* variables it keeps and the
+ones it does not carry over, and whether Dagu Desktop can run the profile.
+
+The command resolves the profile as a dagu without the desktop-profile
+marker does. It only reads, and prints no credential.`,
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE:         runDesktopReport,
+	}
+	registerFlag(cmd, configFlag)
+	registerFlag(cmd, daguHomeFlag)
+	return cmd
+}
+
+func runDesktopReport(cmd *cobra.Command, _ []string) error {
+	cfg, _, err := loadCommandConfig(cmd, nil, config.WithoutDesktopProfile())
+	if err != nil {
+		return err
+	}
+	report, err := newDesktopReport(cmd.Context(), cfg, os.Environ())
+	if err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(cmd.OutOrStdout())
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(report)
+}
+
+// newDesktopReport returns the report of the profile of cfg, which was
+// loaded from the environment environ. It reads the users folder at most
+// once and writes nothing.
+func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string) (*desktopReport, error) {
+	configFile := cfg.Paths.ConfigFileUsed
+	if configFile == "" {
+		configFile = cfg.Paths.DefaultConfigFile
+	}
+	profileID, err := desktop.ProfileID(cfg.Paths.DataDir, cfg.Paths.DAGsDir, cfg.Paths.UsersDir, configFile)
+	if err != nil {
+		return nil, fmt.Errorf("compute the profile ID: %w", err)
+	}
+	basePath, err := frontend.BasePath(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	apiPath, err := frontend.APIPath(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	eligibility, err := profileEligibility(cfg, func() ([]*auth.User, error) {
+		return file.NewServerStores(cfg).Users(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var fingerprint *string
+	if key := crypto.LookupKey(cfg.Paths.DataDir); key != "" {
+		value := crypto.KeyFingerprint(key)
+		fingerprint = &value
+	}
+	env := config.SortProfileEnv(environ)
+	return &desktopReport{
+		ProfileID:           profileID,
+		ConfigFile:          configFile,
+		Paths:               config.ProfilePaths(cfg.Paths),
+		BasePath:            basePath,
+		APIPath:             apiPath,
+		Kept:                env.Kept,
+		Credentials:         env.Credentials,
+		Unsupported:         env.Unsupported,
+		StoreKeyFingerprint: fingerprint,
+		Eligibility:         eligibility,
+	}, nil
+}
+
+// profileEligibility returns the verdict of the first condition of Spec
+// 110's Eligibility that the profile of cfg meets, of those that its
+// configuration and its users decide. It calls users, which reads the users
+// of builtin authentication, only when the verdict depends on them.
+func profileEligibility(cfg *config.Config, users func() ([]*auth.User, error)) (desktopEligibility, error) {
+	server := cfg.Server
+	switch {
+	case server.Headless:
+		return ineligibleProfile("headless", "This profile runs without the web UI (headless: true)"), nil
+	case cfg.DefaultExecMode == config.ExecutionModeDistributed:
+		return ineligibleProfile("distributed", "This profile runs workflows on workers (default_execution_mode: distributed)"), nil
+	case server.PublicURL != "":
+		return ineligibleProfile("fixed-address", "This profile is served at a fixed address (public_url)"), nil
+	case server.Auth.OIDC.ClientURL != "":
+		return ineligibleProfile("fixed-address", "This profile is served at a fixed address (auth.oidc.client_url)"), nil
+	case server.Auth.OIDC.IsConfigured():
+		return ineligibleProfile("oidc", "This profile signs in with OIDC"), nil
+	case len(server.IPAccess.TrustedProxies) > 0:
+		return ineligibleProfile("trusted-proxies", "This profile trusts proxy addresses (ip_access.trusted_proxies)"), nil
+	case server.Auth.Mode == config.AuthModeNone:
+		return ineligibleProfile("no-auth", "This profile has no sign-in (auth.mode: none)"), nil
+	case server.Auth.Mode == config.AuthModeBasic:
+		return desktopEligibility{
+			Verdict: desktopVerdictBrowser,
+			Reason:  "basic-auth",
+			Message: "This profile uses basic authentication, so it opens in the browser",
+		}, nil
+	}
+
+	// Load leaves builtin authentication as the only other mode.
+	list, err := users()
+	if err != nil {
+		return desktopEligibility{}, fmt.Errorf("read the users: %w", err)
+	}
+	switch {
+	case len(list) == 0:
+		return desktopEligibility{Verdict: desktopVerdictWindow, Reason: "setup"}, nil
+	case slices.ContainsFunc(list, isPasswordAdmin):
+		return desktopEligibility{Verdict: desktopVerdictWindow, Reason: "password-admin"}, nil
+	case server.Auth.Proxy.Enabled:
+		return ineligibleProfile("proxy-only", "This profile signs in only through a trusted proxy"), nil
+	default:
+		return ineligibleProfile("no-password-admin", "No administrator of this profile signs in with a password"), nil
+	}
+}
+
+func ineligibleProfile(reason, message string) desktopEligibility {
+	return desktopEligibility{Verdict: desktopVerdictNone, Reason: reason, Message: message}
+}
+
+// isPasswordAdmin reports whether user is an enabled administrator who signs
+// in with a password.
+func isPasswordAdmin(user *auth.User) bool {
+	return user.Role == auth.RoleAdmin && !user.IsDisabled && user.CanUsePassword() && user.PasswordHash != ""
+}

@@ -16,8 +16,8 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Lifeline](#lifeline) | D7 | Not implemented |
 | [Local Socket](#local-socket) | D8 | Not implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
-| [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
+| [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
 | [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Not implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
@@ -601,19 +601,19 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting except `paths.executable`, with the absolute value it resolves to |
+| `paths` | Every `paths.*` setting that has a value, except `paths.executable` and the deprecated `paths.docs_dir`, with the absolute value it resolves to |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
-| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
+| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
-`DAGU_ENCRYPTION_KEY`, and any variable whose value holds a URL with a
-password in its user information, such as
-`https://user:token@example.com/repo.git`.
+`DAGU_ENCRYPTION_KEY`, `DAGU_LICENSE`, `DAGU_XLSX_PASSWORD`, and any
+variable whose value holds a URL with a password in its user information,
+such as `https://user:token@example.com/repo.git`.
 
 ### Eligibility
 
