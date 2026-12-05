@@ -33,7 +33,7 @@ pub(super) struct Listener(UnixListener);
 
 /// Returns the Desktop folder of the user. It reads no environment
 /// variable, so that the host and `dagu` agree on it (Spec 110).
-pub(super) fn desktop_folder() -> io::Result<PathBuf> {
+pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
     let home = account_home()?;
     if cfg!(target_os = "macos") {
         Ok(home.join("Library/Application Support/Dagu Desktop"))
@@ -166,7 +166,7 @@ pub(super) fn listen(run: &Path) -> io::Result<Listener> {
 
 /// Reports whether folder is a folder, not a link to one, that the user
 /// owns and that grants none of the forbidden permission bits.
-fn owned_folder(folder: &Path, forbidden: u32) -> io::Result<bool> {
+pub(crate) fn owned_folder(folder: &Path, forbidden: u32) -> io::Result<bool> {
     let metadata = fs::symlink_metadata(folder)?;
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };

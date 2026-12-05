@@ -13,6 +13,7 @@ publish = false
 tauri-build = "2.8.0"
 
 [dependencies]
+httparse = "1.10.1"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -22,6 +23,7 @@ tauri = "2.13.0"
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security",

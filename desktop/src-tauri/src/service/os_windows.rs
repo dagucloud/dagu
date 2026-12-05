@@ -72,7 +72,7 @@ impl Drop for SecurityDescriptor {
 
 /// Returns the Desktop folder of the user, in the Local AppData known
 /// folder, not `%LOCALAPPDATA%` (Spec 110).
-pub(super) fn desktop_folder() -> io::Result<PathBuf> {
+pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
     let mut path = ptr::null_mut();
     // SAFETY: the call stores a string in path that CoTaskMemFree releases.
     let result = unsafe {

@@ -6,16 +6,7 @@
     "frontendDist": "../splash"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Dagu",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 800,
-        "minHeight": 600,
-        "center": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'"
     }
