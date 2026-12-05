@@ -141,6 +141,8 @@ impl Locator {
     /// Returns a checked connection to the server that a discovery record of
     /// profile names, with that server.
     fn locate(&self, profile: &str) -> Result<(Socket, Server), Unavailable> {
+        // The records count only in a private runtime folder.
+        os::check_folders(&self.desktop, &self.run)?;
         let records = self.records(profile).map_err(|err| {
             Unavailable(format!(
                 "Cannot read the Dagu Desktop runtime folder: {err}"
@@ -198,15 +200,20 @@ impl Locator {
         let path = self
             .run
             .join(format!("{}.sock", &profile[..PROFILE_KEY_LENGTH]));
-        os::check_folders(&self.desktop, &self.run)
-            .and_then(|()| os::connect(&path))
-            .and_then(|socket| check(socket, profile, server, &path))
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-                    Unavailable(NOT_RUNNING.to_owned())
-                }
-                _ => Unavailable(err.to_string()),
-            })
+        os::check_folders(&self.desktop, &self.run)?;
+        let socket = os::connect(&path)?;
+        Ok(check(socket, profile, server, &path)?)
+    }
+}
+
+impl From<io::Error> for Unavailable {
+    fn from(err: io::Error) -> Self {
+        match err.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                Self(NOT_RUNNING.to_owned())
+            }
+            _ => Self(err.to_string()),
+        }
     }
 }
 

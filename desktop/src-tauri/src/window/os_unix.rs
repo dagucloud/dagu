@@ -17,16 +17,18 @@ pub(super) type Socket = UnixStream;
 /// no other account can write, and run, the runtime folder in it, one that
 /// no other account can use (Spec 110, Runtime Folder).
 pub(super) fn check_folders(desktop: &Path, run: &Path) -> io::Result<()> {
-    if owned_folder(desktop, 0o022)? && owned_folder(run, 0o077)? {
-        return Ok(());
+    for (folder, forbidden) in [(desktop, 0o022), (run, 0o077)] {
+        if !owned_folder(folder, forbidden)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "Folder {} must be private to this account",
+                    folder.display()
+                ),
+            ));
+        }
     }
-    Err(io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!(
-            "Runtime folder {} must be private to this account",
-            run.display()
-        ),
-    ))
+    Ok(())
 }
 
 /// Connects to the local socket at path. It fails before anything is sent
