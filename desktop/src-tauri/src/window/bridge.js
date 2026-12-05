@@ -166,8 +166,12 @@
     }
   }
 
-  for (const Kind of [DesktopEventSource, DesktopWebSocket]) {
-    for (const [index, name] of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].entries()) {
+  const states = [
+    [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
+    [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
+  ];
+  for (const [Kind, names] of states) {
+    for (const [index, name] of names.entries()) {
       Object.defineProperty(Kind, name, { value: index });
     }
   }
