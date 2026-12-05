@@ -219,7 +219,8 @@ Rules:
 
 A successful result has a text content item describing the outcome and, when a
 run is identified, resource-link content items for the run detail and run log
-resources.
+resources. A `dequeue` result has no resource links, since the run may have left
+run history.
 
 Structured output rules:
 

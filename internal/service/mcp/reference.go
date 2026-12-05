@@ -335,8 +335,7 @@ Action behavior:
 Output:
 
 - For every action except add_worker, successful result text begins with Dagu execute action completed, and structured output has action, targetType, dagName, dagRunId, and references.
-- When a run is identified, output includes runUri and logsUri. Without wait, it also includes subscribe guidance.
-- dequeue output has status and statusLabel aborted, and no runUri, logsUri, or subscribe guidance.
+- When a run is identified, output includes runUri and logsUri and the result has resource links for them; without wait, output also includes subscribe guidance. dequeue is the exception: the run may have left run history, so its output has none of these, and has status and statusLabel aborted instead.
 - approve, reject, and push_back output also has stepName, subDAGRunId when given, and, without wait, the run status and statusLabel observed after the decision.
 - With wait=true, output has completed plus the last observed status and statusLabel, and a completed run includes the run detail summary under run with per-step statuses, errors, and the run's outputs.
 - add_worker output has action, ready, coordinators, addressOptions, and references, and once it creates the invite also inviteId, invite, kind, expiresAt when the invite expires, commands, and imageUnavailable on a development build.
