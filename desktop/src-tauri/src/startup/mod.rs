@@ -20,7 +20,8 @@
 //!   workflows, when imported ----------------> asks: run them, a separate profile, or cancel
 //!     |
 //!     v
-//!   records an imported profile; the background service runs it
+//!   records an imported profile; the background service runs it, once
+//!   registered with the OS service manager (Linux: service::systemd)
 //!     |
 //!     v
 //!   once it is ready, binds the desktop user (setup); the welcome panel
@@ -144,6 +145,14 @@ fn start(app: &AppHandle) -> Result<(), String> {
     }
     // The background service runs the recorded profile once the OS service
     // manager starts its host.
+    #[cfg(target_os = "linux")]
+    match service::systemd::register() {
+        Ok(registration) => tray::show_registration(app, registration),
+        Err(err) => tell(
+            app,
+            format!("Cannot register the Dagu Desktop service. {err}"),
+        ),
+    }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
     if let Candidate::Imported { report, .. } = candidate {

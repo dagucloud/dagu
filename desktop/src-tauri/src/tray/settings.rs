@@ -19,6 +19,8 @@ use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 use super::{login, poll_now, restart, save, tell};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings};
+#[cfg(target_os = "linux")]
+use crate::service::systemd::removable;
 use crate::service::{desktop_folder, settings_file};
 use crate::window::{self, Locator};
 
@@ -37,6 +39,7 @@ const PEER_CA_FILE: [&str; 2] = ["coordinator", "peer-ca.crt"];
 const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CHANGE: &str = "Set New Password";
+const REMOVE: &str = "Remove";
 const CANCEL: &str = "Cancel";
 
 /// What the page shows. It holds no credential.
@@ -58,6 +61,8 @@ pub(crate) struct View {
     /// The MCP clients that the app can set up.
     #[cfg(unix)]
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
+    /// Whether the page offers Remove Dagu Desktop.
+    removable: bool,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -190,6 +195,45 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
     Ok(())
 }
 
+/// Removes Dagu Desktop once the user confirms in a native dialog: its
+/// background service, its copies, and its login item. The app then quits.
+/// Runs in progress keep running, and the data stays.
+#[tauri::command]
+pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
+    if !removable() {
+        return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
+    }
+    let message = "Remove Dagu Desktop?\n\n\
+        Dagu stops and no longer starts at login. Runs in progress keep running, \
+        and your workflows and data stay.\n\n\
+        Dagu Desktop then quits. Delete the AppImage to finish.";
+    let buttons = MessageButtons::OkCancelCustom(REMOVE.to_owned(), CANCEL.to_owned());
+    let asking = app.clone();
+    window::ask(&asking, message.to_owned(), buttons, move |answer| {
+        if !window::chose(&answer, REMOVE) {
+            return;
+        }
+        match remove() {
+            Ok(()) => app.exit(0),
+            Err(err) => tell(&app, err),
+        }
+    });
+    Ok(())
+}
+
+/// Removes what the AppImage installed.
+fn remove() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let not_removed = |err: std::io::Error| format!("Cannot remove the login item: {err}");
+        // The login item may start the link that removing deletes.
+        let started = login::executable().map_err(not_removed)?;
+        crate::service::systemd::remove()?;
+        login::remove_if_starts(&started).map_err(not_removed)?;
+    }
+    Ok(())
+}
+
 /// Sets a new password for the desktop user, and returns what to tell the
 /// user, with the password.
 fn set_browser_password(app: &AppHandle, user_id: &str) -> Result<String, String> {
@@ -250,7 +294,15 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
+        removable: removable(),
     }
+}
+
+/// Reports whether the app removes itself: only the AppImage, which no
+/// package manager removes (RFC 033 §Uninstall).
+#[cfg(not(target_os = "linux"))]
+fn removable() -> bool {
+    false
 }
 
 /// Returns the peer token: the keychain's DAGU_PEER_TOKEN when the profile

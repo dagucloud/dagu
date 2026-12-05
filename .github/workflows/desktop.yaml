@@ -1,8 +1,9 @@
 name: Desktop
 
 # Lints, tests, and bundles Dagu Desktop (desktop/) for every release target.
-# The bundles are unsigned and do not carry `dagu` yet. Builds start from
-# scratch: a Rust cache per target would evict the Go caches that share the
+# The bundles are unsigned. Only the AppImage carries `dagu` yet, and its job
+# checks the background service on the runner. Builds start from scratch: a
+# Rust cache per target would evict the Go caches that share the
 # repository's cache quota.
 on:
   pull_request:
@@ -26,6 +27,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  GO_VERSION: "1.27.4"
 
 concurrency:
   # A run started by any label but full-ci skips every job, and its own
@@ -75,11 +79,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # libfuse2 and xvfb run the AppImage for the service check.
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
@@ -105,6 +110,20 @@ jobs:
         working-directory: desktop
         run: pnpm install --frozen-lockfile
 
+      - name: Set up Go
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # The AppImage ships this dagu, without the web UI build; releases
+      # wrap the published one.
+      - name: Build dagu
+        if: runner.os == 'Linux'
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
+          echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
       - name: Check formatting
         if: runner.os == 'Linux'
         working-directory: desktop/src-tauri
@@ -123,6 +142,14 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: pnpm exec tauri build --ci --target "$TARGET" -- --locked
+
+      # Enables a systemd user unit, which only a hosted runner may do.
+      - name: Check the background service
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          TARGET: ${{ matrix.target }}
+        run: sh packaging/linux/check-service.sh src-tauri/target/"$TARGET"/release/bundle/appimage/*.AppImage
 
       - name: Upload the bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

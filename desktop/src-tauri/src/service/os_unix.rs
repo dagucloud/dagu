@@ -50,6 +50,16 @@ pub(crate) fn account_home() -> io::Result<PathBuf> {
     account(|account| account.pw_dir, "home folder")
 }
 
+/// Returns the folder of the user's configuration: `XDG_CONFIG_HOME` when it
+/// is an absolute path, else `.config` in the home folder.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn config_home() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|config| config.is_absolute())
+        .map_or_else(|| account_home().map(|home| home.join(".config")), Ok)
+}
+
 /// Returns the login shell that the account database records for the user.
 pub(super) fn account_shell() -> io::Result<PathBuf> {
     account(|account| account.pw_shell, "login shell")
