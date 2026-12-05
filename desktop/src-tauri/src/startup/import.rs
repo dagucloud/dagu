@@ -40,8 +40,9 @@ const HOME: &str = "USERPROFILE";
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
 
-/// What `dagu desktop report` prints of a profile.
-#[derive(Debug, Deserialize)]
+/// What `dagu desktop report` prints of a profile, with the values of the
+/// credentials it names. It has no Debug, which would show them.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Report {
     pub(super) profile_id: String,
@@ -51,6 +52,18 @@ pub(super) struct Report {
     /// The non-secret `DAGU_*` settings of the environment, by variable name.
     #[serde(default)]
     kept: BTreeMap<String, String>,
+    /// The names of the `DAGU_*` variables of the environment that carry
+    /// credentials.
+    #[serde(default)]
+    credentials: Vec<String>,
+    /// The names of the other `DAGU_*` variables of the environment, which
+    /// the profile leaves out.
+    #[serde(default)]
+    pub(super) unsupported: Vec<String>,
+    /// The values of the credentials in the environment that the report ran
+    /// with, by variable name, which only the host gets, to keep them.
+    #[serde(skip)]
+    pub(super) credential_values: BTreeMap<String, String>,
     store_key_fingerprint: Option<String>,
     /// A folder of legacy suspend flags that the profile reads, which a
     /// desktop profile does not.
@@ -230,11 +243,21 @@ fn report(
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let report: Report = serde_json::from_slice(&output.stdout)
+    let mut report: Report = serde_json::from_slice(&output.stdout)
         .map_err(|err| format!("dagu desktop report printed no profile: {err}"))?;
     if !is_profile_id(&report.profile_id) {
         return Err("dagu desktop report printed an invalid profile ID.".to_owned());
     }
+    report.credential_values = env
+        .iter()
+        .filter(|(name, _)| {
+            report
+                .credentials
+                .iter()
+                .any(|credential| name == credential.as_str())
+        })
+        .filter_map(|(name, value)| Some((name.to_str()?.to_owned(), value.to_str()?.to_owned())))
+        .collect();
     Ok(report)
 }
 
@@ -360,6 +383,9 @@ EOF
         let seen = fs::read_to_string(dir.0.join("env")).unwrap();
         assert!(seen.contains(&format!("DAGU_AUTH_TOKEN_SECRET={SECRET}")));
         assert_eq!(report.eligibility.verdict, Verdict::Window);
+        // The welcome panel may keep the credential; it stays in memory.
+        let values = BTreeMap::from([("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned())]);
+        assert_eq!(report.credential_values, values);
         let saved = fs::read_to_string(dir.0.join("settings.json")).unwrap();
         assert!(!saved.contains(SECRET));
         let saved: Value = serde_json::from_str(&saved).unwrap();

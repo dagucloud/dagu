@@ -483,7 +483,7 @@ exit 1
             ("DAGU_PORT".into(), "1".into()),
         ];
         let (supervisor, requests) = Supervisor::new(paths, inherited, Box::new(Secret));
-        ipc::serve(listener, move |command| requests.send(command));
+        ipc::serve(listener, move |command, _| requests.send(command));
         thread::spawn(move || supervisor.run());
         run
     }

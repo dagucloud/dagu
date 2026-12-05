@@ -23,6 +23,7 @@ use windows_sys::Win32::System::Registry::{
 
 use super::policy;
 use super::socket::Locator;
+use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
 
 /// The browser arguments of the window: wry's defaults, which these replace,
 /// then no proxy and a host resolver rule under which a request that
@@ -96,9 +97,17 @@ fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
     let (app, locator) = (app.clone(), Arc::clone(locator));
     thread::spawn(move || {
         let url = locator.browser_url();
+        // Browsers sign in with the password that the first setup kept; an
+        // administrator who bound the app uses their own.
+        let sign_in = Keychain
+            .get(BROWSER_PASSWORD)
+            .ok()
+            .flatten()
+            .map(|password| format!("\n\nSign in with the browser password:\n\n{password}"))
+            .unwrap_or_default();
         let (message, buttons) = match &url {
             Some(url) => (
-                format!("{reason}\n\nOpen Dagu in your browser at {url}?"),
+                format!("{reason}\n\nOpen Dagu in your browser at {url}?{sign_in}"),
                 MessageButtons::OkCancelCustom(OPEN_IN_BROWSER.to_owned(), CLOSE.to_owned()),
             ),
             None => (

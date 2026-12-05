@@ -67,6 +67,32 @@ pub(crate) struct Listed {
     pub(crate) local_socket: bool,
 }
 
+/// The routes that set the desktop user (Spec 110, Setup and Bind).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DesktopRoute {
+    /// Creates the first administrator and binds it.
+    Setup,
+    /// Binds an enabled administrator by its password.
+    Bind,
+}
+
+/// The desktop user that a setup or bind bound.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Binding {
+    pub(crate) store_id: String,
+    pub(crate) user_id: String,
+    pub(crate) username: String,
+}
+
+/// Why the server did not bind the desktop user: the status of its answer,
+/// 0 when it gave none, and why.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    pub(crate) status: u16,
+    pub(crate) message: String,
+}
+
 /// A server that a private discovery record names.
 #[derive(Clone)]
 struct Server {
@@ -280,6 +306,39 @@ impl Locator {
         call(&connection.socket, "POST", &target, &body)
     }
 
+    /// Sets up or binds the desktop user with username and password, by
+    /// route, over a checked connection. Only the app sends these requests;
+    /// the window refuses them to pages.
+    pub(crate) fn bind_desktop_user(
+        &self,
+        route: DesktopRoute,
+        username: &str,
+        password: &str,
+    ) -> Result<Binding, Refusal> {
+        let unanswered = |message: String| Refusal { status: 0, message };
+        let connection = self.connect().map_err(|err| unanswered(err.0))?;
+        let route = match route {
+            DesktopRoute::Setup => "desktop/setup",
+            DesktopRoute::Bind => "desktop/bind",
+        };
+        let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
+        let body = serde_json::to_vec(&serde_json::json!({
+            "username": username,
+            "password": password,
+        }))
+        .map_err(|err| unanswered(err.to_string()))?;
+        let (status, reply) = exchange(&connection.socket, "POST", &target, &body, true)
+            .map_err(|err| unanswered(format!("Dagu did not answer: {err}")))?;
+        if status != 200 {
+            return Err(Refusal {
+                status,
+                message: api_message(&reply, status),
+            });
+        }
+        serde_json::from_slice(&reply)
+            .map_err(|err| unanswered(format!("Dagu answered badly: {err}")))
+    }
+
     /// Returns a checked connection to the server, with the server and its
     /// health. It tries the server it found before first, and reads the
     /// discovery records again when that one no longer answers.
@@ -444,23 +503,30 @@ fn check(
 /// Sends method for target on socket, with body as JSON unless it is empty,
 /// and returns Ok when the server answers 200, else the server's message.
 fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), String> {
-    let (status, reply) = exchange(socket, method, target, body)
+    let (status, reply) = exchange(socket, method, target, body, false)
         .map_err(|err| format!("Dagu did not answer: {err}"))?;
     if status == 200 {
         return Ok(());
     }
-    Err(serde_json::from_slice::<ApiError>(&reply)
+    Err(api_message(&reply, status))
+}
+
+/// Returns the message of reply, an error reply of the REST API with
+/// status.
+fn api_message(reply: &[u8], status: u16) -> String {
+    serde_json::from_slice::<ApiError>(reply)
         .map(|err| err.message)
-        .unwrap_or_else(|_| format!("Dagu answered {status}")))
+        .unwrap_or_else(|_| format!("Dagu answered {status}"))
 }
 
 /// Sends a request on socket, and returns the status of the reply, with
-/// its body unless the status is 200.
+/// its body unless the status is 200 and ok_body is false.
 fn exchange(
     socket: &Socket,
     method: &str,
     target: &str,
     body: &[u8],
+    ok_body: bool,
 ) -> io::Result<(u16, Vec<u8>)> {
     socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
     socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
@@ -469,7 +535,7 @@ fn exchange(
     http::write_request(&mut &*socket, method, target, headers, body, true)?;
     let mut reader = BufReader::new(socket);
     let head = http::read_head(&mut reader)?;
-    if head.status == 200 {
+    if head.status == 200 && !ok_body {
         return Ok((head.status, Vec::new()));
     }
     let reply = http::read_limited(http::body(reader, &head, method)?, MAX_ERROR_SIZE)?;
@@ -504,7 +570,7 @@ fn read_profile(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(all(test, unix))]
-pub(super) mod testing {
+pub(crate) mod testing {
     use std::fs::DirBuilder;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::fs::DirBuilderExt;
@@ -516,36 +582,33 @@ pub(super) mod testing {
     use super::Locator;
     use crate::service::testing::TestDir;
 
-    pub(in crate::window) const PROFILE: &str =
+    pub(crate) const PROFILE: &str =
         "3c9e000000000000000000000000000000000000000000000000000000000a41";
-    pub(in crate::window) const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
+    pub(crate) const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
 
     /// A request that the fake server received.
     #[derive(Debug)]
-    pub(in crate::window) struct Received {
-        pub(in crate::window) head: String,
-        pub(in crate::window) body: Vec<u8>,
+    pub(crate) struct Received {
+        pub(crate) head: String,
+        pub(crate) body: Vec<u8>,
     }
 
     /// A Desktop folder with the desktop profile, its private discovery
     /// record, and a server on its local socket that answers health as
     /// profile and every other request with respond.
-    pub(in crate::window) struct Desktop {
-        pub(in crate::window) dir: TestDir,
-        pub(in crate::window) received: Receiver<Received>,
+    pub(crate) struct Desktop {
+        pub(crate) dir: TestDir,
+        pub(crate) received: Receiver<Received>,
     }
 
     impl Desktop {
-        pub(in crate::window) fn new(
-            profile: &'static str,
-            respond: fn(&Received) -> Vec<u8>,
-        ) -> Self {
+        pub(crate) fn new(profile: &'static str, respond: fn(&Received) -> Vec<u8>) -> Self {
             Self::with_base_path("", profile, respond)
         }
 
         /// Returns a Desktop folder whose server serves the UI under
         /// base_path.
-        pub(in crate::window) fn with_base_path(
+        pub(crate) fn with_base_path(
             base_path: &'static str,
             profile: &'static str,
             respond: fn(&Received) -> Vec<u8>,
@@ -582,11 +645,11 @@ pub(super) mod testing {
             Self { dir, received }
         }
 
-        pub(in crate::window) fn locator(&self) -> Locator {
+        pub(crate) fn locator(&self) -> Locator {
             Locator::new(self.dir.0.clone())
         }
 
-        pub(in crate::window) fn run(&self) -> PathBuf {
+        pub(crate) fn run(&self) -> PathBuf {
             self.dir.0.join("run")
         }
     }

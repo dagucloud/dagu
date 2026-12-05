@@ -21,6 +21,10 @@
 //!     |
 //!     v
 //!   records an imported profile; the background service runs it
+//!     |
+//!     v
+//!   once it is ready, binds the desktop user (setup); the welcome panel
+//!   opens after an import
 //! ```
 //!
 //! Until Dagu Desktop runs a profile, settings.json records none, so each
@@ -28,20 +32,25 @@
 
 mod decision;
 mod import;
+mod prompt;
+mod setup;
+pub(crate) mod welcome;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use rfd::{MessageButtons, MessageDialogResult};
 use tauri::{AppHandle, Manager};
 
+use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
 use crate::service::{self, Command, State, settings};
 use crate::tray;
 use crate::window::{self, Locator};
 use decision::Decision;
 use import::{Report, Verdict};
+use welcome::Welcome;
 
 const USE_THIS_PROFILE: &str = "Use This Profile";
 const USE_SEPARATE_PROFILE: &str = "Use a Separate Profile";
@@ -136,7 +145,63 @@ fn start(app: &AppHandle) -> Result<(), String> {
     // The background service runs the recorded profile once the OS service
     // manager starts its host.
     tray::poll_now(app);
+    let username = bind_desktop_user(app, &desktop, &locator);
+    if let Candidate::Imported { report, .. } = candidate {
+        welcome::open(
+            app,
+            Welcome {
+                username,
+                browser_password: kept_browser_password(),
+                credentials: report.credential_values,
+                unsupported: report.unsupported,
+            },
+        );
+    }
     Ok(())
+}
+
+/// Binds the desktop user of the profile that locator finds in the Desktop
+/// folder desktop once its service is ready, unless one is bound, and shows
+/// the window signed in. It tells the user why it cannot, and returns the
+/// username it bound.
+fn bind_desktop_user(app: &AppHandle, desktop: &Path, locator: &Locator) -> Option<String> {
+    let username = setup::bind(desktop, locator, &Keychain, &mut prompt::credentials)
+        .unwrap_or_else(|err| {
+            tell(app, err);
+            None
+        });
+    window::reload(app);
+    username
+}
+
+/// Binds the desktop user, on a thread of its own, once the service that
+/// the host restarts is ready, as when the credentials it lacked to start
+/// are kept now.
+fn bind_after_restart(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let locator = Arc::clone(&app.state::<Arc<Locator>>());
+        let Ok(desktop) = service::desktop_folder() else {
+            return;
+        };
+        // The window shows the restarted service, bound or not.
+        setup::ready(&locator);
+        let Some(username) = bind_desktop_user(&app, &desktop, &locator) else {
+            return;
+        };
+        if let Some(welcome) = app.try_state::<Mutex<Welcome>>() {
+            let mut welcome = welcome.lock().unwrap();
+            welcome.username = Some(username);
+            welcome.browser_password = kept_browser_password();
+        }
+    });
+}
+
+/// Reports whether the keychain keeps the browser password.
+fn kept_browser_password() -> bool {
+    Keychain
+        .get(BROWSER_PASSWORD)
+        .is_ok_and(|password| password.is_some())
 }
 
 impl Candidate {
