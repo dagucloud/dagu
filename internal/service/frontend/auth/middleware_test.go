@@ -591,6 +591,7 @@ func TestMiddleware_SocketUser(t *testing.T) {
 		{name: "NoCredential", socketUser: available, socket: true, wantStatus: http.StatusOK, wantUser: "alice"},
 		{name: "TokenQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=valid-token", wantStatus: http.StatusUnauthorized},
 		{name: "EmptyTokenQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=", wantStatus: http.StatusUnauthorized},
+		{name: "MalformedQuery", socketUser: available, socket: true, path: "/api/v1/dags?token=%zz", wantStatus: http.StatusUnauthorized},
 		{name: "EmptyAuthorization", socketUser: available, socket: true, header: []string{""}, wantStatus: http.StatusUnauthorized},
 		{name: "ValidToken", socketUser: available, socket: true, header: []string{"Bearer valid-token"}, wantStatus: http.StatusOK, wantUser: "bob"},
 		{name: "InvalidToken", socketUser: available, socket: true, header: []string{"Bearer invalid"}, wantStatus: http.StatusUnauthorized},

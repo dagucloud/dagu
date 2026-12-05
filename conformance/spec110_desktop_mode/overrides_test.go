@@ -60,9 +60,9 @@ func TestDesktopServiceRefuses(t *testing.T) {
 }
 
 // TestDesktopServiceOverrides shows the desktop service, under builtin
-// authentication with an empty users folder, ignoring
-// auth.builtin.initial_admin, with trusted-proxy login off, and serving the
-// local socket without server.local_socket, where
+// authentication with an empty users folder, binding host localhost as
+// 127.0.0.1, ignoring auth.builtin.initial_admin, with trusted-proxy login
+// off, and serving the local socket without server.local_socket, where
 // server.local_socket_user binds no one.
 func TestDesktopServiceOverrides(t *testing.T) {
 	t.Parallel()
@@ -70,6 +70,7 @@ func TestDesktopServiceOverrides(t *testing.T) {
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
 	env := append(install.serverEnv(port),
+		"DAGU_HOST=localhost",
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD="+adminPassword,
@@ -84,7 +85,7 @@ func TestDesktopServiceOverrides(t *testing.T) {
 	require.NoError(t, reader.Close())
 	api := awaitAPI(t, service, port)
 
-	waitForOutput(t, service, initialAdminIgnored)
+	waitForOutput(t, service, initialAdminIgnored, fmt.Sprintf("addr=127.0.0.1:%d", port))
 	assert.Equal(t, http.StatusUnauthorized, call(t, http.MethodPost, api+"/auth/login",
 		map[string]string{"username": "admin", "password": adminPassword}, nil), "no administrator was created")
 	assert.Equal(t, http.StatusNotFound, proxyLogin(t, port), "trusted-proxy login is off")

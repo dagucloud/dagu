@@ -60,6 +60,11 @@ func applyDesktopService(ctx context.Context, cfg *config.Config) error {
 		return desktopRefusal(fmt.Sprintf(ineligibleServiceFormat, eligibility.Message))
 	}
 
+	// A resolver may give the name another address; the literal one binds
+	// loopback whatever it says.
+	if strings.EqualFold(cfg.Server.Host, "localhost") {
+		cfg.Server.Host = "127.0.0.1"
+	}
 	cfg.Server.Auth.Proxy.Enabled = false
 	if admin := cfg.Server.Auth.Builtin.InitialAdmin; admin.Username != "" || admin.Password != "" {
 		cfg.Warnings = append(cfg.Warnings, initialAdminIgnored)

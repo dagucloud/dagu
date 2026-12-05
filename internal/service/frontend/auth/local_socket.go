@@ -7,6 +7,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/url"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 )
@@ -28,6 +29,16 @@ func FromLocalSocket(r *http.Request) bool {
 // Authorization header nor the token query parameter, even an empty one. A
 // nil socketUser binds no request.
 func ActsAsSocketUser(r *http.Request, socketUser SocketUser) bool {
-	return socketUser != nil && FromLocalSocket(r) &&
-		len(r.Header.Values("Authorization")) == 0 && !r.URL.Query().Has("token")
+	return socketUser != nil && FromLocalSocket(r) && !carriesCredential(r)
+}
+
+// carriesCredential reports whether r has an Authorization header or the
+// token query parameter. A query that does not parse may hide the parameter,
+// so it counts as one.
+func carriesCredential(r *http.Request) bool {
+	if len(r.Header.Values("Authorization")) > 0 {
+		return true
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	return err != nil || query.Has("token")
 }
