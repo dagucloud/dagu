@@ -62,3 +62,14 @@ func TestHarnessPromptFilesValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestHarnessPromptSourceRequired(t *testing.T) {
+	t.Parallel()
+	_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - action: harness.run
+    with:
+      provider: codex
+`))
+	require.ErrorContains(t, err, "with.prompt is required when with.prompt_files is not supplied")
+}

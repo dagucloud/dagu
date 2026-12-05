@@ -354,3 +354,44 @@ func TestHarnessPromptDependencyReferenceScan(t *testing.T) {
 		{StepName: "build", RuntimePath: ".exitCode"},
 	}, refs)
 }
+
+func TestHarnessPromptFilesNestedForeachProducerIdentity(t *testing.T) {
+	t.Parallel()
+	outer := ir.Step{
+		Name: "outer build", ID: "build",
+		Outputs: []ir.StepOutputDeclaration{{Name: "artifact", Path: "artifact.txt"}},
+	}
+	inner := ir.Step{Name: "inner build", ID: "build"}
+	consumer := ir.Step{
+		Name: "review", ID: "review",
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	dag := &ir.DAG{
+		Name: "test-dag", Type: ir.TypeBuild,
+		Steps: []ir.Step{outer},
+	}
+	ctx := NewContextForTest(context.Background(), dag, "run-1", "test.log")
+	parent := NewEnv(ctx, ir.Step{Name: "nested foreach"})
+	parent.ForeachItem = "outer[0]/inner[0]"
+	parent.StepMap = map[string]cmnvalue.StepInfo{"build": {Stdout: "outer"}}
+	parent.promptProducerSteps = map[string]ir.Step{"build": outer}
+	ctx = WithEnv(ctx, parent)
+
+	plan, err := NewPlan(inner, consumer)
+	require.NoError(t, err)
+	env := NewPlanEnvForNode(ctx, plan.GetNodeByName("review"), plan)
+	require.Equal(t, "outer", env.StepMap["build"].Stdout)
+	require.Equal(t, outer.Name, env.promptProducerSteps["build"].Name)
+	field := cmnvalue.Field{}
+	require.ErrorContains(t, validateHarnessPromptDependencies(ctx, env, field, "${build.exitCode}"), "unavailable on reuse")
+
+	// An actual local predecessor replaces both the inherited value and
+	// its declaration, so the non-reusable inner step may be referenced.
+	consumer.Depends = []string{inner.Name}
+	plan, err = NewPlan(inner, consumer)
+	require.NoError(t, err)
+	env = NewPlanEnvForNode(ctx, plan.GetNodeByName("review"), plan)
+	require.Equal(t, inner.Name, env.promptProducerSteps["build"].Name)
+	require.NoError(t, validateHarnessPromptDependencies(ctx, env, field, "${build.exitCode}"))
+}

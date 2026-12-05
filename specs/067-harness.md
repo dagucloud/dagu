@@ -226,7 +226,9 @@ A harness step captures the provider process's stdout and stderr. A declared
 `harnesses:` definitions fully -- both are local to the DAG file and this
 binary, unlike a remote action's schema. It checks:
 
-- `with.prompt` missing: `with.prompt is required`.
+- Neither `with.prompt` nor `with.prompt_files` supplied:
+  `with.prompt is required when with.prompt_files is not supplied`.
+  Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
   provider "<name>"`.

@@ -233,9 +233,9 @@ steps:
 		wantStderr string
 	}{
 		{
-			name:       "with.prompt missing",
+			name:       "both prompt sources missing",
 			file:       "invalid_missing_prompt.yaml",
-			wantStderr: "with.prompt is required",
+			wantStderr: "with.prompt is required when with.prompt_files is not supplied",
 		},
 		{
 			name:       "with.provider names neither a built-in nor a defined custom harness",
