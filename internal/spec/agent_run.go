@@ -425,7 +425,10 @@ func asInt(value any) (int, bool) {
 	case int64:
 		return int(v), v >= math.MinInt && v <= math.MaxInt
 	case uint64:
-		return int(v), v <= math.MaxInt
+		if v > math.MaxInt {
+			return 0, false
+		}
+		return int(v), true
 	default:
 		return 0, false
 	}
