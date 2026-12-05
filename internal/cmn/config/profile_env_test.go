@@ -4,6 +4,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,4 +87,37 @@ func TestSortProfileEnvCommand(t *testing.T) {
 	env := SortProfileEnv([]string{"DAGU_OPENCODE_EXECUTABLE=opencode"})
 
 	assert.Equal(t, map[string]string{"DAGU_OPENCODE_EXECUTABLE": "opencode"}, env.Kept)
+}
+
+// TestSortProfileEnvSlotsDir shows the browser slot folder recorded as Load
+// resolves it, with ~ expanded, and a $VAR left for the reader.
+func TestSortProfileEnvSlotsDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	env := SortProfileEnv([]string{"DAGU_BROWSER_SLOTS_DIR= ~/slots "})
+	assert.Equal(t, filepath.Join(home, "slots"), env.Kept["DAGU_BROWSER_SLOTS_DIR"])
+
+	env = SortProfileEnv([]string{"DAGU_BROWSER_SLOTS_DIR=$HOME/slots"})
+	assert.Equal(t, "$HOME/slots", env.Kept["DAGU_BROWSER_SLOTS_DIR"])
+}
+
+// TestExposedCredential shows that a password of a URL in the environment is
+// found in JSON text, as written or escaped, so the report never prints it.
+func TestExposedCredential(t *testing.T) {
+	env := SortProfileEnv([]string{
+		"DAGU_LOG_DIR=https://dagu:pass-1@example.com/logs",
+		"DAGU_DAGS_DIR=https://dagu:a&b@example.com/dags",
+	})
+
+	name, exposed := env.ExposedCredential(`{"paths.log_dir": "/work/https:/dagu:pass-1@example.com/logs"}`)
+	assert.True(t, exposed)
+	assert.Equal(t, "DAGU_LOG_DIR", name)
+
+	name, exposed = env.ExposedCredential(`{"paths.dags_dir": "/work/https:/dagu:a\u0026b@example.com/dags"}`)
+	assert.True(t, exposed)
+	assert.Equal(t, "DAGU_DAGS_DIR", name)
+
+	_, exposed = env.ExposedCredential(`{"paths.log_dir": "/work/logs"}`)
+	assert.False(t, exposed)
 }

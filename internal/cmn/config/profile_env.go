@@ -4,10 +4,14 @@
 package config
 
 import (
+	"encoding/json"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // ProfileEnv sorts the DAGU_* variables of an environment by what Dagu
@@ -20,12 +24,30 @@ type ProfileEnv struct {
 	Credentials []string
 	// Unsupported names, sorted, the other DAGU_* variables.
 	Unsupported []string
+	// passwords holds, by variable, the passwords of the URLs in its value.
+	passwords map[string][]string
 }
 
 // urlWithPassword matches a URL whose user information holds a password,
 // such as https://user:token@example.com. The user information ends at the
 // last @ of the authority, as URL parsers take it, so it may hold an @.
-var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#\s]*:[^/?#\s]*@`)
+var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#\s]*:([^/?#\s]*)@`)
+
+// ExposedCredential returns the variable whose URL password the JSON text
+// holds, as written or escaped, such as in a path that Load resolved from a
+// variable holding a URL. It returns false when text holds none.
+func (e ProfileEnv) ExposedCredential(text string) (string, bool) {
+	for _, name := range slices.Sorted(maps.Keys(e.passwords)) {
+		for _, password := range e.passwords[name] {
+			fragment := ":" + password + "@"
+			escaped, _ := json.Marshal(fragment)
+			if strings.Contains(text, fragment) || strings.Contains(text, strings.Trim(string(escaped), `"`)) {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
 
 // envValueKind is how a process reads the value of a variable.
 type envValueKind int
@@ -35,6 +57,9 @@ const (
 	plainValue envValueKind = iota
 	// pathValue names a file or folder, relative to the working directory.
 	pathValue
+	// resolvedPathValue is a pathValue that Load also trims and expands ~
+	// and $VAR in, as fileutil.ResolvePath does.
+	resolvedPathValue
 	// commandValue names an executable: one on PATH, or a file when it
 	// holds a path separator.
 	commandValue
@@ -43,7 +68,7 @@ const (
 // workingDirSettings are the settings that Load takes relative to the working
 // directory without a path mark in the binding table.
 var workingDirSettings = map[string]envValueKind{
-	"browser.slots_dir":   pathValue,
+	"browser.slots_dir":   resolvedPathValue,
 	"tls.cert_file":       pathValue,
 	"tls.key_file":        pathValue,
 	"peer.cert_file":      pathValue,
@@ -60,7 +85,12 @@ var workingDirSettings = map[string]envValueKind{
 // reads the variables of the settings that `dagu config --values` lists,
 // DAGU_HOME, and the deprecated path variables.
 func SortProfileEnv(environ []string) ProfileEnv {
-	env := ProfileEnv{Kept: make(map[string]string), Credentials: []string{}, Unsupported: []string{}}
+	env := ProfileEnv{
+		Kept:        make(map[string]string),
+		Credentials: []string{},
+		Unsupported: []string{},
+		passwords:   make(map[string][]string),
+	}
 	readable := readableEnv()
 	prefix := strings.ToUpper(AppSlug) + "_"
 	for _, entry := range environ {
@@ -70,8 +100,14 @@ func SortProfileEnv(environ []string) ProfileEnv {
 			continue
 		}
 		kind, read := readable[key]
+		urls := urlWithPassword.FindAllStringSubmatch(value, -1)
+		for _, url := range urls {
+			if url[1] != "" {
+				env.passwords[name] = append(env.passwords[name], url[1])
+			}
+		}
 		switch {
-		case IsCredentialEnv(name) || urlWithPassword.MatchString(value):
+		case IsCredentialEnv(name) || len(urls) > 0:
 			env.Credentials = append(env.Credentials, name)
 		case !read:
 			env.Unsupported = append(env.Unsupported, name)
@@ -87,9 +123,20 @@ func SortProfileEnv(environ []string) ProfileEnv {
 // absoluteValue returns value, of a variable of kind, so that a process in
 // another working directory reads it the same.
 func absoluteValue(value string, kind envValueKind) string {
-	if strings.TrimSpace(value) == "" ||
-		kind == plainValue ||
-		kind == commandValue && !strings.ContainsAny(value, "/"+string(filepath.Separator)) {
+	switch {
+	case strings.TrimSpace(value) == "",
+		kind == plainValue,
+		kind == commandValue && !strings.ContainsAny(value, "/"+string(filepath.Separator)):
+		return value
+	case kind == resolvedPathValue:
+		// A $VAR stays unexpanded, since the variable it names may hold a
+		// credential.
+		if strings.Contains(value, "$") {
+			return value
+		}
+		if resolved, err := fileutil.ResolvePath(value); err == nil {
+			return resolved
+		}
 		return value
 	}
 	if abs, err := filepath.Abs(value); err == nil {

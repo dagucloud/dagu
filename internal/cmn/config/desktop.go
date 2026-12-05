@@ -137,11 +137,25 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 
 // ProfilePaths returns, by setting, the value of each paths.* setting of
 // paths that a desktop profile records: every one that has a value, except
-// paths.executable and the deprecated paths.docs_dir.
+// paths.executable, the deprecated paths.docs_dir, and the folders that
+// follow paths.data_dir unless the configuration sets them. Setting one of
+// those moves where projects keep their runs and ends the fallback to legacy
+// suspend flags.
 func ProfilePaths(paths PathsConfig) map[string]string {
 	values := pathSettingValues(paths)
 	delete(values, "paths.executable")
 	delete(values, "paths.docs_dir")
+	for setting, explicit := range map[string]bool{
+		"paths.dag_runs_dir":      paths.Explicit.DAGRunsDir,
+		"paths.dag_run_work_dir":  paths.Explicit.DAGRunWorkDir,
+		"paths.queue_dir":         paths.Explicit.QueueDir,
+		"paths.suspend_flags_dir": paths.Explicit.SuspendFlagsDir,
+		"paths.proc_dir":          paths.Explicit.ProcDir,
+	} {
+		if !explicit {
+			delete(values, setting)
+		}
+	}
 	maps.DeleteFunc(values, func(_, value string) bool { return value == "" })
 	return values
 }

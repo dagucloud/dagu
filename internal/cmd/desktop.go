@@ -99,23 +99,34 @@ marker does. It only reads, and prints no credential.`,
 }
 
 func runDesktopReport(cmd *cobra.Command, _ []string) error {
+	// Load makes path variables absolute in the environment, which can
+	// break a URL apart, so the report sorts them as the process got them.
+	env := config.SortProfileEnv(os.Environ())
 	cfg, _, err := loadCommandConfig(cmd, nil, config.WithoutDesktopProfile())
 	if err != nil {
 		return err
 	}
-	report, err := newDesktopReport(cmd.Context(), cfg, os.Environ())
+	report, err := newDesktopReport(cmd.Context(), cfg, env)
 	if err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(cmd.OutOrStdout())
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(report)
+	out, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	// A folder that Load resolved from a variable holding a URL with a
+	// password would show the password.
+	if name, exposed := env.ExposedCredential(string(out)); exposed {
+		return fmt.Errorf("%s holds a URL with a password, which the profile would show: remove it from the environment", name)
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(out))
+	return err
 }
 
 // newDesktopReport returns the report of the profile of cfg, which was
-// loaded from the environment environ. It reads the users folder at most
-// once and writes nothing.
-func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string) (*desktopReport, error) {
+// loaded from the environment that env sorts. It reads the users folder at
+// most once and writes nothing.
+func newDesktopReport(ctx context.Context, cfg *config.Config, env config.ProfileEnv) (*desktopReport, error) {
 	configFile := profileConfigFile(cfg)
 	profileID, err := desktop.NewProfileID(desktop.ProfilePaths{
 		DataDir:    cfg.Paths.DataDir,
@@ -159,7 +170,6 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string)
 			legacyFlagsDir = &legacy
 		}
 	}
-	env := config.SortProfileEnv(environ)
 	return &desktopReport{
 		ProfileID:             string(profileID),
 		ConfigFile:            configFile,

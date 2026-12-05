@@ -70,6 +70,8 @@ func TestDesktopReport(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, "data", "users"), report.Paths["paths.users_dir"])
 	assert.Equal(t, install.dagu.ProjectPath("logs"), report.Paths["paths.log_dir"])
 	assert.NotContains(t, report.Paths, "paths.executable")
+	assert.NotContains(t, report.Paths, "paths.dag_runs_dir", "a folder that follows paths.data_dir is not recorded")
+	assert.NotContains(t, report.Paths, "paths.suspend_flags_dir")
 	for setting, path := range report.Paths {
 		assert.True(t, filepath.IsAbs(path), "%s is %q", setting, path)
 	}
@@ -188,10 +190,29 @@ func TestDesktopReportLegacySuspendFlags(t *testing.T) {
 	require.NotNil(t, report.LegacySuspendFlagsDir)
 	assert.Equal(t, legacyDir, *report.LegacySuspendFlagsDir)
 
-	writeFile(t, filepath.Join(report.Paths["paths.suspend_flags_dir"], "nightly.suspend"), "")
+	writeFile(t, filepath.Join(home, "data", "suspend", "nightly.suspend"), "")
 	result = install.run(t, env, "desktop", "report")
 	result.ExpectExitCode(0)
 	assert.Nil(t, decodeReport(t, result).LegacySuspendFlagsDir)
+}
+
+// TestDesktopReportExposedPassword shows the report refusing a profile whose
+// folder would show the password of a URL that a path variable holds, and
+// naming the variable without its value.
+func TestDesktopReportExposedPassword(t *testing.T) {
+	t.Parallel()
+	install := newInstall(t, harness.Binary(t))
+	const password = "log-password-6d2b"
+
+	result := install.run(t, []string{
+		"DAGU_HOME=" + t.TempDir(),
+		"DAGU_LOG_DIR=https://dagu:" + password + "@example.com/logs",
+	}, "desktop", "report")
+
+	result.ExpectExitCode(1)
+	result.ExpectStderrContains("DAGU_LOG_DIR holds a URL with a password")
+	result.ExpectStdoutNotContains(password)
+	result.ExpectStderrNotContains(password)
 }
 
 // TestDesktopReportIgnoresDesktopProfile shows that a desktop binary reports
