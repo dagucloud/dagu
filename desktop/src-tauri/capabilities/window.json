@@ -1,0 +1,11 @@
+{
+  "identifier": "window",
+  "description": "The commands of the stream adapter, the only ones that pages of the Dagu window may call.",
+  "windows": ["dagu-*"],
+  "permissions": [
+    "allow-open-event-source",
+    "allow-open-web-socket",
+    "allow-send-web-socket",
+    "allow-close-stream"
+  ]
+}
