@@ -291,6 +291,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
 	}
 
+	errs = append(errs, remoteStepErrors(dag)...)
 	errs = append(errs, validateUntrustedOutputReferences(dag, steps)...)
 
 	// An empty list also makes the step scope; JSON keeps only this flag of it.
@@ -309,6 +310,47 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
 	dag.RunStartSecrets = runStartSecrets(dag, fields)
 	return errs
+}
+
+// remoteStepErrors rejects, in a DAG with an agent.run step, each step that runs
+// its process in a container or on another host. Spec 103 does not yet say
+// whether such a step is trusted, so the check fails closed until it does.
+func remoteStepErrors(dag *ir.DAG) ir.ErrorList {
+	if !dag.HasAgentRunStep() || dag.IsAgent() {
+		return nil
+	}
+	var errs ir.ErrorList
+	eachTrustStep(dag, func(path string, step *ir.Step) {
+		if where := remoteProcess(dag, step); where != "" {
+			errs = append(errs, ir.NewValidationError(path, nil,
+				fmt.Errorf("step %q runs its process %s, which a DAG with an agent.run step does not support yet", step.Name, where)))
+		}
+	})
+	return errs
+}
+
+// remoteProcess tells where the step runs its process when that is not on this
+// host, or returns "". An untrusted step with a remote harness already has the
+// error of validateStepTrust.
+func remoteProcess(dag *ir.DAG, step *ir.Step) string {
+	switch {
+	case step.Container != nil:
+		return "in a container"
+	case step.Nodes != nil:
+		return "on the nodes of the inventory"
+	}
+	switch step.ExecutorConfig.Type {
+	case "docker", "container":
+		return "in a container"
+	case "kubernetes", "k8s":
+		return "in a Kubernetes pod"
+	case "ssh":
+		return "on another host over SSH"
+	}
+	if name := remoteHarness(dag, step); name != "" && !step.IsUntrusted() {
+		return fmt.Sprintf("through the remote agent of the harness %q", name)
+	}
+	return ""
 }
 
 // taskFields returns the description of each task of an agent DAG as a field

@@ -2000,3 +2000,50 @@ tasks:
 		"field 'steps.review.action': " + agentRunRefused,
 	}, got)
 }
+
+// In a DAG with an agent.run step, a step that runs its process in a container
+// or on another host is refused: Spec 103 does not yet say whether such a step
+// is trusted. The same step in a DAG without agent.run does not get the error.
+func TestStepTrustAgentRunRemoteSteps(t *testing.T) {
+	t.Parallel()
+
+	const remoteHarness = `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+`
+	for _, tc := range []struct{ name, head, step, path, where string }{
+		{"step container", "", "    container: { image: alpine }\n    run: make\n", "steps[1]", "in a container"},
+		{"docker.run", "", "    action: docker.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a container"},
+		{"container.run", "", "    action: container.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a container"},
+		{"DAG container", "container: { image: alpine }\n", "    run: make\n", "steps[1]", "in a container"},
+		{"kubernetes.run", "", "    action: kubernetes.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a Kubernetes pod"},
+		{"ssh.run", "", "    action: ssh.run\n    with: { host: app, command: make }\n", "steps[1]", "on another host over SSH"},
+		{"DAG ssh", "ssh: { host: app, user: deploy }\n", "    run: make\n", "steps[1]", "on another host over SSH"},
+		{"nodes", "", "    nodes: web\n    run: make\n", "steps[1]", "on the nodes of the inventory"},
+		{"trusted remote harness", remoteHarness, "    untrusted: false\n    action: harness.run\n    with: { provider: adapter, prompt: hello }\n", "steps[1]", `through the remote agent of the harness "adapter"`},
+		{"foreach body", "", "    foreach:\n      items: [a]\n      steps:\n        - id: body\n          container: { image: alpine }\n          run: make\n", "steps[1].foreach.steps[0]", "in a container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			name := "build"
+			if tc.path != "steps[1]" {
+				name = "body"
+			}
+			want := "field '" + tc.path + "': step \"" + name + "\" runs its process " + tc.where +
+				", which a DAG with an agent.run step does not support yet"
+			_, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:"+trustAgentStep+"  - id: build\n"+tc.step)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+
+			_, err = loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: code\n    run: echo code\n  - id: build\n"+tc.step)
+			if err != nil {
+				assert.NotContains(t, err.Error(), "agent.run")
+			}
+		})
+	}
+}
