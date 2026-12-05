@@ -186,10 +186,12 @@ func TestDesktopUserRevoked(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, openTerminal(ctx, t, service))
 	status, _, _ = request(t, service.socket, http.MethodGet, service.socketAPI+"/dags", nil, nil)
 	assert.Equal(t, http.StatusOK, status)
+	// Each closes at its next check, 30 seconds after it opened at most.
+	revoked := time.After(40 * time.Second)
 	for _, closed := range open {
 		select {
 		case <-closed:
-		case <-ctx.Done():
+		case <-revoked:
 			t.Fatal("a stream opened before the demotion stayed open")
 		}
 	}

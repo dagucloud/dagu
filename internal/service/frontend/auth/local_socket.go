@@ -100,8 +100,9 @@ func serveSocketUser(w http.ResponseWriter, r *http.Request, socketUser SocketUs
 	w.Header().Set(generationHeader, generation)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	interval := recheckInterval
 	go func() {
-		ticker := time.NewTicker(recheckInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
