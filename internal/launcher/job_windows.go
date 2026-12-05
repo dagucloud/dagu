@@ -25,8 +25,8 @@ var breakawayFromJob atomic.Bool
 
 // LaunchOutsideJobs reports whether this process runs inside no job object,
 // so that ending a job ends no command it launches. When it does, each
-// command it launches afterwards also breaks away from a job that this
-// process joins later, and fails to start where that job forbids it.
+// command it launches afterwards also asks to break away from a job that
+// this process joins later.
 func LaunchOutsideJobs() (bool, error) {
 	inJob, err := isInJob(windows.CurrentProcess())
 	if err != nil || inJob {
