@@ -328,65 +328,41 @@ func writeProcFileAtomic(path string, data []byte) error {
 	return writeProcFileAtomicWithCreateTemp(path, data, os.CreateTemp)
 }
 
-type createProcTempFileFunc func(dir, pattern string) (*os.File, error)
-
-func writeProcFileAtomicWithCreateTemp(path string, data []byte, createTemp createProcTempFileFunc) error {
+// writeProcFileAtomicWithCreateTemp retries the write while another process
+// prunes the proc directory under it (the directory is removed once its last
+// proc file is gone). Windows sharing violations are retried inside fileutil,
+// so only that race is handled here.
+func writeProcFileAtomicWithCreateTemp(path string, data []byte, createTemp fileutil.CreateTempFunc) error {
 	var lastErr error
 	for attempt := range procFileRetries {
-		if err := writeProcFileAtomicOnce(path, data, createTemp); err != nil {
-			if !errors.Is(err, os.ErrNotExist) && !fileutil.IsTransientFileError(err) {
-				return err
-			}
-			lastErr = err
-			time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
-			continue
+		err := writeProcFileAtomicOnce(path, data, createTemp)
+		if err == nil {
+			return nil
 		}
-		return nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		lastErr = err
+		time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
 	}
 	return lastErr
 }
 
-func writeProcFileAtomicOnce(path string, data []byte, createTemp createProcTempFileFunc) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+// writeProcFileAtomicOnce skips the directory fsync: a heartbeat is rewritten
+// every few seconds, so one lost to a host crash is replaced by the next.
+func writeProcFileAtomicOnce(path string, data []byte, createTemp fileutil.CreateTempFunc) error {
+	if err := fileutil.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	tmpFile, err := createTemp(dir, filepath.Base(path)+".tmp.*")
-	if err != nil {
-		// Another process prunes the directory once its last proc file is
-		// gone. When that races the create, macOS reports EINVAL instead of
-		// ENOENT; both mean the directory vanished, so the write is retried.
+	return fileutil.WriteFileAtomicNoDirSync(path, data, 0o600, func(dir, pattern string) (*os.File, error) {
+		f, err := createTemp(dir, pattern)
 		if errors.Is(err, syscall.EINVAL) {
-			return fmt.Errorf("proc directory removed during create: %w: %w", os.ErrNotExist, err)
+			// macOS reports EINVAL instead of ENOENT when the directory is
+			// removed during the create; both mean the directory vanished.
+			return nil, fmt.Errorf("proc directory removed during create: %w: %w", os.ErrNotExist, err)
 		}
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		cleanup()
-		return err
-	}
-	if err := tmpFile.Chmod(0o600); err != nil {
-		_ = tmpFile.Close()
-		cleanup()
-		return err
-	}
-	if err := fileutil.Sync(tmpFile); err != nil {
-		_ = tmpFile.Close()
-		cleanup()
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := fileutil.ReplaceFile(tmpPath, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+		return f, err
+	})
 }
 
 func removeProcFile(path string) error {
