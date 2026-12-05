@@ -1121,12 +1121,85 @@ func TestRetryDAGRun_BoundToAttempt(t *testing.T) {
 			if tt.wantReason == "" {
 				require.NoError(t, err)
 				require.Len(t, recorder.dispatched, 1)
+				require.Equal(t, tt.attemptID, recorder.dispatched[0].ExpectedAttemptID)
 				return
 			}
 			requireAttemptConflict(t, err, tt.wantReason, fixture.latest)
 			require.Empty(t, recorder.dispatched)
 		})
 	}
+}
+
+// The coordinator refuses a bound retry when a newer attempt appeared after
+// the API's check, here one whose status is not written yet, so run reads
+// still show the bound attempt as latest. The API answers that refusal as
+// the conflict naming the newer attempt.
+func TestRetryDAGRun_DistributedRetryLosesToNewerAttempt(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	newer, err := fixture.repository.CreateAttempt(t.Context(), fixture.dag, time.Now(), "bound-run", persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	recorder := &retryCoordinatorRecorder{dispatchErr: errors.New("failed to prepare attempt: superseded")}
+	a := &API{
+		dagRunRepository: fixture.repository,
+		config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
+			config.PermissionRunDAGs: true,
+		}}},
+		coordinatorCli:  recorder,
+		defaultExecMode: config.ExecutionModeLocal,
+	}
+
+	_, err = a.RetryDAGRun(t.Context(), openapiv1.RetryDAGRunRequestObject{
+		Name: fixture.dag.Name, DagRunId: "bound-run",
+		Body: &openapiv1.RetryDAGRunJSONRequestBody{DagRunId: "bound-run", AttemptId: &fixture.latest},
+	})
+
+	requireAttemptConflict(t, err, "attempt_superseded", newer.ID())
+	require.Len(t, recorder.dispatched, 1)
+	require.Equal(t, fixture.latest, recorder.dispatched[0].ExpectedAttemptID)
+}
+
+// A dequeued attempt is hidden from run reads but still belongs to the run,
+// so naming it is a superseded attempt, not an unknown one.
+func TestRetryDAGRun_HiddenAttemptIsSuperseded(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	attempts, err := fixture.repository.ListAttempts(t.Context(), ir.NewDAGRunRef(fixture.dag.Name, "bound-run"))
+	require.NoError(t, err)
+	require.Equal(t, fixture.latest, attempts[0].ID())
+	require.NoError(t, attempts[0].Hide(t.Context()))
+	a := &API{
+		dagRunRepository: fixture.repository,
+		config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
+			config.PermissionRunDAGs: true,
+		}}},
+		coordinatorCli:  &retryCoordinatorRecorder{},
+		defaultExecMode: config.ExecutionModeLocal,
+	}
+
+	_, err = a.RetryDAGRun(t.Context(), openapiv1.RetryDAGRunRequestObject{
+		Name: fixture.dag.Name, DagRunId: "bound-run",
+		Body: &openapiv1.RetryDAGRunJSONRequestBody{DagRunId: "bound-run", AttemptId: &fixture.latest},
+	})
+
+	requireAttemptConflict(t, err, "attempt_superseded", fixture.earlier)
+}
+
+func TestRetryDAGRun_RejectsBlankAttemptID(t *testing.T) {
+	t.Parallel()
+	a := &API{config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
+		config.PermissionRunDAGs: true,
+	}}}}
+	blank := "  "
+
+	_, err := a.RetryDAGRun(t.Context(), openapiv1.RetryDAGRunRequestObject{
+		Name: "bound_retry_dag", DagRunId: "bound-run",
+		Body: &openapiv1.RetryDAGRunJSONRequestBody{DagRunId: "bound-run", AttemptId: &blank},
+	})
+
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
 }
 
 // A queued retry admits the attempt it checked only while that attempt is the

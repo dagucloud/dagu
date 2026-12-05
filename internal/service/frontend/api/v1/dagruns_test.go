@@ -2605,6 +2605,42 @@ steps:
 	require.True(t, status.RetryDisabled)
 }
 
+// A local retry bound to attempt A reserves its attempt in the retry process
+// only while A is the newest. A newer attempt that appeared after the API's
+// check, here one whose status is not written yet, makes the retry answer the
+// conflict and create nothing.
+func TestRetryDAGRunBoundLocalRetryLosesToNewerAttempt(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dag := server.DAG(t, `
+name: bound_local_retry_dag
+steps:
+  - name: main
+    run: echo hi
+`)
+	ref := seedLatestDAGRunStatus(t, server, dag.DAG, "bound-run", ir.Failed, seedDAGRunStatusOptions{errorText: "failed"})
+	earlier, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	require.NoError(t, err)
+	earlierID := earlier.ID()
+	newer, err := server.DAGRunRepository.CreateAttempt(server.Context, dag.DAG, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+
+	resp := server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", dag.Name, ref.ID),
+		api.RetryDAGRunJSONRequestBody{DagRunId: ref.ID, AttemptId: &earlierID},
+	).ExpectStatus(http.StatusConflict).Send(t)
+
+	var body api.RetryConflictError
+	resp.Unmarshal(t, &body)
+	require.Equal(t, &api.RetryConflictDetails{
+		Reason:    api.RetryConflictDetailsReasonAttemptSuperseded,
+		AttemptId: newer.ID(),
+	}, body.Details)
+	attempts, err := server.DAGRunRepository.ListAttempts(server.Context, ref)
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+}
+
 func TestGetSubDAGRunsIncludesTopLevelDagEnqueueRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

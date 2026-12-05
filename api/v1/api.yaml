@@ -4412,7 +4412,8 @@ paths:
                     - description: "Optional. Persisted child DAG-run containing the step. Requires stepName; the path and dagRunId remain the root DAG-run."
                 attemptId:
                   type: string
-                  description: "Optional. Attempt of the DAG-run the retry is based on, as the run details report it. The retry is refused with 409 when it is not the run's latest attempt; details.reason is attempt_superseded for an earlier attempt of the run and attempt_not_found otherwise, and details.attemptId is the latest attempt."
+                  minLength: 1
+                  description: "Optional. Attempt of the root DAG-run the retry is based on, as the run details report it; with subDAGRunId too, it names the root run's attempt, since the retry creates a new attempt of the root run. The retry starts only while it is the run's latest attempt, checked where the retry reserves its new attempt; otherwise it is refused with 409 and RetryConflictDetails. Must not be blank."
               not:
                 allOf:
                   - anyOf:
@@ -4444,7 +4445,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/RetryConflictError"
         default:
           description: "Generic error response"
           content:
@@ -18057,6 +18058,38 @@ components:
       required:
         - code
         - message
+
+    RetryConflictError:
+      type: object
+      description: "Error response for a refused retry"
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: "Short error message"
+        details:
+          $ref: "#/components/schemas/RetryConflictDetails"
+      required:
+        - code
+        - message
+
+    RetryConflictDetails:
+      type: object
+      description: "Present when the retry names an attemptId that is not the DAG-run's latest attempt"
+      properties:
+        reason:
+          type: string
+          enum:
+            - attempt_superseded
+            - attempt_not_found
+          description: "attempt_superseded when attemptId is an earlier attempt of the DAG-run, attempt_not_found when the DAG-run has no such attempt"
+        attemptId:
+          type: string
+          description: "Latest attempt of the DAG-run"
+      required:
+        - reason
+        - attemptId
 
     TimeoutError:
       type: object

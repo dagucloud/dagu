@@ -49,6 +49,7 @@ import (
 	spectypes "github.com/dagucloud/dagu/v2/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/parser"
+	"github.com/google/uuid"
 )
 
 var filenameUnsafeChars = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
@@ -3226,6 +3227,13 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 		subDAGRunID = valueOf(request.Body.SubDAGRunId)
 		includeDownstream = valueOf(request.Body.IncludeDownstream)
 		bypassPreconditions = valueOf(request.Body.BypassPreconditions)
+		if request.Body.AttemptId != nil && strings.TrimSpace(*request.Body.AttemptId) == "" {
+			return nil, &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Code:       api.ErrorCodeBadRequest,
+				Message:    "attemptId must not be blank",
+			}
+		}
 		expectedAttemptID = valueOf(request.Body.AttemptId)
 	}
 	if subDAGRunID != "" && stepName == "" {
@@ -3341,10 +3349,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
 		return retryDAGRunResult{}, err
 	}
-	// A queued retry repeats this check atomically: its compare-and-swap
-	// accepts only this attempt as the latest one. A retry launched here or
-	// dispatched to a worker creates its attempt in another process, so an
-	// attempt created after this check and before that one is not detected.
+	// Each path below repeats this check atomically where the retry's attempt
+	// is reserved: the queue admission's compare-and-swap, and the attempt
+	// creation of the retry process or the coordinator.
 	if err := a.requireLatestAttempt(ctx, prevStatus.DAGRun(), prevStatus.AttemptID, expectedAttemptID); err != nil {
 		return retryDAGRunResult{}, err
 	}
@@ -3426,6 +3433,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			executor.WithPreviousStatus(prevStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
 			executor.WithSkills(ir.SkillEntries(dag)),
+			executor.WithExpectedAttemptID(expectedAttemptID),
 		}
 		// A retry that resumes agent sessions goes to the worker that holds them.
 		owner := ir.RetryAgentOwnerWorkerID(prevStatus, stepName, includeDownstream)
@@ -3470,6 +3478,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		)
 
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
+			if conflict := a.recheckLatestAttempt(ctx, prevStatus.DAGRun(), expectedAttemptID); conflict != nil {
+				return retryDAGRunResult{}, conflict
+			}
 			if worker != "" {
 				err = workerDispatchError(err)
 			}
@@ -3489,22 +3500,35 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		return retryDAGRunResult{}, fmt.Errorf("error preparing DAG retry env: %w", err)
 	}
 
-	spec := a.subCmdBuilder.Retry(prepared, launcher.RetryOptions{
+	retryOpts := launcher.RetryOptions{
 		DAGRunID:            retryDagRunID,
 		Step:                stepName,
 		IncludeDownstream:   includeDownstream,
 		BypassPreconditions: bypassPreconditions,
 		RetryPath:           retryPath,
 		TriggerActor:        triggerActorFromContext(ctx),
-	})
+		ExpectedAttemptID:   expectedAttemptID,
+	}
+	if expectedAttemptID != "" {
+		// A named attempt shows when the bound retry has reserved its attempt.
+		retryOpts.AttemptID = uuid.NewString()
+	}
+	spec := a.subCmdBuilder.Retry(prepared, retryOpts)
 	spec.Env = append(spec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
-	if err := launcher.Start(ctx, spec); err != nil {
+	started, err := launcher.StartProcess(ctx, spec)
+	if err != nil {
 		return retryDAGRunResult{}, fmt.Errorf("error retrying DAG: %w", err)
 	}
 
-	// Wait briefly for the retry process to start, matching the pattern used
-	// by the start endpoint to confirm the subprocess launched successfully.
-	a.waitForRetryStarted(ctx, dag, retryDagRunID)
+	if expectedAttemptID != "" {
+		if err := a.waitForBoundRetry(ctx, prevStatus.DAGRun(), retryOpts.AttemptID, expectedAttemptID, started.Done); err != nil {
+			return retryDAGRunResult{}, err
+		}
+	} else {
+		// Wait briefly for the retry process to start, matching the pattern used
+		// by the start endpoint to confirm the subprocess launched successfully.
+		a.waitForRetryStarted(ctx, dag, retryDagRunID)
+	}
 
 	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, false)
 	return retryDAGRunResult{}, nil
@@ -3514,6 +3538,13 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 const (
 	retryReasonAttemptSuperseded = "attempt_superseded"
 	retryReasonAttemptNotFound   = "attempt_not_found"
+)
+
+// A bound retry process reserves its attempt after it waits for the
+// previous run's process to release the run, which takes up to 10 seconds.
+const (
+	boundRetryReserveTimeout      = 15 * time.Second
+	boundRetryReservePollInterval = 100 * time.Millisecond
 )
 
 func retryDisabledError(err error) *Error {
@@ -3536,7 +3567,7 @@ func retryPathRequestError(err error) error {
 // when capacity is available.
 func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG, expectedAttemptID string) error {
 	eventCtx := a.withEventContext(ctx)
-	opts := queue.EnqueueRetryOptions{Processes: a.procRepository}
+	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, BindAttempt: expectedAttemptID != ""}
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		opts.TriggerActor = &actor
 	}
@@ -3561,22 +3592,19 @@ func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir
 
 // requireLatestAttempt refuses a retry bound to expectedID unless it names
 // latestID, the latest attempt of dagRun. An empty expectedID binds nothing.
-// The conflict names the latest attempt and tells an earlier attempt of the
-// run from an ID the run never had.
+// The conflict names the latest attempt and tells an attempt of the run,
+// hidden ones included, from an ID the run never had.
 func (a *API) requireLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, latestID, expectedID string) error {
 	if expectedID == "" || expectedID == latestID {
 		return nil
 	}
-	attempts, err := a.dagRunRepository.ListAttempts(ctx, dagRun)
+	known, err := a.dagRunRepository.AttemptExists(ctx, dagRun, expectedID)
 	if err != nil {
-		return fmt.Errorf("error listing attempts: %w", err)
+		return fmt.Errorf("error looking up attempt: %w", err)
 	}
 	reason := retryReasonAttemptNotFound
-	for _, attempt := range attempts {
-		if attempt.ID() == expectedID {
-			reason = retryReasonAttemptSuperseded
-			break
-		}
+	if known {
+		reason = retryReasonAttemptSuperseded
 	}
 	return &Error{
 		HTTPStatus: http.StatusConflict,
@@ -3587,17 +3615,45 @@ func (a *API) requireLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, lat
 }
 
 // recheckLatestAttempt returns the conflict for a retry bound to expectedID
-// whose queued admission lost to a newer attempt. It returns nil when no
-// attempt is bound, the attempt is still the latest, or the run cannot be read.
+// that failed to reserve its attempt because a newer one exists, counting an
+// attempt whose status is not written yet. It returns nil when no attempt is
+// bound, the attempt is still the newest, or the run cannot be read.
 func (a *API) recheckLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, expectedID string) error {
 	if expectedID == "" {
 		return nil
 	}
-	latest, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
-	if err != nil {
+	attempts, err := a.dagRunRepository.ListAttempts(ctx, dagRun)
+	if err != nil || len(attempts) == 0 {
 		return nil
 	}
-	return a.requireLatestAttempt(ctx, dagRun, latest.ID(), expectedID)
+	return a.requireLatestAttempt(ctx, dagRun, attempts[0].ID(), expectedID)
+}
+
+// waitForBoundRetry waits until a bound retry process reserves attemptID or
+// exits. An exit after a newer attempt replaced expectedID answers the
+// conflict; other outcomes are left to the run, as for an unbound retry.
+func (a *API) waitForBoundRetry(ctx context.Context, dagRun ir.DAGRunRef, attemptID, expectedID string, done <-chan error) error {
+	timer := time.NewTimer(boundRetryReserveTimeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(boundRetryReservePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
+			return nil
+		case exitErr := <-done:
+			if exitErr == nil {
+				return nil
+			}
+			return a.recheckLatestAttempt(ctx, dagRun, expectedID)
+		case <-ticker.C:
+			if reserved, _ := a.dagRunRepository.AttemptExists(ctx, dagRun, attemptID); reserved {
+				return nil
+			}
+		}
+	}
 }
 
 func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName string, includeDownstream, bypassPreconditions, distributed bool) {

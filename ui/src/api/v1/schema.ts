@@ -6711,6 +6711,23 @@ export interface components {
             /** @description Additional error details */
             details?: Record<string, never>;
         };
+        /** @description Error response for a refused retry */
+        RetryConflictError: {
+            code: components["schemas"]["ErrorCode"];
+            /** @description Short error message */
+            message: string;
+            details?: components["schemas"]["RetryConflictDetails"];
+        };
+        /** @description Present when the retry names an attemptId that is not the DAG-run's latest attempt */
+        RetryConflictDetails: {
+            /**
+             * @description attempt_superseded when attemptId is an earlier attempt of the DAG-run, attempt_not_found when the DAG-run has no such attempt
+             * @enum {string}
+             */
+            reason: RetryConflictDetailsReason;
+            /** @description Latest attempt of the DAG-run */
+            attemptId: string;
+        };
         /** @description Timeout error response with DAG run tracking information */
         TimeoutError: components["schemas"]["Error"] & {
             dagRunId: components["schemas"]["DAGRunId"] & unknown;
@@ -16978,7 +16995,7 @@ export interface operations {
                     /** @description Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply. */
                     bypassPreconditions?: boolean;
                     subDAGRunId?: components["schemas"]["DAGRunId"] & unknown;
-                    /** @description Optional. Attempt of the DAG-run the retry is based on, as the run details report it. The retry is refused with 409 when it is not the run's latest attempt; details.reason is attempt_superseded for an earlier attempt of the run and attempt_not_found otherwise, and details.attemptId is the latest attempt. */
+                    /** @description Optional. Attempt of the root DAG-run the retry is based on, as the run details report it; with subDAGRunId too, it names the root run's attempt, since the retry creates a new attempt of the root run. The retry starts only while it is the run's latest attempt, checked where the retry reserves its new attempt; otherwise it is refused with 409 and RetryConflictDetails. Must not be blank. */
                     attemptId?: string;
                 };
             };
@@ -16997,7 +17014,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["RetryConflictError"];
                 };
             };
             /** @description Generic error response */
@@ -31994,6 +32011,10 @@ export enum DAGSlotStatus {
     succeeded = "succeeded",
     failed = "failed",
     active = "active"
+}
+export enum RetryConflictDetailsReason {
+    attempt_superseded = "attempt_superseded",
+    attempt_not_found = "attempt_not_found"
 }
 export enum ErrorCode {
     forbidden = "forbidden",
