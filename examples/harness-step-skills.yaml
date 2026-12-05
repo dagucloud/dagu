@@ -1,0 +1,14 @@
+# Agent Skills are provisioned locally for the named harness step.
+# Review skill sources before running; use a full commit SHA for reproducibility.
+# Generated .agents/skills directories are project files; exclude them from
+# version control if they should not be committed by the agent.
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: opencode
+      managed: false
+      skills:
+        - source: obra/superpowers
+          name: test-driven-development
+      prompt: Implement the approved plan using test-driven development.

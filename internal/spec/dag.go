@@ -1248,6 +1248,9 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		if err := inferHarnessSkillTools(s.result); err != nil {
+			s.errs = append(s.errs, err)
+		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)
 		}
@@ -3643,6 +3646,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}
 
 	config := cloneMap(d.Harness)
+	if _, ok := config["skills"]; ok {
+		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)

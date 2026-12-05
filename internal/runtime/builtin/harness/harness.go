@@ -80,6 +80,7 @@ type harnessExecutor struct {
 	stderrTail             *executor.TailWriter
 	step                   ir.Step
 	configs                []providerConfig
+	skills                 []ir.HarnessSkill
 	prompt                 string
 	script                 string // piped to stdin if present
 	workDir                string
@@ -297,6 +298,12 @@ func (e *harnessExecutor) pushBackPrompt() string {
 
 // Run tries providers in order and publishes only the successful attempt's output.
 func (e *harnessExecutor) Run(ctx context.Context) error {
+	if len(e.skills) > 0 {
+		if err := e.provisionSkills(ctx); err != nil {
+			e.exitCode = 1
+			return err
+		}
+	}
 	var lastErr error
 
 	for i, cfg := range e.configs {
@@ -1003,6 +1010,7 @@ func (e *harnessExecutor) stderrWriter() io.Writer {
 var reservedKeys = map[string]bool{
 	"provider":       true,
 	"fallback":       true,
+	"skills":         true,
 	"managed":        true,
 	acpPermissionKey: true,
 }
@@ -1084,7 +1092,16 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
+	var skills []ir.HarnessSkill
+	if raw, ok := step.ExecutorConfig.Config["skills"]; ok {
+		var err error
+		skills, err = ir.ParseHarnessSkills(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cfg := normalizeConfigMap(step.ExecutorConfig.Config)
+	delete(cfg, "skills")
 	var defs ir.HarnessDefinitions
 	env := runtime.GetEnv(ctx)
 	if env.DAG != nil {
@@ -1097,12 +1114,23 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
 
 	prompt := extractPrompt(step)
+	if len(skills) > 0 {
+		for i := range configs {
+			if configs[i].name != "opencode" || configs[i].definition != nil || configs[i].required {
+				return nil, fmt.Errorf("harness: skills require a host-local OpenCode CLI provider (managed: false)")
+			}
+			configs[i].managed = false
+			configs[i].modeReason = "declared skills require the local CLI"
+		}
+		prompt = skillPrompt(prompt, skills)
+	}
 
 	return &harnessExecutor{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		step:    step,
 		configs: configs,
+		skills:  skills,
 		prompt:  prompt,
 		script:  step.Script,
 		workDir: env.WorkingDir,
@@ -1442,6 +1470,9 @@ func validateProviderConfig(cfg map[string]any, allowFallback bool) error {
 		return fmt.Errorf("harness: config.prompt_args is not supported; define a named harness under top-level harnesses and reference it via config.provider")
 	}
 	if !allowFallback {
+		if _, exists := cfg["skills"]; exists {
+			return fmt.Errorf("harness: declare skills on the step, not inside fallback providers")
+		}
 		if _, exists := cfg["fallback"]; exists {
 			return fmt.Errorf("harness: config.fallback is not supported inside fallback providers")
 		}

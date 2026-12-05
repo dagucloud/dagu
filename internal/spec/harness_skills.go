@@ -1,0 +1,130 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// inferHarnessSkillTools runs after steps and inherited defaults are composed.
+func inferHarnessSkillTools(dag *ir.DAG) error {
+	steps := slices.Clone(dag.Steps)
+	for _, handler := range []*ir.Step{
+		dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success,
+		dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait,
+	} {
+		if handler != nil {
+			steps = append(steps, *handler)
+		}
+	}
+	needed := false
+	for _, step := range steps {
+		if step.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		cfg := step.ExecutorConfig.Config
+		raw, ok := cfg["skills"]
+		if !ok {
+			continue
+		}
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err != nil {
+			return fmt.Errorf("step %q with.skills: %w", step.Name, err)
+		}
+		if len(skills) == 0 {
+			continue
+		}
+		if dag.Container != nil || step.Container != nil || step.Nodes != nil {
+			return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
+		}
+		if err := validateSkillProvider(dag.Harnesses, cfg); err != nil {
+			return fmt.Errorf("step %q: %w", step.Name, err)
+		}
+		fallbacks, err := extractHarnessFallback(cloneMap(cfg))
+		if err != nil {
+			return err
+		}
+		for _, fallback := range fallbacks {
+			if _, ok := fallback["skills"]; ok {
+				return fmt.Errorf("step %q: declare skills on the step, not the fallback", step.Name)
+			}
+			if err := validateSkillProvider(dag.Harnesses, fallback); err != nil {
+				return fmt.Errorf("step %q fallback: %w", step.Name, err)
+			}
+		}
+		needed = true
+	}
+	if !needed {
+		return nil
+	}
+	return addHarnessSkillNode(dag)
+}
+
+func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any) error {
+	if cfg["provider"] != "opencode" || !ir.IsEffectiveBuiltinCLIHarnessProvider("opencode", defs) || cfg["managed"] == true {
+		return fmt.Errorf("skills require the built-in host-local OpenCode CLI provider (managed: false)")
+	}
+	return nil
+}
+
+func addHarnessSkillNode(dag *ir.DAG) error {
+	cfg := ir.ToolConfig{Provider: "aqua"}
+	if dag.Tools != nil {
+		cfg = *dag.Tools
+		cfg.Packages = slices.Clone(cfg.Packages)
+	}
+	commands := []string{"node", "npm", "npx"}
+	nodeIndex := -1
+	for i, pkg := range cfg.Packages {
+		if pkg.Package == "nodejs/node" {
+			if nodeIndex != -1 {
+				return fmt.Errorf("harness skills require a single nodejs/node package")
+			}
+			nodeIndex = i
+			continue
+		}
+		for _, command := range pkg.Commands {
+			if slices.Contains(commands, command) {
+				return fmt.Errorf("harness skills require %q from nodejs/node", command)
+			}
+		}
+	}
+	if nodeIndex == -1 {
+		cfg.Packages = append(cfg.Packages, ir.ToolPackage{
+			Name: "node", Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, Commands: commands,
+		})
+	} else {
+		pkg := &cfg.Packages[nodeIndex]
+		if !compatibleSkillNode(pkg.Version) {
+			return fmt.Errorf("harness skills require Node.js >= 22.20.0, got %q", pkg.Version)
+		}
+		if len(pkg.Commands) > 0 {
+			pkg.Commands = slices.Clone(pkg.Commands)
+			for _, command := range commands {
+				if !slices.Contains(pkg.Commands, command) {
+					pkg.Commands = append(pkg.Commands, command)
+				}
+			}
+		}
+	}
+	dag.Tools = &cfg
+	return nil
+}
+
+func compatibleSkillNode(version string) bool {
+	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
+	if len(parts) != 3 {
+		return false
+	}
+	major, e1 := strconv.Atoi(parts[0])
+	minor, e2 := strconv.Atoi(parts[1])
+	patch, e3 := strconv.Atoi(parts[2])
+	return e1 == nil && e2 == nil && e3 == nil && minor >= 0 && patch >= 0 &&
+		(major > 22 || major == 22 && minor >= 20)
+}
