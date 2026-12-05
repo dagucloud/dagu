@@ -30,11 +30,11 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use credentials::Keychain;
-pub(crate) use ipc::{NOT_RUNNING, send};
+use credentials::{Keychain, Store};
+pub(crate) use ipc::{NOT_RUNNING, keep, send};
 pub(crate) use launch::{is_dagu_variable, url_port};
 #[cfg(unix)]
-pub(crate) use os::{account_home, connect_as_user, owned_folder};
+pub(crate) use os::{account_home, account_name, connect_as_user, owned_folder};
 pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
 use supervisor::Supervisor;
 pub(crate) use supervisor::{Command, State, Status};
@@ -63,9 +63,17 @@ fn serve() -> io::Result<()> {
         return Ok(());
     };
     let listener = os::listen(&paths.run)?;
+    let settings = paths.settings.clone();
     let (supervisor, requests) =
         Supervisor::new(paths, std::env::vars_os().collect(), Box::new(Keychain));
-    ipc::serve(listener, move |command| requests.send(command));
+    ipc::serve(listener, move |command, keep| {
+        // The host keeps the items it reads, so that the keychain lets it
+        // read them without asking.
+        if !keep.is_empty() {
+            credentials::keep(&settings, &keep, |name, value| Keychain.set(name, value))?;
+        }
+        requests.send(command)
+    });
     supervisor.run();
     Ok(())
 }

@@ -15,7 +15,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use super::{login, poll_now, restart, save, tell};
-use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
+use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings};
 use crate::service::{desktop_folder, settings_file};
 use crate::window::{self, Locator};
@@ -194,7 +194,8 @@ fn set_browser_password(app: &AppHandle, user_id: &str) -> Result<String, String
     ))
 }
 
-fn new_password() -> Result<String, String> {
+/// Returns a new browser password.
+pub(crate) fn new_password() -> Result<String, String> {
     // Bytes from limit up would favor the first characters, so they are
     // left out.
     let limit = 256 - 256 % PASSWORD_ALPHABET.len();

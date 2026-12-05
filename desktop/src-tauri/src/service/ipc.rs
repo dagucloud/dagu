@@ -8,10 +8,15 @@
 //!
 //! ```text
 //! -> {"command": "start" | "stop" | "restart" | "status"}
+//! -> {"command": "restart", "keep": {"DAGU_AUTH_TOKEN_SECRET": "..."}}
 //! <- {"status": {"state": "running", "url": "http://127.0.0.1:8080", ...}}
 //! <- {"error": "Cannot read Dagu Desktop settings ..."}
 //! ```
+//!
+//! `keep` hands the host shell credentials to keep in the keychain before
+//! the command, so that the items belong to the host, which reads them.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::thread;
@@ -22,8 +27,9 @@ use serde::{Deserialize, Serialize};
 use super::os;
 use super::supervisor::{Command, Status};
 
-/// The longest request line that the host reads.
-const MAX_REQUEST_SIZE: u64 = 4 << 10;
+/// The longest request line that the host reads, with the credentials to
+/// keep.
+const MAX_REQUEST_SIZE: u64 = 64 << 10;
 /// The longest response line that the app reads.
 const MAX_RESPONSE_SIZE: u64 = 64 << 10;
 /// The pause after a failed accept, so that a lasting error does not spin.
@@ -34,6 +40,9 @@ pub(crate) const NOT_RUNNING: &str = "The Dagu Desktop service is not running.";
 #[derive(Deserialize, Serialize)]
 struct Request {
     command: Command,
+    /// Shell credentials to keep in the keychain, by variable name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    keep: BTreeMap<String, String>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -44,11 +53,12 @@ struct Response {
     error: Option<String>,
 }
 
-/// Answers each connection of listener with handle, on a thread of its
-/// own, until the process ends.
+/// Answers each connection of listener with handle, which gets the command
+/// and the credentials to keep, on a thread of its own, until the process
+/// ends.
 pub(super) fn serve<H>(mut listener: os::Listener, handle: H)
 where
-    H: Fn(Command) -> Result<Status, String> + Clone + Send + 'static,
+    H: Fn(Command, BTreeMap<String, String>) -> Result<Status, String> + Clone + Send + 'static,
 {
     thread::spawn(move || {
         loop {
@@ -72,12 +82,12 @@ where
 
 fn answer(
     mut connection: os::Connection,
-    handle: &impl Fn(Command) -> Result<Status, String>,
+    handle: &impl Fn(Command, BTreeMap<String, String>) -> Result<Status, String>,
 ) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new(Read::by_ref(&mut connection).take(MAX_REQUEST_SIZE)).read_line(&mut line)?;
     let response = match serde_json::from_str::<Request>(&line) {
-        Ok(request) => match handle(request.command) {
+        Ok(request) => match handle(request.command, request.keep) {
             Ok(status) => Response {
                 status: Some(status),
                 ..Response::default()
@@ -100,19 +110,35 @@ fn answer(
 /// Sends command to the host of the user, and returns the status that
 /// follows it, or why the host did not answer or refused.
 pub(crate) fn send(command: Command) -> Result<Status, String> {
-    let desktop = os::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
-    exchange(&desktop.join("run"), command)
+    send_request(Request {
+        command,
+        keep: BTreeMap::new(),
+    })
 }
 
-/// Sends command to the host whose runtime folder is run.
-fn exchange(run: &Path, command: Command) -> Result<Status, String> {
+/// Has the host of the user keep credentials, by variable name, in the
+/// keychain for the service, and restart the service so that it gets them.
+pub(crate) fn keep(credentials: BTreeMap<String, String>) -> Result<Status, String> {
+    send_request(Request {
+        command: Command::Restart,
+        keep: credentials,
+    })
+}
+
+fn send_request(request: Request) -> Result<Status, String> {
+    let desktop = os::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    exchange(&desktop.join("run"), &request)
+}
+
+/// Sends request to the host whose runtime folder is run.
+fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
     let unreachable = |err: io::Error| match err.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => NOT_RUNNING.to_owned(),
         _ => format!("Cannot reach the Dagu Desktop service: {err}"),
     };
     let mut connection = os::connect(run).map_err(unreachable)?;
-    let mut data = serde_json::to_vec(&Request { command }).map_err(|err| err.to_string())?;
+    let mut data = serde_json::to_vec(request).map_err(|err| err.to_string())?;
     data.push(b'\n');
     connection.write_all(&data).map_err(unreachable)?;
     let mut line = String::new();
@@ -149,14 +175,25 @@ mod tests {
     use crate::service::supervisor::State;
     use crate::service::testing::TestDir;
 
+    fn plain(command: Command) -> Request {
+        Request {
+            command,
+            keep: BTreeMap::new(),
+        }
+    }
+
     #[test]
     fn serve_answers_requests() {
         let dir = TestDir::new();
         let run = dir.0.join("run");
-        assert_eq!(exchange(&run, Command::Status).unwrap_err(), NOT_RUNNING);
+        let asking = plain(Command::Status);
+        assert_eq!(exchange(&run, &asking).unwrap_err(), NOT_RUNNING);
         let listener = os::listen(&run).unwrap();
-        serve(listener, |command| match command {
+        serve(listener, |command, keep| match command {
             Command::Status => Ok(Status::default()),
+            Command::Restart if keep.get("DAGU_A").is_some_and(|value| value == "a") => {
+                Ok(Status::default())
+            }
             _ => Err("refused".to_owned()),
         });
 
@@ -166,9 +203,16 @@ mod tests {
             serde_json::json!({"status": {"state": "stopped", "url": null}})
         );
         assert_eq!(request(&run, r#"{"command": "stop"}"#)["error"], "refused");
-        let status = exchange(&run, Command::Status).unwrap();
-        assert_eq!(status.state, State::Stopped);
-        assert_eq!(exchange(&run, Command::Stop).unwrap_err(), "refused");
+        assert_eq!(exchange(&run, &asking).unwrap().state, State::Stopped);
+        assert_eq!(
+            exchange(&run, &plain(Command::Stop)).unwrap_err(),
+            "refused"
+        );
+        let keep = Request {
+            command: Command::Restart,
+            keep: BTreeMap::from([("DAGU_A".to_owned(), "a".to_owned())]),
+        };
+        assert!(exchange(&run, &keep).is_ok());
         let invalid = request(&run, "stop");
         assert!(
             invalid["error"]

@@ -3,8 +3,9 @@
 
 /// The commands of the app. Each window may call only those that its
 /// capability grants: the window of Dagu those of the stream adapter
-/// (`capabilities/window.json`, RFC 033 §Desktop window), and Settings its
-/// own (`capabilities/settings.json`).
+/// (`capabilities/window.json`, RFC 033 §Desktop window), and Settings and
+/// the welcome panel their own (`capabilities/settings.json`,
+/// `capabilities/welcome.json`).
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
@@ -17,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "show_peer_token",
     "show_browser_password",
     "change_browser_password",
+    "read_welcome",
+    "keep_credentials",
 ];
 
 fn main() {

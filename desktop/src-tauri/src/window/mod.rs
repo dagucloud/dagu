@@ -40,7 +40,9 @@ use tauri::{
 use crate::{startup, tray};
 use policy::Destination;
 pub(crate) use policy::{ask, chose, open};
-pub(crate) use socket::{Listed, Locator, Report};
+#[cfg(all(test, unix))]
+pub(crate) use socket::testing;
+pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
 use streams::Streams;
 
 /// The custom protocol that serves the window's pages.
@@ -102,6 +104,8 @@ pub(crate) fn run(hidden: bool) {
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
+            startup::welcome::read_welcome,
+            startup::welcome::keep_credentials,
         ])
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {

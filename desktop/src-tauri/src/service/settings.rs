@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -20,8 +20,11 @@ const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
 const ENABLED: &str = "enabled";
 const OPEN_AT_LOGIN: &str = "openAtLogin";
+/// The extension of the lock file beside the settings file.
+const LOCK_EXTENSION: &str = "lock";
 const PROFILE: &str = "profile";
 const PROFILE_ID: &str = "id";
+const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
 
 /// Orders the updates of this process, which share a temporary file name.
@@ -112,6 +115,9 @@ pub(crate) fn update(
     change: impl FnOnce(&mut Map<String, Value>) -> bool,
 ) -> io::Result<()> {
     let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+    // The app and the host both update the file; each holds the lock from
+    // reading it to replacing it, so that neither drops the other's change.
+    let _locked = lock_updates(path)?;
     let mut settings = match fs::read(path) {
         Ok(data) => match serde_json::from_slice(&data).map_err(|err| unreadable(path, err))? {
             Value::Object(settings) => settings,
@@ -126,6 +132,21 @@ pub(crate) fn update(
     let mut data = serde_json::to_vec_pretty(&settings)?;
     data.push(b'\n');
     super::write_private(path, &data)
+}
+
+/// Takes the lock beside the settings file at path that orders the updates
+/// of all processes, and holds it while the returned file stays open.
+fn lock_updates(path: &Path) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        super::os::create_private_dir(folder)?;
+    }
+    let lock = super::os::private_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension(LOCK_EXTENSION))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// Records state as the desired state.
@@ -165,6 +186,43 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
         settings.remove(DESKTOP_USER);
     }
     settings.insert(PROFILE.to_owned(), profile);
+}
+
+/// Records the binding of the desktop user, from a setup or bind (Spec 110,
+/// Desktop User).
+pub(crate) fn set_desktop_user(settings: &mut Map<String, Value>, store_id: &str, user_id: &str) {
+    settings.insert(
+        DESKTOP_USER.to_owned(),
+        serde_json::json!({"storeId": store_id, "userId": user_id}),
+    );
+}
+
+/// Adds names to the variables of the profile whose values the keychain
+/// keeps. It reports whether it added one.
+pub(super) fn add_credentials<'a>(
+    settings: &mut Map<String, Value>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let Some(profile) = settings.get_mut(PROFILE).and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let kept = profile
+        .entry(PROFILE_CREDENTIALS)
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !kept.is_array() {
+        *kept = Value::Array(Vec::new());
+    }
+    let Some(kept) = kept.as_array_mut() else {
+        return false;
+    };
+    let mut added = false;
+    for name in names {
+        if !kept.iter().any(|kept| kept == name) {
+            kept.push(name.into());
+            added = true;
+        }
+    }
+    added
 }
 
 /// Records port as the port of the service, unless one is recorded.

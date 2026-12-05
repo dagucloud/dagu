@@ -55,6 +55,14 @@ pub(super) fn account_shell() -> io::Result<PathBuf> {
     account(|account| account.pw_shell, "login shell")
 }
 
+/// Returns the name of the user's account in the account database.
+pub(crate) fn account_name() -> io::Result<String> {
+    account(|account| account.pw_name, "name")?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("the account name is not UTF-8"))
+}
+
 /// Returns the path that field reads from the account database's record of
 /// the user, which names it what.
 fn account(field: fn(&libc::passwd) -> *mut libc::c_char, what: &str) -> io::Result<PathBuf> {
