@@ -79,6 +79,10 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
+	// BindAttempt binds the queue item to the admitted attempt and its queued
+	// time, so dispatch drops the item once a newer attempt replaces it. The
+	// queue store must implement AttemptBindingStore.
+	BindAttempt bool
 }
 
 // awaitSourceRelease reports whether the execution that recorded status has
@@ -177,7 +181,7 @@ func EnqueueRetry(
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
 		enqueueErr = errors.New("proc group is empty")
 	} else {
-		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
+		enqueueErr = enqueueAdmission(ctx, queueStore, procGroup, admission.Status, opts.BindAttempt)
 	}
 	if enqueueErr == nil {
 		return true, nil
@@ -186,6 +190,20 @@ func EnqueueRetry(
 		return false, fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
 	}
 	return false, fmt.Errorf("enqueue retry: %w", enqueueErr)
+}
+
+// enqueueAdmission adds the queue item of an accepted retry, bound to its
+// attempt when bind is set.
+func enqueueAdmission(ctx context.Context, queueStore QueueStore, procGroup string, status *ir.DAGRunStatus, bind bool) error {
+	if !bind {
+		return queueStore.Enqueue(ctx, procGroup, PriorityOf(status), status.DAGRun())
+	}
+	bindingStore, ok := queueStore.(AttemptBindingStore)
+	if !ok {
+		return errors.New("queue store cannot bind items to attempts")
+	}
+	return bindingStore.EnqueueBound(ctx, procGroup, PriorityOf(status), status.DAGRun(),
+		AttemptBinding{AttemptID: status.AttemptID, QueuedAt: status.QueuedAt})
 }
 
 // PrepareRetry accepts a retry only while the caller's attempt and status still

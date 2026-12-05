@@ -354,11 +354,17 @@ func (e *DAGExecutor) executeDAG(
 		return launcher.Start(ctx, spec)
 
 	case dispatch.DispatchOperationRetry:
-		spec := e.subCmdBuilder.Retry(dag, launcher.RetryOptions{
+		opts := launcher.RetryOptions{
 			DAGRunID:      runID,
 			TriggerActor:  triggerActor,
 			QueueDispatch: true,
-		})
+		}
+		// The retry runs only while the queued attempt the dispatcher checked
+		// is still the run's newest.
+		if previousStatus != nil {
+			opts.ExpectedAttemptID = previousStatus.AttemptID
+		}
+		spec := e.subCmdBuilder.Retry(dag, opts)
 		spec.Env = append(spec.Env, e.managedOpenCodeEnv(ctx, dag)...)
 		// A queued run outlives the scheduler that started it, as a run started
 		// directly does.

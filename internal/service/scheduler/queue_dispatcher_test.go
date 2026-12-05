@@ -119,6 +119,58 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 	}
 }
 
+// A queued retry bound to attempt A dispatches only A's admission. When a
+// newer attempt B is admitted to the queue before A's item is taken, A's item
+// is dropped and nothing is dispatched on B for it.
+func TestBoundRetryDispatch(t *testing.T) {
+	for _, scenario := range []string{"admitted", "superseded"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newQueueFixture(t).withDAG("bound-dispatch", 1).
+				withProcessor(config.Queues{}).simulateQueue(1, false)
+			earlier := writeAttemptStatus(t, f, time.Now().Add(-time.Minute), false, ir.Failed)
+			failed, err := earlier.ReadStatusUncached(f.ctx)
+			require.NoError(t, err)
+			_, err = queuedomain.EnqueueRetry(f.ctx, f.dagRunRepository, f.queueStore, f.dag, failed,
+				queuedomain.EnqueueRetryOptions{BindAttempt: true})
+			require.NoError(t, err)
+			if scenario == "superseded" {
+				writeAttemptStatus(t, f, time.Now(), true, ir.Queued)
+			}
+			dispatcher := &mockDispatcher{}
+			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+			activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+			dispatchStore := store.NewDispatchTaskStore(file.NewCollection(f.distributedDir), store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore))
+			f.processor.dispatchTaskStore, f.processor.dispatchAdmissionStore = dispatchStore, dispatchStore
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+			items, err := f.queueStore.List(f.ctx, f.dag.Name)
+			require.NoError(t, err)
+			assert.Empty(t, items)
+			if scenario == "superseded" {
+				assert.Zero(t, dispatcher.callCount.Load())
+				return
+			}
+			assert.EqualValues(t, 1, dispatcher.callCount.Load())
+		})
+	}
+}
+
+// writeAttemptStatus creates an attempt of the fixture's run with status.
+func writeAttemptStatus(t *testing.T, f *queueFixture, at time.Time, retry bool, status ir.Status) dagrun.Attempt {
+	t.Helper()
+
+	attempt, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, at, "run", persis.DAGRunCreateAttemptOptions{Retry: retry})
+	require.NoError(t, err)
+	runStatus := ir.InitialStatus(f.dag)
+	runStatus.DAGRunID, runStatus.AttemptID, runStatus.Status = "run", attempt.ID(), status
+	runStatus.QueuedAt = at.UTC().Format(time.RFC3339Nano)
+	require.NoError(t, attempt.Open(f.ctx))
+	require.NoError(t, attempt.Write(f.ctx, runStatus))
+	require.NoError(t, attempt.Close(f.ctx))
+	return attempt
+}
+
 type failedAdmissionAck struct{ testutil.DAGRunStoreStub }
 
 func (*failedAdmissionAck) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {

@@ -813,6 +813,11 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		logger.Info(ctx, "Resume admission was superseded, discarding")
 		return true
 	}
+	if !queuedomain.MatchesAttemptBinding(item, status) {
+		logger.Warn(ctx, "Refused a retry bound to an attempt that a newer attempt or admission replaced; discarding",
+			tag.AttemptID(status.AttemptID))
+		return true
+	}
 
 	conditionStage := d.newQueuedConditionStage(runRef, queueName, item.ID(), attempt, status)
 	dag, err := attempt.ReadDAG(ctx)

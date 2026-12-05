@@ -25,6 +25,7 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
+	Attempt   *queue.AttemptBinding         `json:"attempt,omitempty"`
 }
 
 type queueItem struct {
@@ -36,6 +37,7 @@ type queueItem struct {
 	recordID  string
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
+	attempt   *queue.AttemptBinding
 }
 
 var _ queue.QueuedItemData = (*queueItem)(nil)
@@ -53,6 +55,14 @@ func (i *queueItem) RetryAdmission() *queue.RetryAdmissionIdentity {
 	}
 	identity := *i.admission
 	return &identity
+}
+
+func (i *queueItem) AttemptBinding() *queue.AttemptBinding {
+	if i == nil || i.attempt == nil {
+		return nil
+	}
+	binding := *i.attempt
+	return &binding
 }
 
 func (i *queueItem) Data() (*ir.DAGRunRef, error) {
@@ -107,6 +117,7 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		dagRun:    payload.DAGRun,
 		recordID:  rec.ID,
 		admission: payload.Admission,
+		attempt:   payload.Attempt,
 	}, nil
 }
 

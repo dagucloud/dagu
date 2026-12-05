@@ -105,6 +105,38 @@ type RetryAdmissionIdentity struct {
 	Root       ir.DAGRunRef `json:"root,omitzero"`
 }
 
+// AttemptBinding ties a queue item to the attempt a bound retry admitted and
+// the time it was queued, so dispatch runs the item only for that admission.
+type AttemptBinding struct {
+	AttemptID string `json:"attemptId"`
+	QueuedAt  string `json:"queuedAt"`
+}
+
+// AttemptBindingStore adds an item bound to an admitted attempt. A binary
+// that does not know the binding reads the item as an unbound one.
+type AttemptBindingStore interface {
+	EnqueueBound(ctx context.Context, name string, priority QueuePriority, dagRun ir.DAGRunRef, binding AttemptBinding) error
+}
+
+// AttemptBindingItem exposes the attempt a queue item is bound to.
+type AttemptBindingItem interface {
+	AttemptBinding() *AttemptBinding
+}
+
+// MatchesAttemptBinding reports whether status is the admission a queue item
+// is bound to. An unbound item matches any status.
+func MatchesAttemptBinding(item QueuedItemData, status *ir.DAGRunStatus) bool {
+	bound, ok := item.(AttemptBindingItem)
+	if !ok {
+		return true
+	}
+	binding := bound.AttemptBinding()
+	if binding == nil {
+		return true
+	}
+	return status != nil && status.AttemptID == binding.AttemptID && status.QueuedAt == binding.QueuedAt
+}
+
 // RetryAdmissionStore atomically creates at most one item for an identity.
 // EnsureRetryAdmission must not replace an existing item with different data.
 // Success requires the item to be durably discoverable through queue listing.

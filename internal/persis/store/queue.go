@@ -32,6 +32,7 @@ var (
 	_ queue.QueueStore          = (*QueueStore)(nil)
 	_ queue.Summarizer          = (*QueueStore)(nil)
 	_ queue.RetryAdmissionStore = (*QueueStore)(nil)
+	_ queue.AttemptBindingStore = (*QueueStore)(nil)
 )
 
 // QueueStore implements [queue.QueueStore] on top of a [persis.Collection].
@@ -53,6 +54,18 @@ func NewQueueStore(col persis.Collection) *QueueStore {
 
 // Enqueue adds a DAG-run reference to the named queue.
 func (s *QueueStore) Enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) error {
+	return s.enqueue(ctx, name, priority, dagRun, nil)
+}
+
+// EnqueueBound adds a DAG-run reference bound to an admitted attempt.
+func (s *QueueStore) EnqueueBound(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, binding queue.AttemptBinding) error {
+	if binding.AttemptID == "" || binding.QueuedAt == "" {
+		return errors.New("queue store: incomplete attempt binding")
+	}
+	return s.enqueue(ctx, name, priority, dagRun, &binding)
+}
+
+func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, binding *queue.AttemptBinding) error {
 	if name == "" {
 		return fmt.Errorf("queue store: queue name is required")
 	}
@@ -66,7 +79,7 @@ func (s *QueueStore) Enqueue(ctx context.Context, name string, priority queue.Qu
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	itemID, err := s.createQueueItem(ctx, name, priority, dagRun, time.Now().UTC())
+	itemID, err := s.createQueueItem(ctx, name, priority, dagRun, binding, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -129,6 +142,7 @@ func (s *QueueStore) createQueueItem(
 	name string,
 	priority queue.QueuePriority,
 	dagRun ir.DAGRunRef,
+	binding *queue.AttemptBinding,
 	start time.Time,
 ) (string, error) {
 	start = start.UTC()
@@ -139,6 +153,7 @@ func (s *QueueStore) createQueueItem(
 			FileName: itemID + ".json",
 			DAGRun:   dagRun,
 			QueuedAt: queuedAt,
+			Attempt:  binding,
 		})
 		if err != nil {
 			return "", fmt.Errorf("queue store: encode item: %w", err)
