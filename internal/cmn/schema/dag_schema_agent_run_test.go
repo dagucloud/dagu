@@ -11,8 +11,8 @@ import (
 
 // The schema of agent.run accepts what the checks of the loader accept, and
 // refuses what they refuse: the keys of a later version, a key that the
-// provider cannot run, and the rules of Spec 093 that need neither a catalog
-// nor the harnesses entries.
+// provider cannot run, the rules of Spec 093 that need neither a catalog nor
+// the harnesses entries, and an output_schema that is not closed.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -30,6 +30,9 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		// Spec 093 that depend on the CLI.
 		step("", "provider: copilot, connection: cle1, model: m"),
 		step("", "provider: pi, effort: max"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
+			"$defs: { item: { type: object, additionalProperties: false, properties: { b: { type: string } } } } }\n", "provider: claude"),
 	} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
@@ -48,6 +51,13 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, system: Be brief."),
 		step("", "provider: codex, max_tool_calls: 5"),
 		step("    output_schema: { type: object }\n", "provider: claude"),
+		step("    output_schema: { type: string }\n", "provider: claude"),
+		step("    output_schema: { type: object, properties: { a: { type: string } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { tool_calls: { type: array } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { type: array, items: { type: object, properties: {} } } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { additionalProperties: { type: string } } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { anyOf: [{ type: object }] } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),
 	} {
