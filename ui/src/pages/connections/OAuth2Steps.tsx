@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -560,20 +561,21 @@ function RegisterOAuth2App({
           label={ts('Authorization parameters')}
           error={
             parsedAuthParams === null
-              ? ts('Write each parameter as key=value, separated by &.')
+              ? ts('Write one key=value per line, each key once.')
               : undefined
           }
           hint={ts(
             'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.'
           )}
         >
-          <Input
+          <Textarea
             id="oauth2-auth-params"
             value={authParams}
             onChange={(event) => setAuthParams(event.target.value)}
-            placeholder="access_type=offline&prompt=consent"
+            placeholder={'access_type=offline\nprompt=consent'}
             autoComplete="off"
-            className="h-8"
+            rows={3}
+            className="min-h-0 overflow-auto font-mono text-xs"
             aria-invalid={parsedAuthParams === null}
             aria-describedby={
               parsedAuthParams === null ? 'oauth2-auth-params-error' : undefined

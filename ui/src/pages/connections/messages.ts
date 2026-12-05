@@ -226,8 +226,8 @@ export const connectionMessages = defineMessages({
     'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
     'In the form (client_secret_post)': 'In the form (client_secret_post)',
     'Authorization parameters': 'Authorization parameters',
-    'Write each parameter as key=value, separated by &.':
-      'Write each parameter as key=value, separated by &.',
+    'Write one key=value per line, each key once.':
+      'Write one key=value per line, each key once.',
     'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.':
       'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.',
     'Sign in an account': 'Sign in an account',
@@ -554,8 +554,8 @@ export const connectionMessages = defineMessages({
     'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
     'In the form (client_secret_post)': '表单参数 (client_secret_post)',
     'Authorization parameters': '授权参数',
-    'Write each parameter as key=value, separated by &.':
-      '每个参数写成 key=value，用 & 分隔。',
+    'Write one key=value per line, each key once.':
+      '每行写一个 key=value，每个 key 只出现一次。',
     'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.':
       '可选。登录 URL 附带的参数，例如 access_type=offline。对于 accounts.google.com，除非你自行设置，Dagu 会发送 access_type=offline 和 prompt=consent。',
     'Sign in an account': '登录账号',
@@ -888,8 +888,8 @@ export const connectionMessages = defineMessages({
     'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
     'In the form (client_secret_post)': 'フォーム内 (client_secret_post)',
     'Authorization parameters': '認可パラメーター',
-    'Write each parameter as key=value, separated by &.':
-      '各パラメーターを key=value の形で、& で区切って入力してください。',
+    'Write one key=value per line, each key once.':
+      '1 行に 1 つずつ key=value の形で入力してください。同じ key は 1 回だけです。',
     'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.':
       '任意。サインイン URL に付けるパラメーターです (例: access_type=offline)。accounts.google.com の場合、指定がなければ Dagu は access_type=offline と prompt=consent を送ります。',
     'Sign in an account': 'アカウントでサインイン',
@@ -1230,8 +1230,8 @@ export const connectionMessages = defineMessages({
     'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
     'In the form (client_secret_post)': 'Im Formular (client_secret_post)',
     'Authorization parameters': 'Autorisierungsparameter',
-    'Write each parameter as key=value, separated by &.':
-      'Jeden Parameter als key=value schreiben, getrennt durch &.',
+    'Write one key=value per line, each key once.':
+      'Ein key=value pro Zeile schreiben, jeden Schlüssel nur einmal.',
     'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.':
       'Optional. Parameter, die die Anmelde-URL trägt, etwa access_type=offline. Für accounts.google.com sendet Dagu access_type=offline und prompt=consent, sofern Sie sie nicht selbst setzen.',
     'Sign in an account': 'Konto anmelden',
@@ -1574,8 +1574,8 @@ export const connectionMessages = defineMessages({
     'In the form (client_secret_post)':
       'Dans le formulaire (client_secret_post)',
     'Authorization parameters': 'Paramètres d’autorisation',
-    'Write each parameter as key=value, separated by &.':
-      'Écrivez chaque paramètre sous la forme key=value, séparés par &.',
+    'Write one key=value per line, each key once.':
+      'Écrivez un key=value par ligne, chaque clé une seule fois.',
     'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.':
       'Facultatif. Paramètres que porte l’URL de connexion, comme access_type=offline. Pour accounts.google.com, Dagu envoie access_type=offline et prompt=consent, sauf si vous les définissez.',
     'Sign in an account': 'Connecter un compte',

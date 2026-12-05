@@ -236,14 +236,15 @@ beforeEach(() => {
 
 describe('NewConnectionDialog', () => {
   // The gallery has one tile for each provider the server lists, in its
-  // order, and one the server cannot connect is not available yet.
+  // order, and one the server cannot connect is not available yet. A
+  // provider without the flag, as an older server lists it, is available.
   it('renders the gallery from the provider list', async () => {
     const user = userEvent.setup();
     routes([]);
     mocks.routes['GET /connection-providers'] = () => ({
       redirects: [CALLBACK],
       providers: [
-        otherProvider(ConnectionProviderName.mcp),
+        { name: ConnectionProviderName.mcp, userScopes: [], services: [] },
         otherProvider(ConnectionProviderName.oauth2, false),
       ],
     });
@@ -624,13 +625,22 @@ describe('OAuth2 wizard', () => {
     const authParams = within(dialog).getByLabelText(
       'Authorization parameters'
     );
-    await fill(user, authParams, 'offline');
-    expect(
-      within(dialog).getByText(/Write each parameter as key=value/)
-    ).toBeVisible();
-    expect(register).toBeDisabled();
+    // One key=value per line: a line without '=' or a repeated key is
+    // refused, and a value keeps its own '=' and '&' undecoded.
+    for (const bad of ['offline', 'prompt=login\nprompt=none']) {
+      await user.clear(authParams);
+      await fill(user, authParams, bad);
+      expect(
+        within(dialog).getByText(/Write one key=value per line/)
+      ).toBeVisible();
+      expect(register).toBeDisabled();
+    }
     await user.clear(authParams);
-    await fill(user, authParams, 'audience=api&prompt=login');
+    await fill(
+      user,
+      authParams,
+      'audience=https://api.example.com/?a=b&c=%20d\nprompt=login\n'
+    );
     await user.click(register);
 
     expect(
@@ -649,7 +659,10 @@ describe('OAuth2 wizard', () => {
       },
       pkce: true,
       tokenAuth: OAuthTokenAuth.client_secret_post,
-      authorizationParams: { audience: 'api', prompt: 'login' },
+      authorizationParams: {
+        audience: 'https://api.example.com/?a=b&c=%20d',
+        prompt: 'login',
+      },
     });
   });
 
