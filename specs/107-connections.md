@@ -163,6 +163,8 @@ Implemented so far:
   the grant, and Connect and Reconnect show the user code. An app's
   `authorization_params` ([OAuth App](#oauth-app)) in the API, the CLI's
   `--auth-param`, and the Custom OAuth2 app form.
+- Provider traits ([Providers](#providers)), with every provider in
+  `GET /connection-providers` and the gallery drawn from it.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -588,6 +590,16 @@ A worker has neither.
 
 ### Providers
 
+What sets a provider apart beyond its grants is defined once, as the
+provider's traits: its token endpoint, whether its services are
+presets, whether each access token serves one resource, whether every
+token is bound to the connection's `resource`, whether a refresh sends
+scopes, and whether its MCP presets need the agent flag. The broker,
+the consumers, and admission ask a trait, never a provider's name.
+`GET /connection-providers` lists every provider in the order the UI
+offers them, with `available` false for one this server cannot connect
+yet, such as `microsoft`.
+
 | Provider | Grants | Rules |
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
@@ -599,8 +611,10 @@ A worker has neither.
 ### Service Presets
 
 A preset names one service of a provider. It gives the service's MCP URL,
-REST hosts, IMAP and SMTP hosts, scope sets for `read` and `write`, and,
-for Google, the API IDs to enable. Presets are compiled into the binary.
+REST hosts, IMAP and SMTP hosts, and scope sets for `read` and `write`,
+the same shape for every provider. Setup that only one provider needs,
+such as the Google API IDs to enable, belongs to that provider and is
+listed with the preset. Presets are compiled into the binary.
 `GET /connection-providers` lists them.
 
 Google presets:
@@ -1698,6 +1712,9 @@ dagu connection apps remove APP
   project, with its name, provider, account, and status.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
+- The New connection gallery shows one tile per provider that
+  `GET /connection-providers` lists, in its order. A provider that is not
+  `available`, or that has no wizard, shows as not available yet.
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
