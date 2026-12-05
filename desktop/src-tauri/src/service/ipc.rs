@@ -28,7 +28,8 @@ const MAX_REQUEST_SIZE: u64 = 4 << 10;
 const MAX_RESPONSE_SIZE: u64 = 64 << 10;
 /// The pause after a failed accept, so that a lasting error does not spin.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-const NOT_RUNNING: &str = "The Dagu Desktop service is not running.";
+/// What send returns when no host answers.
+pub(crate) const NOT_RUNNING: &str = "The Dagu Desktop service is not running.";
 
 #[derive(Deserialize, Serialize)]
 struct Request {

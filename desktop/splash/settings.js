@@ -14,10 +14,15 @@
     element('status').textContent = text;
   };
 
+  // Whether the port field holds an edit that is not saved yet.
+  let portEdited = false;
+
   async function load() {
     const view = await invoke('read_settings');
     element('open-at-login').checked = view.openAtLogin;
-    element('port').value = view.port ?? '';
+    if (!portEdited) {
+      element('port').value = view.port ?? '';
+    }
     element('url').textContent = view.url
       ? `Browsers open Dagu at ${view.url}.`
       : 'Browsers cannot reach Dagu now.';
@@ -43,8 +48,12 @@
   element('open-at-login').addEventListener('change', (event) =>
     run('save_open_at_login', { enabled: event.target.checked }, 'Saved.'),
   );
+  element('port').addEventListener('input', () => {
+    portEdited = true;
+  });
   element('port-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    portEdited = false;
     const port = Number(element('port').value);
     run('save_port', { port }, 'Saved.');
   });

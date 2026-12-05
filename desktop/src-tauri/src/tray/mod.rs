@@ -32,7 +32,7 @@ use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Sub
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
-use crate::service::{self, Command, State};
+use crate::service::{self, Command, State, Status};
 use crate::window::{self, Locator, Report};
 use status::{Control, Observation, View};
 
@@ -96,8 +96,11 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
     let poller = app.clone();
     thread::spawn(move || run_poller(&poller, &polls));
     thread::spawn(|| {
-        let enabled = read_settings().is_none_or(|settings| settings.open_at_login != Some(false));
-        if let Err(err) = login::apply(enabled) {
+        // Unreadable settings leave the entry as it is.
+        let Some(settings) = read_settings() else {
+            return;
+        };
+        if let Err(err) = login::apply(settings.open_at_login != Some(false)) {
             eprintln!("Dagu Desktop: cannot update the login item: {err}");
         }
     });
@@ -282,12 +285,8 @@ fn migrating(locator: &Locator, host: &service::Status) -> Option<Report> {
 /// Shows view in the menu and the tooltip, when it changed.
 fn show_view(app: &AppHandle, view: View) {
     let tray = app.state::<Tray>();
-    {
-        let mut current = tray.view.lock().unwrap();
-        if *current == view {
-            return;
-        }
-        current.clone_from(&view);
+    if *tray.view.lock().unwrap() == view {
+        return;
     }
     let shown = if tray.shown {
         let Some(icon) = app.tray_by_id(TRAY) else {
@@ -299,8 +298,10 @@ fn show_view(app: &AppHandle, view: View) {
     } else {
         menu(app, &view, true).and_then(|menu| app.set_menu(menu).map(drop))
     };
-    if let Err(err) = shown {
-        eprintln!("Dagu Desktop: cannot update the menu: {err}");
+    match shown {
+        // The menu holds what the view says; a failed update is tried again.
+        Ok(()) => *tray.view.lock().unwrap() = view,
+        Err(err) => eprintln!("Dagu Desktop: cannot update the menu: {err}"),
     }
 }
 
@@ -390,8 +391,9 @@ fn confirm_stop(app: &AppHandle) {
 /// start. A stopped service stays stopped, and without a host the settings
 /// apply at its next start. Runs in progress keep running.
 fn restart() -> Result<(), String> {
-    let Ok(before) = service::send(Command::Status) else {
-        return Ok(());
+    let before = match service::send(Command::Status) {
+        Err(err) if err == service::NOT_RUNNING => return Ok(()),
+        before => before?,
     };
     let mut status = service::send(Command::Restart)?;
     let deadline = Instant::now() + RESTART_WAIT;
@@ -399,16 +401,28 @@ fn restart() -> Result<(), String> {
         || (status.state == State::Running && status.instance_id == before.instance_id)
     {
         if Instant::now() >= deadline {
-            break;
+            return Err("Dagu has not started again yet; the tray shows when it does.".to_owned());
         }
         thread::sleep(RESTART_POLL);
         status = service::send(Command::Status)?;
     }
-    if status.state == State::Failed {
-        let why = status.message.unwrap_or_default();
-        return Err(format!("Dagu keeps stopping. {why}"));
+    match status {
+        Status {
+            state: State::Failed,
+            message,
+            ..
+        } => Err(format!(
+            "Dagu keeps stopping. {}",
+            message.unwrap_or_default()
+        )),
+        Status {
+            state: State::Running,
+            url: None,
+            tcp_error: Some(err),
+            ..
+        } => Err(format!("Browsers cannot reach Dagu: {err}")),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Applies change to the settings file of the user.

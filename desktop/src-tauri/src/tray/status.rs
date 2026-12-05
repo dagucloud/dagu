@@ -130,10 +130,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
                 State::Failed => Web::Failed,
                 State::Starting => Web::Starting,
                 State::Running if health.is_some() => answered,
-                // Browsers still reach a server whose socket failed.
-                State::Running if status.socket_error.is_some() && status.url.is_some() => {
-                    Web::Ready
-                }
+                // The window needs the socket; browsers may still reach Dagu.
                 State::Running if status.socket_error.is_some() => Web::Failed,
                 State::Running => Web::Starting,
             };

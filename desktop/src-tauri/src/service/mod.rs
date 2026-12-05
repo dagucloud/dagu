@@ -30,7 +30,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use credentials::Keychain;
-pub(crate) use ipc::send;
+pub(crate) use ipc::{NOT_RUNNING, send};
 pub(crate) use os::desktop_folder;
 #[cfg(unix)]
 pub(crate) use os::{account_home, connect_as_user, owned_folder};
