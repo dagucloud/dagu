@@ -98,7 +98,7 @@ func (a agentRunSource) str(key string) (string, bool, error) {
 	}
 	text, ok := raw.(string)
 	if !ok || strings.TrimSpace(text) == "" {
-		return "", true, ir.NewValidationError(a.field(key), raw, fmt.Errorf("%s must be a non-empty string", key))
+		return "", true, ir.NewValidationError(a.field(key), nil, fmt.Errorf("%s must be a non-empty string", key))
 	}
 	return strings.TrimSpace(text), true, nil
 }
@@ -111,7 +111,7 @@ func (a agentRunSource) text(key string) (string, bool, error) {
 	}
 	text, ok := raw.(string)
 	if !ok {
-		return "", true, ir.NewValidationError(a.field(key), raw, fmt.Errorf("%s must be a string", key))
+		return "", true, ir.NewValidationError(a.field(key), nil, fmt.Errorf("%s must be a string", key))
 	}
 	return text, true, nil
 }
@@ -124,16 +124,16 @@ func (a agentRunSource) integer(key string, minimum int) (int, bool, error) {
 	}
 	number, ok := asInt(raw)
 	if !ok || number < minimum {
-		return 0, true, ir.NewValidationError(a.field(key), raw,
+		return 0, true, ir.NewValidationError(a.field(key), nil,
 			fmt.Errorf("%s must be an integer of at least %d", key, minimum))
 	}
 	return number, true, nil
 }
 
-// notSupported builds the error of a key that the provider cannot run. The form
-// is fixed by Spec 091.
-func agentRunNotSupported(field, key, provider, reason string, value any) error {
-	return ir.NewValidationError(field, value,
+// agentRunNotSupported builds the error of a key that the provider cannot run.
+// The form is fixed by Spec 091.
+func agentRunNotSupported(field, key, provider, reason string) error {
+	return ir.NewValidationError(field, nil,
 		fmt.Errorf("key %q is not supported by the provider %q: %s", key, provider, reason))
 }
 
@@ -145,7 +145,7 @@ func (a agentRunSource) enum(key string, values ...string) (string, bool, error)
 	}
 	text, ok := raw.(string)
 	if !ok || !slices.Contains(values, text) {
-		return "", true, ir.NewValidationError(a.field(key), raw,
+		return "", true, ir.NewValidationError(a.field(key), nil,
 			fmt.Errorf("%s must be one of %s", key, strings.Join(values, ", ")))
 	}
 	return text, true, nil
@@ -179,7 +179,7 @@ func validateAgentRunProvider(src agentRunSource) error {
 		return err
 	}
 	if value.HasAnyReference(provider) {
-		return ir.NewValidationError(src.field("provider"), provider,
+		return ir.NewValidationError(src.field("provider"), nil,
 			fmt.Errorf("provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"))
 	}
 	return nil
@@ -193,27 +193,23 @@ func validateAgentRunConnection(src agentRunSource) error {
 		return err
 	}
 	if value.HasAnyReference(name) {
-		return ir.NewValidationError(src.field("connection"), name,
+		return ir.NewValidationError(src.field("connection"), nil,
 			fmt.Errorf("connection must be a literal name, not a reference"))
 	}
 	if connection.ValidateName(name) != nil {
-		return ir.NewValidationError(src.field("connection"), name,
+		return ir.NewValidationError(src.field("connection"), nil,
 			fmt.Errorf("connection must be up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit"))
 	}
 	return nil
 }
 
-// checkAgentRunKeys checks the closed set of keys of the with of the step.
+// checkAgentRunKeys checks the closed set of keys of the with of the step. The
+// error is the unknown-field error of Spec 002, with no value: a mistyped key
+// can hold a secret.
 func checkAgentRunKeys(src agentRunSource) error {
-	return checkClosedKeys(src.label, src.raw, "agent.run", agentRunWithKeys)
-}
-
-// checkClosedKeys rejects a key of raw that valid does not list.
-func checkClosedKeys(path string, raw map[string]any, block string, valid []string) error {
-	for _, key := range sortedKeys(raw) {
-		if !slices.Contains(valid, key) {
-			return ir.NewValidationError(path+"."+key, raw[key],
-				fmt.Errorf("unknown key %q in %s; valid keys are %s", key, block, strings.Join(valid, ", ")))
+	for _, key := range sortedKeys(src.raw) {
+		if !slices.Contains(agentRunWithKeys, key) {
+			return unknownEntryKey(src.field(key), key, agentRunWithKeys)
 		}
 	}
 	return nil
@@ -239,8 +235,8 @@ func checkAgentRunProvider(ctx stepBuildContext, provider string) error {
 	if _, err := llm.ParseProviderType(provider); err == nil {
 		return fmt.Errorf("the provider %q is a chat provider, and agent.run runs a CLI provider; use chat.completion to call a model API", provider)
 	}
-	return fmt.Errorf("the provider %q is not a CLI provider or a harnesses entry; the CLI providers are %s",
-		provider, strings.Join(agentRunCLIProviderNames(), ", "))
+	return fmt.Errorf("the provider is not a CLI provider or a harnesses entry; the CLI providers are %s",
+		strings.Join(agentRunCLIProviderNames(), ", "))
 }
 
 // isAgentRunClaude reports whether the provider is the built-in CLI claude.
@@ -273,7 +269,7 @@ func selectAgentRunProvider(ctx stepBuildContext, step agentRunSource) (agentRun
 			fmt.Errorf("agent.run needs a provider; it names the CLI provider"))
 	}
 	if err := checkAgentRunProvider(ctx, provider); err != nil {
-		return selection, ir.NewValidationError(step.field("provider"), provider, err)
+		return selection, ir.NewValidationError(step.field("provider"), nil, err)
 	}
 	selection.provider = provider
 	selection.connection, _, _ = step.str("connection")
@@ -412,7 +408,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 // compileAgentRunCLI fills the step: a harness.run step.
 func compileAgentRunCLI(ctx stepBuildContext, compiled *step, stepSrc agentRunSource, run *ir.AgentRun) error {
 	if compiled.Container != nil {
-		return ir.NewValidationError("container", compiled.Container,
+		return ir.NewValidationError("container", nil,
 			fmt.Errorf("an agent.run step does not run in a container"))
 	}
 
@@ -438,11 +434,11 @@ func checkAgentRunOtherProvider(stepSrc agentRunSource, compiled *step, run *ir.
 	reason := fmt.Sprintf("the provider %q supports only prompt, connection, model, effort and timeout_sec; Spec 091 defines the flags of claude only", run.Provider)
 	for _, key := range agentRunClaudeKeys {
 		if stepSrc.has(key) {
-			return agentRunNotSupported(stepSrc.field(key), key, run.Provider, reason, stepSrc.raw[key])
+			return agentRunNotSupported(stepSrc.field(key), key, run.Provider, reason)
 		}
 	}
 	if compiled.OutputSchema != nil {
-		return agentRunNotSupported("output_schema", "output_schema", run.Provider, reason, nil)
+		return agentRunNotSupported("output_schema", "output_schema", run.Provider, reason)
 	}
 	return nil
 }

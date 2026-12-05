@@ -88,7 +88,7 @@ func TestAgentRunProviderMustBeACLIProvider(t *testing.T) {
 		{"gemini is a chat provider and a CLI provider", "provider: gemini", []string{"with.provider", `"gemini" is a chat provider`, "use chat.completion"}},
 		{"opencode is a chat provider and a CLI provider", "provider: opencode", []string{"with.provider", `"opencode" is a chat provider`, "use chat.completion"}},
 		{"no provider", "model: m", []string{"with.provider", "agent.run needs a provider; it names the CLI provider"}},
-		{"unknown provider", "provider: nowhere", []string{"with.provider", `"nowhere" is not a CLI provider`}},
+		{"unknown provider", "provider: nowhere", []string{"with.provider", "is not a CLI provider"}},
 		{"acp provider", "provider: acp-agent", []string{"with.provider", "ACP"}},
 		{"value reference", "provider: ${PROVIDER}", []string{"with.provider", "must be a literal name, not a reference"}},
 	} {
@@ -133,14 +133,14 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 		with string
 		want []string
 	}{
-		{"unknown key", "provider: claude\n      bogus: 1", []string{"bogus", "unknown key"}},
-		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown key "messages" in agent.run`}},
-		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown key "fallback" in agent.run`}},
-		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown key "max_tools" in agent.run`}},
-		{"base_url", "provider: claude\n      base_url: http://localhost:1", []string{`unknown key "base_url" in agent.run`}},
+		{"unknown key", "provider: claude\n      bogus: 1", []string{`with.bogus: unknown field "bogus"`}},
+		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown field "messages"`}},
+		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown field "fallback"`}},
+		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown field "max_tools"`}},
+		{"base_url", "provider: claude\n      base_url: http://localhost:1", []string{`unknown field "base_url"`}},
 		{"max_tool_calls below 1", "provider: claude\n      max_tool_calls: 0", []string{"with.max_tool_calls", "max_tool_calls must be an integer of at least 1"}},
 		{"max_tool_iterations below 1", "provider: claude\n      max_tool_iterations: 0", []string{"with.max_tool_iterations", "at least 1"}},
-		{"max_turns is not a key", "provider: claude\n      max_turns: 3", []string{`unknown key "max_turns" in agent.run`, "max_tool_iterations"}},
+		{"max_turns is not a key", "provider: claude\n      max_turns: 3", []string{`unknown field "max_turns"`}},
 		{"other CLI provider with system", "provider: codex\n      system: be brief", []string{`key "system" is not supported by the provider "codex"`, "only prompt, connection, model, effort and timeout_sec"}},
 		{"other CLI provider with max_tool_calls", "provider: codex\n      max_tool_calls: 5", []string{`key "max_tool_calls" is not supported by the provider "codex"`}},
 		{"missing prompt", "provider: claude\n      prompt: \"\"", []string{"prompt"}},
@@ -349,4 +349,31 @@ func TestAgentRunModelKeys(t *testing.T) {
 			assert.Contains(t, err.Error(), part, tc.with)
 		}
 	}
+}
+
+// No error of the with block prints a value: a mistyped key, a value of the
+// wrong type or an unknown provider can hold a secret.
+func TestAgentRunErrorsPrintNoValue(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t-value"
+	for _, with := range []string{
+		"{ provider: claude, prompt: hello, api_kye: " + secret + " }",
+		"{ provider: claude, prompt: { text: " + secret + " } }",
+		"{ provider: claude, prompt: hello, system: [" + secret + "] }",
+		"{ provider: " + secret + ", prompt: hello }",
+		"{ provider: claude, prompt: hello, connection: " + secret + "_X, model: m }",
+		"{ provider: claude, prompt: hello, effort: " + secret + " }",
+		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
+		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
+		"{ provider: codex, prompt: hello, system: " + secret + " }",
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), with)
+		require.Error(t, err, with)
+		assert.NotContains(t, err.Error(), secret, with)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    container: { image: "+secret+" }\n    with: { provider: claude, prompt: hello }\n")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), secret)
 }
