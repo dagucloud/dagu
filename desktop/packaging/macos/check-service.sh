@@ -56,7 +56,7 @@ host_moved_from() {
 }
 
 service_runs() {
-  printf '{"command": "status"}\n' | nc -U "$desktop/run/host.sock" 2>/dev/null |
+  printf '{"command": "status"}\n' | nc -w 5 -U "$desktop/run/host.sock" 2>/dev/null |
     grep -q '"state":"running"'
 }
 

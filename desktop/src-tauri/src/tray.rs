@@ -50,15 +50,21 @@ fn menu(app: &AppHandle, needs_approval: bool) -> tauri::Result<Menu<Wry>> {
 /// offers Login Items and checks again every APPROVAL_CHECK.
 fn watch(app: &AppHandle) {
     let mut status = agent::ensure();
-    if matches!(status, Ok(AgentStatus::RequiresApproval)) {
-        show_approval(app, true);
-        while matches!(status, Ok(AgentStatus::RequiresApproval)) {
-            thread::sleep(APPROVAL_CHECK);
-            status = agent::status();
+    let mut asked = false;
+    while matches!(status, Ok(AgentStatus::RequiresApproval)) {
+        if !asked {
+            show_approval(app, true);
+            asked = true;
         }
+        thread::sleep(APPROVAL_CHECK);
+        status = agent::status();
+        if !matches!(status, Ok(AgentStatus::RequiresApproval)) {
+            // Registering again starts the host once the user allowed it.
+            status = agent::ensure();
+        }
+    }
+    if asked {
         show_approval(app, false);
-        // Registering again starts the host once the user allowed it.
-        status = agent::ensure();
     }
     if let Err(err) = status {
         eprintln!("Dagu Desktop: cannot register the background service: {err}");
