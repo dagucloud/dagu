@@ -8,9 +8,25 @@ import "slices"
 // Spec 103, "Step secrets" and "Untrusted steps". The rules in this file are
 // the single source for the runtime, which filters the variables of a step.
 
-// IsUntrusted reports whether the step runs as an untrusted step.
+// IsUntrusted reports whether the step runs as an untrusted step. An agent.run
+// step starts a CLI agent, so it is always untrusted.
 func (s Step) IsUntrusted() bool {
 	return s.Untrusted || s.AgentRun != nil
+}
+
+// HasAgentRunStep reports whether a step, a handler or a step in the body of a
+// foreach step of the DAG is an agent.run step.
+func (d *DAG) HasAgentRunStep() bool {
+	if d == nil {
+		return false
+	}
+	found := false
+	d.walkSteps(func(step *Step) {
+		if step.AgentRun != nil {
+			found = true
+		}
+	})
+	return found
 }
 
 // HasSecretStepScope reports whether the DAG has step scope: a step of the DAG
