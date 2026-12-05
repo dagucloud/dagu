@@ -215,7 +215,8 @@ adapter gives the CLI the relay address as its base URL.
 - The gateway sends these request headers, and no other: `content-type`,
   `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, and
   `openai-beta`. It adds the header of the protocol's `auth` with the key,
-  and `accept-encoding: identity`. A request with `content-encoding` gets
+  or no such header for a connection with no key, and
+  `accept-encoding: identity`. A request with `content-encoding` gets
   `request_not_allowed`.
 - A rule below that reads a top-level key of a request body refuses, with
   its own reason, a body that is not a JSON object, whose top-level object
@@ -339,8 +340,10 @@ error with the code `PermissionDenied`, which the relay reports as
 Its message starts with the reason and a colon, as in
 `connection_forbidden: the step "fix" does not name the connection`.
 
-An answer that the stream ends without `RelayEnd` was cut short, and the
-relay closes the client's connection without ending the answer.
+An answer that the stream ends without `RelayEnd` was cut short. A failure
+after the head of an answer is sent cannot change its status: the relay
+closes the client's connection without ending the answer, and the step log
+and the audit entry record the reason.
 
 ### Identity Checks
 
@@ -366,7 +369,9 @@ failure ends the call.
    Otherwise: `connection_forbidden`.
 6. The connection resolves in the run's project, and has the provider
    `model`. Otherwise: `connection_unknown`.
-7. The connection serves the protocol, and the step's consumer accepts it.
+7. The protocol is the one that the step chose for the connection, by
+   Spec 093
+   [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
    Otherwise: `protocol_mismatch`.
 8. The connection has a key, or the grant `none`. Otherwise:
    `key_missing`.
@@ -451,7 +456,7 @@ recorded, the kind and the reason of these tables replace those that Spec
 | `method_not_allowed` | 405 | `error` | The method is not in the list of the path |
 | `connection_forbidden` | 403 | `error` | The step does not name the connection, or the caller does not hold the attempt or its lease |
 | `connection_unknown` | 404 | `error` | The connection does not resolve in the run's project, or is not a model connection |
-| `protocol_mismatch` | 400 | `error` | The connection does not serve the protocol, or the step's consumer does not accept it |
+| `protocol_mismatch` | 400 | `error` | The protocol is not the one that the step chose for the connection |
 | `key_missing` | 503 | `error` | The connection has no key and the grant `api_key` |
 | `reconnect_required` | 401 | `auth_required` | The connection is `needs_reconnect`, or its shared key is `invalid` |
 | `model_not_allowed` | 400 | `error` | The request's model is not in `allowed_models`, or the request can select a model the gateway cannot check |

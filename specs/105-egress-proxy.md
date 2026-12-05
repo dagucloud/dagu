@@ -72,7 +72,8 @@ refuses the others with the status 403.
 ## Key injection
 
 These options add a route to one upstream, with the real key of a model API. The route serves a CLI
-with no adapter. A CLI with an adapter uses a model connection instead
+with no adapter. A step of a CLI with an adapter that names a model connection uses
+that connection instead
 ([Spec 093](093-model-connections.md#policy), Spec 094).
 
 | Option | Rule |
