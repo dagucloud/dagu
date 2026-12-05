@@ -56,8 +56,8 @@ POST /a2a/agents/incident-diagnostics   SendMessage | GetTask | CancelTask
 4. A retried `SendMessage` never starts a second run, including one that a
    retried `a2a.send` step resends.
 5. A task in a terminal state never changes.
-6. A caller sees only its own tasks. A user still sees them after rotating
-   an API key.
+6. A caller sees only its own tasks, and still sees them after it rotates its
+   API key.
 7. Nothing changes for a server that does not turn A2A on.
 
 ## Non-goals
@@ -101,10 +101,6 @@ Not promised:
 - **Recovery of an admission cut by a crash.** A crash between writing the
   run and queuing it leaves the task submitted until an operator dequeues
   it.
-- **Tasks across a service-account key rotation.** Until service accounts
-  own several keys, a new service-account key is a new subject. It cannot
-  read the old key's tasks, and resending an old `messageId` with it starts
-  a new run.
 
 ## Design
 
@@ -319,16 +315,13 @@ existing API key, sent as `Authorization: Bearer`.
   Existing keys do not get it, including keys whose surfaces are empty.
 - **Subject.** The owner of a task is the key's subject, not the key: the
   owner user for a `user_owned` key, or the service account for a
-  `service_account` key. Rotating a user-owned key keeps the owner and its
-  tasks.
+  `service_account` key. Rotating a key keeps the owner and its tasks.
 - **Service accounts.** Today a service-account key's account ID is derived
   from the key (`api_key:<key id>`, `internal/auth/apikey.go`), so a new key
-  is a new account. A2A does not wait for service accounts that own several
-  keys, which get their own RFC. Until then, the subject of a
-  service-account key is that derived ID, and an operator rotates such a key
-  after its tasks end. The later migration gives each existing key an
-  account whose ID is its current derived ID, so audit subjects and the
-  `triggerSubject` of existing runs stay valid without a rewrite.
+  is a new account. RFC 036 makes a service account hold several keys under
+  one ID, and migrates each existing key to an account whose ID is its
+  current derived ID, so today's audit subjects stay valid. The A2A server
+  ships after it.
 - **Run attribute.** The run status records the subject as
   `triggerSubject: {type, id}`, and every later attempt keeps it.
   `triggerActor` stays for display. The field is general, not an A2A one:
@@ -584,7 +577,8 @@ changes Spec 099 so that a retry resends the same ID.
   `triggerSubject`, `retryDisabled`, and `a2aContextId`. Other runs are
   unchanged.
 - **Idle cost.** Nothing runs when no request arrives.
-- **Upgrade.** No index version changes and no migration runs.
+- **Upgrade.** No index version changes and no migration runs, apart from the
+  service-account migration of RFC 036.
 
 ## Compatibility and rollout
 
@@ -608,9 +602,9 @@ changes Spec 099 so that a retry resends the same ID.
 
 Order:
 
-1. Service accounts that own several API keys, in their own RFC. The other
-   steps do not wait for it. Until it lands, a rotated service-account key
-   cannot read the old key's tasks.
+1. Service accounts that own several API keys (RFC 036). Step 4 reads the
+   subject the same way before and after it, so the two can be built in
+   parallel. Step 4 ships after it, so a rotated key never loses its tasks.
 2. DAG-level `outputs` and its validation.
 3. `triggerSubject`, `retryDisabled`, and the retry admission rule.
 4. The A2A server: settings, publishing files with discovery, git sync, and
@@ -672,8 +666,8 @@ agents then points to it.
   retry`, step retry, and the DAG `retry_policy`. A waiting A2A run can still
   be approved, rejected, and pushed back.
 - Another subject's `GetTask` and `CancelTask` return `TaskNotFoundError`. A
-  new key of the same user reads the task. A new key of the same subject
-  without access to the run's workspace gets `TaskNotFoundError`.
+  new key of the same service account reads the task. A new key of the same
+  subject without access to the run's workspace gets `TaskNotFoundError`.
 - The catalog lists only agents the caller may run, and omits a file whose
   DAG is missing.
 - A retired agent's card answers 404, and the catalog omits it. A new
@@ -701,10 +695,8 @@ agents then points to it.
 - **The SDK's default request handler.** Its task store must persist every
   update it is given, which needs that second record.
 - **Ownership by API key.** A rotated key would lose its tasks.
-- **Waiting for service accounts.** A user-owned key already keeps its
-  subject across rotation, and a service-account key's subject carries over
-  unchanged when service accounts arrive. Waiting would hold back A2A only
-  to cover rotation of service-account keys.
+- **Shipping before service accounts.** Until RFC 036, a rotated
+  service-account key would be a new subject and lose the old key's tasks.
 - **Deciding retries by `triggerType: a2a`.** It ties two separate facts
   together, and a retry overwrites the trigger type of the newest attempt.
 - **Starting instead of enqueuing.** A start skips queues, and external
