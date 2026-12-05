@@ -45,3 +45,17 @@ func TestHarnessPromptFileRejectsEscapingSymlink(t *testing.T) {
 	_, err = readHarnessPromptFile(dir, filepath.Join(dir, "linked-dir", "outside.md"), maxHarnessPromptBytes)
 	require.Error(t, err)
 }
+
+func TestHarnessPromptFileFollowsSymlinkInsideRoot(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "shared"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "shared", "common.md"), []byte("shared content"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join("shared", "common.md"), filepath.Join(dir, "link.md")))
+	require.NoError(t, os.Symlink("shared", filepath.Join(dir, "linked-dir")))
+	for _, name := range []string{"link.md", filepath.Join("linked-dir", "common.md")} {
+		text, err := readHarnessPromptFile(dir, filepath.Join(dir, name), maxHarnessPromptBytes)
+		require.NoError(t, err, name)
+		require.Equal(t, "shared content", text, name)
+	}
+}

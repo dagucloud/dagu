@@ -23,13 +23,14 @@ func openHarnessPromptFile(root, path string) (*os.File, error) {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	info, err := dir.Lstat(rel)
+	info, err := dir.Stat(rel)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file")
 	}
-	// A replacement between Lstat and Open still cannot escape dir.
+	// Stat follows symlinks only inside dir, and a replacement before the
+	// open still cannot escape it.
 	return fileutil.OpenInRoot(dir, rel)
 }
