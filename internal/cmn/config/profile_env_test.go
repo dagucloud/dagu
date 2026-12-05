@@ -28,6 +28,8 @@ func TestSortProfileEnv(t *testing.T) {
 		"DAGU_SECRETS_VAULT_ADDRESS=https://dagu:" + secrets[3] + "@vault.example.com",
 		"DAGU_GITSYNC_REPOSITORY=https://alice@example.com:" + secrets[4] + "@git.example.com/repo.git",
 		"DAGU_CERT_FILE=certs/server.pem",
+		"DAGU_OPENCODE_EXECUTABLE=bin/opencode",
+		"DAGU_BROWSER_SLOTS_DIR= ",
 		"DAGU_WORKER_COORDINATORS=coordinator.example.com:50055",
 		"DAGU_EXPERIMENT=on",
 		"DAGU_MCP_API_KEY=key",
@@ -49,6 +51,8 @@ func TestSortProfileEnv(t *testing.T) {
 		"DAGU_LOG_DIR":             "",
 		"DAGU_PUBLIC_URL":          "https://dagu.example.com:8443/path",
 		"DAGU_CERT_FILE":           abs(filepath.Join("certs", "server.pem")),
+		"DAGU_OPENCODE_EXECUTABLE": abs(filepath.Join("bin", "opencode")),
+		"DAGU_BROWSER_SLOTS_DIR":   " ",
 		"DAGU_WORKER_COORDINATORS": "coordinator.example.com:50055",
 	}, env.Kept)
 	assert.Equal(t, []string{
@@ -74,4 +78,12 @@ func TestSortProfileEnvEmpty(t *testing.T) {
 	assert.Empty(t, env.Kept)
 	assert.NotNil(t, env.Credentials)
 	assert.NotNil(t, env.Unsupported)
+}
+
+// TestSortProfileEnvCommand shows that a command name, which PATH finds,
+// stays as it is.
+func TestSortProfileEnvCommand(t *testing.T) {
+	env := SortProfileEnv([]string{"DAGU_OPENCODE_EXECUTABLE=opencode"})
+
+	assert.Equal(t, map[string]string{"DAGU_OPENCODE_EXECUTABLE": "opencode"}, env.Kept)
 }

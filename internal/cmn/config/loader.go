@@ -2708,7 +2708,7 @@ var envBindings = []envBinding{
 	{key: "opencode.env_passthrough", env: "OPENCODE_ENV_PASSTHROUGH"},
 	{key: "browser.sandbox", env: "BROWSER_SANDBOX"},
 	{key: "browser.max_open", env: "BROWSER_MAX_OPEN"},
-	{key: "browser.slots_dir", env: "BROWSER_SLOTS_DIR", isPath: true},
+	{key: "browser.slots_dir", env: "BROWSER_SLOTS_DIR"},
 	{key: "browser.guard_client_certificates", env: "BROWSER_GUARD_CLIENT_CERTIFICATES"},
 	{key: "browser.write_gate", env: "BROWSER_WRITE_GATE"},
 	{key: "browser.write_policy", env: "BROWSER_WRITE_POLICY", isPath: true},
@@ -2808,8 +2808,8 @@ var envBindings = []envBinding{
 	{key: "auth.builtin.initial_admin.password_file", env: "AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD_FILE", isPath: true, secret: true},
 
 	// TLS
-	{key: "tls.cert_file", env: "CERT_FILE", isPath: true},
-	{key: "tls.key_file", env: "KEY_FILE", isPath: true},
+	{key: "tls.cert_file", env: "CERT_FILE"},
+	{key: "tls.key_file", env: "KEY_FILE"},
 
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
@@ -2868,11 +2868,11 @@ var envBindings = []envBinding{
 	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer
-	{key: "peer.cert_file", env: "PEER_CERT_FILE", isPath: true},
-	{key: "peer.key_file", env: "PEER_KEY_FILE", isPath: true},
-	{key: "peer.client_ca_file", env: "PEER_CLIENT_CA_FILE", isPath: true},
-	{key: "peer.ca_cert_file", env: "PEER_CA_CERT_FILE", isPath: true},
-	{key: "peer.ca_key_file", env: "PEER_CA_KEY_FILE", isPath: true},
+	{key: "peer.cert_file", env: "PEER_CERT_FILE"},
+	{key: "peer.key_file", env: "PEER_KEY_FILE"},
+	{key: "peer.client_ca_file", env: "PEER_CLIENT_CA_FILE"},
+	{key: "peer.ca_cert_file", env: "PEER_CA_CERT_FILE"},
+	{key: "peer.ca_key_file", env: "PEER_CA_KEY_FILE"},
 	{key: "peer.skip_tls_verify", env: "PEER_SKIP_TLS_VERIFY"},
 	{key: "peer.insecure", env: "PEER_INSECURE"},
 	{key: "peer.token", env: "PEER_TOKEN", secret: true},

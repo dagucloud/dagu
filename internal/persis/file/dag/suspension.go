@@ -240,8 +240,9 @@ func HasLegacyOnlyFlags(flagsDir, legacyDir string) (bool, error) {
 		if !isSuspendFlagEntry(entry) {
 			continue
 		}
-		_, err := os.Lstat(filepath.Join(flagsDir, entry.Name()))
-		if errors.Is(err, os.ErrNotExist) {
+		// A folder in the primary folder is no flag, as readers skip it.
+		info, err := os.Lstat(filepath.Join(flagsDir, entry.Name()))
+		if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
 			return true, nil
 		}
 		if err != nil {
