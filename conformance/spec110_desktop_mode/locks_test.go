@@ -44,7 +44,7 @@ func TestProfileLockRefusesSecondServer(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
-	first := install.startAll(t, harness.FreePort(t))
+	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
 	second := install.run(t, startAllEnv, startAllArgs(harness.FreePort(t))...)
@@ -67,12 +67,12 @@ func TestProfileLockEndsWithHolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
-	first := install.startAll(t, harness.FreePort(t))
+	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
 	first.Kill()
 
-	waitForOutput(t, install.startAll(t, harness.FreePort(t)), serverListening)
+	waitForOutput(t, install.startServer(t, harness.FreePort(t)), serverListening)
 }
 
 // TestProfilesShareDataFolder shows that servers on one data folder whose
@@ -82,10 +82,10 @@ func TestProfilesShareDataFolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
-	first := install.startAll(t, harness.FreePort(t))
+	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
-	second := install.startAll(t, harness.FreePort(t), "--dags="+filepath.Join(t.TempDir(), "other-dags"))
+	second := install.startServer(t, harness.FreePort(t), "--dags="+filepath.Join(t.TempDir(), "other-dags"))
 
 	waitForOutput(t, second, serverListening)
 }
@@ -119,7 +119,7 @@ func TestStartLockOrdersStop(t *testing.T) {
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
-	server := install.startAll(t, port)
+	server := install.startServer(t, port)
 	waitForOutput(t, server, serverListening)
 	// The server releases the start lock just after it logs that it listens.
 	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")
@@ -153,7 +153,7 @@ func TestQuietServerReleasesStartLock(t *testing.T) {
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
-	server := install.startAll(t, port, "--quiet")
+	server := install.startServer(t, port, "--quiet")
 	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	require.Eventually(t, func() bool {
@@ -188,7 +188,7 @@ func TestStartAllWithoutMarker(t *testing.T) {
 	t.Parallel()
 	install := newInstall(t, harness.Binary(t))
 
-	waitForOutput(t, install.startAll(t, harness.FreePort(t)), serverListening)
+	waitForOutput(t, install.startServer(t, harness.FreePort(t)), serverListening)
 
 	assert.NoDirExists(t, filepath.Join(install.folder, runtimeFolder))
 }
@@ -201,8 +201,8 @@ func startAllArgs(port int, args ...string) []string {
 	return append([]string{"start-all", "--port=" + strconv.Itoa(port)}, args...)
 }
 
-// startAll starts start-all of the install with its web server on port.
-func (d *desktopInstall) startAll(t *testing.T, port int, args ...string) *harness.Process {
+// startServer starts start-all of the install with its web server on port.
+func (d *desktopInstall) startServer(t *testing.T, port int, args ...string) *harness.Process {
 	t.Helper()
 	process := d.dagu.StartWithEnv(append(append([]string{}, startAllEnv...), d.env...), startAllArgs(port, args...)...)
 	t.Cleanup(func() {
