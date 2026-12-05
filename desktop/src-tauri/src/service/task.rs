@@ -129,8 +129,7 @@ fn install(
 ) -> io::Result<()> {
     let settings = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
-    let active =
-        active_version(&settings)?.filter(|active| versions.join(active).join(HOST).is_file());
+    let active = active_version(&settings)?.filter(|active| is_whole(&versions.join(active)));
     let active = match active {
         Some(active) => active,
         None => {
@@ -205,12 +204,15 @@ fn is_folder_name(name: &str) -> bool {
 }
 
 /// Copies the host at executable and the `dagu` it bundles to version in
-/// versions. A copy appears whole or not at all, and one that exists stays
-/// as it is.
+/// versions. A copy appears whole or not at all, and a whole one stays as it
+/// is. One that a failed removal left in part is made again.
 fn make_copy(executable: &Path, versions: &Path, version: &str) -> io::Result<()> {
     let copy = versions.join(version);
-    if copy.exists() {
+    if is_whole(&copy) {
         return Ok(());
+    }
+    if copy.exists() {
+        fs::remove_dir_all(&copy)?;
     }
     os::create_private_dir(versions)?;
     let temp = versions.join(format!(".{version}.{}.tmp", std::process::id()));
@@ -219,6 +221,12 @@ fn make_copy(executable: &Path, versions: &Path, version: &str) -> io::Result<()
         let _ = fs::remove_dir_all(&temp);
     }
     made
+}
+
+/// Reports whether copy holds both executables, as each copy that make_copy
+/// makes does.
+fn is_whole(copy: &Path) -> bool {
+    copy.join(HOST).is_file() && copy.join(DAGU).is_file()
 }
 
 fn fill_copy(executable: &Path, copy: &Path) -> io::Result<()> {
@@ -562,6 +570,23 @@ mod tests {
         let copy = desktop.join(VERSIONS).join("1.0.0");
         assert_eq!(*scheduler.registered.borrow(), [copy.join(HOST)]);
         assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
+    }
+
+    /// A removal that failed part way leaves a copy without dagu.exe.
+    #[test]
+    fn install_makes_a_partial_copy_again() {
+        let dir = TestDir::new();
+        let app = fake_app(&dir.0.join("app"));
+        let desktop = dir.0.join("desktop");
+        let copy = desktop.join(VERSIONS).join("1.0.0");
+        fs::create_dir_all(&copy).unwrap();
+        fs::write(copy.join(HOST), "old host").unwrap();
+        let scheduler = FakeScheduler::default();
+
+        install(&app, &desktop, "1.0.0", &scheduler).unwrap();
+
+        assert_eq!(fs::read(copy.join(HOST)).unwrap(), b"host");
+        assert_eq!(fs::read(copy.join(DAGU)).unwrap(), b"dagu");
     }
 
     #[test]

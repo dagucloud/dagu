@@ -621,6 +621,15 @@ mod tests {
             )
         };
         assert_eq!(code, ERROR_SUCCESS);
+        let list = sddl(descriptor);
+        // SAFETY: the descriptor came from LocalAlloc.
+        unsafe { LocalFree(descriptor) };
+        list
+    }
+
+    /// Returns the access list of descriptor in the string format of
+    /// Windows, which abbreviates well-known accounts.
+    fn sddl(descriptor: PSECURITY_DESCRIPTOR) -> String {
         let mut text = ptr::null_mut();
         // SAFETY: descriptor is valid; the string is released below.
         let converted = unsafe {
@@ -633,12 +642,11 @@ mod tests {
             )
         };
         assert_ne!(converted, 0);
-        // SAFETY: text is NUL-terminated, and both came from LocalAlloc.
+        // SAFETY: text is NUL-terminated and came from LocalAlloc.
         unsafe {
-            let sddl = wide_string(text).to_string_lossy().into_owned();
+            let list = wide_string(text).to_string_lossy().into_owned();
             LocalFree(text.cast());
-            LocalFree(descriptor);
-            sddl
+            list
         }
     }
 
@@ -649,16 +657,12 @@ mod tests {
 
         create_private_dir(&folder).unwrap();
 
-        let user = format!(";;;{})", user_sid().unwrap());
-        for path in [dir.0.join("a"), folder] {
-            let sddl = access_list(&path);
-            assert!(sddl.starts_with("D:P"), "{sddl}");
-            let entries = sddl.matches('(').count();
-            assert!(
-                entries > 0 && sddl.matches(&user).count() == entries,
-                "{sddl}"
-            );
-        }
+        // One entry, protected from inheritance, grants the user full access.
+        let only_user =
+            SecurityDescriptor::new(&format!("D:P(A;OICI;FA;;;{})", user_sid().unwrap())).unwrap();
+        let expected = sddl(only_user.0);
+        assert_eq!(access_list(&dir.0.join("a")), expected);
+        assert_eq!(access_list(&folder), expected);
     }
 
     #[test]

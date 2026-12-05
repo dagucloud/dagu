@@ -58,6 +58,9 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; The app closes before anything changes, so that declining to close it
+  ; leaves the service as it was.
+  Call un.DaguCloseApp
   ReadEnvStr $0 "${DAGU_REPLACING}"
   ${If} $UpdateMode <> 1
   ${AndIf} $0 != "1"
@@ -73,12 +76,21 @@ FunctionEnd
   RMDir "${DAGU_CLI}"
 !macroend
 
-; The command line page, after the files are installed.
+; The command line page, after the files are installed. The functions of
+; the hooks are defined here, where the template's variables and macros
+; are.
 !macro NSIS_HOOK_PREFINISHPAGE
   Page custom DaguPathPage DaguPathPageLeave
 
+  ; Labels are unique only within a function, so the template's check of the
+  ; uninstall section can follow this one.
+  Function un.DaguCloseApp
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  FunctionEnd
+
   Function DaguPathPage
     ${If} $PassiveMode = 1
+    ${OrIf} $UpdateMode = 1
       Abort
     ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Command Line Tool" "Run dagu in any terminal."
