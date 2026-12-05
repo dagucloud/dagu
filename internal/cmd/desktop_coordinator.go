@@ -5,7 +5,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
@@ -38,11 +36,19 @@ type desktopCoordinator struct {
 	member atomic.Pointer[serviceregistry.HostInfo]
 }
 
-// isDesktopService reports whether start-all runs as the desktop service of
-// Spec 110. A start-all of a desktop binary stands for it until start-all
-// takes --lifeline.
-func isDesktopService() bool {
-	return desktop.IsDesktopBinary()
+// desktopServiceError is a setting that the desktop service refuses, with
+// the message of Spec 110.
+type desktopServiceError string
+
+func (e desktopServiceError) Error() string {
+	return string(e)
+}
+
+// isDesktopService reports whether a start-all of cfg runs as the desktop
+// service of Spec 110. A start-all in desktop mode stands for it until
+// start-all takes --lifeline.
+func isDesktopService(cfg *config.Config) bool {
+	return cfg.Desktop != nil
 }
 
 // prepareDesktopCoordinator sets the coordinator of a start-all that runs as
@@ -52,7 +58,7 @@ func isDesktopService() bool {
 // address other than loopback. It returns nil for another start-all, or
 // when the coordinator is off.
 func prepareDesktopCoordinator(cfg *config.Config) (*desktopCoordinator, error) {
-	if !isDesktopService() {
+	if !isDesktopService(cfg) {
 		return nil, nil
 	}
 	coord := &cfg.Coordinator
@@ -63,10 +69,10 @@ func prepareDesktopCoordinator(cfg *config.Config) (*desktopCoordinator, error) 
 		return nil, nil
 	}
 	if peer := cfg.Core.Peer; peer.CertFile != "" || peer.KeyFile != "" {
-		return nil, errors.New(desktopOwnCertificatesMessage)
+		return nil, desktopServiceError(desktopOwnCertificatesMessage)
 	}
 	if !isLoopbackHost(coord.Host) {
-		return nil, fmt.Errorf(desktopLoopbackFormat, "coordinator.host", coord.Host)
+		return nil, desktopServiceError(fmt.Sprintf(desktopLoopbackFormat, "coordinator.host", coord.Host))
 	}
 	coord.Advertise = coord.Host
 	coord.RequireTLS = true
