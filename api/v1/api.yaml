@@ -4412,8 +4412,8 @@ paths:
                     - description: "Optional. Persisted child DAG-run containing the step. Requires stepName; the path and dagRunId remain the root DAG-run."
                 attemptId:
                   type: string
-                  minLength: 1
-                  description: "Optional. Attempt of the root DAG-run the retry is based on, as the run details report it; with subDAGRunId too, it names the root run's attempt, since the retry creates a new attempt of the root run. The retry starts only while it is the run's latest attempt, checked where the retry reserves its new attempt; otherwise it is refused with 409 and RetryConflictDetails. A retry that runs as a local process reserves its attempt after the request is accepted; the request waits up to 15 seconds for that, and a refusal after the wait shows only in the run, not as a 409. Must not be blank."
+                  pattern: "\\S"
+                  description: "Optional. Attempt of the root DAG-run the retry is based on, as the run details report it; with subDAGRunId too, it names the root run's attempt, since the retry creates a new attempt of the root run. The retry starts only while it is the run's latest attempt, checked where the retry reserves its new attempt; otherwise it is refused with 409 and RetryConflictDetails. A retry that runs as a local process reserves its attempt after the request is accepted; the request waits up to 15 seconds for that, and a refusal after the wait shows only in the run, not as a 409. A coordinator or scheduler older than this field does not repeat the check where it creates the attempt, so in a mixed-version deployment only the check made on receipt applies. Must not be blank."
               not:
                 allOf:
                   - anyOf:

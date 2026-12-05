@@ -1272,3 +1272,19 @@ func TestWaitForBoundRetry_ReservedThenFailed(t *testing.T) {
 
 	require.NoError(t, err)
 }
+
+// A bound retry process that failed before it reserved an attempt, with no
+// newer attempt to blame, answers its error rather than success.
+func TestWaitForBoundRetry_FailedBeforeReserving(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	done := make(chan error, 1)
+	done <- errors.New("exit status 1")
+	a := &API{dagRunRepository: fixture.repository}
+
+	err := a.waitForBoundRetry(t.Context(), ir.NewDAGRunRef(fixture.dag.Name, "bound-run"), "never-reserved", fixture.latest, done)
+
+	require.ErrorContains(t, err, "exit status 1")
+	var apiErr *Error
+	require.False(t, errors.As(err, &apiErr))
+}

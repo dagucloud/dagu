@@ -122,8 +122,9 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	ExpectedAttemptID  string
 	ExpectedAttemptKey string
 	ExpectedStatus     ir.Status
-	// RequireNewestAttempt refuses the swap unless the latest attempt is
-	// also the newest, counting one whose status is not written yet.
+	// RequireNewestAttempt refuses the swap, returning no status, unless the
+	// latest attempt is also the newest, counting one whose status is not
+	// written yet.
 	RequireNewestAttempt bool
 	Mutate               func(*ir.DAGRunStatus) error
 }

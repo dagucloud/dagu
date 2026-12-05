@@ -3630,8 +3630,9 @@ func (a *API) recheckLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, exp
 }
 
 // waitForBoundRetry waits until a bound retry process reserves attemptID or
-// exits. An exit after a newer attempt replaced expectedID answers the
-// conflict; other outcomes are left to the run, as for an unbound retry.
+// exits. An exit before the reservation answers the conflict when a newer
+// attempt replaced expectedID, and the process error otherwise; a failure
+// after the reservation is left to the run.
 func (a *API) waitForBoundRetry(ctx context.Context, dagRun ir.DAGRunRef, attemptID, expectedID string, done <-chan error) error {
 	timer := time.NewTimer(boundRetryReserveTimeout)
 	defer timer.Stop()
@@ -3651,7 +3652,10 @@ func (a *API) waitForBoundRetry(ctx context.Context, dagRun ir.DAGRunRef, attemp
 			if reserved, _ := a.dagRunRepository.AttemptExists(ctx, dagRun, attemptID); reserved {
 				return nil
 			}
-			return a.recheckLatestAttempt(ctx, dagRun, expectedID)
+			if conflict := a.recheckLatestAttempt(ctx, dagRun, expectedID); conflict != nil {
+				return conflict
+			}
+			return fmt.Errorf("retry process exited before reserving its attempt: %w", exitErr)
 		case <-ticker.C:
 			if reserved, _ := a.dagRunRepository.AttemptExists(ctx, dagRun, attemptID); reserved {
 				return nil
