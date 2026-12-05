@@ -996,6 +996,8 @@
               dagRunId: output.dagRunId,
               statusLabel: text(output.statusLabel, "aborted"),
             });
+            delete runIdentity.runUri;
+            delete runIdentity.logsUri;
             elements.actions.classList.add("hidden");
             setMessage(contentText(result));
             return;
