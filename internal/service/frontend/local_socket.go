@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -20,8 +21,9 @@ const localSocketPeer = "127.0.0.1:0"
 
 // WithLocalSocket makes the server also serve every route on the local
 // socket that listen opens. The IP allowlist, host-name, CORS, and
-// trusted-proxy checks do not apply there; a request on it comes from this
-// host at the localhost origin of the server's TCP port.
+// trusted-proxy checks do not apply there. While TCP serves plain HTTP, a
+// request on the socket comes from this host at the localhost origin of the
+// server's TCP port.
 func WithLocalSocket(listen func(context.Context) (net.Listener, error)) ServerOption {
 	return func(s *Server) {
 		s.listenLocalSocket = listen
@@ -48,18 +50,16 @@ func tcpOnly(mw func(http.Handler) http.Handler) func(http.Handler) http.Handler
 	}
 }
 
-// asFromThisHost gives a request on the local socket the host
-// localhost:<port> and a loopback peer, so that it reaches the server at
+// asFromThisHost gives each request the host localhost:<port> and a loopback
+// peer, so that a request on the local socket reaches the server at
 // http://localhost:<port> from this host, as a browser on this host does.
 // The localhost OAuth callbacks and same-origin rules then treat it so.
 func asFromThisHost(next http.Handler, port int) http.Handler {
 	host := net.JoinHostPort("localhost", strconv.Itoa(port))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fromLocalSocket(r) {
-			r = r.WithContext(r.Context())
-			r.Host = host
-			r.RemoteAddr = localSocketPeer
-		}
+		r = r.WithContext(r.Context())
+		r.Host = host
+		r.RemoteAddr = localSocketPeer
 		next.ServeHTTP(w, r)
 	})
 }
@@ -76,15 +76,50 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 		logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		return
 	}
-	port := srv.config.Server.Port
-	if addr, ok := srv.listener.Addr().(*net.TCPAddr); ok {
-		port = addr.Port
+	handler := srv.httpServer.Handler
+	// No http:// origin reaches a TCP port that serves TLS.
+	if srv.config.Server.TLS == nil {
+		port := srv.config.Server.Port
+		if addr, ok := srv.listener.Addr().(*net.TCPAddr); ok {
+			port = addr.Port
+		}
+		handler = asFromThisHost(handler, port)
 	}
-	srv.httpServer.Handler = asFromThisHost(srv.httpServer.Handler, port)
+	// A server of its own: a Serve on another listener before ServeTLS
+	// would leave HTTP/2 unset for TLS.
+	socket := &http.Server{
+		BaseContext:       srv.httpServer.BaseContext,
+		Handler:           handler,
+		ReadHeaderTimeout: srv.httpServer.ReadHeaderTimeout,
+		IdleTimeout:       srv.httpServer.IdleTimeout,
+		WriteTimeout:      srv.httpServer.WriteTimeout,
+	}
+	srv.socketServer = socket
 	logger.Info(ctx, "Serving the local socket", tag.Path(listener.Addr().String()))
 	go func() {
-		if err := srv.httpServer.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		if err := socket.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		}
 	}()
+}
+
+// httpServers returns the server of the TCP listener and, while the local
+// socket serves, the server of the socket.
+func (srv *Server) httpServers() []*http.Server {
+	if srv.socketServer == nil {
+		return []*http.Server{srv.httpServer}
+	}
+	return []*http.Server{srv.httpServer, srv.socketServer}
+}
+
+// shutdownHTTPServers shuts servers down together, so that each stops
+// taking requests at once, and returns their errors.
+func shutdownHTTPServers(ctx context.Context, servers []*http.Server) error {
+	errs := make([]error, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Go(func() { errs[i] = server.Shutdown(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
