@@ -122,7 +122,10 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	ExpectedAttemptID  string
 	ExpectedAttemptKey string
 	ExpectedStatus     ir.Status
-	Mutate             func(*ir.DAGRunStatus) error
+	// RequireNewestAttempt refuses the swap unless the latest attempt is
+	// also the newest, counting one whose status is not written yet.
+	RequireNewestAttempt bool
+	Mutate               func(*ir.DAGRunStatus) error
 }
 
 // DAGRunRetentionRequest describes normalized DAG-run cleanup policy.
@@ -262,6 +265,9 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
+	// RequireNewestAttempt rejects an update when a newer attempt exists
+	// whose status is not written yet.
+	RequireNewestAttempt bool
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

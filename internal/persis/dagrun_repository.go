@@ -288,11 +288,12 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 
 	store, ephemeral := r.storeHolding(ctx, root)
 	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, DAGRunCompareAndSwapStatusRequest{
-		DAGRun:             dagRun,
-		RootDAGRun:         root,
-		ExpectedAttemptID:  expectedAttemptID,
-		ExpectedAttemptKey: options.ExpectedAttemptKey,
-		ExpectedStatus:     expectedStatus,
+		DAGRun:               dagRun,
+		RootDAGRun:           root,
+		ExpectedAttemptID:    expectedAttemptID,
+		ExpectedAttemptKey:   options.ExpectedAttemptKey,
+		ExpectedStatus:       expectedStatus,
+		RequireNewestAttempt: options.RequireNewestAttempt,
 		Mutate: func(status *ir.DAGRunStatus) error {
 			if err := mutate(status); err != nil {
 				return err

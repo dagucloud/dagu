@@ -280,3 +280,24 @@ func retryReleaseHeartbeat(dagName, runID, attemptID string, fresh bool) *proc.P
 		Fresh:     fresh,
 	}
 }
+
+// A queue dispatch bound to a queued attempt does not run it once a newer
+// attempt exists, even one whose status is not written yet.
+func TestRequireNewestAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := &ir.DAG{Name: "queued_bound"}
+	ref := ir.NewDAGRunRef(dag.Name, "run-1")
+	queued, err := repository.CreateAttempt(ctx, dag, time.Now().Add(-time.Minute), ref.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, requireNewestAttempt(ctx, repository, ref, queued.ID(), queued.ID()))
+
+	_, err = repository.CreateAttempt(ctx, dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	err = requireNewestAttempt(ctx, repository, ref, queued.ID(), queued.ID())
+	var notQueued *queue.DAGRunNotQueuedError
+	require.ErrorAs(t, err, &notQueued)
+}

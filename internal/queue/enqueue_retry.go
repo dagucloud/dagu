@@ -79,9 +79,11 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
-	// BindAttempt binds the queue item to the admitted attempt and its queued
-	// time, so dispatch drops the item once a newer attempt replaces it. The
-	// queue store must implement AttemptBindingStore.
+	// BindAttempt admits the retry only while its attempt is the run's newest,
+	// counting one whose status is not written yet, and binds the queue item to
+	// the admitted attempt and its queued time, so dispatch drops the item once
+	// a newer attempt replaces it. The queue store must implement
+	// AttemptBindingStore.
 	BindAttempt bool
 }
 
@@ -287,7 +289,7 @@ func prepareRetry(
 				latest.Root = status.Root
 			}
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun},
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun, RequireNewestAttempt: opts.BindAttempt},
 	)
 	if errors.Is(err, ErrRetryDisabled) {
 		return nil, ErrRetryDisabled

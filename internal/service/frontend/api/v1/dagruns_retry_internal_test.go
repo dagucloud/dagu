@@ -1227,3 +1227,48 @@ func TestEnqueueRetry_ReportsAttemptSupersededAfterCheck(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, items)
 }
+
+// A bound queued retry is admitted only while its attempt is the newest. An
+// attempt another creator has made but not yet written a status to refuses
+// the admission, and the run keeps its status.
+func TestEnqueueRetry_RefusesNewerAttemptWithoutStatus(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	ref := ir.NewDAGRunRef(fixture.dag.Name, "bound-run")
+	latest, err := fixture.repository.FindAttempt(t.Context(), ref)
+	require.NoError(t, err)
+	checked, err := latest.ReadStatus(t.Context())
+	require.NoError(t, err)
+	newer, err := fixture.repository.CreateAttempt(t.Context(), fixture.dag, time.Now(), "bound-run", persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	a := &API{dagRunRepository: fixture.repository, queueStore: queueStore}
+
+	err = a.enqueueRetry(t.Context(), checked, fixture.dag, fixture.latest)
+
+	requireAttemptConflict(t, err, "attempt_superseded", newer.ID())
+	unchanged, err := latest.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, unchanged.Status)
+	items, err := queueStore.List(t.Context(), fixture.dag.ProcGroup())
+	require.NoError(t, err)
+	require.Empty(t, items)
+}
+
+// A bound retry process that reserved its attempt and then failed did not
+// lose to a newer attempt, so the request answers no conflict.
+func TestWaitForBoundRetry_ReservedThenFailed(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	_, err := fixture.repository.CreateAttempt(t.Context(), fixture.dag, time.Now(), "bound-run", persis.DAGRunCreateAttemptOptions{
+		Retry: true, AttemptID: "reserved", UniqueAttemptID: true, ExpectedLatestAttemptID: fixture.latest,
+	})
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	done <- errors.New("exit status 1")
+	a := &API{dagRunRepository: fixture.repository}
+
+	err = a.waitForBoundRetry(t.Context(), ir.NewDAGRunRef(fixture.dag.Name, "bound-run"), "reserved", fixture.latest, done)
+
+	require.NoError(t, err)
+}

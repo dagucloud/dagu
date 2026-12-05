@@ -138,13 +138,14 @@ Rules:
 - The check holds until the retry's new attempt exists: the retry creates
   that attempt only while the named attempt is still the run's newest,
   including an attempt another caller has created but not yet recorded a
-  status for. A retry that runs through a queue is admitted only while the
-  named attempt is the latest, and its queue item runs only for that
-  admission; an item whose attempt a newer one replaced is dropped and
-  starts nothing.
+  status for. A retry that runs through a queue is admitted under the same
+  rule, and its queue item runs only for that admission; an item whose
+  attempt a newer one replaced is dropped and starts nothing.
 - When the retry's process or worker finds a newer attempt before it
-  creates its own, the call fails with the same `conflict` while the caller
-  still waits for it.
+  creates its own, the call fails with the same `conflict`. A retry that runs
+  as a local process creates its attempt after the call is accepted, and the
+  call waits up to 15 seconds for it; a refusal after that shows only in the
+  run.
 - `attemptId` that is empty after trimming fails with `invalid_tool_input`
   rather than being treated as absent.
 

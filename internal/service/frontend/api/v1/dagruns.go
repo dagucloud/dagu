@@ -3647,6 +3647,10 @@ func (a *API) waitForBoundRetry(ctx context.Context, dagRun ir.DAGRunRef, attemp
 			if exitErr == nil {
 				return nil
 			}
+			// A process that reserved its attempt and failed later lost no race.
+			if reserved, _ := a.dagRunRepository.AttemptExists(ctx, dagRun, attemptID); reserved {
+				return nil
+			}
 			return a.recheckLatestAttempt(ctx, dagRun, expectedID)
 		case <-ticker.C:
 			if reserved, _ := a.dagRunRepository.AttemptExists(ctx, dagRun, attemptID); reserved {

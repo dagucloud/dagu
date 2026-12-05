@@ -290,6 +290,15 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if status.Status != req.ExpectedStatus {
 		return status, false, nil
 	}
+	if req.RequireNewestAttempt {
+		newest, err := run.newestAttemptID()
+		if err != nil {
+			return nil, false, fmt.Errorf("failed to list attempts of dag-run %s: %w", dagRun.ID, err)
+		}
+		if newest != attempt.ID() {
+			return status, false, nil
+		}
+	}
 
 	if err := attempt.Open(ctx); err != nil {
 		return nil, false, fmt.Errorf("open attempt: %w", err)

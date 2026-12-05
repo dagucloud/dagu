@@ -338,6 +338,9 @@ func runRetry(ctx *Context, args []string) error {
 						return nil, err
 					}
 					if shouldUseQueuedDispatchAttempt(queuedStatus) {
+						if err := requireNewestAttempt(execCtx, ctx.Persistence.DAGRunRepository, ref, queuedAttempt.ID(), expectedAttemptID); err != nil {
+							return nil, err
+						}
 						return queuedAttempt, nil
 					}
 				}
@@ -576,6 +579,23 @@ func findRetryAttempt(
 		return dagRunRepository.FindAttempt(ctx, ref)
 	}
 	return dagRunRepository.FindSubAttempt(ctx, rootRun, ref.ID)
+}
+
+// requireNewestAttempt refuses to run a queued attempt that a dispatch bound to
+// expectedAttemptID when a newer attempt exists, counting one whose status is
+// not written yet.
+func requireNewestAttempt(ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef, attemptID, expectedAttemptID string) error {
+	if expectedAttemptID == "" {
+		return nil
+	}
+	attempts, err := repository.ListAttempts(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if len(attempts) == 0 || attempts[0].ID() != attemptID {
+		return retrySupersededError(true, expectedAttemptID)
+	}
+	return nil
 }
 
 // retrySupersededError refuses a retry whose expected attempt is no longer the
