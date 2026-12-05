@@ -239,7 +239,7 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	cmd.Env = runtime.AllEnvs(ctx)
 	// Preserve the installed Node/npm package layout for npx's children too.
 	cmd.Env = skillGitEnvironment(cmd.Environ())
-	pathValue := envs["PATH"]
+	pathValue := envPathValue(envs)
 	if pathValue == "" {
 		pathValue = os.Getenv("PATH")
 	}

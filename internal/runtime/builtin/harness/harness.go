@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1642,10 +1643,7 @@ func resolveBinaryPath(binaryName, workDir string, envs map[string]string) (stri
 		return resolved, nil
 	}
 
-	pathValue := ""
-	if envs != nil {
-		pathValue = envs["PATH"]
-	}
+	pathValue := envPathValue(envs)
 	if pathValue == "" {
 		pathValue = os.Getenv("PATH")
 	}
@@ -1681,6 +1679,19 @@ func resolveBinaryPath(binaryName, workDir string, envs map[string]string) (stri
 		return "", lastErr
 	}
 	return "", &exec.Error{Name: binaryName, Err: exec.ErrNotFound}
+}
+
+// envPathValue returns PATH from envs; Windows env names are case-insensitive.
+func envPathValue(envs map[string]string) string {
+	if v := envs["PATH"]; v != "" || goruntime.GOOS != "windows" {
+		return v
+	}
+	for k, v := range envs {
+		if strings.EqualFold(k, "PATH") && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func hasPathSeparator(path string) bool {

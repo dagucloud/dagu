@@ -459,3 +459,12 @@ func TestSkillWorkingDirectoryNormalizesProviderOverride(t *testing.T) {
 		require.Equal(t, workDir, cfg.flags[provider.key])
 	}
 }
+
+func TestEnvPathValue(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "/a", envPathValue(map[string]string{"PATH": "/a"}))
+	require.Empty(t, envPathValue(nil))
+	if goruntime.GOOS == "windows" {
+		require.Equal(t, `C:\b`, envPathValue(map[string]string{"Path": `C:\b`}))
+	}
+}
