@@ -38,7 +38,14 @@ func validateAgentOutputSchema(schema map[string]any) error {
 	if _, clash := properties["tool_calls"]; clash {
 		return fmt.Errorf("output_schema must not have a property named tool_calls; the step publishes it")
 	}
-	return validateClosedSchemaNode(schema, "output_schema")
+	if err := validateClosedSchemaNode(schema, "output_schema"); err != nil {
+		return err
+	}
+	// The error of the resolver can quote the schema, so it is not shown.
+	if _, err := resolveSchemaData(data); err != nil {
+		return fmt.Errorf("output_schema is not a valid JSON Schema: check each $ref, the type of each keyword and each default")
+	}
+	return nil
 }
 
 // validateClosedSchemaNode walks a schema node and the schemas below it, under
