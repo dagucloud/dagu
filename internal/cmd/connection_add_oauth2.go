@@ -76,6 +76,11 @@ var (
 		name:  "device-url",
 		usage: "For a new OAuth app: the server's device authorization endpoint, which --device-code needs",
 	}
+	connectionAuthParamFlag = commandLineFlag{
+		name:          "auth-param",
+		usage:         "For a new OAuth app: a parameter, as key=value, that its authorization URL carries, such as access_type=offline; repeat for more",
+		isStringArray: true,
+	}
 )
 
 // tokenAuthNames are the values --token-auth takes.
@@ -105,7 +110,12 @@ account when the connection asks for the openid scope; otherwise the
 connection has no account. With --device-code, a public client signs in
 with a code that the person enters on any device, and the server waits
 for that sign-in. With client_credentials, which needs admin, the server
-returns the client's own token at once.`,
+returns the client's own token at once.
+
+--auth-param adds a parameter that the new app's authorization URL
+carries, such as access_type=offline. An app whose authorization URL is
+on accounts.google.com sends access_type=offline and prompt=consent
+unless --auth-param sets them.`,
 		Example: `  dagu connection add oauth2 work-api --scopes read,offline_access \
       --bound-host api.example.com --authorize-url https://auth.example.com/authorize \
       --token-url https://auth.example.com/token --client-id dagu --client-secret-stdin
@@ -119,7 +129,7 @@ returns the client's own token at once.`,
 		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionDeviceCodeFlag, connectionAppFlag,
 		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionDeviceURLFlag, connectionClientIDFlag,
 		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag, connectionTokenAuthFlag,
-		connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionAuthParamFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := oauth2AddRequestOf(ctx, args)
 		if err != nil {
@@ -144,8 +154,9 @@ type oauth2AddRequest struct {
 	clientType  api.OAuthClientType
 	noPKCE      bool
 	// tokenAuth is empty for the server's default.
-	tokenAuth api.OAuthTokenAuth
-	noBrowser bool
+	tokenAuth  api.OAuthTokenAuth
+	authParams map[string]string
+	noBrowser  bool
 }
 
 func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
@@ -187,6 +198,9 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 	if req.scopes, err = scopesOf(ctx.Command); err != nil {
 		return req, err
 	}
+	if req.authParams, err = authParamsOf(ctx.Command); err != nil {
+		return req, err
+	}
 
 	req.grant = api.CreateConnectionRequestGrant(grant)
 	if !req.grant.Valid() {
@@ -214,7 +228,7 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.tokenAuth = auth
 	}
 	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || deviceURL != "" || req.clientID != "" ||
-		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != ""
+		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != "" || len(req.authParams) > 0
 	if req.appRef != "" && registers {
 		return req, errors.New("pass --app, or the flags that register a new app, not both")
 	}
@@ -372,15 +386,20 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 	if req.tokenAuth != "" {
 		tokenAuth = &req.tokenAuth
 	}
+	var authParams *api.OAuthAuthorizationParams
+	if len(req.authParams) > 0 {
+		authParams = new(api.OAuthAuthorizationParams(req.authParams))
+	}
 	app, err := c.client.createOAuthApp(ctx, api.CreateOAuthAppRequest{
-		Name:         req.name,
-		Provider:     api.CreateOAuthAppRequestProviderOauth2,
-		ClientId:     &req.clientID,
-		ClientSecret: nonEmpty(secret),
-		ClientType:   &clientType,
-		Endpoints:    &req.endpoints,
-		Pkce:         &pkce,
-		TokenAuth:    tokenAuth,
+		Name:                req.name,
+		Provider:            api.CreateOAuthAppRequestProviderOauth2,
+		ClientId:            &req.clientID,
+		ClientSecret:        nonEmpty(secret),
+		ClientType:          &clientType,
+		Endpoints:           &req.endpoints,
+		Pkce:                &pkce,
+		TokenAuth:           tokenAuth,
+		AuthorizationParams: authParams,
 	})
 	if isRemoteStatus(err, http.StatusForbidden) {
 		if req.grant == api.CreateConnectionRequestGrantClientCredentials {
@@ -452,6 +471,28 @@ func scopesOf(cmd *cobra.Command) ([]string, error) {
 		return nil, err
 	}
 	return splitScopes(strings.Join(raw, " ")), nil
+}
+
+// authParamsOf returns the parameters that every --auth-param of cmd
+// names as key=value. The server checks the names and values.
+func authParamsOf(cmd *cobra.Command) (map[string]string, error) {
+	raw, err := cmd.Flags().GetStringArray(connectionAuthParamFlag.name)
+	if err != nil {
+		return nil, err
+	}
+	params := make(map[string]string, len(raw))
+	for _, pair := range raw {
+		key, value, ok := strings.Cut(pair, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("--auth-param %q must be key=value", pair)
+		}
+		if _, dup := params[key]; dup {
+			return nil, fmt.Errorf("--auth-param %s is given more than once", key)
+		}
+		params[key] = value
+	}
+	return params, nil
 }
 
 // splitScopes returns the scopes in raw, separated by commas or
