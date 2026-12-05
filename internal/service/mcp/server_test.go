@@ -493,6 +493,12 @@ func TestExecuteInputValidation(t *testing.T) {
 		{name: "approve rejects downstream", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","includeDownstream":true}`, wantField: executeFieldIncludeDownstream},
 		{name: "retry rejects attempt ID", input: `{"action":"retry","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldAttemptID},
 		{name: "stop rejects sub-DAG run ID", input: `{"action":"stop","name":"etl","dagRunId":"run-1","subDAGRunId":"child-1"}`, wantField: executeFieldSubDAGRunID},
+		{name: "dequeue requires dagRunId", input: `{"action":"dequeue","name":"etl"}`, wantField: executeFieldDAGRunID},
+		{name: "dequeue requires run target", input: `{"action":"dequeue","targetType":"dag","name":"etl","dagRunId":"run-1"}`, wantField: executeFieldTargetType},
+		{name: "dequeue rejects params", input: `{"action":"dequeue","name":"etl","dagRunId":"run-1","params":"x=1"}`, wantField: executeFieldParams},
+		{name: "dequeue rejects step name", input: `{"action":"dequeue","name":"etl","dagRunId":"run-1","stepName":"build"}`, wantField: executeFieldStepName},
+		{name: "dequeue rejects disabled wait", input: `{"action":"dequeue","name":"etl","dagRunId":"run-1","wait":false}`, wantField: executeFieldWait},
+		{name: "dequeue rejects backfill field", input: `{"action":"dequeue","name":"etl","dagRunId":"run-1","backfillId":"bf-1"}`, wantField: "backfillId"},
 	}
 
 	for _, test := range tests {

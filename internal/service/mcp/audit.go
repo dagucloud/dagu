@@ -314,7 +314,7 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	targetType := strings.TrimSpace(input.TargetType)
 	if targetType == "" {
 		switch {
-		case action == "retry" || action == "stop":
+		case action == "retry" || action == "stop" || action == "dequeue":
 			targetType = "run"
 		case strings.TrimSpace(input.Spec) != "":
 			targetType = "inline_spec"

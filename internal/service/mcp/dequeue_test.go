@@ -1,0 +1,171 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	dequeueDAGName  = "nightly"
+	dequeueDAGRunID = "run-1"
+)
+
+// dequeueFixture serves the Dagu API over file stores holding one run in a
+// given status with an item in its queue. The run is written directly, so no
+// process runs.
+type dequeueFixture struct {
+	svc    *Service
+	runs   *persis.DAGRunRepository
+	queues queue.QueueStore
+}
+
+func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOption) *dequeueFixture {
+	t.Helper()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
+	cfg.Paths.QueueDir = filepath.Join(dataDir, "queue")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	queueStore := persiststore.NewQueueStore(persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionQueue))
+	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	api := frontendapi.New(dags, runs, queueStore, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
+
+	dag, err := spec.LoadYAML(ctx, []byte("name: "+dequeueDAGName+"\nsteps:\n  - run: \"true\"\n"))
+	require.NoError(t, err)
+	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), dequeueDAGRunID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	runStatus := ir.InitialStatus(dag)
+	runStatus.DAGRunID = dequeueDAGRunID
+	runStatus.AttemptID = attempt.ID()
+	runStatus.Status = status
+	require.NoError(t, attempt.Write(ctx, runStatus))
+	require.NoError(t, attempt.Close(ctx))
+	require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
+
+	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore}
+}
+
+// dequeue calls dagu_execute action=dequeue for dagRunID and returns whether
+// the call failed and its structured output.
+func (f *dequeueFixture) dequeue(t *testing.T, ctx context.Context, dagRunID string) (bool, map[string]any) {
+	t.Helper()
+
+	raw, err := json.Marshal(map[string]any{
+		"action":   executeActionDequeue,
+		"name":     dequeueDAGName,
+		"dagRunId": dagRunID,
+	})
+	require.NoError(t, err)
+	result, err := f.svc.executeTool(ctx, &mcpsdk.CallToolRequest{
+		Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw},
+	})
+	require.NoError(t, err)
+	output, ok := result.StructuredContent.(map[string]any)
+	require.True(t, ok)
+	return result.IsError, output
+}
+
+func (f *dequeueFixture) queueLen(t *testing.T) int {
+	t.Helper()
+
+	n, err := f.queues.Len(context.Background(), dequeueDAGName)
+	require.NoError(t, err)
+	return n
+}
+
+func (f *dequeueFixture) status(t *testing.T) ir.Status {
+	t.Helper()
+
+	attempt, err := f.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(context.Background())
+	require.NoError(t, err)
+	return status.Status
+}
+
+// A run with no earlier attempt leaves run history once dequeued.
+func TestDequeueQueuedRun(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued)
+
+	failed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
+	require.False(t, failed, output)
+	require.Equal(t, executeActionDequeue, output["action"])
+	require.Equal(t, dequeueDAGName, output["dagName"])
+	require.Equal(t, dequeueDAGRunID, output["dagRunId"])
+	require.Equal(t, daguapi.StatusAborted, output["status"])
+	require.Equal(t, daguapi.StatusLabelAborted, output["statusLabel"])
+	require.Zero(t, fixture.queueLen(t))
+	_, err := fixture.runs.FindAttempt(context.Background(), ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID))
+	require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+}
+
+func TestDequeueRunningRun(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Running)
+
+	failed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
+	require.True(t, failed)
+	require.Equal(t, executeErrorInvalidToolInput, output["code"])
+	require.Contains(t, output["message"], "not queued: running")
+	require.Equal(t, ir.Running, fixture.status(t))
+	require.Equal(t, 1, fixture.queueLen(t))
+}
+
+func TestDequeueUnknownRun(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued)
+
+	failed, output := fixture.dequeue(t, context.Background(), "missing")
+	require.True(t, failed)
+	require.Equal(t, executeErrorResourceNotFound, output["code"])
+	require.Equal(t, 1, fixture.queueLen(t))
+}
+
+func TestDequeueRequiresExecuteRole(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Queued, frontendapi.WithAuthService(viewerAuth{}))
+	ctx := auth.WithUser(context.Background(), auth.NewUser("viewer", "", auth.RoleViewer))
+
+	failed, output := fixture.dequeue(t, ctx, dequeueDAGRunID)
+	require.True(t, failed)
+	require.Equal(t, executeErrorUnauthorized, output["code"])
+	require.Equal(t, ir.Queued, fixture.status(t))
+	require.Equal(t, 1, fixture.queueLen(t))
+}

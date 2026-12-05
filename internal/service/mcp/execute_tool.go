@@ -26,6 +26,7 @@ const (
 	executeActionEnqueue  = "enqueue"
 	executeActionRetry    = "retry"
 	executeActionStop     = "stop"
+	executeActionDequeue  = "dequeue"
 	executeActionApprove  = "approve"
 	executeActionReject   = "reject"
 	executeActionPushBack = "push_back"
@@ -104,13 +105,13 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "backfill", "backfill_resume", "backfill_cancel", "add_worker"],
-				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name."
+				"enum": ["start", "enqueue", "retry", "stop", "dequeue", "approve", "reject", "push_back", "backfill", "backfill_resume", "backfill_cancel", "add_worker"],
+				"description": "Execution action. dequeue removes a queued run from its queue before it starts and aborts it; a run that is not queued is refused. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name."
 			},
 			"targetType": {
 				"type": "string",
 				"enum": ["dag", "inline_spec", "run"],
-				"description": "Target type. Defaults to run for retry, stop, approve, reject, and push_back, inline_spec when spec is present, otherwise dag."
+				"description": "Target type. Defaults to run for retry, stop, dequeue, approve, reject, and push_back, inline_spec when spec is present, otherwise dag."
 			},
 			"name": {
 				"type": "string",
@@ -122,7 +123,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"dagRunId": {
 				"type": "string",
-				"description": "DAG-run ID. Required for retry, stop, approve, reject, and push_back; optional override for start and enqueue."
+				"description": "DAG-run ID. Required for retry, stop, dequeue, approve, reject, and push_back; optional override for start and enqueue."
 			},
 			"params": {
 				"type": ["string", "object"],
@@ -184,7 +185,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"wait": {
 				"type": "boolean",
-				"description": "When true, wait for the identified run to reach a terminal state or a waiting checkpoint and include its result summary in the output."
+				"description": "When true, wait for the identified run to reach a terminal state or a waiting checkpoint and include its result summary in the output. Not valid for dequeue."
 			},
 			"backfillId": {
 				"type": "string",
@@ -329,6 +330,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
 		dagRunID = input.DAGRunID
+	case executeActionDequeue:
+		err = svc.dequeueDAGRun(ctx, input)
+		dagRunID = input.DAGRunID
 	case executeActionApprove, executeActionReject, executeActionPushBack:
 		if err = svc.allowRemoteDecision(ctx, input); err == nil {
 			err = svc.decideWaitingStep(ctx, input)
@@ -348,6 +352,14 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if len(warnings) > 0 {
 		output["warnings"] = warnings
+	}
+	if input.Action == executeActionDequeue {
+		// The dequeued attempt never started and leaves run history unless an
+		// earlier attempt remains, so the outcome is reported without a read
+		// and without links to a run that may no longer exist.
+		output["status"] = daguapi.StatusAborted
+		output["statusLabel"] = daguapi.StatusLabelAborted
+		return resultWithLinks("Dagu execute action completed. The run was removed from its queue and aborted."), output, nil
 	}
 	links := []resourceLink{}
 	message := "Dagu execute action completed."
@@ -625,7 +637,7 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	switch input.Action {
 	case "":
 		return executeInputError("The action field is required.", executeFieldAction)
-	case executeActionStart, executeActionEnqueue, executeActionRetry, executeActionStop,
+	case executeActionStart, executeActionEnqueue, executeActionRetry, executeActionStop, executeActionDequeue,
 		executeActionApprove, executeActionReject, executeActionPushBack:
 	case executeActionBackfill, executeActionBackfillResume, executeActionBackfillCancel:
 		return validateBackfillInput(input, provided)
@@ -648,7 +660,7 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 
 	if input.TargetType == "" {
 		switch {
-		case input.Action == executeActionRetry || input.Action == executeActionStop || decision:
+		case input.Action == executeActionRetry || input.Action == executeActionStop || input.Action == executeActionDequeue || decision:
 			input.TargetType = executeTargetTypeRun
 		case strings.TrimSpace(input.Spec) != "":
 			input.TargetType = executeTargetTypeInlineSpec
@@ -674,9 +686,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 				return executeInputError("The spec field is required for targetType inline_spec.", executeFieldSpec)
 			}
 		default:
-			return executeInputError("The run targetType is only valid for retry, stop, approve, reject, and push_back.", executeFieldTargetType)
+			return executeInputError("The run targetType is only valid for retry, stop, dequeue, approve, reject, and push_back.", executeFieldTargetType)
 		}
-	case executeActionRetry, executeActionStop, executeActionApprove, executeActionReject, executeActionPushBack:
+	case executeActionRetry, executeActionStop, executeActionDequeue, executeActionApprove, executeActionReject, executeActionPushBack:
 		if input.TargetType != executeTargetTypeRun {
 			return executeInputError("The "+input.Action+" action requires targetType run.", executeFieldTargetType)
 		}
@@ -742,6 +754,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if input.IncludeDownstream && strings.TrimSpace(input.StepName) == "" {
 		return executeInputError("includeDownstream requires stepName", executeFieldStepName)
+	}
+	if input.Action == executeActionDequeue && provided[executeFieldWait] {
+		return executeInputError("The wait field is not valid for dequeue; a dequeued run has no result to wait for.", executeFieldWait)
 	}
 	if provided[executeFieldWaitTimeoutSeconds] {
 		if !input.Wait {
