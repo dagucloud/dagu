@@ -23,8 +23,8 @@ This spec does not define:
 
 - the network of a deployment and the environment of an agent worker. See
   [Spec 092](092-agent-workers.md#deployment-requirements).
-- the AI gateway, which carries the model traffic of a `claude` step without the proxy. See
-  Spec 094.
+- the model gateway, which carries the model traffic of a step with a model connection without
+  the proxy. See [Spec 094](094-ai-gateway.md).
 
 ## Goal
 
@@ -72,7 +72,8 @@ refuses the others with the status 403.
 ## Key injection
 
 These options add a route to one upstream, with the real key of a model API. The route serves a CLI
-provider other than `claude`. A `claude` step names an endpoint instead (Spec 094).
+with no adapter. A CLI with an adapter uses a model connection instead
+([Spec 093](093-model-connections.md#policy), Spec 094).
 
 | Option | Rule |
 | --- | --- |
