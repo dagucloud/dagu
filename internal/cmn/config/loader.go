@@ -92,6 +92,9 @@ type ConfigLoader struct {
 	// run is the profile that the process that launched this run passed,
 	// or nil.
 	run *runProfile
+	// withoutDesktop makes Load resolve as for a binary without the
+	// desktop-profile marker.
+	withoutDesktop bool
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -497,6 +500,11 @@ func (l *ConfigLoader) Load() (*Config, error) {
 
 	cfg.Paths.ConfigFileUsed = configFileUsed
 	cfg.Paths.DefaultConfigFile = l.defaultConfigFile
+	// With a config file given, the merge reads that file again.
+	cfg.Paths.AdminConfigFile = fileutil.ResolvePathOrBlank(adminFileUsed)
+	if cfg.Paths.AdminConfigFile == configFileUsed {
+		cfg.Paths.AdminConfigFile = ""
+	}
 	for _, filename := range configFilesUsed {
 		resolved, err := l.resolvePath("config file", filename)
 		if err != nil {
@@ -509,8 +517,10 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Warnings = l.warnings
 	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
-	if cfg.Desktop, err = desktopMode(cfg); err != nil {
-		return nil, err
+	if !l.withoutDesktop {
+		if cfg.Desktop, err = desktopMode(cfg); err != nil {
+			return nil, err
+		}
 	}
 	l.warnIgnoredVariables(cfg)
 

@@ -38,6 +38,15 @@ type DesktopMode struct {
 	StoreKeyFingerprint string
 }
 
+// WithoutDesktopProfile makes Load resolve as for a binary without the
+// desktop-profile marker, whatever binary runs it: it reads no Dagu Desktop
+// settings.
+func WithoutDesktopProfile() ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.withoutDesktop = true
+	}
+}
+
 // desktopProfile is the profile that Dagu Desktop records, as Load applies
 // it to a desktop binary run without --dagu-home or --config.
 type desktopProfile struct {
@@ -126,6 +135,30 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 	}
 }
 
+// ProfilePaths returns, by setting, the value of each paths.* setting of
+// paths that a desktop profile records: every one that has a value, except
+// paths.executable, the deprecated paths.docs_dir, and the folders that
+// follow paths.data_dir unless the configuration sets them. Setting one of
+// those changes how Dagu reads it, such as where projects keep their runs.
+func ProfilePaths(paths PathsConfig) map[string]string {
+	values := pathSettingValues(paths)
+	delete(values, "paths.executable")
+	delete(values, "paths.docs_dir")
+	for setting, explicit := range map[string]bool{
+		"paths.dag_runs_dir":      paths.Explicit.DAGRunsDir,
+		"paths.dag_run_work_dir":  paths.Explicit.DAGRunWorkDir,
+		"paths.queue_dir":         paths.Explicit.QueueDir,
+		"paths.suspend_flags_dir": paths.Explicit.SuspendFlagsDir,
+		"paths.proc_dir":          paths.Explicit.ProcDir,
+	} {
+		if !explicit {
+			delete(values, setting)
+		}
+	}
+	maps.DeleteFunc(values, func(_, value string) bool { return value == "" })
+	return values
+}
+
 // defaultPathSettings returns the paths.* settings that default from the
 // folders of a Dagu home. Settings derived from the data folder, such as
 // paths.users_dir, follow paths.data_dir.
@@ -149,7 +182,7 @@ func defaultPathSettings(paths Paths) map[string]string {
 // environment, so neither this process nor what it starts reads them, and
 // records the ones that were set.
 func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
-	if l.run != nil || l.appHomeDir != "" || l.configFile != "" {
+	if l.run != nil || l.appHomeDir != "" || l.configFile != "" || l.withoutDesktop {
 		return nil
 	}
 	settings, err := desktopSettings()

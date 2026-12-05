@@ -708,6 +708,9 @@ type PathsConfig struct {
 	// DefaultConfigFile is the config.yaml in the config directory, which
 	// Load reads when no config file is given.
 	DefaultConfigFile string
+	// AdminConfigFile is the legacy admin.yaml that Load merged over the
+	// config file, or empty.
+	AdminConfigFile string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths

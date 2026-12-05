@@ -3264,3 +3264,31 @@ func TestCalendarsStateFollowsSameStampSwaps(t *testing.T) {
 		})
 	}
 }
+
+func TestHasLegacyOnlyFlags(t *testing.T) {
+	root := t.TempDir()
+	flagsDir := filepath.Join(root, "data", "suspend")
+	legacyDir := filepath.Join(root, "suspend")
+
+	pending, err := HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.False(t, pending, "a missing legacy folder holds no flag")
+
+	require.NoError(t, os.MkdirAll(legacyDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "notes.txt"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "nightly.suspend"), nil, 0o600))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(flagsDir, "nightly.suspend"), 0o750))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.True(t, pending, "a folder is no flag")
+
+	require.NoError(t, os.Remove(filepath.Join(flagsDir, "nightly.suspend")))
+	require.NoError(t, os.WriteFile(filepath.Join(flagsDir, "nightly.suspend"), nil, 0o600))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.False(t, pending, "every legacy flag has its copy")
+}

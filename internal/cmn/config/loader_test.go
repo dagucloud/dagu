@@ -3791,6 +3791,21 @@ signalHandling:
 	})
 }
 
+// TestLoadAdminConfigFile shows that Config names the legacy admin.yaml that
+// Load merged, and none when a config file is given, which merges none.
+func TestLoadAdminConfigFile(t *testing.T) {
+	homeDir := t.TempDir()
+	adminFile := filepath.Join(homeDir, "admin.yaml")
+	configFile := filepath.Join(homeDir, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("debug: true\n"), 0600))
+
+	assert.Empty(t, testLoad(t, WithAppHomeDir(homeDir)).Paths.AdminConfigFile)
+
+	require.NoError(t, os.WriteFile(adminFile, []byte("debug: true\n"), 0600))
+	assert.Equal(t, adminFile, testLoad(t, WithAppHomeDir(homeDir)).Paths.AdminConfigFile)
+	assert.Empty(t, testLoad(t, WithAppHomeDir(homeDir), WithConfigFile(configFile)).Paths.AdminConfigFile)
+}
+
 // A []string, as a caller other than the YAML loader passes, parses like a
 // YAML list.
 func TestParseWorkerLabelsStringSlice(t *testing.T) {

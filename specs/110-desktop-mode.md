@@ -16,8 +16,8 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Lifeline](#lifeline) | D7 | Not implemented |
 | [Local Socket](#local-socket) | D8 | Not implemented |
 | [Desktop User](#desktop-user) | D9 | Not implemented |
-| [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
+| [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
 | [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Not implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
@@ -574,7 +574,10 @@ login shell on first start and records what it needs.
   flags and environment.
 - It only reads: it creates no folder or file, generates no key, migrates
   nothing, and opens no listener.
-- It prints no value of a credential.
+- It prints no value of a credential. When a path it would print, in the
+  report or in an error, shows the password of a URL that a `DAGU_*`
+  variable holds, it exits with code 1 and the message of
+  [Messages](#messages), and prints no report.
 - A configuration error exits with code 1 and the error, as other commands
   do.
 
@@ -593,6 +596,7 @@ login shell on first start and records what it needs.
   "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
   "unsupported": ["DAGU_EXPERIMENT"],
   "storeKeyFingerprint": "<fingerprint>",
+  "legacySuspendFlagsDir": null,
   "eligibility": {"verdict": "window", "reason": "password-admin", "message": ""}
 }
 ```
@@ -601,19 +605,20 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting except `paths.executable`, with the absolute value it resolves to |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
-| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
+| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute, except a `browser.slots_dir` that holds a `$`, which stays unexpanded since the variable it names may hold a credential. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
+| `legacySuspendFlagsDir` | The legacy folder of suspend flags that the profile also reads, such as `<DAGU_HOME>/suspend`, when it holds a flag that the folder of `paths.suspend_flags_dir` lacks; else `null`. A desktop profile looks for legacy flags only under its own default folders, so Dagu Desktop copies those flags into the folder of `paths.suspend_flags_dir` before the first start |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
-`DAGU_ENCRYPTION_KEY`, and any variable whose value holds a URL with a
-password in its user information, such as
-`https://user:token@example.com/repo.git`.
+`DAGU_ENCRYPTION_KEY`, `DAGU_LICENSE`, `DAGU_XLSX_PASSWORD`, and any
+variable whose value holds a URL with a password in its user information,
+such as `https://user:token@example.com/repo.git`.
 
 ### Eligibility
 
@@ -623,6 +628,7 @@ The verdict comes from the first row that matches. `message` is empty for
 | Condition | `verdict` | `reason` | `message` |
 | --- | --- | --- | --- |
 | The runtime folder or the Desktop folder exists and breaks a rule of [Runtime Folder](#runtime-folder); the nearest existing folder at or above the runtime folder is not on a local file system; or the socket path is longer than the OS allows | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk with a short path: <path>` |
+| The configuration merges a legacy `admin.yaml`, which a desktop profile does not read | `none` | `admin-yaml` | `This profile also reads the legacy <admin.yaml>: move its settings into <config file>` |
 | `headless: true` | `none` | `headless` | `This profile runs without the web UI (headless: true)` |
 | `default_execution_mode: distributed` | `none` | `distributed` | `This profile runs workflows on workers (default_execution_mode: distributed)` |
 | `public_url` is set | `none` | `fixed-address` | `This profile is served at a fixed address (public_url)` |
@@ -1001,7 +1007,8 @@ Other operating systems run no such check.
   per start and copies it once per build. Each run takes one lease.
 - The health fields add no file read, except `activeScheduler` while
   `standby`.
-- `dagu desktop report` reads the users folder once.
+- `dagu desktop report` reads the users folder once, and the suspend flag
+  folders once when the profile has a legacy one.
 
 ## Versions
 
@@ -1023,6 +1030,7 @@ Other operating systems run no such check.
 | Case | Message |
 | --- | --- |
 | The settings file cannot be read | `Cannot read Dagu Desktop settings <path>: <error>` |
+| `dagu desktop report` would show the password of a URL in a variable | `<NAME> holds a URL with a password, which the profile would show: remove it from the environment` |
 | An ambient path variable is ignored | `<NAME> is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.` |
 | The runtime folder is not private | `Runtime folder <path> must be private to this account` |
 | The runtime folder is not on a local file system | `Runtime folder <path> is on a network file system; Dagu Desktop needs a local disk` |

@@ -224,7 +224,13 @@ func (s *UserStore) GetByTrustedProxyIdentity(ctx context.Context, source, ident
 
 // List returns all users in the store.
 func (s *UserStore) List(ctx context.Context) ([]*auth.User, error) {
-	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	return ListUsers(ctx, s.col)
+}
+
+// ListUsers reads every user of col once, without building the indexes of a
+// UserStore. It skips a record that does not decode, as List does.
+func ListUsers(ctx context.Context, col persis.Collection) ([]*auth.User, error) {
+	recs, err := listAll(ctx, col, persis.ListQuery{})
 	if err != nil {
 		return nil, err
 	}
