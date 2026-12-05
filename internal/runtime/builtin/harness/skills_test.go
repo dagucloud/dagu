@@ -260,6 +260,8 @@ func TestCheckoutSkillCommit(t *testing.T) {
 	run("add", "SKILL.md")
 	run("commit", "--quiet", "-m", "pinned")
 	sha := run("rev-parse", "HEAD")
+	run("tag", "--no-sign", "v1.2.3")
+	run("tag", "--no-sign", "-a", "-m", "release", "v1.2.4")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("different"), 0o600))
 	run("add", "SKILL.md")
 	run("commit", "--quiet", "-m", "different")
@@ -275,18 +277,39 @@ func TestCheckoutSkillCommit(t *testing.T) {
 	}, cmnvalue.EnvSourceStepEnv)})
 	e := &harnessExecutor{}
 	checkout := t.TempDir()
-	require.NoError(t, e.checkoutSkillCommit(ctx, git, repo, sha, checkout))
+	require.NoError(t, e.checkoutSkillRevision(ctx, git, repo, sha, checkout))
 	require.Equal(t, projectHead, run("rev-parse", "HEAD"))
 	data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "pinned", string(data))
+
+	// Both lightweight and annotated tags resolve to the tagged commit, even
+	// when a branch of the same name points to different content.
+	run("branch", "v1.2.3")
+	run("branch", "v1.2.4")
+	for _, tag := range []string{"v1.2.3", "v1.2.4"} {
+		t.Run(tag, func(t *testing.T) {
+			checkout := t.TempDir()
+			require.NoError(t, e.checkoutSkillRevision(ctx, git, repo, tag, checkout))
+			data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
+			require.NoError(t, err)
+			require.Equal(t, "pinned", string(data))
+		})
+	}
+	run("branch", "branch-only")
+	for _, tag := range []string{"branch-only", "missing-tag"} {
+		checkout := t.TempDir()
+		require.Error(t, e.checkoutSkillRevision(ctx, git, repo, tag, checkout))
+		require.NoFileExists(t, filepath.Join(checkout, "SKILL.md"))
+	}
+	require.Equal(t, projectHead, run("rev-parse", "HEAD"))
 
 	// Git allows a branch or tag whose name is a full object ID. Even if
 	// transport resolves that name, different content must never be accepted.
 	run("branch", sha)
 	run("tag", sha)
 	checkout = t.TempDir()
-	if err := e.checkoutSkillCommit(ctx, git, repo, sha, checkout); err == nil {
+	if err := e.checkoutSkillRevision(ctx, git, repo, sha, checkout); err == nil {
 		data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
 		require.NoError(t, err)
 		require.Equal(t, "pinned", string(data))

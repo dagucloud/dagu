@@ -214,21 +214,21 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	}
 	defer func() { _ = fileutil.RemoveAll(staging) }()
 
-	// The CLI treats a hexadecimal ref as a branch or tag first. For a
-	// full commit pin, fetch and verify the actual commit ourselves, then
-	// let the same installer discover skills from the private checkout.
+	// Resolve explicit revisions ourselves: tags must not select same-named
+	// branches, and full commit pins must match the fetched commit. The same
+	// installer then discovers skills from the private checkout.
 	installSource := skill.Source
-	if repo, sha, pinned := strings.Cut(skill.Source, "@"); pinned {
+	if repo, revision, versioned := strings.Cut(skill.Source, "@"); versioned {
 		git, err := resolveBinaryPath("git", workDir, envs)
 		if err != nil {
-			return fmt.Errorf("resolve git for pinned skill: %w", err)
+			return fmt.Errorf("resolve git for versioned skill: %w", err)
 		}
 		checkout, err := os.MkdirTemp("", "dagu-skill-source-")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = fileutil.RemoveAll(checkout) }()
-		if err := e.checkoutSkillCommit(ctx, git, "https://github.com/"+repo+".git", sha, checkout); err != nil {
+		if err := e.checkoutSkillRevision(ctx, git, "https://github.com/"+repo+".git", revision, checkout); err != nil {
 			return err
 		}
 		installSource = checkout
@@ -273,12 +273,12 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 	return nil
 }
 
-// checkoutSkillCommit fetches into a fresh repository and verifies the fetched
-// object before checking it out. A branch/tag named like the requested SHA
-// cannot silently substitute different content.
-func (e *harnessExecutor) checkoutSkillCommit(ctx context.Context, git, remote, sha, checkout string) error {
+// checkoutSkillRevision fetches a full commit SHA or an exact tag into a fresh
+// repository. A branch cannot substitute for a tag, and a SHA-shaped ref cannot
+// silently substitute different content for a full commit pin.
+func (e *harnessExecutor) checkoutSkillRevision(ctx context.Context, git, remote, revision, checkout string) error {
 	run := func(stdout io.Writer, args ...string) error {
-		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and full SHA are validated by the caller.
+		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and revision are validated by the caller.
 		cmd.Dir = checkout
 		cmd.Env = runtime.AllEnvs(ctx)
 		cmd.Env = skillGitEnvironment(cmd.Environ())
@@ -286,20 +286,26 @@ func (e *harnessExecutor) checkoutSkillCommit(ctx context.Context, git, remote, 
 		return e.runSkillCommand(ctx, cmd, stdout)
 	}
 	if err := run(nil, "init", "--quiet"); err != nil {
-		return fmt.Errorf("initialize pinned skill checkout: %w", err)
+		return fmt.Errorf("initialize versioned skill checkout: %w", err)
 	}
-	if err := run(nil, "fetch", "--quiet", "--no-tags", "--depth=1", remote, sha); err != nil {
-		return fmt.Errorf("fetch pinned skill commit %s: %w", sha, err)
+	pinned := ir.IsHarnessSkillCommitSHA(revision)
+	ref := revision
+	if !pinned {
+		ref = "refs/tags/" + revision
+	}
+	if err := run(nil, "fetch", "--quiet", "--no-tags", "--depth=1", remote, ref); err != nil {
+		return fmt.Errorf("fetch skill revision %s: %w", revision, err)
 	}
 	var actual bytes.Buffer
 	if err := run(&actual, "rev-parse", "--verify", "FETCH_HEAD^{commit}"); err != nil {
 		return fmt.Errorf("resolve fetched skill commit: %w", err)
 	}
-	if !strings.EqualFold(strings.TrimSpace(actual.String()), sha) {
-		return fmt.Errorf("pinned skill commit mismatch: requested %s, fetched %s", sha, strings.TrimSpace(actual.String()))
+	commit := strings.TrimSpace(actual.String())
+	if pinned && !strings.EqualFold(commit, revision) {
+		return fmt.Errorf("pinned skill commit mismatch: requested %s, fetched %s", revision, commit)
 	}
-	if err := run(nil, "checkout", "--quiet", "--detach", "FETCH_HEAD"); err != nil {
-		return fmt.Errorf("check out pinned skill commit: %w", err)
+	if err := run(nil, "checkout", "--quiet", "--detach", commit); err != nil {
+		return fmt.Errorf("check out skill revision %s: %w", revision, err)
 	}
 	return nil
 }

@@ -19,9 +19,26 @@ type HarnessSkill struct {
 const HarnessSkillNodeVersion = "v22.22.0"
 
 var (
-	harnessSkillSource = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:@[a-fA-F0-9]{40})?$`)
+	harnessSkillSource = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 	harnessSkillName   = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	harnessSkillHex    = regexp.MustCompile(`^[a-fA-F0-9]+$`)
+	harnessSkillTag    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:/[a-zA-Z0-9][a-zA-Z0-9_.+-]*)*$`)
 )
+
+// IsHarnessSkillCommitSHA reports whether a revision is a full Git commit SHA.
+func IsHarnessSkillCommitSHA(revision string) bool {
+	return len(revision) == 40 && harnessSkillHex.MatchString(revision)
+}
+
+// validHarnessSkillRevision accepts full SHAs and conservative literal tag
+// names, not abbreviated hashes, ref expressions or refspecs.
+func validHarnessSkillRevision(revision string) bool {
+	if harnessSkillHex.MatchString(revision) {
+		return IsHarnessSkillCommitSHA(revision)
+	}
+	return harnessSkillTag.MatchString(revision) && !strings.Contains(revision, "..") &&
+		!strings.HasSuffix(revision, ".") && !strings.Contains(revision+"/", ".lock/")
+}
 
 // ParseHarnessSkills checks literal skill declarations at load and execution.
 func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
@@ -51,9 +68,10 @@ func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 		}
 		source, _ := entry["source"].(string)
 		name, _ := entry["name"].(string)
-		repo, _, _ := strings.Cut(source, "@")
-		if !harnessSkillSource.MatchString(source) || strings.HasSuffix(repo, ".git") {
-			return nil, fmt.Errorf("skills[%d].source must be GitHub owner/repo, optionally pinned with @<full commit SHA>", i)
+		repo, revision, versioned := strings.Cut(source, "@")
+		if !harnessSkillSource.MatchString(repo) || strings.HasSuffix(repo, ".git") ||
+			(versioned && !validHarnessSkillRevision(revision)) {
+			return nil, fmt.Errorf("skills[%d].source must be GitHub owner/repo, optionally followed by @<tag> or @<full commit SHA>", i)
 		}
 		if len(name) > 64 || !harnessSkillName.MatchString(name) {
 			return nil, fmt.Errorf("skills[%d].name must be a lowercase skill name of at most 64 characters", i)

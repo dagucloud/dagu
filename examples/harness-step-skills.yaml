@@ -1,5 +1,7 @@
 # Agent Skills are provisioned locally for the actual harness provider.
-# Review skill sources before running; use a full commit SHA for reproducibility.
+# Source forms: owner/repo (current default branch), owner/repo@v1.2.3
+# (Git tag), or owner/repo@<full commit SHA> (recommended for reproducibility).
+# Review skill sources before running; tags and default branches can change.
 # Generated agent skill directories are project files; exclude them from
 # version control if they should not be committed by the agent.
 steps:

@@ -49,12 +49,45 @@ steps:
 	require.Nil(t, dag.Tools)
 }
 
+func TestHarnessSkillSourceRevisions(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		"owner/repo",
+		"owner/repo@v1.2.3",
+		"owner/repo@release/v1.2.3+build",
+		"owner/repo@0123456789abcdef0123456789abcdef01234567",
+	} {
+		t.Run(source, func(t *testing.T) {
+			dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: opencode
+      skills:
+        - source: `+source+`
+          name: implement
+      prompt: Implement
+`))
+			require.NoError(t, err)
+			require.NotNil(t, dag.Tools)
+		})
+	}
+}
+
 func TestHarnessSkillsInvalid(t *testing.T) {
 	t.Parallel()
 	for _, declaration := range []string{
 		"skills: nope",
 		"skills: [{source: owner/repo, name: '../skill'}]",
 		"skills: [{source: '--global', name: skill}]",
+		"skills: [{source: owner/repo@, name: skill}]",
+		"skills: [{source: owner/repo@abcdef1, name: skill}]",
+		"skills: [{source: owner/repo@v1..2, name: skill}]",
+		"skills: [{source: owner/repo@v1.lock, name: skill}]",
+		"skills: [{source: owner/repo@v1/../v2, name: skill}]",
+		"skills: [{source: 'owner/repo@v1:refs/heads/main', name: skill}]",
+		"skills: [{source: 'owner/repo@v1^0', name: skill}]",
 		"skills: [{source: owner/repo, name: skill, unexpected: true}]",
 		"skills: [{source: owner/repo, name: skill}, {source: other/repo, name: skill}]",
 	} {

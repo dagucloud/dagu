@@ -18,7 +18,7 @@ var configSchema = &jsonschema.Schema{
 			Items: &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
-					"source": {Type: "string", Description: "GitHub owner/repo, optionally pinned with @<full commit SHA>."},
+					"source": {Type: "string", Description: "GitHub owner/repo (default branch), owner/repo@tag, or owner/repo@<full commit SHA>. Tags and default branches can change; use a full SHA for reproducibility."},
 					"name":   {Type: "string", Description: "Exact Agent Skill name."},
 				},
 				Required: []string{"source", "name"},
