@@ -1913,3 +1913,45 @@ handler_on:
 	require.NotNil(t, dag.HandlerOn.Exit)
 	assert.False(t, dag.HandlerOn.Exit.IsUntrusted())
 }
+
+// A DAG with no agent.run step gets the errors of Spec 103 in the order of the
+// steps, each step with its own errors together.
+func TestStepTrustErrorOrder(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: push
+    untrusted: true
+    secrets: [GIT_TOKEN]
+    run: ./push.sh
+  - id: verify
+    untrusted: true
+    output: VERDICT
+    run: ./test.sh
+  - id: gate
+    secrets: [NOPE, API_KEY, API_KEY]
+    run: echo ${verify.output} ${GIT_TOKEN}
+tasks:
+  - name: done
+    description: The tests pass.
+`), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	var got []string
+	for _, buildErr := range dag.BuildErrors {
+		got = append(got, buildErr.Error())
+	}
+	assert.Equal(t, []string{
+		`field 'steps[0].untrusted': step "push": untrusted steps are not supported in an agent DAG yet`,
+		`field 'steps[0].secrets': untrusted step "push" cannot have the key secrets (value: [GIT_TOKEN])`,
+		`field 'steps[1].untrusted': step "verify": untrusted steps are not supported in an agent DAG yet`,
+		`field 'steps[2].secrets': step "gate": the list secrets names "NOPE", which the secrets block of the DAG does not declare (value: NOPE)`,
+		`field 'steps[2].secrets': step "gate": the secret "API_KEY" occurs two times in the list secrets (value: API_KEY)`,
+		`field 'steps[2].run': step "gate" refers to ${verify.output}, data of the untrusted step "verify": make it the whole value of an env entry, and read it as "$NAME" in a run that sh or bash runs on this host`,
+		`field 'steps[2].run': step "gate" refers to the secret "GIT_TOKEN", which it does not get; add GIT_TOKEN to the secrets of the step`,
+	}, got)
+}

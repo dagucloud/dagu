@@ -79,22 +79,6 @@ func setEffectiveTrust(dag *ir.DAG) {
 const errSecretsUntrustedByDefault = "step lists secrets but is untrusted by default in a DAG that has an agent.run step; " +
 	"add untrusted: false to run it as the process user, or remove the secrets"
 
-// stepsWithSecretsAndDefaultTrust returns the steps that list secrets, run a
-// process and have no key untrusted, in a DAG that has an agent.run step. Such
-// a step is untrusted by default and cannot have secrets (Spec 103, "Errors").
-func stepsWithSecretsAndDefaultTrust(dag *ir.DAG) map[*ir.Step]struct{} {
-	if !dag.HasAgentRunStep() {
-		return nil
-	}
-	found := make(map[*ir.Step]struct{})
-	for _, ts := range trustSteps(dag) {
-		if ts.step.Secrets != nil && ts.step.UntrustedKey == nil && runsLocalProcess(ts.step) {
-			found[ts.step] = struct{}{}
-		}
-	}
-	return found
-}
-
 // runsLocalProcess reports whether the step runs a process of the host: the
 // command executor with a command or a script, or harness.run.
 func runsLocalProcess(step *ir.Step) bool {
@@ -227,7 +211,7 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(bodyPath+".secrets", body.Secrets,
 				errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
 		}
-		if body.Untrusted {
+		if body.UntrustedKey != nil && *body.UntrustedKey {
 			errs = append(errs, ir.NewValidationError(bodyPath+".untrusted", nil,
 				errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
 		}
@@ -236,28 +220,11 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 	return errs
 }
 
-// validateStepTrust checks the rules of Spec 103 that need the whole DAG and
-// sets dag.SecretStepScope. writtenEnv is the DAG's own env as the YAML writes
-// it.
+// validateStepTrust gives each step its effective value of untrusted, checks
+// the rules of Spec 103 that need the whole DAG and sets dag.SecretStepScope.
+// writtenEnv is the DAG's own env as the YAML writes it.
 func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	var errs ir.ErrorList
-	// These checks need the key as written, before setEffectiveTrust gives the
-	// default of a DAG with an agent.run step.
-	secretsDefault := stepsWithSecretsAndDefaultTrust(dag)
-	for _, ts := range trustSteps(dag) {
-		step := ts.step
-		if _, ok := secretsDefault[step]; ok {
-			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
-				errors.New(errSecretsUntrustedByDefault)))
-		}
-		// The runtime path of an untrusted step is not yet tested for the
-		// agent loop, so the key is refused there.
-		if step.IsUntrusted() && dag.IsAgent() {
-			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
-				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
-		}
-		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
-	}
 	setEffectiveTrust(dag)
 	declared := make(map[string]struct{}, len(dag.Secrets))
 	for _, secret := range dag.Secrets {
@@ -272,18 +239,25 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
 		}
+		// The runtime path of an untrusted step is not yet tested for the
+		// agent loop, so the key is refused there.
+		if step.IsUntrusted() && dag.IsAgent() {
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
+				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
+		}
 		// A remote agent runs on another host, where no restricted user applies.
 		if name := remoteHarness(dag, step); step.IsUntrusted() && name != "" {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot use the harness %q, which connects to a remote agent: an untrusted step runs its agent as a process of this host", step.Name, name)))
 		}
-		// A step in secretsDefault already has its error.
-		if _, ok := secretsDefault[step]; ok {
-			continue
-		}
 		if step.IsUntrusted() && step.Secrets != nil {
-			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
-				fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)))
+			err := fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)
+			// With no key, only the default of setEffectiveTrust makes a
+			// process step untrusted.
+			if step.UntrustedKey == nil && step.AgentRun == nil {
+				err = errors.New(errSecretsUntrustedByDefault)
+			}
+			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets, err))
 			continue
 		}
 		if step.Foreach != nil && step.Secrets != nil {
@@ -303,6 +277,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
 			}
 		}
+		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
 	}
 
 	errs = append(errs, validateUntrustedOutputReferences(dag, steps)...)
