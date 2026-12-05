@@ -216,17 +216,21 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         return run(&versions.join(active), STATUS);
     }
     let copy = make_copy(contents, &versions, version)?;
-    let status = run(&copy, REGISTER)?;
-    // A copy that failed to register leaves a later app free to register
-    // its own.
-    let registered = matches!(status, AgentStatus::Enabled | AgentStatus::RequiresApproval);
-    if active.is_none() && registered {
-        settings::update(&settings, |settings| {
-            settings.insert(ACTIVE_VERSION.to_owned(), version.into());
-            true
-        })?;
+    // The version becomes active before the host that registering starts
+    // can write the settings file, and stops being active when its copy
+    // fails to register, so that a later app registers its own.
+    if active.is_none() {
+        set_active_version(&settings, Some(version))?;
     }
-    Ok(status)
+    let status = run(&copy, REGISTER);
+    let registered = matches!(
+        status,
+        Ok(AgentStatus::Enabled | AgentStatus::RequiresApproval)
+    );
+    if active.is_none() && !registered {
+        set_active_version(&settings, None)?;
+    }
+    status
 }
 
 fn remove_from(desktop: &Path) -> io::Result<()> {
@@ -238,13 +242,23 @@ fn remove_from(desktop: &Path) -> io::Result<()> {
             run(&copy, UNREGISTER)?;
         }
     }
-    settings::update(&settings, |settings| {
-        settings.remove(ACTIVE_VERSION).is_some()
-    })?;
+    set_active_version(&settings, None)?;
     match fs::remove_dir_all(&versions) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         removed => removed,
     }
+}
+
+/// Records version as the active version in the settings file at path,
+/// or with None, that no version is active.
+fn set_active_version(path: &Path, version: Option<&str>) -> io::Result<()> {
+    settings::update(path, |settings| match version {
+        Some(version) => {
+            settings.insert(ACTIVE_VERSION.to_owned(), version.into());
+            true
+        }
+        None => settings.remove(ACTIVE_VERSION).is_some(),
+    })
 }
 
 /// Returns the active version that the settings file at path names.
