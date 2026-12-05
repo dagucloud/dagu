@@ -16,7 +16,7 @@ import (
 
 // mcpAPIKeyEnv names the variable that holds the API key of dagu mcp, which
 // stays out of the command line that other users can list.
-const mcpAPIKeyEnv = "DAGU_MCP_API_KEY"
+const mcpAPIKeyEnv = "DAGU_MCP_API_KEY" //nolint:gosec // This is an environment variable name, not a credential.
 
 // MCP returns dagu mcp, which relays an MCP client on standard input and
 // output to the server of the profile on the local socket.
