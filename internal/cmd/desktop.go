@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/spf13/cobra"
 )
@@ -47,8 +48,12 @@ type desktopReport struct {
 	Unsupported []string          `json:"unsupported"`
 	// StoreKeyFingerprint is the fingerprint of the store key, or nil when
 	// there is no key.
-	StoreKeyFingerprint *string            `json:"storeKeyFingerprint"`
-	Eligibility         desktopEligibility `json:"eligibility"`
+	StoreKeyFingerprint *string `json:"storeKeyFingerprint"`
+	// LegacySuspendFlagsDir is the legacy folder of suspend flags when it
+	// holds a flag that paths.suspend_flags_dir lacks, or nil. A profile that
+	// records paths.suspend_flags_dir no longer reads it.
+	LegacySuspendFlagsDir *string            `json:"legacySuspendFlagsDir"`
+	Eligibility           desktopEligibility `json:"eligibility"`
 }
 
 // desktopEligibility is whether Dagu Desktop runs a profile, and where it
@@ -111,10 +116,7 @@ func runDesktopReport(cmd *cobra.Command, _ []string) error {
 // loaded from the environment environ. It reads the users folder at most
 // once and writes nothing.
 func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string) (*desktopReport, error) {
-	configFile := cfg.Paths.ConfigFileUsed
-	if configFile == "" {
-		configFile = cfg.Paths.DefaultConfigFile
-	}
+	configFile := profileConfigFile(cfg)
 	profileID, err := desktop.ProfileID(cfg.Paths.DataDir, cfg.Paths.DAGsDir, cfg.Paths.UsersDir, configFile)
 	if err != nil {
 		return nil, fmt.Errorf("compute the profile ID: %w", err)
@@ -138,19 +140,39 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string)
 		value := crypto.KeyFingerprint(key)
 		fingerprint = &value
 	}
+	var legacyFlagsDir *string
+	if legacy := cfg.Paths.SuspendFlagsDirLegacy; legacy != "" {
+		pending, err := filedag.HasLegacyOnlyFlags(cfg.Paths.SuspendFlagsDir, legacy)
+		if err != nil {
+			return nil, err
+		}
+		if pending {
+			legacyFlagsDir = &legacy
+		}
+	}
 	env := config.SortProfileEnv(environ)
 	return &desktopReport{
-		ProfileID:           profileID,
-		ConfigFile:          configFile,
-		Paths:               config.ProfilePaths(cfg.Paths),
-		BasePath:            basePath,
-		APIPath:             apiPath,
-		Kept:                env.Kept,
-		Credentials:         env.Credentials,
-		Unsupported:         env.Unsupported,
-		StoreKeyFingerprint: fingerprint,
-		Eligibility:         eligibility,
+		ProfileID:             profileID,
+		ConfigFile:            configFile,
+		Paths:                 config.ProfilePaths(cfg.Paths),
+		BasePath:              basePath,
+		APIPath:               apiPath,
+		Kept:                  env.Kept,
+		Credentials:           env.Credentials,
+		Unsupported:           env.Unsupported,
+		StoreKeyFingerprint:   fingerprint,
+		LegacySuspendFlagsDir: legacyFlagsDir,
+		Eligibility:           eligibility,
 	}, nil
+}
+
+// profileConfigFile returns the config file of the profile of cfg, whether
+// or not it exists.
+func profileConfigFile(cfg *config.Config) string {
+	if cfg.Paths.ConfigFileUsed != "" {
+		return cfg.Paths.ConfigFileUsed
+	}
+	return cfg.Paths.DefaultConfigFile
 }
 
 // profileEligibility returns the verdict of the first condition of Spec
@@ -160,6 +182,11 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string)
 func profileEligibility(cfg *config.Config, users func() ([]*auth.User, error)) (desktopEligibility, error) {
 	server := cfg.Server
 	switch {
+	case cfg.Paths.AdminConfigFile != "":
+		// A desktop profile reads no admin.yaml, so the settings it holds
+		// would not carry over.
+		return ineligibleProfile("admin-yaml", fmt.Sprintf("This profile also reads the legacy %s: move its settings into %s",
+			cfg.Paths.AdminConfigFile, profileConfigFile(cfg))), nil
 	case server.Headless:
 		return ineligibleProfile("headless", "This profile runs without the web UI (headless: true)"), nil
 	case cfg.DefaultExecMode == config.ExecutionModeDistributed:

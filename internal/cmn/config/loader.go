@@ -500,6 +500,10 @@ func (l *ConfigLoader) Load() (*Config, error) {
 
 	cfg.Paths.ConfigFileUsed = configFileUsed
 	cfg.Paths.DefaultConfigFile = l.defaultConfigFile
+	// With a config file given, the merge reads that file again.
+	if adminFile := fileutil.ResolvePathOrBlank(adminFileUsed); adminFile != configFileUsed {
+		cfg.Paths.AdminConfigFile = adminFile
+	}
 	for _, filename := range configFilesUsed {
 		resolved, err := l.resolvePath("config file", filename)
 		if err != nil {

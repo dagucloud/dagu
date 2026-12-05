@@ -225,6 +225,32 @@ func renameSuspendFlag(stale, target string) error {
 	return fileutil.Rename(stale, target)
 }
 
+// HasLegacyOnlyFlags reports whether legacyDir holds a suspend flag that
+// flagsDir lacks: a suspension that only a reader of legacyDir sees. A
+// missing folder holds no flag.
+func HasLegacyOnlyFlags(flagsDir, legacyDir string) (bool, error) {
+	legacy, err := os.ReadDir(legacyDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read legacy suspend flags: %w", err)
+	}
+	for _, entry := range legacy {
+		if !isSuspendFlagEntry(entry) {
+			continue
+		}
+		_, err := os.Lstat(filepath.Join(flagsDir, entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read suspend flags: %w", err)
+		}
+	}
+	return false, nil
+}
+
 func isSuspendFlagEntry(entry os.DirEntry) bool {
 	return !entry.IsDir() && filepath.Ext(entry.Name()) == suspendFlagExtension
 }

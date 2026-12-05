@@ -17,16 +17,17 @@ import (
 
 // profileReport is what dagu desktop report prints.
 type profileReport struct {
-	ProfileID           string            `json:"profileId"`
-	ConfigFile          string            `json:"configFile"`
-	Paths               map[string]string `json:"paths"`
-	BasePath            string            `json:"basePath"`
-	APIPath             string            `json:"apiPath"`
-	Kept                map[string]string `json:"kept"`
-	Credentials         []string          `json:"credentials"`
-	Unsupported         []string          `json:"unsupported"`
-	StoreKeyFingerprint *string           `json:"storeKeyFingerprint"`
-	Eligibility         eligibility       `json:"eligibility"`
+	ProfileID             string            `json:"profileId"`
+	ConfigFile            string            `json:"configFile"`
+	Paths                 map[string]string `json:"paths"`
+	BasePath              string            `json:"basePath"`
+	APIPath               string            `json:"apiPath"`
+	Kept                  map[string]string `json:"kept"`
+	Credentials           []string          `json:"credentials"`
+	Unsupported           []string          `json:"unsupported"`
+	StoreKeyFingerprint   *string           `json:"storeKeyFingerprint"`
+	LegacySuspendFlagsDir *string           `json:"legacySuspendFlagsDir"`
+	Eligibility           eligibility       `json:"eligibility"`
 }
 
 type eligibility struct {
@@ -120,6 +121,7 @@ func TestDesktopReportEligibility(t *testing.T) {
 		users  []userRecord
 		want   eligibility
 	}{
+		{"AdminYAML", "", nil, eligibility{"none", "admin-yaml", ""}},
 		{"Headless", "headless: true\n", nil,
 			eligibility{"none", "headless", "This profile runs without the web UI (headless: true)"}},
 		{"Distributed", "default_execution_mode: distributed\n", nil,
@@ -146,18 +148,48 @@ func TestDesktopReportEligibility(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
-			writeFile(t, filepath.Join(home, "config.yaml"), tt.config)
+			configFile := filepath.Join(home, "config.yaml")
+			writeFile(t, configFile, tt.config)
 			for _, user := range tt.users {
 				user.write(t, filepath.Join(home, "data", "users"))
+			}
+			want := tt.want
+			if want.Reason == "admin-yaml" {
+				adminFile := filepath.Join(home, "admin.yaml")
+				writeFile(t, adminFile, "auth:\n  mode: none\n")
+				want.Message = "This profile also reads the legacy " + adminFile + ": move its settings into " + configFile
 			}
 
 			result := install.run(t, []string{"DAGU_HOME=" + home, "DAGU_AUTH_MODE="}, "desktop", "report")
 
 			result.ExpectExitCode(0)
-			assert.Equal(t, tt.want, decodeReport(t, result).Eligibility)
+			assert.Equal(t, want, decodeReport(t, result).Eligibility)
 			result.ExpectStdoutNotContains(basicPassword)
 		})
 	}
+}
+
+// TestDesktopReportLegacySuspendFlags shows the report naming the legacy
+// folder of suspend flags while it holds a flag that the folder of
+// paths.suspend_flags_dir lacks, which a recorded profile no longer reads.
+func TestDesktopReportLegacySuspendFlags(t *testing.T) {
+	t.Parallel()
+	install := newInstall(t, harness.Binary(t))
+	home := t.TempDir()
+	legacyDir := filepath.Join(home, "suspend")
+	writeFile(t, filepath.Join(legacyDir, "nightly.suspend"), "")
+	env := []string{"DAGU_HOME=" + home}
+
+	result := install.run(t, env, "desktop", "report")
+	result.ExpectExitCode(0)
+	report := decodeReport(t, result)
+	require.NotNil(t, report.LegacySuspendFlagsDir)
+	assert.Equal(t, legacyDir, *report.LegacySuspendFlagsDir)
+
+	writeFile(t, filepath.Join(report.Paths["paths.suspend_flags_dir"], "nightly.suspend"), "")
+	result = install.run(t, env, "desktop", "report")
+	result.ExpectExitCode(0)
+	assert.Nil(t, decodeReport(t, result).LegacySuspendFlagsDir)
 }
 
 // TestDesktopReportIgnoresDesktopProfile shows that a desktop binary reports
@@ -219,12 +251,13 @@ func (u userRecord) write(t *testing.T, usersDir string) {
 }
 
 // decodeReport decodes the report on standard output, which holds no field
-// other than those of the report and states a missing fingerprint as null.
+// other than those of the report and states a missing value as null.
 func decodeReport(t *testing.T, result *harness.Result) profileReport {
 	t.Helper()
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &fields), result.Stdout())
 	require.Contains(t, fields, "storeKeyFingerprint")
+	require.Contains(t, fields, "legacySuspendFlagsDir")
 	decoder := json.NewDecoder(bytes.NewReader([]byte(result.Stdout())))
 	decoder.DisallowUnknownFields()
 	var report profileReport

@@ -33,6 +33,15 @@ func TestProfileEligibility(t *testing.T) {
 		want  desktopEligibility
 	}{
 		{
+			name: "AdminYAML",
+			cfg: builtin(func(c *config.Config) {
+				c.Paths.ConfigFileUsed = "/home/alice/.config/dagu/config.yaml"
+				c.Paths.AdminConfigFile = "/home/alice/.config/dagu/admin.yaml"
+				c.Server.Headless = true
+			}),
+			want: desktopEligibility{Verdict: "none", Reason: "admin-yaml", Message: "This profile also reads the legacy /home/alice/.config/dagu/admin.yaml: move its settings into /home/alice/.config/dagu/config.yaml"},
+		},
+		{
 			name: "Headless",
 			cfg:  builtin(func(c *config.Config) { c.Server.Headless = true; c.Server.PublicURL = "https://dagu.example.com" }),
 			want: desktopEligibility{Verdict: "none", Reason: "headless", Message: "This profile runs without the web UI (headless: true)"},

@@ -593,6 +593,7 @@ login shell on first start and records what it needs.
   "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
   "unsupported": ["DAGU_EXPERIMENT"],
   "storeKeyFingerprint": "<fingerprint>",
+  "legacySuspendFlagsDir": null,
   "eligibility": {"verdict": "window", "reason": "password-admin", "message": ""}
 }
 ```
@@ -608,6 +609,7 @@ login shell on first start and records what it needs.
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
+| `legacySuspendFlagsDir` | The legacy folder of suspend flags that the profile also reads, such as `<DAGU_HOME>/suspend`, when it holds a flag that the folder of `paths.suspend_flags_dir` lacks; else `null`. A profile that records `paths.suspend_flags_dir` no longer reads it, so Dagu Desktop copies those flags into that folder before the first start |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
@@ -623,6 +625,7 @@ The verdict comes from the first row that matches. `message` is empty for
 | Condition | `verdict` | `reason` | `message` |
 | --- | --- | --- | --- |
 | The runtime folder or the Desktop folder exists and breaks a rule of [Runtime Folder](#runtime-folder); the nearest existing folder at or above the runtime folder is not on a local file system; or the socket path is longer than the OS allows | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk with a short path: <path>` |
+| The configuration merges a legacy `admin.yaml`, which a desktop profile does not read | `none` | `admin-yaml` | `This profile also reads the legacy <admin.yaml>: move its settings into <config file>` |
 | `headless: true` | `none` | `headless` | `This profile runs without the web UI (headless: true)` |
 | `default_execution_mode: distributed` | `none` | `distributed` | `This profile runs workflows on workers (default_execution_mode: distributed)` |
 | `public_url` is set | `none` | `fixed-address` | `This profile is served at a fixed address (public_url)` |
@@ -1001,7 +1004,8 @@ Other operating systems run no such check.
   per start and copies it once per build. Each run takes one lease.
 - The health fields add no file read, except `activeScheduler` while
   `standby`.
-- `dagu desktop report` reads the users folder once.
+- `dagu desktop report` reads the users folder once, and the suspend flag
+  folders once when the profile has a legacy one.
 
 ## Versions
 
