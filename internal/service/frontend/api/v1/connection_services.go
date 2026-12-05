@@ -42,7 +42,7 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
-		p.Available = slices.Contains(available, provider)
+		p.Available = new(slices.Contains(available, provider))
 		resp.Providers = append(resp.Providers, p)
 	}
 	return resp, nil

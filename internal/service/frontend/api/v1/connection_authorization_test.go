@@ -377,7 +377,7 @@ func TestListConnectionProviders(t *testing.T) {
 	var names []apigen.ConnectionProviderName
 	var available []bool
 	for _, p := range public.Providers {
-		names, available = append(names, p.Name), append(available, p.Available)
+		names, available = append(names, p.Name), append(available, valueOf(p.Available))
 	}
 	assert.Equal(t, []apigen.ConnectionProviderName{
 		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMicrosoft,

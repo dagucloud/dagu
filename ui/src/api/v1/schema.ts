@@ -11338,8 +11338,8 @@ export interface components {
         };
         ConnectionProvider: {
             name: components["schemas"]["ConnectionProviderName"];
-            /** @description False for a provider that this server cannot connect yet, which is listed so a client can show it as coming. */
-            available: boolean;
+            /** @description False for a provider that this server cannot connect yet, which is listed so a client can show it as coming. Absent means available: a server that does not send it lists only the providers it connects. */
+            available?: boolean;
             /** @description Scopes every connection that signs in a user asks for, whatever its services. */
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];

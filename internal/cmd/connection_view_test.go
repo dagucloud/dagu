@@ -139,7 +139,8 @@ func TestConnectionToolsJSON(t *testing.T) {
 }
 
 // providers prints the redirect modes with the URI to register, and each
-// available provider's services and setup pages.
+// available provider's services and setup pages. A provider without the
+// available flag, as an older server lists it, is available.
 func TestConnectionProviders(t *testing.T) {
 	t.Parallel()
 	_, client := newFakeConnectionAPI(t, map[string]any{"GET /connection-providers": api.ConnectionProviderListResponse{
@@ -149,14 +150,13 @@ func TestConnectionProviders(t *testing.T) {
 			{Mode: api.ConnectionRedirectModeLoopback, ClientType: api.OAuthClientTypeDesktop},
 		},
 		Providers: []api.ConnectionProvider{{
-			Name:      api.ConnectionProviderNameGoogle,
-			Available: true,
+			Name: api.ConnectionProviderNameGoogle,
 			Services: []api.ConnectionPreset{
 				{Name: "gmail", McpUrl: new("https://gmailmcp.googleapis.com/mcp/v1"), Apis: []string{"gmail.googleapis.com"}},
 				{Name: "chat", Preview: true, Apis: []string{"chat.googleapis.com"}},
 			},
 			SetupLinks: &api.ConnectionProviderSetupLinks{AdminTrust: new("https://admin.google.com/ac/owl")},
-		}, {Name: api.ConnectionProviderNameMicrosoft}},
+		}, {Name: api.ConnectionProviderNameMicrosoft, Available: new(false)}},
 	}})
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 

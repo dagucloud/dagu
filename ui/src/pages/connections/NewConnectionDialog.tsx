@@ -582,7 +582,8 @@ function Gallery({
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {providers.map(({ name: provider, available }) => {
-        const start = available ? WIZARD_STARTS[provider] : undefined;
+        // An older server sends no flag and lists only what it connects.
+        const start = available !== false ? WIZARD_STARTS[provider] : undefined;
         return (
           <button
             key={provider}
