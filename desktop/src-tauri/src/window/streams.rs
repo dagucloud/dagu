@@ -41,7 +41,7 @@ use super::socket::Locator;
 /// Generation), the only header a page passes to a stream.
 const GENERATION_HEADER: &str = "dagu-desktop-generation";
 /// How long the core waits for the server to answer the close of a
-/// WebSocket.
+/// WebSocket before it shuts the connection down.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The close code of a WebSocket that ended without a close frame.
 const ABNORMAL_CLOSURE: u16 = 1006;
@@ -183,7 +183,9 @@ pub(super) fn close_stream(
     code: Option<u16>,
     reason: Option<String>,
 ) {
-    streams.close(webview.label(), id, code, reason.unwrap_or_default());
+    streams
+        .inner()
+        .close(webview.label(), id, code, reason.unwrap_or_default());
 }
 
 impl Streams {
@@ -244,7 +246,7 @@ impl Streams {
             .map_err(|_| "The WebSocket is closed".to_owned())
     }
 
-    fn close(&self, webview: &str, id: u32, code: Option<u16>, reason: String) {
+    fn close(self: &Arc<Self>, webview: &str, id: u32, code: Option<u16>, reason: String) {
         let mut open = self.open.lock().unwrap();
         let sender = match open.get(&id) {
             Some(entry) if entry.webview == webview => entry.outgoing.clone(),
@@ -256,6 +258,15 @@ impl Streams {
                     .filter(|&code| code == NORMAL_CLOSURE || (3000..5000).contains(&code))
                     .unwrap_or(NORMAL_CLOSURE);
                 let _ = sender.send(Outgoing::Close(code, reason));
+                // A server that does not answer, even during the opening
+                // handshake, leaves the relay to the deadline.
+                let streams = Arc::clone(self);
+                thread::spawn(move || {
+                    thread::sleep(CLOSE_TIMEOUT);
+                    if let Some(entry) = streams.open.lock().unwrap().get(&id) {
+                        entry.shut_down();
+                    }
+                });
             }
             None => {
                 if let Some(entry) = open.remove(&id) {
@@ -412,9 +423,6 @@ fn write_messages(mut writer: WebSocket<Socket>, outgoing: Receiver<Outgoing>) {
                 };
                 let _ = writer.close(Some(frame));
                 let _ = writer.flush();
-                // The reader ends when the server answers, or at the
-                // timeout.
-                let _ = writer.get_ref().set_read_timeout(Some(CLOSE_TIMEOUT));
                 return;
             }
         }

@@ -196,6 +196,7 @@
       body: await request.arrayBuffer(),
       signal: request.signal,
       credentials: request.credentials,
+      keepalive: request.keepalive,
     });
   };
 })();

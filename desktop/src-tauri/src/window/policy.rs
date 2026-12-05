@@ -38,7 +38,7 @@ const CANCEL: &str = "Cancel";
 /// Where a page may go.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Destination {
-    /// A page of the window's origin, or a blank one.
+    /// A page of the window's origin.
     Window,
     /// A page that only the default browser opens.
     Browser,
@@ -48,7 +48,7 @@ pub(super) enum Destination {
 
 /// Returns where a page may go to open url.
 pub(super) fn destination(url: &Url) -> Destination {
-    if is_window_url(url) || url.as_str() == "about:blank" {
+    if is_window_url(url) {
         Destination::Window
     } else if matches!(url.scheme(), "http" | "https" | "mailto") {
         Destination::Browser
@@ -185,7 +185,9 @@ mod tests {
             destination(&start_url().join("/dag-runs?x=1").unwrap()),
             Destination::Window
         );
-        assert_eq!(destination(&url("about:blank")), Destination::Window);
+        // A blank window that the page would fill later opens nowhere, so
+        // the page offers its link instead.
+        assert_eq!(destination(&url("about:blank")), Destination::Nowhere);
         assert_eq!(
             destination(&url("https://dagu.sh/docs")),
             Destination::Browser

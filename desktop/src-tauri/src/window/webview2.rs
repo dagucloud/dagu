@@ -69,7 +69,7 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
             let _ = checked.show();
             return;
         }
-        let _ = checked.destroy();
+        // The hidden window keeps the app running until the dialog closes.
         browser_only(
             &app,
             &locator,

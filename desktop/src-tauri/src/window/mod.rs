@@ -125,6 +125,8 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         .devtools(cfg!(debug_assertions))
         .initialization_script(BRIDGE.replace("__ORIGIN__", &origin))
         .on_navigation(move |url| match policy::destination(url) {
+            // The first page of a window on Windows is blank.
+            _ if url.as_str() == "about:blank" => true,
             Destination::Window => true,
             Destination::Browser => {
                 policy::offer_browser(&navigating, url);
