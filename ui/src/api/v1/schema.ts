@@ -16978,6 +16978,8 @@ export interface operations {
                     /** @description Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply. */
                     bypassPreconditions?: boolean;
                     subDAGRunId?: components["schemas"]["DAGRunId"] & unknown;
+                    /** @description Optional. Attempt of the DAG-run the retry is based on, as the run details report it. The retry is refused with 409 when it is not the run's latest attempt; details.reason is attempt_superseded for an earlier attempt of the run and attempt_not_found otherwise, and details.attemptId is the latest attempt. */
+                    attemptId?: string;
                 };
             };
         };
@@ -16989,7 +16991,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conflict: the DAG-run is ephemeral */
+            /** @description Conflict: the DAG-run is ephemeral or active, or attemptId is not its latest attempt */
             409: {
                 headers: {
                     [name: string]: unknown;

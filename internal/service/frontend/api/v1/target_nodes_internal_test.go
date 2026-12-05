@@ -82,7 +82,7 @@ func TestBoundToOfflineWorkerNodeIsConflict(t *testing.T) {
 	writeFailedBoundRun(t, a, dag, "gw-1")
 
 	_, startErr := a.startDAGRun(ctx, dag, manualStart{dagRunID: "run-2", targetNodes: []string{"gw-1"}})
-	_, retryErr := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, retryErr := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false, "")
 	for _, err := range []error{startErr, retryErr} {
 		apiErr, ok := errors.AsType[*Error](err)
 		require.True(t, ok, "%v", err)
@@ -103,7 +103,7 @@ func TestRetryBoundToChangedWorkerNodeIsConflict(t *testing.T) {
 	a.coordinatorCli = recorder
 	writeFailedBoundRun(t, a, dag, "osaka-gw")
 
-	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false, "")
 	apiErr, ok := errors.AsType[*Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
@@ -171,7 +171,7 @@ func TestRetryBoundToWorkerNodeDispatchesToWorker(t *testing.T) {
 
 	writeFailedBoundRun(t, a, dag, "gw-1")
 
-	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false, "")
 	require.NoError(t, err)
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]

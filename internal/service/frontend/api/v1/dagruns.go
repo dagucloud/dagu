@@ -3210,6 +3210,7 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 	subDAGRunID := ""
 	includeDownstream := false
 	bypassPreconditions := false
+	expectedAttemptID := ""
 	if request.Body != nil {
 		if request.Body.DagRunId != "" && request.DagRunId != "" && request.Body.DagRunId != request.DagRunId {
 			return nil, &Error{
@@ -3225,6 +3226,7 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 		subDAGRunID = valueOf(request.Body.SubDAGRunId)
 		includeDownstream = valueOf(request.Body.IncludeDownstream)
 		bypassPreconditions = valueOf(request.Body.BypassPreconditions)
+		expectedAttemptID = valueOf(request.Body.AttemptId)
 	}
 	if subDAGRunID != "" && stepName == "" {
 		return nil, &Error{
@@ -3247,7 +3249,7 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 			Message:    "bypassPreconditions requires stepName",
 		}
 	}
-	if _, err := a.retryDAGRun(ctx, request.Name, request.DagRunId, retryDagRunID, stepName, subDAGRunID, includeDownstream, bypassPreconditions); err != nil {
+	if _, err := a.retryDAGRun(ctx, request.Name, request.DagRunId, retryDagRunID, stepName, subDAGRunID, includeDownstream, bypassPreconditions, expectedAttemptID); err != nil {
 		return nil, err
 	}
 
@@ -3301,7 +3303,10 @@ func (a *API) resolveAttemptForDAGRun(
 	return attempt, status.DAGRunID, nil
 }
 
-func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID, stepName, subDAGRunID string, includeDownstream, bypassPreconditions bool) (retryDAGRunResult, error) {
+// retryDAGRun retries the latest attempt of a DAG-run. A non-empty
+// expectedAttemptID binds the retry to that attempt: the retry is refused with
+// a conflict unless it is still the run's latest attempt.
+func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID, stepName, subDAGRunID string, includeDownstream, bypassPreconditions bool, expectedAttemptID string) (retryDAGRunResult, error) {
 	if retryDagRunID == "" {
 		retryDagRunID = dagRunID
 	}
@@ -3334,6 +3339,13 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		return retryDAGRunResult{}, fmt.Errorf("error reading status: status data is nil")
 	}
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
+		return retryDAGRunResult{}, err
+	}
+	// A queued retry repeats this check atomically: its compare-and-swap
+	// accepts only this attempt as the latest one. A retry launched here or
+	// dispatched to a worker creates its attempt in another process, so an
+	// attempt created after this check and before that one is not detected.
+	if err := a.requireLatestAttempt(ctx, prevStatus.DAGRun(), prevStatus.AttemptID, expectedAttemptID); err != nil {
 		return retryDAGRunResult{}, err
 	}
 	if prevStatus.Status.IsActive() {
@@ -3387,7 +3399,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	// For DAGs using a global queue, enqueue the retry so it respects queue capacity.
 	// Step retry is not supported via queue (queue processor does not pass step name).
 	if stepName == "" && a.config.FindQueueConfig(dag.ProcGroup()) != nil {
-		if err := a.enqueueRetry(ctx, prevStatus, dag); err != nil {
+		if err := a.enqueueRetry(ctx, prevStatus, dag, expectedAttemptID); err != nil {
 			return retryDAGRunResult{}, err
 		}
 		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, false, false)
@@ -3498,6 +3510,12 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	return retryDAGRunResult{}, nil
 }
 
+// Reasons a retry bound to an attempt is refused.
+const (
+	retryReasonAttemptSuperseded = "attempt_superseded"
+	retryReasonAttemptNotFound   = "attempt_not_found"
+)
+
 func retryDisabledError(err error) *Error {
 	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 }
@@ -3516,7 +3534,7 @@ func retryPathRequestError(err error) error {
 // enqueueRetry queues the validated attempt only if its status still matches.
 // Retries respect global queue capacity because the queue processor picks them up
 // when capacity is available.
-func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) error {
+func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG, expectedAttemptID string) error {
 	eventCtx := a.withEventContext(ctx)
 	opts := queue.EnqueueRetryOptions{Processes: a.procRepository}
 	if actor := triggerActorFromContext(ctx); actor != "" {
@@ -3527,6 +3545,9 @@ func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir
 			return retryDisabledError(err)
 		}
 		if errors.Is(err, queue.ErrRetryStaleLatest) {
+			if conflict := a.recheckLatestAttempt(ctx, status.DAGRun(), expectedAttemptID); conflict != nil {
+				return conflict
+			}
 			return &Error{
 				HTTPStatus: http.StatusBadRequest,
 				Code:       api.ErrorCodeBadRequest,
@@ -3536,6 +3557,47 @@ func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir
 		return err
 	}
 	return nil
+}
+
+// requireLatestAttempt refuses a retry bound to expectedID unless it names
+// latestID, the latest attempt of dagRun. An empty expectedID binds nothing.
+// The conflict names the latest attempt and tells an earlier attempt of the
+// run from an ID the run never had.
+func (a *API) requireLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, latestID, expectedID string) error {
+	if expectedID == "" || expectedID == latestID {
+		return nil
+	}
+	attempts, err := a.dagRunRepository.ListAttempts(ctx, dagRun)
+	if err != nil {
+		return fmt.Errorf("error listing attempts: %w", err)
+	}
+	reason := retryReasonAttemptNotFound
+	for _, attempt := range attempts {
+		if attempt.ID() == expectedID {
+			reason = retryReasonAttemptSuperseded
+			break
+		}
+	}
+	return &Error{
+		HTTPStatus: http.StatusConflict,
+		Code:       api.ErrorCodeConflict,
+		Message:    fmt.Sprintf("DAG-run %s is at attempt %s, not %s; read the run again before retrying", dagRun, latestID, expectedID),
+		Details:    map[string]any{"reason": reason, "attemptId": latestID},
+	}
+}
+
+// recheckLatestAttempt returns the conflict for a retry bound to expectedID
+// whose queued admission lost to a newer attempt. It returns nil when no
+// attempt is bound, the attempt is still the latest, or the run cannot be read.
+func (a *API) recheckLatestAttempt(ctx context.Context, dagRun ir.DAGRunRef, expectedID string) error {
+	if expectedID == "" {
+		return nil
+	}
+	latest, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
+	if err != nil {
+		return nil
+	}
+	return a.requireLatestAttempt(ctx, dagRun, latest.ID(), expectedID)
 }
 
 func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName string, includeDownstream, bypassPreconditions, distributed bool) {

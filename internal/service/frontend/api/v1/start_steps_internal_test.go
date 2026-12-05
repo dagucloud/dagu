@@ -426,7 +426,7 @@ func TestStartStepsEphemeral(t *testing.T) {
 	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
 	require.NoError(t, rejectEphemeralRun(&ir.DAGRunStatus{}, "retried"))
 
-	_, err = api.retryDAGRun(ctx, dag.Name, "trace-free", "", "", "", false, false)
+	_, err = api.retryDAGRun(ctx, dag.Name, "trace-free", "", "", "", false, false, "")
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
 }

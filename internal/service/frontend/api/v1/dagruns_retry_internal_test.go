@@ -21,6 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -1022,4 +1024,133 @@ steps:
 	task := coordinatorCli.dispatched[0]
 	require.Equal(t, "gated", task.Step)
 	require.True(t, task.BypassPreconditions)
+}
+
+// boundRetryFixture is a failed DAG-run that a retry already moved from an
+// earlier attempt to a latest one.
+type boundRetryFixture struct {
+	dag        *ir.DAG
+	repository *persis.DAGRunRepository
+	earlier    string
+	latest     string
+}
+
+func newBoundRetryFixture(t *testing.T) boundRetryFixture {
+	t.Helper()
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	dagFile := filepath.Join(tmpDir, "bound-retry.yaml")
+	require.NoError(t, os.WriteFile(dagFile, []byte(`
+name: bound_retry_dag
+worker_selector:
+  region: apac
+steps:
+  - name: main
+    run: echo bound retry
+`), 0o600))
+	dag, err := spec.Load(ctx, dagFile)
+	require.NoError(t, err)
+
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	fixture := boundRetryFixture{dag: dag, repository: repository}
+	for i, retry := range []bool{false, true} {
+		startedAt := time.Now().Add(time.Duration(i-2) * time.Minute)
+		attempt, err := repository.CreateAttempt(ctx, dag, startedAt, "bound-run", persis.DAGRunCreateAttemptOptions{Retry: retry})
+		require.NoError(t, err)
+		status := ir.NewStatusBuilder(dag).Create("bound-run", ir.Failed, 0, startedAt,
+			ir.WithAttemptID(attempt.ID()),
+			ir.WithFinishedAt(startedAt.Add(30*time.Second)),
+			ir.WithError("step failed"),
+		)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+		if retry {
+			fixture.latest = attempt.ID()
+		} else {
+			fixture.earlier = attempt.ID()
+		}
+	}
+	return fixture
+}
+
+func requireAttemptConflict(t *testing.T, err error, reason, latest string) {
+	t.Helper()
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+	require.Equal(t, openapiv1.ErrorCodeConflict, apiErr.Code)
+	require.Equal(t, map[string]any{"reason": reason, "attemptId": latest}, apiErr.Details)
+}
+
+func TestRetryDAGRun_BoundToAttempt(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+
+	tests := []struct {
+		name       string
+		attemptID  string
+		wantReason string
+	}{
+		{name: "Unbound"},
+		{name: "Latest", attemptID: fixture.latest},
+		{name: "Earlier", attemptID: fixture.earlier, wantReason: "attempt_superseded"},
+		{name: "Unknown", attemptID: "no-such-attempt", wantReason: "attempt_not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			recorder := &retryCoordinatorRecorder{}
+			a := &API{
+				dagRunRepository: fixture.repository,
+				config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
+					config.PermissionRunDAGs: true,
+				}}},
+				coordinatorCli:  recorder,
+				defaultExecMode: config.ExecutionModeLocal,
+			}
+			body := &openapiv1.RetryDAGRunJSONRequestBody{DagRunId: "bound-run"}
+			if tt.attemptID != "" {
+				body.AttemptId = &tt.attemptID
+			}
+
+			_, err := a.RetryDAGRun(t.Context(), openapiv1.RetryDAGRunRequestObject{
+				Name: fixture.dag.Name, DagRunId: "bound-run", Body: body,
+			})
+
+			if tt.wantReason == "" {
+				require.NoError(t, err)
+				require.Len(t, recorder.dispatched, 1)
+				return
+			}
+			requireAttemptConflict(t, err, tt.wantReason, fixture.latest)
+			require.Empty(t, recorder.dispatched)
+		})
+	}
+}
+
+// A queued retry admits the attempt it checked only while that attempt is the
+// latest, so a newer attempt made after the check still answers the conflict.
+func TestEnqueueRetry_ReportsAttemptSupersededAfterCheck(t *testing.T) {
+	t.Parallel()
+	fixture := newBoundRetryFixture(t)
+	attempts, err := fixture.repository.ListAttempts(t.Context(), ir.NewDAGRunRef(fixture.dag.Name, "bound-run"))
+	require.NoError(t, err)
+	var checked *ir.DAGRunStatus
+	for _, attempt := range attempts {
+		if attempt.ID() == fixture.earlier {
+			checked, err = attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+		}
+	}
+	require.NotNil(t, checked)
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	a := &API{dagRunRepository: fixture.repository, queueStore: queueStore}
+
+	err = a.enqueueRetry(t.Context(), checked, fixture.dag, fixture.earlier)
+
+	requireAttemptConflict(t, err, "attempt_superseded", fixture.latest)
+	items, err := queueStore.List(t.Context(), fixture.dag.ProcGroup())
+	require.NoError(t, err)
+	require.Empty(t, items)
 }
