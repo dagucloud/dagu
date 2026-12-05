@@ -194,6 +194,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The desktop service takes its report pipe before it starts any process,
+	// such as a login shell, so that none inherits it.
+	var launch desktopLaunch
+	if isDesktopService(cfg) {
+		if launch, err = readDesktopLaunch(cmd); err != nil {
+			return nil, err
+		}
+	}
 	// Refuse before any store creates a directory.
 	if err := cfg.CheckProjectPaths(); err != nil {
 		return nil, err
@@ -330,13 +338,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	var (
 		stopping    context.Context
 		unwatchStop context.CancelFunc
-		launch      desktopLaunch
 	)
 	startCtx := ctx
 	if isDesktopService(cfg) {
-		if launch, err = readDesktopLaunch(cmd); err != nil {
-			return nil, err
-		}
 		stopping, unwatchStop = watchStop(ctx, watchLifeline(os.Stdin))
 		startCtx = stopping
 	}

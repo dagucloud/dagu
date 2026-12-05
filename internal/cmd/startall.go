@@ -122,6 +122,12 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		defer ctx.LicenseManager.Stop()
 	}
 
+	// NewContext took the start lock, and the profile lock in desktop mode
+	// or of a socket server. Releasing the hold also removes the launch
+	// record, so it comes before anything that can fail.
+	profile, records := ctx.profile, ctx.records
+	defer profile.release()
+
 	// The desktop service closes admission before it stops, and leaves runs
 	// running, whatever signal_handling says (Spec 110).
 	desktopService := isDesktopService(ctx.Config)
@@ -171,11 +177,6 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		signalCtx, stop = notifyShutdownContext(ctx.Context, shutdownSignals...)
 	}
 	defer stop()
-
-	// NewContext took the start lock, and the profile lock in desktop mode
-	// or of a socket server.
-	profile, records := ctx.profile, ctx.records
-	defer profile.release()
 
 	// Create a signal-aware context for services (used for auth init and all service operations)
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
