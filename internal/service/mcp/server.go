@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -814,20 +815,18 @@ func (svc *Service) stopDAGRun(ctx context.Context, input executeInput) error {
 	}
 }
 
-// dequeueDAGRun passes on the errors the API gives the caller and, as REST
-// does, hides any other failure behind internal_error, since its text can
-// hold server paths.
+// dequeueDAGRun refuses a queued retry of an attempt that already ran and
+// dequeues any other queued run.
 func (svc *Service) dequeueDAGRun(ctx context.Context, input executeInput) error {
+	if err := svc.refuseQueuedRetry(ctx, input); err != nil {
+		return dequeueError(ctx, input, err)
+	}
 	resp, err := svc.api.DequeueDAGRun(ctx, daguapi.DequeueDAGRunRequestObject{
 		Name:     daguapi.DAGName(input.Name),
 		DagRunId: daguapi.DAGRunId(input.DAGRunID),
 	})
 	if err != nil {
-		if _, ok := errors.AsType[*frontendapi.Error](err); ok {
-			return err
-		}
-		logger.Error(ctx, "Failed to dequeue DAG-run", tag.DAG(input.Name), tag.RunID(input.DAGRunID), tag.Error(err))
-		return &executeToolError{Code: executeErrorInternal, Message: "The DAG-run could not be dequeued; the server log has the cause."}
+		return dequeueError(ctx, input, err)
 	}
 	switch resp.(type) {
 	case daguapi.DequeueDAGRun200Response, *daguapi.DequeueDAGRun200Response:
@@ -835,6 +834,54 @@ func (svc *Service) dequeueDAGRun(ctx context.Context, input executeInput) error
 	default:
 		return fmt.Errorf("unexpected dequeue DAG-run response %T", resp)
 	}
+}
+
+// refuseQueuedRetry refuses a retry queued on an attempt that already ran.
+// The shared dequeue hides that attempt, and removes the run when it has no
+// other, so the run would lose its steps and logs. A run that Edit & Retry
+// seeded has not started and is not refused.
+func (svc *Service) refuseQueuedRetry(ctx context.Context, input executeInput) error {
+	raw, err := svc.api.GetDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID)
+	if err != nil {
+		// The details read reports a missing run as plain text.
+		if _, ok := errors.AsType[*frontendapi.Error](err); !ok && looksNotFound(err) {
+			return fmt.Errorf("%w: %w", dagrun.ErrDAGRunIDNotFound, err)
+		}
+		return err
+	}
+	run, err := dagRunDetailsFromResponse(raw)
+	if err != nil {
+		return err
+	}
+	retry := run.TriggerType != nil && *run.TriggerType == daguapi.TriggerTypeRetry
+	if run.Status != daguapi.StatusQueued || !retry || run.StartedAt == "" {
+		return nil
+	}
+	return &executeToolError{
+		Code:    executeErrorConflict,
+		Reason:  executeReasonQueuedRetry,
+		Message: "The run is a queued retry of an attempt that already ran. Dequeuing it would remove that attempt with its steps and logs, so dagu_execute refuses it; stop the retry once it starts instead.",
+	}
+}
+
+// dequeueError passes on an error the API or this tool describes to callers
+// and, as REST does, hides any other behind internal_error, since its text
+// can hold server paths.
+func dequeueError(ctx context.Context, input executeInput, err error) error {
+	if _, ok := errors.AsType[*executeToolError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*frontendapi.Error](err); ok {
+		return err
+	}
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return &executeToolError{
+			Code:    executeErrorResourceNotFound,
+			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", input.DAGRunID, input.Name),
+		}
+	}
+	logger.Error(ctx, "Failed to dequeue DAG-run", tag.DAG(input.Name), tag.RunID(input.DAGRunID), tag.Error(err))
+	return &executeToolError{Code: executeErrorInternal, Message: "The DAG-run could not be dequeued; the server log has the cause."}
 }
 
 func executeBody(input executeInput) *daguapi.ExecuteDAGJSONRequestBody {

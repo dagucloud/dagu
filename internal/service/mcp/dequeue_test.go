@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -43,6 +44,7 @@ type dequeueFixture struct {
 	svc     *Service
 	runs    *persis.DAGRunRepository
 	queues  queue.QueueStore
+	dag     *ir.DAG
 	dataDir string
 }
 
@@ -87,7 +89,7 @@ func newDequeueFixture(t *testing.T, status ir.Status, opts ...frontendapi.APIOp
 		require.NoError(t, queueStore.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, ir.NewDAGRunRef(dequeueDAGName, dequeueDAGRunID)))
 	}
 
-	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dataDir: dataDir}
+	return &dequeueFixture{svc: &Service{api: api}, runs: runs, queues: queueStore, dag: dag, dataDir: dataDir}
 }
 
 // dequeue calls dagu_execute action=dequeue for dagRunID and returns whether
@@ -219,9 +221,9 @@ func TestDequeueHidesUnexpectedFailure(t *testing.T) {
 	require.Equal(t, 1, fixture.queueLen(t))
 }
 
-// A retry is queued on the attempt that already ran, so dequeuing it must
-// keep that attempt and its steps.
-func TestDequeueQueuedRetryKeepsRunHistory(t *testing.T) {
+// A retry is queued on the attempt that already ran. The shared dequeue would
+// remove that attempt, so dagu_execute refuses it and changes nothing.
+func TestDequeueRefusesQueuedRetry(t *testing.T) {
 	t.Parallel()
 
 	fixture := newDequeueFixture(t, ir.Failed)
@@ -230,14 +232,40 @@ func TestDequeueQueuedRetryKeepsRunHistory(t *testing.T) {
 	retryFailed, output := fixture.execute(t, context.Background(), executeActionRetry, dequeueDAGRunID)
 	require.False(t, retryFailed, output)
 	require.Equal(t, ir.Queued, fixture.status(t))
-	require.Equal(t, 1, fixture.queueLen(t))
 
 	dequeueFailed, output := fixture.dequeue(t, context.Background(), dequeueDAGRunID)
-	require.False(t, dequeueFailed, output)
-	require.Equal(t, daguapi.StatusLabelAborted, output["statusLabel"])
-	require.Zero(t, fixture.queueLen(t))
+	require.True(t, dequeueFailed)
+	require.Equal(t, executeErrorConflict, output["code"])
+	require.Equal(t, executeReasonQueuedRetry, output["reason"])
+	require.Equal(t, 1, fixture.queueLen(t))
 	status := fixture.runStatus(t)
 	require.Equal(t, failed.AttemptID, status.AttemptID)
-	require.Equal(t, ir.Aborted, status.Status)
+	require.Equal(t, ir.Queued, status.Status)
 	require.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
+}
+
+// Edit & Retry seeds a new run as a queued retry that has not started, so it
+// dequeues as any other queued run.
+func TestDequeueEditRetryRun(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDequeueFixture(t, ir.Failed)
+	ctx := context.Background()
+	const seededRunID = "run-2"
+	_, seeded, err := intake.SeedRun(ctx, intake.SeedRequest{
+		DAGRunRepository: fixture.runs,
+		DAG:              fixture.dag,
+		DAGRunID:         seededRunID,
+		TriggerType:      ir.TriggerTypeRetry,
+		LogBaseDir:       filepath.Join(fixture.dataDir, "logs"),
+		ArtifactBaseDir:  filepath.Join(fixture.dataDir, "artifacts"),
+	})
+	require.NoError(t, err)
+	require.NoError(t, fixture.queues.Enqueue(ctx, dequeueDAGName, queue.QueuePriorityLow, seeded.DAGRun()))
+
+	failed, output := fixture.dequeue(t, ctx, seededRunID)
+	require.False(t, failed, output)
+	require.Equal(t, daguapi.StatusLabelAborted, output["statusLabel"])
+	require.Zero(t, fixture.queueLen(t))
+	require.Equal(t, ir.Failed, fixture.status(t))
 }

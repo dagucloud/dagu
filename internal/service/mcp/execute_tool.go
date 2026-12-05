@@ -65,6 +65,10 @@ const (
 	executeFieldReason             = "reason"
 	executeFieldAttemptID          = "attemptId"
 
+	// executeReasonQueuedRetry refuses a dequeue that would remove the
+	// earlier attempt of a queued retry.
+	executeReasonQueuedRetry = "queued_retry"
+
 	executeWaitDefaultTimeoutSeconds = 60
 	executeWaitMaxTimeoutSeconds     = 300
 )
