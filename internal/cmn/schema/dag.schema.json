@@ -7275,12 +7275,12 @@
             "allow": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1, "not": { "const": "*" } },
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
               "description": "Command patterns. A pattern is a command prefix. A final ' *' means any arguments."
             },
             "deny": {
               "type": "array",
-              "items": { "type": "string", "minLength": 1, "not": { "const": "*" } },
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
               "description": "Command patterns that never run, also when allow matches."
             }
           },
@@ -7288,6 +7288,12 @@
         }
       },
       "description": "The neutral built-in tools of an agent: Read, Write, Edit, Search and Shell. Dagu maps them to the tools of the CLI."
+    },
+    "agentRunCommandPattern": {
+      "type": "string",
+      "pattern": "\\S",
+      "not": { "pattern": "^\\s*\\*\\s*$" },
+      "description": "A command prefix of the shell tool. A pattern that is empty or * is not valid, also with spaces around it."
     },
     "agentRunActionConfig": {
       "type": "object",

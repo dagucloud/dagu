@@ -64,19 +64,21 @@ func TestDAGSchemaAgentRunTools(t *testing.T) {
 	resolved := mustResolveDAGSchema(t)
 	const head = "steps:\n  - action: agent.run\n    with:\n      provider: claude\n      prompt: hi\n      "
 	for name, with := range map[string]string{
-		"tool entry if":    "dags: [{ name: a, if: ['true'] }]",
-		"dags in tools":    "tools: { dags: [{ name: a }] }",
-		"dags not a list":  "dags: { name: a }",
-		"mcp category":     "tools: { mcp: [{ name: docs, url: 'http://x' }] }",
-		"unknown category": "tools: { toolsets: [{ name: a }] }",
-		"shell true":       "tools: { builtin: { shell: true } }",
-		"shell star":       "tools: { builtin: { shell: { allow: ['*'] } } }",
-		"shell no allow":   "tools: { builtin: { shell: { deny: ['rm *'] } } }",
-		"builtin key":      "tools: { builtin: { delete: true } }",
-		"builtin false":    "tools: { builtin: { read: false } }",
-		"builtin empty":    "tools: { builtin: {} }",
-		"tools list":       "tools: [lookup]",
-		"skill object":     "skills: [{ name: tone }]",
+		"tool entry if":     "dags: [{ name: a, if: ['true'] }]",
+		"dags in tools":     "tools: { dags: [{ name: a }] }",
+		"dags not a list":   "dags: { name: a }",
+		"mcp category":      "tools: { mcp: [{ name: docs, url: 'http://x' }] }",
+		"unknown category":  "tools: { toolsets: [{ name: a }] }",
+		"shell true":        "tools: { builtin: { shell: true } }",
+		"shell star":        "tools: { builtin: { shell: { allow: ['*'] } } }",
+		"shell spaced star": "tools: { builtin: { shell: { allow: ['ls', ' * '] } } }",
+		"shell blank deny":  "tools: { builtin: { shell: { allow: ['ls'], deny: ['  '] } } }",
+		"shell no allow":    "tools: { builtin: { shell: { deny: ['rm *'] } } }",
+		"builtin key":       "tools: { builtin: { delete: true } }",
+		"builtin false":     "tools: { builtin: { read: false } }",
+		"builtin empty":     "tools: { builtin: {} }",
+		"tools list":        "tools: [lookup]",
+		"skill object":      "skills: [{ name: tone }]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
