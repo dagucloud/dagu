@@ -1521,7 +1521,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -1696,7 +1696,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -1795,7 +1795,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -3504,7 +3504,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -3679,7 +3679,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -3909,7 +3909,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -4077,11 +4077,11 @@ paths:
                   - skippedSteps
                   - startedSteps
         "409":
-          description: "Conflict: the DAG-run is ephemeral"
+          description: "Conflict: the DAG-run is ephemeral, the new dagRunId already exists, or a DAG with a restart_policy has an active run. A refused run carries `details.reason`, a DAGRunRefusalReason."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -4437,11 +4437,11 @@ paths:
         "200":
           description: "A successful response"
         "409":
-          description: "Conflict: the DAG-run is ephemeral"
+          description: "Conflict: the DAG-run is ephemeral, or a DAG with a restart_policy has an active run. A refused run carries `details.reason`, a DAGRunRefusalReason."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -4643,6 +4643,12 @@ paths:
       responses:
         "200":
           description: "A successful response"
+        "400":
+          description: "The run has nothing to stop, or cannot be stopped this way. `details.reason` holds a DAGRunRefusalReason when the request names one."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Generic error response"
           content:
@@ -7128,7 +7134,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Unexpected error"
           content:
@@ -7224,7 +7230,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/DAGRunRefusalError"
         default:
           description: "Unexpected error"
           content:
@@ -24134,15 +24140,41 @@ components:
         - peer_token_worker
         - certificate_changed
 
+    DAGRunRefusalError:
+      type: object
+      description: "Error response of a refused start, enqueue, or stop of a DAG-run"
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: "Short error message"
+        details:
+          $ref: "#/components/schemas/DAGRunRefusal"
+      required:
+        - code
+        - message
+
+    DAGRunRefusal:
+      type: object
+      description: "Why a start, enqueue, or stop of a DAG-run was refused"
+      properties:
+        reason:
+          $ref: "#/components/schemas/DAGRunRefusalReason"
+        status:
+          $ref: "#/components/schemas/StatusLabel"
+      required:
+        - reason
+
     DAGRunRefusalReason:
       type: string
       description: |
-        Why a request to start, enqueue, or stop a DAG-run was refused, in `Error.details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not. A refusal names the check that refused it; when several would refuse, the request reports the first one it makes.
+        Why a request to start, enqueue, or stop a DAG-run was refused, in `details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not. A refusal names the check that refused it; when several would refuse, the request reports the first one it makes.
         - run_id_exists: the DAG already has a run with the requested dagRunId, such as one that an earlier request with that ID started.
         - singleton_running: singleton is set and the DAG has a running run.
         - singleton_queued: singleton is set and the DAG has a queued run.
         - service_running: the DAG sets restart_policy and another of its runs is active.
-        - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `Error.details.status` holds its StatusLabel.
+        - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `details.status` holds its StatusLabel.
         - waiting_sub_run: the run to stop is a waiting sub DAG-run. Stop its root DAG-run instead.
       enum:
         - run_id_exists

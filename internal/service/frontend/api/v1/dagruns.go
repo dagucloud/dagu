@@ -3652,20 +3652,24 @@ func hasAnythingToStop(status *ir.DAGRunStatus) bool {
 }
 
 // notRunningError is the refusal of a stop of a run in status, which is not
-// running.
-func notRunningError(status ir.Status) *Error {
-	return &Error{
+// running. It names not_running only when the run has nothing left to stop,
+// as a run that failed with a retry pending still has.
+func notRunningError(status *ir.DAGRunStatus) *Error {
+	err := &Error{
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeNotRunning,
 		Message:    "DAG is not running",
-		Details:    notRunningDetails(status),
 	}
+	if !hasAnythingToStop(status) {
+		err.Details = notRunningDetails(status.Status)
+	}
+	return err
 }
 
 // notRunningDetails returns the details of a refused stop of a run in status,
 // which has nothing to stop.
 func notRunningDetails(status ir.Status) map[string]any {
-	details := refusalDetails(refusalNotRunning)
+	details := refusalDetails(api.DAGRunRefusalReasonNotRunning)
 	details["status"] = status.String()
 	return details
 }
@@ -3677,7 +3681,7 @@ func waitingStopError(err error) error {
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    err.Error(),
-			Details:    refusalDetails(refusalWaitingSubRun),
+			Details:    refusalDetails(api.DAGRunRefusalReasonWaitingSubRun),
 		}
 	case errors.Is(err, dagrun.ErrWaitingAbortStateChanged):
 		return &Error{
@@ -3750,7 +3754,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 			// For distributed DAGs, use saved status for running check
 			if savedStatus.Status != ir.Running {
-				return nil, notRunningError(savedStatus.Status)
+				return nil, notRunningError(savedStatus)
 			}
 			// Send cancel request via coordinator
 			if a.coordinatorCli == nil {
@@ -3775,7 +3779,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			}
 
 			if dagStatus.Status != ir.Running {
-				return nil, notRunningError(dagStatus.Status)
+				return nil, notRunningError(dagStatus)
 			}
 
 			if err := a.dagRunMgr.Stop(ctx, dag, dagStatus.DAGRunID); err != nil {

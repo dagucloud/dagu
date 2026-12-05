@@ -819,11 +819,18 @@ func (a *API) triggerWebhook(
 				tag.DAG(dag.Name),
 				tag.RunID(dagRunID),
 			)
-			return api.TriggerWebhook409JSONResponse{
+			resp := api.TriggerWebhook409JSONResponse{
 				Code:    api.ErrorCodeAlreadyExists,
 				Message: fmt.Sprintf("dag-run with ID %s already exists", dagRunID),
-				Details: new(refusalDetails(refusalRunIDExists)),
-			}, nil
+			}
+			// The lookup matches IDs by substring and across DAGs, so only a
+			// run of this DAG with this exact ID is named as the reason.
+			if slices.ContainsFunc(statuses, func(st *ir.DAGRunStatus) bool {
+				return st != nil && st.Name == dag.Name && st.DAGRunID == dagRunID
+			}) {
+				resp.Details = &api.DAGRunRefusal{Reason: api.DAGRunRefusalReasonRunIdExists}
+			}
+			return resp, nil
 		}
 		// If no results, proceed with creating.
 	} else {
@@ -834,7 +841,7 @@ func (a *API) triggerWebhook(
 		return api.TriggerWebhook409JSONResponse{
 			Code:    api.ErrorCodeConflict,
 			Message: err.Error(),
-			Details: new(refusalDetails(refusalServiceRunning)),
+			Details: &api.DAGRunRefusal{Reason: api.DAGRunRefusalReasonServiceRunning},
 		}, nil
 	}
 

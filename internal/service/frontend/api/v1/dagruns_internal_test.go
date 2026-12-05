@@ -2357,3 +2357,31 @@ func TestFailedAutoRetryCancelStateChangedError(t *testing.T) {
 		})
 	}
 }
+
+// A stop refused because the run is not running names not_running only when
+// the run has nothing left to stop. A run that failed with a retry pending,
+// as when it fails between the two status reads, keeps the legacy answer.
+func TestNotRunningError(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		status  *ir.DAGRunStatus
+		details map[string]any
+	}{
+		"succeeded": {
+			status:  &ir.DAGRunStatus{Status: ir.Succeeded},
+			details: map[string]any{"reason": "not_running", "status": "succeeded"},
+		},
+		"failed with a retry pending": {
+			status: &ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, AutoRetryCount: 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := notRunningError(tc.status)
+			require.Equal(t, http.StatusBadRequest, err.HTTPStatus)
+			require.Equal(t, openapiv1.ErrorCodeNotRunning, err.Code)
+			require.Equal(t, "DAG is not running", err.Message)
+			require.Equal(t, tc.details, err.Details)
+		})
+	}
+}

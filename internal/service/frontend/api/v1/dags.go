@@ -70,22 +70,8 @@ func (a *API) resolveDAGName(ctx context.Context, fileName string) string {
 	return dag.Name
 }
 
-// refusalReason names why a start, enqueue, or stop of a DAG-run was refused,
-// as DAGRunRefusalReason in api.yaml lists it. Callers branch on it, so a
-// value never changes.
-type refusalReason string
-
-const (
-	refusalRunIDExists      refusalReason = "run_id_exists"
-	refusalSingletonRunning refusalReason = "singleton_running"
-	refusalSingletonQueued  refusalReason = "singleton_queued"
-	refusalServiceRunning   refusalReason = "service_running"
-	refusalNotRunning       refusalReason = "not_running"
-	refusalWaitingSubRun    refusalReason = "waiting_sub_run"
-)
-
 // refusalDetails returns the error details that carry reason.
-func refusalDetails(reason refusalReason) map[string]any {
+func refusalDetails(reason api.DAGRunRefusalReason) map[string]any {
 	return map[string]any{"reason": string(reason)}
 }
 
@@ -100,7 +86,7 @@ func (a *API) checkSingletonRunning(ctx context.Context, dag *ir.DAG) error {
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("DAG %s is already running (singleton mode)", dag.Name),
-			Details:    refusalDetails(refusalSingletonRunning),
+			Details:    refusalDetails(api.DAGRunRefusalReasonSingletonRunning),
 		}
 	}
 	return nil
@@ -117,7 +103,7 @@ func (a *API) checkSingletonQueued(ctx context.Context, dag *ir.DAG) error {
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("DAG %s is already in queue (singleton mode)", dag.Name),
-			Details:    refusalDetails(refusalSingletonQueued),
+			Details:    refusalDetails(api.DAGRunRefusalReasonSingletonQueued),
 		}
 	}
 	return nil
@@ -131,7 +117,7 @@ func (a *API) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string)
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
 			Message:    err.Error(),
-			Details:    refusalDetails(refusalServiceRunning),
+			Details:    refusalDetails(api.DAGRunRefusalReasonServiceRunning),
 		}
 	}
 	return nil
@@ -1719,7 +1705,7 @@ func (a *API) ensureDAGRunIDUnique(ctx context.Context, dag *ir.DAG, dagRunID st
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
 			Message:    fmt.Sprintf("dag-run ID %s already exists for DAG %s", dagRunID, dag.Name),
-			Details:    refusalDetails(refusalRunIDExists),
+			Details:    refusalDetails(api.DAGRunRefusalReasonRunIdExists),
 		}
 	} else if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return fmt.Errorf("failed to verify dag-run ID uniqueness: %w", err)

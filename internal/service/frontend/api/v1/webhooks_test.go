@@ -602,6 +602,16 @@ func TestWebhooks_TriggerWithDagRunID(t *testing.T) {
 		return duplicate.Response.StatusCode() == http.StatusConflict
 	}, 30*time.Second, 100*time.Millisecond, "duplicate dag-run ID should return 409 Conflict")
 	requireRefusalReason(t, duplicate, "run_id_exists")
+
+	// The existence check matches IDs by substring, so a prefix of the taken
+	// ID keeps its 409 but is not named as an existing run.
+	prefixID := customID[:len(customID)-1]
+	var prefix api.Error
+	server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{
+		DagRunId: &prefixID,
+	}).WithBearerToken(webhookToken).ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &prefix)
+	assert.Equal(t, api.ErrorCodeAlreadyExists, prefix.Code)
+	assert.Nil(t, prefix.Details)
 }
 
 // A webhook for a DAG with a restart_policy is refused while the DAG has an

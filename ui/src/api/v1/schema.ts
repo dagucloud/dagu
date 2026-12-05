@@ -9934,13 +9934,25 @@ export interface components {
          * @enum {string}
          */
         WorkerAccessReason: WorkerAccessReason;
+        /** @description Error response of a refused start, enqueue, or stop of a DAG-run */
+        DAGRunRefusalError: {
+            code: components["schemas"]["ErrorCode"];
+            /** @description Short error message */
+            message: string;
+            details?: components["schemas"]["DAGRunRefusal"];
+        };
+        /** @description Why a start, enqueue, or stop of a DAG-run was refused */
+        DAGRunRefusal: {
+            reason: components["schemas"]["DAGRunRefusalReason"];
+            status?: components["schemas"]["StatusLabel"];
+        };
         /**
-         * @description Why a request to start, enqueue, or stop a DAG-run was refused, in `Error.details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not. A refusal names the check that refused it; when several would refuse, the request reports the first one it makes.
+         * @description Why a request to start, enqueue, or stop a DAG-run was refused, in `details.reason`, for a caller that tells the cases apart. The message stays human-readable and may change; these names do not. A refusal names the check that refused it; when several would refuse, the request reports the first one it makes.
          *     - run_id_exists: the DAG already has a run with the requested dagRunId, such as one that an earlier request with that ID started.
          *     - singleton_running: singleton is set and the DAG has a running run.
          *     - singleton_queued: singleton is set and the DAG has a queued run.
          *     - service_running: the DAG sets restart_policy and another of its runs is active.
-         *     - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `Error.details.status` holds its StatusLabel.
+         *     - not_running: the run to stop is not running and has nothing pending to cancel, such as a DAG-level automatic retry. `details.status` holds its StatusLabel.
          *     - waiting_sub_run: the run to stop is a waiting sub DAG-run. Stop its root DAG-run instead.
          *
          * @enum {string}
@@ -13786,7 +13798,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -13956,7 +13968,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -14054,7 +14066,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -15931,7 +15943,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -16094,7 +16106,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -16403,7 +16415,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -16538,13 +16550,13 @@ export interface operations {
                     };
                 };
             };
-            /** @description Conflict: the DAG-run is ephemeral */
+            /** @description Conflict: the DAG-run is ephemeral, the new dagRunId already exists, or a DAG with a restart_policy has an active run. A refused run carries `details.reason`, a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -17001,13 +17013,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conflict: the DAG-run is ephemeral */
+            /** @description Conflict: the DAG-run is ephemeral, or a DAG with a restart_policy has an active run. A refused run carries `details.reason`, a DAGRunRefusalReason. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Generic error response */
@@ -17296,6 +17308,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The run has nothing to stop, or cannot be stopped this way. `details.reason` holds a DAGRunRefusalReason when the request names one. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
+                };
             };
             /** @description Generic error response */
             default: {
@@ -20491,7 +20512,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Unexpected error */
@@ -20589,7 +20610,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["DAGRunRefusalError"];
                 };
             };
             /** @description Unexpected error */
