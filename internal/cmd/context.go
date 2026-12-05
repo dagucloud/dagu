@@ -391,6 +391,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 			serverStores:        serverStores,
 			settings:            settings,
+			desktopCoordinator:  desktopCoord,
 			// Run stores are nil; worker execution reports runtime state to the coordinator.
 			// Status is pushed to coordinator, DAG definitions come from task payload
 		}, nil

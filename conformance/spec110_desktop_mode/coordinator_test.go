@@ -111,8 +111,8 @@ func TestCoordinatorBuiltinTLSOnly(t *testing.T) {
 // TestCoordinatorDesktopCLI shows the desktop CLI reaching the coordinator of
 // the desktop service at the address of the service's private discovery
 // record: dagu start of a DAG with a worker selector gets the coordinator's
-// answer that no worker is available, where a CLI that finds no coordinator
-// says so.
+// answer that no worker is available, and dagu worker invite its join
+// readiness, where a CLI that finds no coordinator says so.
 func TestCoordinatorDesktopCLI(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
@@ -135,6 +135,11 @@ func TestCoordinatorDesktopCLI(t *testing.T) {
 
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains("no available workers")
+	// An invite reaches the coordinator too, which takes no worker from
+	// another host.
+	invite := install.run(t, nil, "worker", "invite", "--address", "192.168.1.20:50055")
+	invite.ExpectExitCode(1)
+	invite.ExpectStderrContains("cannot accept workers from other hosts")
 }
 
 // TestCoordinatorRefused shows the desktop service exiting before it opens

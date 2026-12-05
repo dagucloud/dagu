@@ -239,8 +239,9 @@ func discardUnprinted(ctx *Context, invites coordinator.InviteClient, id string)
 }
 
 // inviteRegistry returns the registry of the coordinators to call: those of
-// worker.coordinators when set, else the service registry of the data
-// directory. Tests replace it to change the coordinators during a call.
+// worker.coordinators when set, else the coordinator of the Dagu Desktop
+// service that the desktop CLI reaches, else the service registry of the
+// data directory. Tests replace it to change the coordinators during a call.
 var inviteRegistry = func(ctx *Context) (serviceregistry.ServiceRegistry, error) {
 	if len(ctx.Config.Worker.Coordinators) > 0 {
 		return worker.CoordinatorRegistry(ctx.Config)
@@ -251,6 +252,9 @@ var inviteRegistry = func(ctx *Context) (serviceregistry.ServiceRegistry, error)
 	if source := ctx.Config.Sources[workerCoordinatorsKey]; source.Kind != config.SourceKindDefault {
 		return nil, errInvalidCoordinators
 	}
+	if ctx.desktopCoordinator != nil {
+		return ctx.desktopCoordinator.registry(ctx.serverStores.ServiceRegistry), nil
+	}
 	return ctx.serverStores.ServiceRegistry, nil
 }
 
@@ -258,8 +262,13 @@ var inviteRegistry = func(ctx *Context) (serviceregistry.ServiceRegistry, error)
 // as listed when it is called.
 func newInviteClient(ctx *Context) (coordinator.Client, error) {
 	// The operator calls with the peer settings, never with a worker's
-	// invite or kept certificate.
-	clientConfig := coordinator.ConfigFromPeer(ctx.Config.Core.Peer)
+	// invite or kept certificate, and the coordinator of the Dagu Desktop
+	// service with the settings of its clients.
+	peer := ctx.Config.Core.Peer
+	if len(ctx.Config.Worker.Coordinators) == 0 {
+		peer = ctx.clientPeer()
+	}
+	clientConfig := coordinator.ConfigFromPeer(peer)
 	clientConfig.LocalRegistry = ctx.serverStores.ServiceRegistry
 	if err := clientConfig.Validate(); err != nil {
 		// The error may name a credential file, so it is not repeated.
