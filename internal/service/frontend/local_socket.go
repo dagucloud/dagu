@@ -15,15 +15,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 )
 
-// localSocketPeer is the peer address of a request on the local socket,
-// which only processes of this host can reach.
-const localSocketPeer = "127.0.0.1:0"
+const (
+	// localSocketPeer is the peer address of a request on the local socket,
+	// which only processes of this host can reach.
+	localSocketPeer = "127.0.0.1:0"
+	// localSocketHost is the host of a request on the local socket when no
+	// browser on this host reaches the server at a localhost origin. No name
+	// under .invalid resolves.
+	localSocketHost = "local-socket.invalid"
+)
 
 // WithLocalSocket makes the server also serve every route on the local
 // socket that listen opens. The IP allowlist, host-name, CORS, and
-// trusted-proxy checks do not apply there. While TCP serves plain HTTP, a
-// request on the socket comes from this host at the localhost origin of the
-// server's TCP port.
+// trusted-proxy checks do not apply there. A request on the socket comes from
+// this host, at the localhost origin of the server's TCP port when a browser
+// on this host reaches the server there.
 func WithLocalSocket(listen func(context.Context) (net.Listener, error)) ServerOption {
 	return func(s *Server) {
 		s.listenLocalSocket = listen
@@ -50,12 +56,11 @@ func tcpOnly(mw func(http.Handler) http.Handler) func(http.Handler) http.Handler
 	}
 }
 
-// asFromThisHost gives each request the host localhost:<port> and a loopback
-// peer, so that a request on the local socket reaches the server at
-// http://localhost:<port> from this host, as a browser on this host does.
-// The localhost OAuth callbacks and same-origin rules then treat it so.
-func asFromThisHost(next http.Handler, port int) http.Handler {
-	host := net.JoinHostPort("localhost", strconv.Itoa(port))
+// asFromThisHost gives each request host and a loopback peer, so that a
+// request on the local socket comes from this host. The localhost OAuth
+// callbacks and same-origin rules then treat it as a browser on this host
+// at that host.
+func asFromThisHost(next http.Handler, host string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(r.Context())
 		r.Host = host
@@ -76,15 +81,7 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 		logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		return
 	}
-	handler := srv.httpServer.Handler
-	// No http:// origin reaches a TCP port that serves TLS.
-	if srv.config.Server.TLS == nil {
-		port := srv.config.Server.Port
-		if addr, ok := srv.listener.Addr().(*net.TCPAddr); ok {
-			port = addr.Port
-		}
-		handler = asFromThisHost(handler, port)
-	}
+	handler := asFromThisHost(srv.httpServer.Handler, srv.localSocketHost())
 	// A server of its own: a Serve on another listener before ServeTLS
 	// would leave HTTP/2 unset for TLS.
 	socket := &http.Server{
@@ -103,6 +100,19 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 			logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		}
 	}()
+}
+
+// localSocketHost returns the host of the requests on the local socket:
+// localhost at the TCP port when a browser on this host reaches the server
+// there over plain HTTP, so that localhost OAuth callbacks work for socket
+// clients, and otherwise a host that gives them no localhost origin.
+func (srv *Server) localSocketHost() string {
+	addr, ok := srv.listener.Addr().(*net.TCPAddr)
+	reachable := ok && srv.config.Server.TLS == nil && (addr.IP.IsLoopback() || addr.IP.IsUnspecified())
+	if !reachable {
+		return localSocketHost
+	}
+	return net.JoinHostPort("localhost", strconv.Itoa(addr.Port))
 }
 
 // httpServers returns the server of the TCP listener and, while the local

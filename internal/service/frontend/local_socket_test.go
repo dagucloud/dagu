@@ -60,7 +60,7 @@ func TestLocalSocketSkipsTCPChecks(t *testing.T) {
 }
 
 // With TLS on TCP, HTTPS keeps HTTP/2 whichever listener serves first, and a
-// request on the socket keeps the host it names, since no http:// origin
+// request on the socket gets no localhost origin, since no http:// origin
 // reaches the TCP port.
 func TestLocalSocketWithTLS(t *testing.T) {
 	t.Parallel()
@@ -86,8 +86,46 @@ func TestLocalSocketWithTLS(t *testing.T) {
 	require.NoError(t, err)
 	status, peer := send(t, socket, req)
 	assert.Equal(t, http.StatusOK, status)
-	assert.True(t, strings.HasPrefix(peer, "dagu "), peer)
+	assert.Equal(t, localSocketHost+" "+localSocketPeer, peer)
 }
+
+// A socket request is at localhost only where a browser on this host reaches
+// the server's TCP listener over plain HTTP.
+func TestLocalSocketHost(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		ip   net.IP
+		tls  bool
+		want string
+	}{
+		{name: "Loopback", ip: net.IPv4(127, 0, 0, 1), want: "localhost:8080"},
+		{name: "AllAddresses", ip: net.IPv6unspecified, want: "localhost:8080"},
+		{name: "OtherAddress", ip: net.IPv4(192, 0, 2, 10), want: localSocketHost},
+		{name: "TLS", ip: net.IPv4(127, 0, 0, 1), tls: true, want: localSocketHost},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := newServeConfig()
+			if tt.tls {
+				cfg.Server.TLS = &config.TLSConfig{}
+			}
+			srv := &Server{config: cfg, listener: addrListener{addr: &net.TCPAddr{IP: tt.ip, Port: 8080}}}
+
+			assert.Equal(t, tt.want, srv.localSocketHost())
+		})
+	}
+}
+
+// addrListener is a listener that only has an address.
+type addrListener struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l addrListener) Addr() net.Addr { return l.addr }
 
 // socketOrigin is the origin of the test requests on the local socket.
 const socketOrigin = "http://dagu"
