@@ -33,35 +33,40 @@ const (
 // socketServerEnv makes a server a socket server.
 var socketServerEnv = []string{"DAGU_SERVER_LOCAL_SOCKET=true"}
 
-// TestLocalSocketServes shows a start-all with server.local_socket serving
-// its API on <key>.sock in the private runtime folder, in place of a file
-// that an earlier server left there, and removing the socket when it stops.
-// The IP allowlist applies to TCP only.
+// TestLocalSocketServes shows start-all and dagu server with
+// server.local_socket serving their API on <key>.sock in the private runtime
+// folder, in place of a file that an earlier server left there, and removing
+// the socket when they stop. The IP allowlist applies to TCP only.
 func TestLocalSocketServes(t *testing.T) {
 	t.Parallel()
-	install := newSocketInstall(t)
-	p := install.writeServerProfile(t)
-	run := filepath.Join(install.folder, runtimeFolder)
-	require.NoError(t, fileutil.MkdirPrivate(run))
-	socket := filepath.Join(run, p.key(t)+".sock")
-	require.NoError(t, os.WriteFile(socket, []byte("left over"), 0o600))
-	port := harness.FreePort(t)
+	for _, command := range []string{"start-all", "server"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			install := newSocketInstall(t)
+			p := install.writeServerProfile(t)
+			run := filepath.Join(install.folder, runtimeFolder)
+			require.NoError(t, fileutil.MkdirPrivate(run))
+			socket := filepath.Join(run, p.key(t)+".sock")
+			require.NoError(t, os.WriteFile(socket, []byte("left over"), 0o600))
+			port := harness.FreePort(t)
 
-	server := install.startSocketServer(t, "start-all", port, "DAGU_IP_ACCESS_ALLOWED_IPS=192.0.2.10")
-	waitForOutput(t, server, serverListening)
+			server := install.startSocketServer(t, command, port, "DAGU_IP_ACCESS_ALLOWED_IPS=192.0.2.10")
+			waitForOutput(t, server, serverListening)
 
-	client := socketClient(socket)
-	assert.Equal(t, http.StatusOK, send(t, client, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, nil))
-	assert.Equal(t, http.StatusForbidden, call(t, http.MethodGet, apiURL(port)+"/health", nil, nil))
-	if runtime.GOOS == "windows" {
-		return
+			client := socketClient(socket)
+			assert.Equal(t, http.StatusOK, send(t, client, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, nil))
+			assert.Equal(t, http.StatusForbidden, call(t, http.MethodGet, apiURL(port)+"/health", nil, nil))
+			if runtime.GOOS == "windows" {
+				return
+			}
+			info, err := os.Lstat(socket)
+			require.NoError(t, err)
+			assert.Equal(t, os.ModeSocket, info.Mode().Type())
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			server.Stop()
+			assert.NoFileExists(t, socket)
+		})
 	}
-	info, err := os.Lstat(socket)
-	require.NoError(t, err)
-	assert.Equal(t, os.ModeSocket, info.Mode().Type())
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	server.Stop()
-	assert.NoFileExists(t, socket)
 }
 
 // TestLocalSocketActsAsCredential shows a request on the local socket acting

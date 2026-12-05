@@ -104,11 +104,13 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 
 // localSocketHost returns the host of the requests on the local socket:
 // localhost at the TCP port when a browser on this host reaches the server
-// there over plain HTTP, so that localhost OAuth callbacks work for socket
-// clients, and otherwise a host that gives them no localhost origin.
+// there over plain HTTP, that is when TCP listens on an address localhost
+// names or on every address, so that localhost OAuth callbacks work for
+// socket clients; otherwise a host that gives them no localhost origin.
 func (srv *Server) localSocketHost() string {
 	addr, ok := srv.listener.Addr().(*net.TCPAddr)
-	reachable := ok && srv.config.Server.TLS == nil && (addr.IP.IsLoopback() || addr.IP.IsUnspecified())
+	reachable := ok && srv.config.Server.TLS == nil &&
+		(addr.IP.Equal(net.IPv4(127, 0, 0, 1)) || addr.IP.Equal(net.IPv6loopback) || addr.IP.IsUnspecified())
 	if !reachable {
 		return localSocketHost
 	}

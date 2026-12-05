@@ -103,6 +103,7 @@ func TestLocalSocketHost(t *testing.T) {
 		{name: "Loopback", ip: net.IPv4(127, 0, 0, 1), want: "localhost:8080"},
 		{name: "AllAddresses", ip: net.IPv6unspecified, want: "localhost:8080"},
 		{name: "OtherAddress", ip: net.IPv4(192, 0, 2, 10), want: localSocketHost},
+		{name: "OtherLoopback", ip: net.IPv4(127, 0, 0, 2), want: localSocketHost},
 		{name: "TLS", ip: net.IPv4(127, 0, 0, 1), tls: true, want: localSocketHost},
 	}
 	for _, tt := range tests {

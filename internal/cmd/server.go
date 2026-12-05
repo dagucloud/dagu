@@ -261,7 +261,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	}))
 	serverOpts = append(serverOpts, profile.serverOptions()...)
 	webStopped, onWebStopped := closedOnce()
-	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
+	serverOpts = append(serverOpts, frontend.WithOnStopped(func() {
+		onWebStopped()
+		// The listeners are closed; runs may drain long after.
+		profile.closed(webStopped, nil, serviceStopTimeout)
+	}))
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
 	projects := serviceCtx.newProjectStoreCache()
@@ -305,7 +309,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
-	// The listeners close under the start lock, which release frees.
+	// The listeners close under the start lock.
 	err = restartExit(server.Serve(profile.webContext(serviceCtx, serviceStopTimeout)))
 	stop() // Let a second SIGINT end deferred cleanup; SIGTERM stays absorbed.
 	if err != nil {
