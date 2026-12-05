@@ -1,0 +1,50 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"path/filepath"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
+
+// socketSuffix ends the name of the local socket of a profile in the
+// runtime folder.
+const socketSuffix = ".sock"
+
+// SocketPath returns the path of the local socket of the profile id.
+func (f *RuntimeFolder) SocketPath(id ProfileID) string {
+	return filepath.Join(f.path, id.Key()+socketSuffix)
+}
+
+// ListenSocket listens on the local socket of the profile id, in place of a
+// socket that an earlier server of the profile left. The caller holds the
+// profile lock. Only the user can connect: on macOS and Linux the listener
+// closes a connection from another account before it is read, and logs a
+// warning to ctx.
+func (f *RuntimeFolder) ListenSocket(ctx context.Context, id ProfileID) (net.Listener, error) {
+	path := f.SocketPath(id)
+	// The limit counts the NUL that ends the path in the socket address.
+	if len(path) >= socketPathLimit {
+		return nil, fmt.Errorf("the socket path %s is longer than the %d bytes this OS allows", path, socketPathLimit-1)
+	}
+	if err := fileutil.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	private, err := privateSocket(ctx, listener, path)
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return private, nil
+}
