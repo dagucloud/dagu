@@ -19,7 +19,7 @@ type HarnessSkill struct {
 const HarnessSkillNodeVersion = "v22.22.0"
 
 var (
-	harnessSkillSource = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+	harnessSkillSource = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$`)
 	harnessSkillName   = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	harnessSkillHex    = regexp.MustCompile(`^[a-fA-F0-9]+$`)
 	harnessSkillTag    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:/[a-zA-Z0-9][a-zA-Z0-9_.+-]*)*$`)
@@ -69,7 +69,7 @@ func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 		source, _ := entry["source"].(string)
 		name, _ := entry["name"].(string)
 		repo, revision, versioned := strings.Cut(source, "@")
-		if !harnessSkillSource.MatchString(repo) || strings.HasSuffix(repo, ".git") ||
+		if !harnessSkillSource.MatchString(repo) || strings.HasSuffix(repo, ".git") || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") ||
 			(versioned && !validHarnessSkillRevision(revision)) {
 			return nil, fmt.Errorf("skills[%d].source must be GitHub owner/repo, optionally followed by @<tag> or @<full commit SHA>", i)
 		}

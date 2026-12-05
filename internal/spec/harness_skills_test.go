@@ -82,6 +82,8 @@ func TestHarnessSkillsInvalid(t *testing.T) {
 		"skills: [{source: owner/repo, name: '../skill'}]",
 		"skills: [{source: '--global', name: skill}]",
 		"skills: [{source: owner/repo@, name: skill}]",
+		"skills: [{source: owner/.., name: skill}]",
+		"skills: [{source: owner/., name: skill}]",
 		"skills: [{source: owner/repo@abcdef1, name: skill}]",
 		"skills: [{source: owner/repo@v1..2, name: skill}]",
 		"skills: [{source: owner/repo@v1.lock, name: skill}]",
@@ -299,4 +301,11 @@ steps:
 `))
 		require.ErrorContains(t, err, "declare skills on the step, not the fallback")
 	}
+}
+
+func TestParseHarnessSkillsDotRepo(t *testing.T) {
+	t.Parallel()
+	skills, err := ir.ParseHarnessSkills([]any{map[string]any{"source": "owner/.github@v1.0.0", "name": "skill"}})
+	require.NoError(t, err)
+	require.Equal(t, "owner/.github@v1.0.0", skills[0].Source)
 }
