@@ -411,13 +411,12 @@ impl Scheduler for UserTask {
     }
 
     fn delete(&self) -> io::Result<()> {
-        if self
-            .schtasks(["/Query", "/TN", self.name.as_str()])
-            .is_err()
-        {
-            return Ok(());
+        match self.schtasks(["/Delete", "/TN", self.name.as_str(), "/F"]) {
+            // schtasks fails alike for a task that does not exist, so a
+            // failed delete counts only while a query still finds the task.
+            Err(err) if self.schtasks(["/Query", "/TN", self.name.as_str()]).is_ok() => Err(err),
+            _ => Ok(()),
         }
-        self.schtasks(["/Delete", "/TN", self.name.as_str(), "/F"])
     }
 }
 
