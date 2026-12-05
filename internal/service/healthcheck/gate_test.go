@@ -27,7 +27,7 @@ func TestMigrationGate(t *testing.T) {
 			{Listener: open, HealthPath: "/api/v1/health"},
 		},
 		func() any { return map[string]any{"phase": "moving", "moved": 3} },
-		WithInstance("instance-1", "profile-1"))
+		WithInstance("instance-1", "profile-1"), WithAdmission())
 	require.NoError(t, err)
 	stopped := false
 	t.Cleanup(func() {
@@ -43,16 +43,20 @@ func TestMigrationGate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			var body struct {
-				Status     string         `json:"status"`
-				InstanceID string         `json:"instanceId"`
-				ProfileID  string         `json:"profileId"`
-				Migration  map[string]any `json:"migration"`
+				Status          string         `json:"status"`
+				InstanceID      string         `json:"instanceId"`
+				ProfileID       string         `json:"profileId"`
+				Admission       string         `json:"admission"`
+				AdmissionReason string         `json:"admissionReason"`
+				Migration       map[string]any `json:"migration"`
 			}
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 			_ = resp.Body.Close()
 			assert.Equal(t, "migrating", body.Status)
 			assert.Equal(t, "instance-1", body.InstanceID)
 			assert.Equal(t, "profile-1", body.ProfileID)
+			assert.Equal(t, "closed", body.Admission)
+			assert.Equal(t, gateRefusal, body.AdmissionReason)
 			assert.Equal(t, map[string]any{"phase": "moving", "moved": float64(3)}, body.Migration)
 		}
 	})

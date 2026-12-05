@@ -25,6 +25,11 @@ const (
 	gateRetryAfter  = "10"
 	gateReadTimeout = 10 * time.Second
 	gateStopTimeout = 5 * time.Second
+	// gateRefusal is the message of a request the gate refuses.
+	gateRefusal = "Dagu is migrating state to projects; retry later"
+	// admissionClosed is the admission that the health body reports with
+	// WithAdmission.
+	admissionClosed = "closed"
 )
 
 // MigrationGate answers HTTP requests while a process waits for, or runs,
@@ -37,7 +42,9 @@ type MigrationGate struct {
 	// when set.
 	instanceID string
 	profileID  string
-	servers    []*http.Server
+	// admission is set when the health body reports admission.
+	admission bool
+	servers   []*http.Server
 	// listeners are the bound addresses, in the order of the endpoints.
 	listeners []net.Listener
 	serving   sync.WaitGroup
@@ -68,12 +75,23 @@ func WithInstance(instanceID, profileID string) GateOption {
 	}
 }
 
+// WithAdmission makes the health body report admission closed, with the
+// message that the gate gives every request it refuses as the reason, as
+// the health endpoint of the desktop service does.
+func WithAdmission() GateOption {
+	return func(g *MigrationGate) {
+		g.admission = true
+	}
+}
+
 // gateResponse is the body of a health request the gate answers.
 type gateResponse struct {
-	Status     string `json:"status"`
-	InstanceID string `json:"instanceId,omitempty"`
-	ProfileID  string `json:"profileId,omitempty"`
-	Migration  any    `json:"migration"`
+	Status          string `json:"status"`
+	InstanceID      string `json:"instanceId,omitempty"`
+	ProfileID       string `json:"profileId,omitempty"`
+	Admission       string `json:"admission,omitempty"`
+	AdmissionReason string `json:"admissionReason,omitempty"`
+	Migration       any    `json:"migration"`
 }
 
 // StartMigrationGate listens on every endpoint and answers until Stop. The
@@ -129,7 +147,7 @@ func (g *MigrationGate) handler(healthPath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != healthPath || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 			w.Header().Set("Retry-After", gateRetryAfter)
-			http.Error(w, "Dagu is migrating state to projects; retry later", http.StatusServiceUnavailable)
+			http.Error(w, gateRefusal, http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -139,6 +157,9 @@ func (g *MigrationGate) handler(healthPath string) http.Handler {
 			InstanceID: g.instanceID,
 			ProfileID:  g.profileID,
 			Migration:  g.report(),
+		}
+		if g.admission {
+			body.Admission, body.AdmissionReason = admissionClosed, gateRefusal
 		}
 		if err := json.NewEncoder(w).Encode(body); err != nil {
 			logger.Error(r.Context(), "Failed to encode migration health response", tag.Error(err))

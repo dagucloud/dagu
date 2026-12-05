@@ -43,7 +43,8 @@ func (e desktopMigrationError) Error() string {
 // the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
 // a server, scheduler, or coordinator answers its health endpoint with the
 // progress and the identity of instance, and every other request with 503;
-// a socket server answers on the local socket of hold too.
+// a socket server answers on the local socket of hold too, and the desktop
+// service's health reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, instance serverInstance, hold *profileHold) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
@@ -66,8 +67,11 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 		return err
 	}
 	if len(endpoints) > 0 {
-		gate, err := healthcheck.StartMigrationGate(ctx, endpoints, func() any { return migrator.Progress() },
-			healthcheck.WithInstance(instance.id, string(instance.profileID)))
+		opts := []healthcheck.GateOption{healthcheck.WithInstance(instance.id, string(instance.profileID))}
+		if isDesktopService(cfg) {
+			opts = append(opts, healthcheck.WithAdmission())
+		}
+		gate, err := healthcheck.StartMigrationGate(ctx, endpoints, func() any { return migrator.Progress() }, opts...)
 		if err != nil {
 			return err
 		}

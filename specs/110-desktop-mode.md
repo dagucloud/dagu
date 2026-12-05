@@ -879,6 +879,8 @@ before this spec:
   "status": "migrating",
   "instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10",
   "profileId": "3c9e...a41f",
+  "admission": "closed",
+  "admissionReason": "Dagu is migrating state to projects; retry later",
   "migration": {
     "phase": "waiting-for-runs",
     "waitingFor": ["nightly-backup:0193f1c2", "etl:0193f1c9", "report:0193f1d0"],

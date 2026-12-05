@@ -25,10 +25,12 @@ var projectsEnv = []string{"DAGU_HOME=", "DAGU_EXPERIMENTAL_PROJECTS=true"}
 
 // migrationHealth is the health answer while a migration waits.
 type migrationHealth struct {
-	Status     string `json:"status"`
-	InstanceID string `json:"instanceId"`
-	ProfileID  string `json:"profileId"`
-	Migration  struct {
+	Status          string `json:"status"`
+	InstanceID      string `json:"instanceId"`
+	ProfileID       string `json:"profileId"`
+	Admission       string `json:"admission"`
+	AdmissionReason string `json:"admissionReason"`
+	Migration       struct {
 		Phase      string   `json:"phase"`
 		WaitingFor []string `json:"waitingFor"`
 	} `json:"migration"`
@@ -69,6 +71,8 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	assert.Equal(t, "migrating", overTCP.Status)
 	assert.NotEmpty(t, overTCP.InstanceID)
 	assert.Equal(t, p.id(t), overTCP.ProfileID)
+	assert.Equal(t, "closed", overTCP.Admission)
+	assert.NotEmpty(t, overTCP.AdmissionReason)
 	assert.Equal(t, []string{"long:run-1"}, overTCP.Migration.WaitingFor)
 	assert.Equal(t, overTCP, pollHealth(t, service, socket, socketOrigin+"/api/v1", waiting))
 	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodGet, apiURL(port)+"/dags", nil, nil))
