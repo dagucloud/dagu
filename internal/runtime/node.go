@@ -1234,6 +1234,10 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 		if err != nil {
 			return ir.Step{}, err
 		}
+		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if err := validateHarnessPromptDependencies(GetEnv(ctx), field, prompt); err != nil {
+			return ir.Step{}, err
+		}
 		step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
 		step.HarnessPromptFiles = nil
 	}

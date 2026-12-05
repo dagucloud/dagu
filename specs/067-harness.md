@@ -90,7 +90,12 @@ between their original contents. The combined text follows normal command
 value substitution, without shell command substitution. Empty arrays,
 non-string entries, path traversal, absolute paths, and glob patterns are
 invalid. A missing, unreadable, non-regular or blank file fails setup before
-any provider is invoked. For distributed runs, declare the files under
+any provider is invoked. The combined raw file text, including separators,
+is limited to 4 MiB; this does not change provider-specific argument limits.
+Because files are loaded at runtime, their step-output references do not
+infer graph edges. Declare `depends` on referenced producers (or ensure they
+are already upstream); a reference to an unavailable predecessor fails setup.
+For distributed runs, declare the files under
 step-level `dependencies`; the dependency workspace must contain the authored DAG
 directory. The worker resolves paths inside the materialized workspace.
 

@@ -27,6 +27,11 @@ func WithWorkspaceSeed(ctx context.Context, seed WorkspaceSeed) context.Context 
 	return context.WithValue(ctx, workspaceSeedKey{}, seed)
 }
 
+// WithoutWorkspaceSeed shadows an inherited seed at a new run boundary.
+func WithoutWorkspaceSeed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workspaceSeedKey{}, struct{}{})
+}
+
 func workspaceSeedFromContext(ctx context.Context) (WorkspaceSeed, bool) {
 	seed, ok := ctx.Value(workspaceSeedKey{}).(WorkspaceSeed)
 	return seed, ok

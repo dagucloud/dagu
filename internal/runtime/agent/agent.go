@@ -1057,6 +1057,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
 	if a.workspaceSeed != nil {
 		ctx = runtimeexec.WithWorkspaceSeed(ctx, *a.workspaceSeed)
+	} else {
+		// An external child may inherit its parent's context but not its
+		// workspace. Inline children carry their seed explicitly.
+		ctx = runtimeexec.WithoutWorkspaceSeed(ctx)
 	}
 	ctx, closeSubDAGRunSchedulerLog, replacedLogger := a.withSubDAGRunSchedulerLogWriter(ctx)
 	defer closeSubDAGRunSchedulerLog()

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -35,7 +36,7 @@ func TestResolveHarnessPromptFiles(t *testing.T) {
 	got, err := resolveStepCommandArgs(ctx, step)
 	require.NoError(t, err)
 	require.Empty(t, got.HarnessPromptFiles)
-	require.Equal(t, []ir.CommandEntry{{CmdWithArgs: "# Common\nKeep this\n\nReview the patch\n"}}, got.Commands)
+	require.Equal(t, []ir.CommandEntry{{Args: []string{}, CmdWithArgs: "# Common\nKeep this\n\nReview the patch\n"}}, got.Commands)
 	require.Len(t, step.HarnessPromptFiles, 2, "the authored step must not be changed")
 
 	step.HarnessPromptFiles = []string{"task.md"}
@@ -78,4 +79,69 @@ func TestResolveHarnessPromptFilesFromWorkspace(t *testing.T) {
 	got, err := resolveStepCommandArgs(ctx, step)
 	require.NoError(t, err)
 	require.Equal(t, "from worker workspace", got.Commands[0].CmdWithArgs)
+}
+
+func TestHarnessPromptFilesIgnoreInheritedWorkspace(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte("child prompt"), 0o600))
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "child", SourceFile: filepath.Join(dir, "child.yaml"),
+	}, "child-run", "test.log")
+	env := NewEnv(ctx, ir.Step{Name: "review"})
+	env.RunWorkDir = t.TempDir()
+	ctx = WithEnv(ctx, env)
+	ctx = executor.WithWorkspaceSeed(ctx, executor.WorkspaceSeed{
+		Descriptor: workspacebundle.Descriptor{DAGPath: "workflows/parent.yaml"},
+	})
+	ctx = executor.WithoutWorkspaceSeed(ctx)
+	_, ok := executor.WorkspaceDAGPath(ctx)
+	require.False(t, ok)
+	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"})
+	require.NoError(t, err)
+	require.Equal(t, "child prompt", got)
+}
+
+func TestHarnessPromptFilesAggregateLimit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	part := strings.Repeat("x", int(maxHarnessPromptBytes/2))
+	for _, name := range []string{"one.md", "two.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(part), 0o600))
+	}
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+	}, "run-1", "test.log")
+	ctx = WithEnv(ctx, NewEnv(ctx, ir.Step{Name: "review"}))
+	_, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"})
+	require.ErrorContains(t, err, "combined prompt exceeds")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "two.md"), []byte(part[:len(part)-2]), 0o600))
+	got, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"})
+	require.NoError(t, err)
+	require.Len(t, got, int(maxHarnessPromptBytes))
+	_, err = readHarnessPromptFile(dir, filepath.Join(dir, "one.md"), 1)
+	require.ErrorContains(t, err, "combined prompt exceeds")
+}
+
+func TestHarnessPromptFilesRequireUpstreamProducer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	step := ir.Step{
+		Name: "review", ID: "review",
+		HarnessPromptFiles: []string{"task.md"},
+		ExecutorConfig:     ir.ExecutorConfig{Type: "harness"},
+	}
+	ctx := NewContextForTest(context.Background(), &ir.DAG{
+		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
+		Steps: []ir.Step{{Name: "build", ID: "build"}, step},
+	}, "run-1", "test.log")
+	env := NewEnv(ctx, step)
+	for _, prompt := range []string{"${steps.build.outputs.image}", "${build.stdout}"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "task.md"), []byte(prompt), 0o600))
+		_, err := resolveStepCommandArgs(WithEnv(ctx, env), step)
+		require.ErrorContains(t, err, "declare depends")
+		upstream := env
+		upstream.StepMap = map[string]cmnvalue.StepInfo{"build": {}}
+		require.NoError(t, validateHarnessPromptDependencies(upstream, cmnvalue.Field{}, prompt))
+	}
 }

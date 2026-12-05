@@ -7,15 +7,17 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
+
+// maxHarnessPromptBytes bounds the combined raw file contents and separators.
+const maxHarnessPromptBytes int64 = 4 << 20
 
 // loadHarnessPromptFiles reads prompt text before normal command evaluation.
 // No provider sees the paths themselves.
@@ -47,25 +49,37 @@ func loadHarnessPromptFiles(ctx context.Context, paths []string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("with.prompt_files: resolve DAG directory: %w", err)
 	}
-	parts := make([]string, 0, len(paths))
-	for _, raw := range paths {
+	var prompt strings.Builder
+	remaining := maxHarnessPromptBytes
+	for i, raw := range paths {
+		if i > 0 {
+			remaining -= 2
+			if remaining <= 0 {
+				return "", fmt.Errorf("with.prompt_files %q: combined prompt exceeds %d bytes", raw, maxHarnessPromptBytes)
+			}
+			prompt.WriteString("\n\n")
+		}
 		path, err := ir.NormalizeHarnessPromptFilePath(raw)
 		if err != nil {
 			return "", fmt.Errorf("with.prompt_files %q: %w", raw, err)
 		}
-		text, err := readHarnessPromptFile(root, filepath.Join(dir, filepath.FromSlash(path)))
+		text, err := readHarnessPromptFile(root, filepath.Join(dir, filepath.FromSlash(path)), remaining)
 		if err != nil {
 			return "", fmt.Errorf("with.prompt_files %q: %w", raw, err)
 		}
-		parts = append(parts, text)
+		remaining -= int64(len(text))
+		prompt.WriteString(text)
 	}
-	return strings.Join(parts, "\n\n"), nil
+	return prompt.String(), nil
 }
 
-func readHarnessPromptFile(root, path string) (string, error) {
-	// Reuse the protected work-file reader, including symlink and special-file
-	// checks on Linux. An earlier untrusted step must not redirect this read.
-	f, err := untrusted.OpenWorkFile(root, path, os.O_RDONLY, 0)
+func readHarnessPromptFile(root, path string, remaining int64) (string, error) {
+	if remaining <= 0 {
+		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
+	}
+	// On Unix the open is nonblocking, so a FIFO cannot hang setup before
+	// the descriptor-based regular-file check. Linux also protects symlinks.
+	f, err := openHarnessPromptFile(root, path)
 	if err != nil {
 		return "", err
 	}
@@ -77,9 +91,16 @@ func readHarnessPromptFile(root, path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("not a regular file")
 	}
-	data, err := io.ReadAll(f)
+	if info.Size() > remaining {
+		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
+	}
+	// Stat is only a fast rejection; a file may grow during the read.
+	data, err := io.ReadAll(io.LimitReader(f, remaining+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(data)) > remaining {
+		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
 	}
 	if !utf8.Valid(data) {
 		return "", fmt.Errorf("not valid UTF-8 text")
@@ -88,4 +109,43 @@ func readHarnessPromptFile(root, path string) (string, error) {
 		return "", fmt.Errorf("prompt file is empty")
 	}
 	return string(data), nil
+}
+
+// validateHarnessPromptDependencies checks references against the runtime
+// predecessor scope. External files are deliberately not read at plan time,
+// so references inside them cannot create inferred graph edges.
+func validateHarnessPromptDependencies(env Env, field cmnvalue.Field, prompt string) error {
+	check := func(id string) error {
+		if _, ok := env.StepMap[id]; !ok {
+			return fmt.Errorf("with.prompt_files: step %q is not an available predecessor; declare depends on that step", id)
+		}
+		return nil
+	}
+	for _, ref := range field.StepOutputReferences(prompt) {
+		if err := check(ref.StepName); err != nil {
+			return err
+		}
+	}
+	// Legacy dotted references can also name JSON environment values, so
+	// only treat them as step references when the ID belongs to this DAG.
+	var checkSteps func([]ir.Step) error
+	checkSteps = func(steps []ir.Step) error {
+		for _, step := range steps {
+			if step.ID != "" && field.HasStepRuntimeOutputReference(prompt, step.ID) {
+				if err := check(step.ID); err != nil {
+					return err
+				}
+			}
+			if step.Foreach != nil {
+				if err := checkSteps(step.Foreach.Steps); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if env.DAG != nil {
+		return checkSteps(env.DAG.Steps)
+	}
+	return nil
 }
