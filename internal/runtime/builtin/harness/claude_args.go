@@ -110,13 +110,13 @@ type claudeTools struct {
 	deny  []string
 }
 
-// deriveClaudeTools maps the neutral tool entries to the values of the CLI
+// deriveClaudeTools maps the neutral built-in tools to the values of the CLI
 // (Spec 091, "Flags of the claude provider"): read, write and edit give Read,
 // Write and Edit; search gives Grep and Glob; shell gives Bash, and each
 // pattern gives the rule Bash(<pattern>). A mounted skill adds the tool Skill. A tool of the bridge or of an mcp
 // entry gives mcp__<server>__<tool> for each name in allow of its server; the
 // bridge comes first in servers.
-func deriveClaudeTools(entries []ir.ToolEntry, servers []claudeMCPServer, withSkill bool) claudeTools {
+func deriveClaudeTools(builtin *ir.BuiltinTools, servers []claudeMCPServer, withSkill bool) claudeTools {
 	var tools claudeTools
 	addName := func(name string) {
 		if slices.Contains(tools.names, name) {
@@ -130,11 +130,7 @@ func deriveClaudeTools(entries []ir.ToolEntry, servers []claudeMCPServer, withSk
 		}
 		tools.allow = append(tools.allow, rule)
 	}
-	for _, entry := range entries {
-		if entry.Kind != ir.ToolEntryBuiltin || entry.Builtin == nil {
-			continue
-		}
-		builtin := entry.Builtin
+	if builtin != nil {
 		for _, simple := range []struct {
 			on    bool
 			names []string

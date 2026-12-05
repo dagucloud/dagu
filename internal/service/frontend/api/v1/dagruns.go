@@ -182,6 +182,9 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	if request.Body == nil || request.Body.Spec == "" {
 		return nil, &Error{
@@ -365,6 +368,9 @@ func (a *API) draftRunProfile(ctx context.Context, profile *api.RuntimeProfileOv
 // EnqueueDAGRunFromSpec implements api.StrictServerInterface.
 func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGRunFromSpecRequestObject) (api.EnqueueDAGRunFromSpecResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmission(); err != nil {
 		return nil, err
 	}
 
@@ -3204,6 +3210,9 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	retryDagRunID := request.DagRunId
 	stepName := ""
@@ -3802,6 +3811,9 @@ func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunReques
 
 func (a *API) RescheduleDAGRun(ctx context.Context, request api.RescheduleDAGRunRequestObject) (api.RescheduleDAGRunResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmission(); err != nil {
 		return nil, err
 	}
 

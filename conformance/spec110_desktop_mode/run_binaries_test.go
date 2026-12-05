@@ -111,8 +111,19 @@ func TestRunUsesLaunchingProfile(t *testing.T) {
 func (d *desktopInstall) startAll(t *testing.T) string {
 	t.Helper()
 	port := harness.FreePort(t)
-	env := append([]string{"DAGU_HOME=", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port), "DAGU_COORDINATOR_ENABLED=false"}, d.env...)
-	process := d.dagu.StartWithEnv(env, "start-all")
+	return awaitAPI(t, d.dagu.StartWithEnv(append(serverEnv(port), d.env...), "start-all"), port)
+}
+
+// serverEnv is the environment, besides the Desktop folder, of a start-all
+// whose web server listens on port of 127.0.0.1.
+func serverEnv(port int) []string {
+	return []string{"DAGU_HOME=", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port), "DAGU_COORDINATOR_ENABLED=false"}
+}
+
+// awaitAPI returns the API of process, a start-all whose web server listens
+// on port, once it answers.
+func awaitAPI(t *testing.T, process *harness.Process, port int) string {
+	t.Helper()
 	api := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for time.Now().Before(deadline) {

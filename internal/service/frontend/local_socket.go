@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
 const (
@@ -36,18 +37,12 @@ func WithLocalSocket(listen func(context.Context) (net.Listener, error)) ServerO
 	}
 }
 
-// fromLocalSocket reports whether r came on the local socket.
-func fromLocalSocket(r *http.Request) bool {
-	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	return ok && addr.Network() == "unix"
-}
-
 // tcpOnly applies mw to requests that did not come on the local socket.
 func tcpOnly(mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		checked := mw(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if fromLocalSocket(r) {
+			if auth.FromLocalSocket(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -78,6 +73,7 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 	}
 	listener, err := srv.listenLocalSocket(ctx)
 	if err != nil {
+		srv.socketErr = err
 		logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		return
 	}
@@ -109,13 +105,24 @@ func (srv *Server) ServesLocalSocket() bool {
 	return srv.socketServer != nil
 }
 
+// ListenErrors returns why the TCP listener and the local socket do not
+// listen, each nil when it listens or is not served. They are valid from the
+// call of the function that WithOnReady sets.
+func (srv *Server) ListenErrors() (tcp, socket error) {
+	return srv.tcpErr, srv.socketErr
+}
+
 // localSocketHost returns the host of the requests on the local socket:
 // localhost at the TCP port when a browser on this host reaches the server
 // there over plain HTTP, that is when TCP listens on an address localhost
 // names or on every address, so that localhost OAuth callbacks work for
 // socket clients; otherwise a host that gives them no localhost origin.
 func (srv *Server) localSocketHost() string {
-	addr, ok := srv.listener.Addr().(*net.TCPAddr)
+	var addr *net.TCPAddr
+	ok := false
+	if srv.listener != nil {
+		addr, ok = srv.listener.Addr().(*net.TCPAddr)
+	}
 	reachable := ok && srv.config.Server.TLS == nil &&
 		(addr.IP.Equal(net.IPv4(127, 0, 0, 1)) || addr.IP.Equal(net.IPv6loopback) || addr.IP.IsUnspecified())
 	if !reachable {

@@ -321,9 +321,7 @@ func TestAgentRunCLISuccess(t *testing.T) {
 		Prompt:            "Review ${PATCH}.",
 		System:            "Be brief.",
 		MaxToolIterations: &turns,
-		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
-			{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}},
-		}},
+		CLI:               &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
 	}, closedSchema(), streamSuccess)
 
 	require.NoError(t, run.run())

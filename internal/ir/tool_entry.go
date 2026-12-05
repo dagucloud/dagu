@@ -13,14 +13,9 @@ const (
 	ToolEntryDAG ToolEntryKind = "dag"
 	// ToolEntryMCP offers tools that an MCP server lists.
 	ToolEntryMCP ToolEntryKind = "mcp"
-	// ToolEntryBuiltin selects the built-in tools of the CLI. Only an
-	// agent.run step has this entry.
-	ToolEntryBuiltin ToolEntryKind = "builtin"
 )
 
-// ToolEntry is one tool entry of a chat or agent step. The key dags
-// holds the DAG entries. The tool map has the categories mcp and builtin. A list
-// of entries keeps the order DAG, mcp, then the builtin entry.
+// ToolEntry is one tool entry of a chat or agent.run step.
 type ToolEntry struct {
 	Kind ToolEntryKind `json:"kind"`
 	// Name is the key name of the entry: the name of the DAG or the label of
@@ -36,8 +31,6 @@ type ToolEntry struct {
 	Params map[string]ToolParam `json:"params,omitempty"`
 	// MCP holds the server of a ToolEntryMCP entry.
 	MCP *MCPToolSource `json:"mcp,omitempty"`
-	// Builtin holds the choice of a ToolEntryBuiltin entry.
-	Builtin *BuiltinTools `json:"builtin,omitempty"`
 }
 
 // MaxToolNameLen is the longest tool name that a provider accepts.
@@ -63,22 +56,17 @@ func (e ToolEntry) ToolName() string {
 	return ToolNameFor(e.Name)
 }
 
-// Category returns the category of the entry: dags for a DAG entry, mcp or
-// builtin. Only mcp and builtin are keys of the tool map.
+// Category returns the category of the entry: dags for a DAG entry, mcp for
+// an MCP entry.
 func (e ToolEntry) Category() string {
-	switch e.Kind {
-	case ToolEntryDAG:
-		return "dags"
-	case ToolEntryMCP:
+	if e.Kind == ToolEntryMCP {
 		return "mcp"
-	case ToolEntryBuiltin:
-		return "builtin"
 	}
-	return "builtin"
+	return "dags"
 }
 
-// BuiltinTools is the neutral choice of the built-in tools of an agent.run step.
-// Dagu gives it to the CLI as flags.
+// BuiltinTools is the neutral choice of the built-in tools of an agent.run
+// step (Spec 090, "The builtin category"). The CLI runs these tools itself.
 type BuiltinTools struct {
 	Read   bool `json:"read,omitempty"`
 	Write  bool `json:"write,omitempty"`

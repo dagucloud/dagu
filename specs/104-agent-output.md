@@ -4,16 +4,17 @@
 
 Partially implemented.
 
-`dagu validate` rejects a reference to an output of a step with `untrusted: true` in a field whose
+`dagu validate` rejects a reference to an output of an untrusted step in a field whose
 text runs as a command, of any step of the DAG: `run`, `script` and `command` with their arguments,
 `shell` and its arguments, the `command` of a `container`, a `condition` with no `expected` in
 `preconditions` or `repeat_policy`, and an `eval`. In these fields it also rejects a reference by
 name to the `output:` variable of such a step, or to the variable of an `env` entry set from its
 output, except `$NAME` in a `run` or `script` that a POSIX shell runs as a command step, where
 Dagu leaves the name to the shell. It rejects such a reference in any form in `prompt` and `system`
-of an `agent.run` step. The other rules are not implemented yet: the references in other
-fields, such as `with`, `params` or `working_dir`, and in other forms, the outputs of a `foreach`
-step or of a sub-DAG step as agent data, and the checks of `with.dags` and of a tool call.
+of an `agent.run` step, and in a fixed input of a DAG tool in its `with.dags`. The other rules are
+not implemented yet: the references in other fields, such as other keys of `with`, `params` or
+`working_dir`, and in other forms, the outputs of a `foreach` step or of a sub-DAG step as agent
+data, and the checks of each DAG of `with.dags` and of a tool call.
 
 ## Scope
 
@@ -130,8 +131,8 @@ A valid trusted step:
     run: printf '%s' "$TOOL_CALLS" | jq -e 'index("shell") != null'
 ```
 
-The step `gate` needs `untrusted: false`, because in an agent DAG a step with `run` is untrusted by
-default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
+The step `gate` needs `untrusted: false`, because in a DAG with an agent node a step with `run` is
+untrusted by default ([Spec 103](103-untrusted-steps.md#default-of-the-key)).
 
 ## What the check cannot see
 

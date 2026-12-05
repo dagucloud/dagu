@@ -231,38 +231,23 @@ func TestToolLimitErrors(t *testing.T) {
 }
 
 // On an agent.run step, the entries of dags take params and the tool map takes
-// the category mcp. An error names the key.
+// the category builtin. An error names the key.
 func TestAgentRunToolEntryErrors(t *testing.T) {
 	t.Parallel()
 
-	const head = "provider: claude\n      endpoint:\n        name: test-endpoint\n        model: claude-test\n      prompt: hi\n      "
+	const head = "provider: claude\n      prompt: hi\n      "
 	tests := []struct {
 		name    string
 		tools   string
 		message string
 	}{
-		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `unknown key "bogus" in an entry of dags; valid keys are name, params`},
-		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `unknown key "if" in an entry of dags`},
-		{"if on an mcp entry", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n            allow: [t]\n            if: [\"true\"]\n", `unknown key "if" in an entry of mcp; valid keys are name, url, headers, allow`},
-		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `unknown key "description" in an entry of dags`},
-		{"params on mcp", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n            allow: [t]\n            params: {a: 1}\n", `unknown key "params" in an entry of mcp`},
+		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `with.dags[0]: unknown field "bogus".`},
+		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `with.dags[0]: unknown field "if".`},
+		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `with.dags[0]: unknown field "description".`},
+		{"no name", "dags:\n        - params: {}\n", "with.dags[0].name': name is required and must be the name of a DAG"},
 		{"from_ai false", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: false\n", "from_ai must be true"},
-		{"from_ai unknown key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: {title: t}\n", `unknown key "title" in from_ai; valid keys are description`},
-		{"from_ai with another key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: true\n              default: 3\n", `unknown key "default" in an input with from_ai; valid keys are from_ai`},
-		{"mcp without name", "tools:\n        mcp:\n          - url: http://x\n            allow: [t]\n", "name is required"},
-		{"mcp bad name", "tools:\n        mcp:\n          - name: Docs\n            url: http://x\n            allow: [t]\n", "must match"},
-		{"mcp with an empty url", "tools:\n        mcp:\n          - name: docs\n            url: \"\"\n            allow: [t]\n", "url must be a non-empty string"},
-		{"mcp with a url that is not text", "tools:\n        mcp:\n          - name: docs\n            url: 5\n            allow: [t]\n", "url must be a non-empty string"},
-		{"named mcp with headers", "tools:\n        mcp:\n          - name: docs\n            headers: {Authorization: x}\n            allow: [t]\n", "headers is not valid on an mcp entry with no url"},
-		{"named mcp without allow", "tools:\n        mcp:\n          - name: docs\n", "allow is required"},
-		{"named mcp with a long name", "tools:\n        mcp:\n          - name: a" + strings.Repeat("b", 64) + "\n            allow: [t]\n", "name of an mcp entry with no url must match ^[a-z][a-z0-9-]{0,63}$"},
-		{"named mcp named dagu", "tools:\n        mcp:\n          - name: dagu\n            allow: [t]\n", "name of the tool bridge"},
-		{"mcp without allow", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n", "allow is required"},
-		{"mcp empty allow", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n            allow: []\n", "allow is required"},
-		{"mcp bad scheme", "tools:\n        mcp:\n          - name: docs\n            url: ftp://x\n            allow: [t]\n", "http or https"},
-		{"mcp timeout", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n            allow: [t]\n            timeout: 5s\n", `unknown key "timeout" in an entry of mcp`},
-		{"mcp named dagu", "tools:\n        mcp:\n          - name: dagu\n            url: http://x\n            allow: [t]\n", "name of the tool bridge"},
-		{"mcp duplicate name", "tools:\n        mcp:\n          - name: docs\n            url: http://x\n            allow: [t]\n          - name: docs\n            url: http://y\n            allow: [t]\n", `mcp name "docs" is also the name of`},
+		{"from_ai with another key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: true\n              description: d\n", `with.dags[0].params.x': an input with from_ai cannot have the key "description"`},
+		{"duplicate tool name", "dags:\n        - name: ops.refund\n        - name: ops_refund\n", `tool name "ops_refund" is also the tool name of with.dags[0]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -484,42 +469,6 @@ steps:
 	}
 }
 
-// The step resolves the fixed inputs of a dags entry of an agent.run step when it
-// starts. A reference to the output of another step in them orders the steps.
-func TestAgentRunToolEntryReferencesInferDependencies(t *testing.T) {
-	t.Parallel()
-
-	const discover = `
-steps:
-  - id: discover
-    run: printf 'URL=http://127.0.0.1:1\n' >> "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: URL
-`
-	for name, tc := range map[string]struct{ step, field string }{
-		"agent dags input": {`
-  - id: ask
-    action: agent.run
-    with:
-      provider: claude
-      endpoint: { name: test-endpoint, model: claude-test }
-      prompt: hi
-      dags:
-        - { name: lookup, params: { BASE: "${steps.discover.outputs.URL}" } }
-`, "steps[1].with.dags[0].params.BASE"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			dag, err := spec.LoadYAML(t.Context(), []byte(discover+tc.step), spec.WithDAGsDir(t.TempDir()))
-			require.NoError(t, err)
-			ask := dag.Steps[1]
-			require.Len(t, ask.InferredDepends, 1)
-			assert.Equal(t, "discover", ask.InferredDepends[0].Step)
-			assert.Equal(t, tc.field, ask.InferredDepends[0].Field)
-		})
-	}
-}
-
 // A fixed input cannot refer to a secret, by its name or by the variable that
 // an env secret reads: the child run keeps its params unmasked. The rule holds
 // with or without step scope, and gives one error.
@@ -577,6 +526,15 @@ steps:
     with:
       prompt: hi
 `, `field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"agent.run step", secrets + `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      dags: [{ name: lookup, params: { AUTH: '${TOKEN}' } }]
+`, `field 'steps[0].with.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

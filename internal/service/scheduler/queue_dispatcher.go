@@ -44,6 +44,7 @@ type queueDispatchDeps struct {
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
+	admissionClosed        func() bool
 	wakeUp                 func()
 	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
@@ -65,6 +66,7 @@ type queueDispatcher struct {
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
+	admissionClosed        func() bool
 	wakeUp                 func()
 	// runEnded is called when a run the dispatcher launched ends.
 	runEnded               func()
@@ -387,6 +389,9 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 	if deps.isClosed == nil {
 		deps.isClosed = func() bool { return false }
 	}
+	if deps.admissionClosed == nil {
+		deps.admissionClosed = func() bool { return false }
+	}
 	if deps.wakeUp == nil {
 		deps.wakeUp = func() {}
 	}
@@ -413,6 +418,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		backoffConfig:          deps.backoffConfig,
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
+		admissionClosed:        deps.admissionClosed,
 		wakeUp:                 deps.wakeUp,
 		runEnded:               deps.runEnded,
 		acquireDispatchHandoff: deps.acquireDispatchHandoff,
@@ -747,7 +753,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	incInflight,
 	decInflight func(),
 ) bool {
-	if d.isClosed() {
+	if d.isClosed() || d.admissionClosed() {
 		return false
 	}
 
@@ -857,6 +863,11 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		}
 	}
 
+	// Admission may have closed while the item was read; it then stays
+	// queued for the next start.
+	if d.admissionClosed() {
+		return false
+	}
 	incInflight()
 	defer decInflight()
 

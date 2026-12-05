@@ -62,38 +62,29 @@ func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
 // setEffectiveTrust gives each step its effective value of Untrusted (Spec 103,
 // "Default of the key"). In a DAG that has an agent.run step, a step that runs a
 // process is untrusted, unless it has untrusted: false. Secrets do not change
-// the default. In another DAG, the key decides alone. The function clears
-// UntrustedKey, so the built DAG holds only the effective value.
+// the default. In another DAG, the key decides alone. A DAG of type: agent
+// refuses agent.run, so the default does not apply there.
 func setEffectiveTrust(dag *ir.DAG) {
-	agentDAG := len(dag.AgentProviders()) > 0
-	dag.WalkSteps(func(step *ir.Step) {
-		if agentDAG && step.UntrustedKey == nil && runsLocalProcess(step) {
+	if !dag.HasAgentRunStep() || dag.IsAgent() {
+		return
+	}
+	eachTrustStep(dag, func(_ string, step *ir.Step) {
+		if step.UntrustedKey == nil && runsLocalProcess(step) {
 			step.Untrusted = true
 		}
-		step.UntrustedKey = nil
 	})
+}
+
+// untrustedByDefault reports whether only the default of setEffectiveTrust
+// makes the step untrusted: it has no key untrusted and is not agent.run.
+func untrustedByDefault(step *ir.Step) bool {
+	return step.Untrusted && step.UntrustedKey == nil && step.AgentRun == nil
 }
 
 // errSecretsUntrustedByDefault is the error for a step that lists secrets and
 // has no key untrusted, in a DAG that has an agent.run step.
 const errSecretsUntrustedByDefault = "step lists secrets but is untrusted by default in a DAG that has an agent.run step; " +
 	"add untrusted: false to run it as the process user, or remove the secrets"
-
-// stepsWithSecretsAndDefaultTrust returns the steps that list secrets, run a
-// process and have no key untrusted, in a DAG that has an agent.run step. Such
-// a step is untrusted by default and cannot have secrets (Spec 103, "Errors").
-func stepsWithSecretsAndDefaultTrust(dag *ir.DAG) map[*ir.Step]struct{} {
-	if len(dag.AgentProviders()) == 0 {
-		return nil
-	}
-	found := make(map[*ir.Step]struct{})
-	for _, ts := range trustSteps(dag) {
-		if ts.step.Secrets != nil && ts.step.UntrustedKey == nil && runsLocalProcess(ts.step) {
-			found[ts.step] = struct{}{}
-		}
-	}
-	return found
-}
 
 // runsLocalProcess reports whether the step runs a process of the host: the
 // command executor with a command or a script, or harness.run.
@@ -162,6 +153,25 @@ func trustSteps(dag *ir.DAG) []trustStep {
 	return steps
 }
 
+// eachTrustStep calls visit for each step and handler of the DAG, and for each
+// step in the body of a foreach step at any depth, with the path of its spec
+// field.
+func eachTrustStep(dag *ir.DAG, visit func(path string, step *ir.Step)) {
+	var walk func(path string, step *ir.Step)
+	walk = func(path string, step *ir.Step) {
+		visit(path, step)
+		if step.Foreach == nil {
+			return
+		}
+		for i := range step.Foreach.Steps {
+			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i])
+		}
+	}
+	for _, ts := range trustSteps(dag) {
+		walk(ts.path, ts.step)
+	}
+}
+
 // stepsByPath maps the spec path of each step, and of each step in the body of a
 // foreach step, to the step. The paths are the owner paths of ReferenceFields.
 func stepsByPath(steps []trustStep) map[string]*ir.Step {
@@ -196,6 +206,8 @@ func remoteHarness(dag *ir.DAG, step *ir.Step) string {
 // foreachBodyTrustErrors rejects the keys secrets and untrusted on each step
 // of the body of a foreach step, at any depth. A body step can get them from
 // a custom action template, which the raw key check of the body does not see.
+// It also rejects agent.run in the body: Spec 091 does not define an agent
+// node there.
 func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 	if step.Foreach == nil {
 		return nil
@@ -208,37 +220,24 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(bodyPath+".secrets", body.Secrets,
 				errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
 		}
-		if body.Untrusted {
+		if body.UntrustedKey != nil {
 			errs = append(errs, ir.NewValidationError(bodyPath+".untrusted", nil,
 				errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
+		}
+		if body.AgentRun != nil {
+			errs = append(errs, ir.NewValidationError(bodyPath+".action", nil,
+				errors.New("agent.run is not supported in a step of foreach.steps")))
 		}
 		errs = append(errs, foreachBodyTrustErrors(bodyPath, body)...)
 	}
 	return errs
 }
 
-// validateStepTrust checks the rules of Spec 103 that need the whole DAG and
-// sets dag.SecretStepScope. writtenEnv is the DAG's own env as the YAML writes
-// it.
+// validateStepTrust gives each step its effective value of untrusted, checks
+// the rules of Spec 103 that need the whole DAG and sets dag.SecretStepScope.
+// writtenEnv is the DAG's own env as the YAML writes it.
 func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	var errs ir.ErrorList
-	// These checks need the key as written, before setEffectiveTrust gives the
-	// default of a DAG with an agent.run step and clears the key.
-	secretsDefault := stepsWithSecretsAndDefaultTrust(dag)
-	for _, ts := range trustSteps(dag) {
-		step := ts.step
-		if _, ok := secretsDefault[step]; ok {
-			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
-				errors.New(errSecretsUntrustedByDefault)))
-		}
-		// The runtime path of an untrusted step is not yet tested for the
-		// agent loop, so the key is refused there.
-		if step.IsUntrusted() && dag.IsAgent() {
-			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
-				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
-		}
-		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
-	}
 	setEffectiveTrust(dag)
 	declared := make(map[string]struct{}, len(dag.Secrets))
 	for _, secret := range dag.Secrets {
@@ -253,18 +252,28 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
 		}
+		// The runtime path of an untrusted step is not yet tested for the
+		// agent loop, so the key and agent.run are refused there.
+		switch {
+		case step.AgentRun != nil && dag.IsAgent():
+			errs = append(errs, ir.NewValidationError(ts.path+".action", nil,
+				errors.New("agent.run is not supported in a DAG of type: agent")))
+		case step.IsUntrusted() && dag.IsAgent():
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
+				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
+		}
 		// A remote agent runs on another host, where no restricted user applies.
-		if name := remoteHarness(dag, step); step.IsUntrusted() && name != "" {
+		// A step untrusted only by default gets the error of remoteStepErrors.
+		if name := remoteHarness(dag, step); step.IsUntrusted() && !untrustedByDefault(step) && name != "" {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot use the harness %q, which connects to a remote agent: an untrusted step runs its agent as a process of this host", step.Name, name)))
 		}
-		// A step in secretsDefault already has its error.
-		if _, ok := secretsDefault[step]; ok {
-			continue
-		}
 		if step.IsUntrusted() && step.Secrets != nil {
-			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
-				fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)))
+			err := fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)
+			if untrustedByDefault(step) {
+				err = errors.New(errSecretsUntrustedByDefault)
+			}
+			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets, err))
 			continue
 		}
 		if step.Foreach != nil && step.Secrets != nil {
@@ -284,8 +293,10 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
 			}
 		}
+		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
 	}
 
+	errs = append(errs, remoteStepErrors(dag)...)
 	errs = append(errs, validateUntrustedOutputReferences(dag, steps)...)
 
 	// An empty list also makes the step scope; JSON keeps only this flag of it.
@@ -304,6 +315,47 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
 	dag.RunStartSecrets = runStartSecrets(dag, fields)
 	return errs
+}
+
+// remoteStepErrors rejects, in a DAG with an agent.run step, each step that runs
+// its process in a container or on another host. Spec 103 does not yet say
+// whether such a step is trusted, so the check fails closed until it does.
+func remoteStepErrors(dag *ir.DAG) ir.ErrorList {
+	if !dag.HasAgentRunStep() || dag.IsAgent() {
+		return nil
+	}
+	var errs ir.ErrorList
+	eachTrustStep(dag, func(path string, step *ir.Step) {
+		if where := remoteProcess(dag, step); where != "" {
+			errs = append(errs, ir.NewValidationError(path, nil,
+				fmt.Errorf("step %q runs its process %s, which a DAG with an agent.run step does not support yet", step.Name, where)))
+		}
+	})
+	return errs
+}
+
+// remoteProcess tells where the step runs its process when that is not on this
+// host, or returns "". A step that the key untrusted or agent.run makes
+// untrusted, with a remote harness, already has the error of validateStepTrust.
+func remoteProcess(dag *ir.DAG, step *ir.Step) string {
+	switch {
+	case step.Container != nil:
+		return "in a container"
+	case step.Nodes != nil:
+		return "on the nodes of the inventory"
+	}
+	switch step.ExecutorConfig.Type {
+	case "docker", "container":
+		return "in a container"
+	case "kubernetes", "k8s":
+		return "in a Kubernetes pod"
+	case "ssh":
+		return "on another host over SSH"
+	}
+	if name := remoteHarness(dag, step); name != "" && (!step.IsUntrusted() || untrustedByDefault(step)) {
+		return fmt.Sprintf("through the remote agent of the harness %q", name)
+	}
+	return ""
 }
 
 // taskFields returns the description of each task of an agent DAG as a field
@@ -443,26 +495,14 @@ func eachString(v reflect.Value, visit func(string)) {
 // value into that text, so the value would run as code with the rights of the
 // worker. Only a plain $NAME that Dagu leaves to the shell stays valid. The
 // prompt and the system text of an agent.run step take no such reference in
-// any form, since the model reads them.
+// any form, since the model reads them, and neither do the fixed inputs of the
+// DAG tools in its with.dags.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
-	sources := make(map[string]string)
-	variables := make(map[string]string)
-	for _, ts := range steps {
-		if !ts.step.IsUntrusted() {
-			continue
-		}
-		sources[ts.step.Name] = ts.step.Name
-		if ts.step.ID != "" {
-			sources[ts.step.ID] = ts.step.Name
-		}
-		if ts.step.Output != "" {
-			variables[ts.step.Output] = ts.step.Name
-		}
-	}
-	if len(sources) == 0 {
+	scopes := untrustedOutputScopes(steps)
+	if !slices.ContainsFunc(slices.Collect(maps.Values(scopes)), outputScope.hasSources) {
 		return nil
 	}
-	byPath := untrustedEnvVariables(steps, sources, variables)
+	byPath := untrustedEnvVariables(steps, scopes)
 	var errs ir.ErrorList
 	reported := make(map[string]struct{})
 	report := func(field ReferenceField, what, source, hint string) {
@@ -474,6 +514,9 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		advice := hint + " in a run that sh or bash runs on this host"
 		if field.agentText {
 			advice = "the prompt and the system text of agent.run take no data of an untrusted step"
+			if field.fixedToolInput {
+				advice = "a fixed input of a DAG tool of agent.run takes no data of an untrusted step"
+			}
 		}
 		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
 			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s",
@@ -483,15 +526,16 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		if field.OwnerStepPath == "" || !field.runsAsCommand() && !field.agentText {
 			continue
 		}
+		scope := scopes[field.OwnerStepPath]
 		for _, ref := range field.Field.StepTextReferences(field.Value) {
-			if source, ok := sources[ref.StepName]; ok {
+			if source, ok := scope.sources[ref.StepName]; ok {
 				report(field, ref.Expression, source, `make it the whole value of an env entry, and read it as "$NAME"`)
 			}
 		}
 		owner := byPath[field.OwnerStepPath]
 		leftToShell := field.Field.ReachesShell() && owner.step != nil && shellReadsNames(dag, owner.step)
 		for _, name := range cmnvalue.InsertedEnvNames(field.Value, leftToShell) {
-			source, ok := variables[name]
+			source, ok := scope.variables[name]
 			if !ok {
 				source, ok = owner.env[name]
 			}
@@ -501,6 +545,67 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		}
 	}
 	return errs
+}
+
+// outputScope holds the untrusted steps whose data a step can refer to.
+// sources maps the name and the ID of each to its name, and variables maps
+// the output: variable of each to its name.
+type outputScope struct {
+	sources   map[string]string
+	variables map[string]string
+}
+
+func (s outputScope) hasSources() bool { return len(s.sources) > 0 }
+
+// with returns a copy of s that also holds each untrusted step of steps.
+func (s outputScope) with(steps []*ir.Step) outputScope {
+	scope := outputScope{sources: maps.Clone(s.sources), variables: maps.Clone(s.variables)}
+	for _, step := range steps {
+		if !step.IsUntrusted() {
+			continue
+		}
+		scope.sources[step.Name] = step.Name
+		if step.ID != "" {
+			scope.sources[step.ID] = step.Name
+		}
+		if step.Output != "" {
+			scope.variables[step.Output] = step.Name
+		}
+	}
+	return scope
+}
+
+// untrustedOutputScopes maps the path of each step, foreach body steps at any
+// depth included, to its outputScope: the steps and handlers of the DAG, and
+// for a body step also the steps of each body that holds it (Spec 018, "Body
+// Step Scope").
+func untrustedOutputScopes(steps []trustStep) map[string]outputScope {
+	top := make([]*ir.Step, 0, len(steps))
+	for _, ts := range steps {
+		top = append(top, ts.step)
+	}
+	scopes := make(map[string]outputScope)
+	var walk func(path string, step *ir.Step, scope outputScope)
+	walk = func(path string, step *ir.Step, scope outputScope) {
+		scopes[path] = scope
+		if step.Foreach == nil {
+			return
+		}
+		body := make([]*ir.Step, 0, len(step.Foreach.Steps))
+		for i := range step.Foreach.Steps {
+			body = append(body, &step.Foreach.Steps[i])
+		}
+		bodyScope := scope.with(body)
+		for i, bodyStep := range body {
+			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), bodyStep, bodyScope)
+		}
+	}
+	empty := outputScope{sources: map[string]string{}, variables: map[string]string{}}
+	topScope := empty.with(top)
+	for _, ts := range steps {
+		walk(ts.path, ts.step, topScope)
+	}
+	return scopes
 }
 
 // shellReadsNames reports whether Dagu leaves a plain $NAME in the run or the
@@ -528,10 +633,9 @@ type untrustedEnvStep struct {
 
 // untrustedEnvVariables maps the path of each step, foreach body steps at any
 // depth included, to the step and its env entries that hold data of an
-// untrusted step. sources maps the name and the ID of each untrusted step to
-// its name, and variables maps the output: variable of each to its name. A
-// body step also gets the env of its foreach step.
-func untrustedEnvVariables(steps []trustStep, sources, variables map[string]string) map[string]untrustedEnvStep {
+// untrusted step in the outputScope of the step in scopes. A body step also
+// gets the env of its foreach step.
+func untrustedEnvVariables(steps []trustStep, scopes map[string]outputScope) map[string]untrustedEnvStep {
 	byPath := make(map[string]untrustedEnvStep)
 	var walk func(path string, step *ir.Step, inherited map[string]string)
 	walk = func(path string, step *ir.Step, inherited map[string]string) {
@@ -539,15 +643,16 @@ func untrustedEnvVariables(steps []trustStep, sources, variables map[string]stri
 		if env == nil {
 			env = make(map[string]string)
 		}
+		scope := scopes[path]
 		for i, entry := range step.Env {
 			name, value, _ := strings.Cut(entry, "=")
 			for _, ref := range cmnvalue.StepEnvField(fmt.Sprintf("%s.env[%d]", path, i)).StepTextReferences(value) {
-				if source, ok := sources[ref.StepName]; ok {
+				if source, ok := scope.sources[ref.StepName]; ok {
 					env[name] = source
 				}
 			}
 			for _, ref := range cmnvalue.InsertedEnvNames(value, false) {
-				if source, ok := variables[ref]; ok {
+				if source, ok := scope.variables[ref]; ok {
 					env[name] = source
 				} else if source, ok := env[ref]; ok {
 					env[name] = source

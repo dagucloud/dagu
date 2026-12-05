@@ -39,8 +39,8 @@ type ReferenceField struct {
 	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
 	// child run gets as a param.
 	fixedToolInput bool
-	// agentText marks the prompt or the system text of an agent.run step,
-	// which the model reads and which takes no agent data (Spec 104).
+	// agentText marks the prompt, the system text or a fixed input of a DAG
+	// tool of an agent.run step, which takes no agent data (Spec 104).
 	agentText bool
 }
 
@@ -173,13 +173,10 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
-	if step.AgentRun != nil && step.AgentRun.CLI != nil {
-		w.walkToolEntries(path+".with.dags", path+".with.tools", step.AgentRun.CLI.Tools, base)
-	}
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt and the system text.
+// reaches: the prompt, the system text, and the fixed inputs of the DAG tools.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
@@ -189,6 +186,9 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
 	systemPath := path + ".with.system"
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
+	if agent.CLI != nil {
+		w.walkToolEntries(path+".with.dags", path+".with.tools", agent.CLI.Tools, base)
+	}
 }
 
 // walkToolEntries adds the fields of the tool entries that the step resolves
@@ -224,8 +224,6 @@ func (w *referenceFieldWalker) walkToolEntries(dagsPath, toolsPath string, entri
 				w.add(base.withPathValue(headerPath, entry.MCP.Headers[key]).withField(cmnvalue.WorkflowField(headerPath)))
 			}
 			mcp++
-		case ir.ToolEntryBuiltin:
-			// The builtin entry holds command patterns, which Dagu does not resolve.
 		}
 	}
 }

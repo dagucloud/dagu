@@ -26,7 +26,19 @@ type AgentRun struct {
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
 	// MaxToolCalls limits the calls of the tool bridge in one attempt.
 	MaxToolCalls int `json:"maxToolCalls,omitempty"`
-
-	// CLI holds the tool keys and the skills of the step.
+	// CLI holds the tool keys of the step.
 	CLI *AgentCLIConfig `json:"cli,omitempty"`
+}
+
+// AgentCLIConfig holds the tool keys and the skills of an agent.run step.
+type AgentCLIConfig struct {
+	// Tools lists the entries of the key dags, in the order written. The tool
+	// bridge serves them.
+	Tools []ToolEntry `json:"tools,omitempty"`
+	// Builtin is the category builtin of the key tools. It is nil when the
+	// step selects no built-in tool.
+	Builtin *BuiltinTools `json:"builtin,omitempty"`
+	// Skills lists the skills of the step, in order. Dagu mounts each skill as
+	// a file.
+	Skills []SkillEntry `json:"skills,omitempty"`
 }

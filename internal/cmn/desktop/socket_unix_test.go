@@ -41,3 +41,22 @@ func TestPeerListenerClosesOtherAccount(t *testing.T) {
 
 	require.ErrorIs(t, err, io.EOF)
 }
+
+// A client refuses a server of another account before it sends anything.
+// The check here expects another user ID, since a test cannot serve as
+// another account.
+func TestCheckServerUIDOtherAccount(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "s.sock")
+	listener, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	conn, err := net.Dial("unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	err = checkServerUID(conn, path, os.Geteuid()+1)
+
+	var account *SocketAccountError
+	require.ErrorAs(t, err, &account)
+	require.EqualError(t, err, "The local socket "+path+" belongs to another account")
+}

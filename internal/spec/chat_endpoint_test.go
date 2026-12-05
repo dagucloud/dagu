@@ -178,7 +178,7 @@ func TestChatCompletionEndpointBlockErrors(t *testing.T) {
 		{"no name", "endpoint: { model: m }", []string{"with.endpoint.name", "chat.completion needs the name of an endpoint"}},
 		{"no model", "endpoint: { name: cle1 }", []string{"with.endpoint.model", "chat.completion needs a model; choose one that the endpoint lists"}},
 		{"effort without a model", "endpoint: { name: cle1, effort: high }", []string{"with.endpoint.model", "chat.completion needs a model"}},
-		{"unknown key", "endpoint: { name: cle1, model: m, temperature: 1 }", []string{"with.endpoint.temperature", `unknown key "temperature" in the block endpoint; valid keys are name, model, effort`}},
+		{"unknown key", "endpoint: { name: cle1, model: m, temperature: 1 }", []string{`with.endpoint: unknown field "temperature".`}},
 		{"name number", "endpoint: { name: 3, model: m }", []string{"with.endpoint.name", "name must be a non-empty string"}},
 		{"name empty", "endpoint: { name: '', model: m }", []string{"with.endpoint.name", "non-empty string"}},
 		{"name list", "endpoint: { name: [cle1], model: m }", []string{"with.endpoint.name", "non-empty string"}},

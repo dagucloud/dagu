@@ -37,7 +37,7 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if err != nil || stores == c.projectStores {
 		return c, err
 	}
-	persistence := newPersistence(c.serverStores, stores)
+	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.projectStores = stores
 	clone.Persistence = persistence

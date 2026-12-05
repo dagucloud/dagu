@@ -1830,9 +1830,15 @@
             "required": ["action"]
           }
         },
-        { "not": { "required": ["untrusted"] } }
+        { "not": { "required": ["untrusted"] } },
+        {
+          "not": {
+            "properties": { "action": { "const": "agent.run" } },
+            "required": ["action"]
+          }
+        }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted is not valid on it."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted and the action agent.run are not valid on it."
     },
     "step": {
       "type": "object",
@@ -2474,15 +2480,11 @@
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
-          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG is untrusted or has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. An untrusted step cannot have this key. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
+          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
         "untrusted": {
           "type": "boolean",
-          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With untrusted.uid and untrusted.gid in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run. An agent.run step is always untrusted. In a DAG that has an agent.run step, a step with run, command, script or harness.run is untrusted by default. Set untrusted: false to make such a step trusted. In such a DAG, a step that lists secrets must have untrusted: false."
-        },
-        "untrusted": {
-          "type": "boolean",
-          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With untrusted.uid and untrusted.gid in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run."
+          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With untrusted.uid and untrusted.gid in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run. In a DAG with an agent.run step, such a step is untrusted unless it sets untrusted: false. An agent.run step is always untrusted."
         },
         "env": {
           "oneOf": [
@@ -3318,12 +3320,19 @@
             "not": {
               "anyOf": [
                 { "required": ["container"] },
-                { "required": ["output_schema"] },
                 { "required": ["secrets"] }
               ]
             },
             "properties": {
-              "with": { "$ref": "#/definitions/agentRunActionConfig" }
+              "untrusted": { "const": true },
+              "with": { "$ref": "#/definitions/agentRunActionConfig" },
+              "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
+            },
+            "if": { "required": ["output_schema"] },
+            "then": {
+              "properties": {
+                "with": { "properties": { "provider": { "const": "claude" } } }
+              }
             }
           }
         },
@@ -7258,14 +7267,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mcp": {
-          "type": "array",
-          "items": { "$ref": "#/definitions/toolMCPEntry" },
-          "description": "Remote MCP servers. The CLI gets each one as an MCP server of its config. An inline entry with url is called directly. A named entry with no url goes through the relay of the gateway."
-        },
         "builtin": { "$ref": "#/definitions/agentRunBuiltinTools" }
       },
-      "description": "The tool map of an agent.run step: the categories mcp and builtin. Only the map form is valid: the list form of tools is for chat.completion."
+      "description": "The tool map of an agent.run step: the category builtin. Only the map form is valid: the list form of tools is for chat.completion."
     },
     "agentRunBuiltinTools": {
       "type": "object",
@@ -7284,12 +7288,12 @@
             "allow": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string", "minLength": 1, "not": { "const": "*" } },
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
               "description": "Command patterns. A pattern is a command prefix. A final ' *' means any arguments."
             },
             "deny": {
               "type": "array",
-              "items": { "type": "string", "minLength": 1, "not": { "const": "*" } },
+              "items": { "$ref": "#/definitions/agentRunCommandPattern" },
               "description": "Command patterns that never run, also when allow matches."
             }
           },
@@ -7297,6 +7301,12 @@
         }
       },
       "description": "The neutral built-in tools of an agent: Read, Write, Edit, Search and Shell. Dagu maps them to the tools of the CLI."
+    },
+    "agentRunCommandPattern": {
+      "type": "string",
+      "pattern": "\\S",
+      "not": { "pattern": "^\\s*\\*\\s*$" },
+      "description": "A command prefix of the shell tool. A pattern that is empty or * is not valid, also with spaces around it."
     },
     "agentRunActionConfig": {
       "type": "object",
@@ -7328,6 +7338,20 @@
           "enum": ["low", "medium", "high", "xhigh", "max"],
           "description": "Effort level of the model. The provider pi accepts low to xhigh."
         },
+        "dags": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/toolDAGEntry" },
+          "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run. The provider claude only."
+        },
+        "tools": {
+          "$ref": "#/definitions/agentRunToolMap",
+          "description": "Other tools of the agent: a map with the category builtin. The provider claude only."
+        },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills (skills/<name>/SKILL.md). Dagu mounts them as files for the attempt, and the CLI reads them with its tool Skill. The provider claude only."
+        },
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step. The provider claude only." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. The provider claude only." }
       },
@@ -7346,6 +7370,9 @@
             "not": {
               "anyOf": [
                 { "required": ["system"] },
+                { "required": ["dags"] },
+                { "required": ["tools"] },
+                { "required": ["skills"] },
                 { "required": ["max_tool_iterations"] },
                 { "required": ["max_tool_calls"] }
               ]
@@ -7354,6 +7381,59 @@
         }
       ],
       "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
+    },
+    "agentRunOutputSchema": {
+      "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": {
+          "type": "object",
+          "not": { "required": ["tool_calls"] }
+        }
+      },
+      "description": "Closed JSON Schema of the result of an agent.run step (Spec 091). It has type: object and properties, no property named tool_calls, and additionalProperties: false in each object schema. Each name in required is listed under properties, and the schema is at most 100000 bytes as one line of JSON. The provider claude only."
+    },
+    "agentRunClosedSchema": {
+      "if": {
+        "anyOf": [
+          { "properties": { "type": { "const": "object" } }, "required": ["type"] },
+          { "properties": { "type": { "type": "array", "contains": { "const": "object" } } }, "required": ["type"] },
+          { "required": ["properties"] },
+          { "required": ["additionalProperties"] },
+          { "required": ["patternProperties"] },
+          { "required": ["unevaluatedProperties"] }
+        ]
+      },
+      "then": {
+        "required": ["additionalProperties"],
+        "properties": { "additionalProperties": { "const": false } }
+      },
+      "properties": {
+        "properties": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "patternProperties": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "definitions": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "$defs": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "dependencies": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "dependentSchemas": { "additionalProperties": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "items": { "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }, { "items": { "$ref": "#/definitions/agentRunClosedSchema" } }] },
+        "prefixItems": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "additionalItems": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "unevaluatedItems": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "contains": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "not": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "if": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "then": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "else": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "propertyNames": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "unevaluatedProperties": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "contentSchema": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "anyOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "allOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
+        "oneOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } }
+      },
+      "description": "A schema in the output_schema of an agent.run step. An object schema in it sets additionalProperties: false."
     },
     "actionLLMConfig": {
       "allOf": [
@@ -7394,16 +7474,6 @@
         "params": { "$ref": "#/definitions/toolParams" }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
-    },
-    "agentRunDAGEntry": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name"],
-      "properties": {
-        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." },
-        "params": { "$ref": "#/definitions/toolParams" }
-      },
-      "description": "A DAG offered as a tool of an agent.run step. The tool description is the description of the DAG."
     },
     "toolMCPInlineEntry": {
       "type": "object",

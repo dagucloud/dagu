@@ -441,7 +441,7 @@ func (a *agentHarness) runClaude(ctx context.Context, cfg providerConfig, input 
 		}
 	}
 
-	tools := deriveClaudeTools(cli.Tools, servers, len(mounted) > 0)
+	tools := deriveClaudeTools(cli.Builtin, servers, len(mounted) > 0)
 	invocation := claudeInvocation{
 		prompt:         input.prompt,
 		permissionMode: claudePermissionMode,

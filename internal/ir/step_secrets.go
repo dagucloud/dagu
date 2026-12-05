@@ -15,6 +15,21 @@ func (s Step) IsUntrusted() bool {
 	return s.Untrusted || s.AgentRun != nil
 }
 
+// HasAgentRunStep reports whether a step, a handler or a step in the body of a
+// foreach step of the DAG is an agent.run step.
+func (d *DAG) HasAgentRunStep() bool {
+	if d == nil {
+		return false
+	}
+	found := false
+	d.WalkSteps(func(step *Step) {
+		if step.AgentRun != nil {
+			found = true
+		}
+	})
+	return found
+}
+
 // HasSecretStepScope reports whether the DAG has step scope: a step of the DAG
 // is untrusted or has the key secrets. In a DAG with step scope, a step gets
 // only the secrets that its list names.

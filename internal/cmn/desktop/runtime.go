@@ -101,6 +101,62 @@ func openRuntime(create bool) (*RuntimeFolder, error) {
 	return &RuntimeFolder{path: path}, nil
 }
 
+// CheckRuntimeFolder reports whether a socket server of the profile id could
+// use the runtime folder, without creating anything: the Desktop folder and
+// the runtime folder follow the rules of OpenRuntimeFolder where they exist,
+// the runtime folder is or would be on a local file system, and the path of
+// the profile's socket fits the OS. When one is not met, it returns an
+// *UnusableRuntimeFolderError.
+func CheckRuntimeFolder(id ProfileID) error {
+	folder, err := Folder()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(folder, runtimeFolderName)
+	if err := checkExisting(folder, checkOnlyOwnerWrites); err != nil {
+		return &UnusableRuntimeFolderError{Path: path, Err: err}
+	}
+	if err := checkExisting(path, checkPrivate); err != nil {
+		return &UnusableRuntimeFolderError{Path: path, Err: err}
+	}
+	remote, err := fileutil.OnNetworkFileSystem(path)
+	if err != nil {
+		return &UnusableRuntimeFolderError{Path: path, Err: err}
+	}
+	if remote {
+		return &UnusableRuntimeFolderError{Path: path, Err: errors.New("it is on a network file system")}
+	}
+	if err := checkSocketPath((&RuntimeFolder{path: path}).SocketPath(id)); err != nil {
+		return &UnusableRuntimeFolderError{Path: path, Err: err}
+	}
+	return nil
+}
+
+// UnusableRuntimeFolderError reports a runtime folder that a socket server
+// could not use.
+type UnusableRuntimeFolderError struct {
+	// Path is the runtime folder.
+	Path string
+	// Err is the rule it breaks.
+	Err error
+}
+
+func (e *UnusableRuntimeFolderError) Error() string {
+	return "Runtime folder " + e.Path + " cannot be used: " + e.Err.Error()
+}
+
+func (e *UnusableRuntimeFolderError) Unwrap() error {
+	return e.Err
+}
+
+// checkExisting applies check to dir when dir exists.
+func checkExisting(dir string, check func(string) error) error {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return check(dir)
+}
+
 // runtimeFolderError reports a runtime folder that the process does not use.
 type runtimeFolderError struct {
 	path    string

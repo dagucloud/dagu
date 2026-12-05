@@ -38,7 +38,7 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		want   string
 	}{
 		"not an object":  {map[string]any{"type": "string"}, "type: object"},
-		"no property":    {map[string]any{"type": "object", "additionalProperties": false}, "at least one property"},
+		"no property":    {map[string]any{"type": "object", "additionalProperties": false}, "must have properties"},
 		"open top level": {map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{}}}, "output_schema is an object schema"},
 		"tool_calls property": {map[string]any{
 			"type": "object", "additionalProperties": false,
@@ -47,14 +47,19 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		"required not listed": {map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{"a": map[string]any{}}, "required": []any{"b"},
-		}, `required names "b"`},
+		}, "output_schema.required[0]"},
+		"required not a name": {map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{"a": map[string]any{}}, "required": []any{nil},
+		}, "output_schema.required[0] must be a property name"},
 		"items":                 {closedWith(map[string]any{"items": openObject()}), "output_schema.properties.a.items"},
 		"prefixItems":           {closedWith(map[string]any{"prefixItems": []any{openObject()}}), "output_schema.properties.a.prefixItems[0]"},
 		"unevaluatedItems":      {closedWith(map[string]any{"unevaluatedItems": openObject()}), "output_schema.properties.a.unevaluatedItems"},
-		"dependentSchemas":      {closedWith(map[string]any{"dependentSchemas": map[string]any{"x": openObject()}}), "output_schema.properties.a.dependentSchemas.x"},
-		"unevaluatedProperties": {closedWith(map[string]any{"unevaluatedProperties": openObject()}), "output_schema.properties.a.unevaluatedProperties"},
+		"dependentSchemas":      {closedWith(map[string]any{"additionalProperties": false, "dependentSchemas": map[string]any{"x": openObject()}}), "output_schema.properties.a.dependentSchemas.x"},
+		"unevaluatedProperties": {closedWith(map[string]any{"additionalProperties": false, "unevaluatedProperties": openObject()}), "output_schema.properties.a.unevaluatedProperties"},
 		"anyOf":                 {closedWith(map[string]any{"anyOf": []any{openObject()}}), "output_schema.properties.a.anyOf[0]"},
 		"$defs":                 {closedWith(map[string]any{"$defs": map[string]any{"x": openObject()}}), "output_schema.properties.a.$defs.x"},
+		"contentSchema":         {closedWith(map[string]any{"contentSchema": openObject()}), "output_schema.properties.a.contentSchema"},
 	} {
 		err := validateAgentOutputSchema(tc.schema)
 		require.Error(t, err, name)

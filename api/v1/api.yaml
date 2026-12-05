@@ -205,6 +205,110 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /desktop/setup:
+    post:
+      summary: "Create the administrator and bind the desktop user"
+      description: |
+        Creates an administrator with the given password when the users folder holds no user,
+        and binds it as the desktop user. The desktop service serves it on the local socket
+        only, under builtin authentication; elsewhere it answers 404. It issues no token.
+      operationId: "desktopSetup"
+      tags:
+        - "auth"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DesktopUserRequest"
+      responses:
+        "200":
+          description: "The administrator was created and bound"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopUserBinding"
+        "400":
+          description: "Invalid request, such as a weak password"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The users folder holds a user"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /desktop/bind:
+    post:
+      summary: "Bind an administrator as the desktop user"
+      description: |
+        Binds the enabled administrator with the given username and password as the desktop
+        user. The desktop service serves it on the local socket only, under builtin
+        authentication; elsewhere it answers 404. It issues no token.
+      operationId: "desktopBind"
+      tags:
+        - "auth"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DesktopUserRequest"
+      responses:
+        "200":
+          description: "The administrator was bound"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopUserBinding"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Unknown username or wrong password"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The user is not an enabled administrator"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /auth/me:
     get:
       summary: "Get current authenticated user"
@@ -18931,6 +19035,8 @@ components:
         - "human_task_resume_failed"
         - "payload_too_large"
         - "call_not_found"
+        - "admission_closed"
+        - "auth.desktop_session_changed"
 
     WebhookRequest:
       type: object
@@ -20685,6 +20791,13 @@ components:
         activeScheduler:
           type: string
           description: "While scheduler is standby, the host name of the scheduler that the service registry lists as active. Absent when the registry lists none or cannot be read"
+        admission:
+          type: string
+          enum: ["open", "closed"]
+          description: "Whether the Dagu Desktop service admits runs. Absent in any other server"
+        admissionReason:
+          type: string
+          description: "While admission is closed, the message that requests which would admit a run get"
       required:
         - status
         - version
@@ -25538,6 +25651,38 @@ components:
       required:
         - username
         - password
+
+    DesktopUserRequest:
+      type: object
+      description: "The administrator to create or bind as the desktop user"
+      properties:
+        username:
+          type: string
+          description: "Username of the administrator"
+        password:
+          type: string
+          description: "Password of the administrator"
+      required:
+        - username
+        - password
+
+    DesktopUserBinding:
+      type: object
+      description: "The binding of the desktop user, which Dagu Desktop records in its settings"
+      properties:
+        storeId:
+          type: string
+          description: "Identity of the user store"
+        userId:
+          type: string
+          description: "ID of the bound user"
+        username:
+          type: string
+          description: "Username of the bound user"
+      required:
+        - storeId
+        - userId
+        - username
 
     LoginRequest:
       type: object

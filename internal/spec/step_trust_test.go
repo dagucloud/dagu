@@ -5,7 +5,7 @@ package spec_test
 
 import (
 	"encoding/json"
-	"strings"
+	"errors"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -466,9 +466,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
 `,
 			wants: []string{`untrusted step "code"`, "cannot have the key secrets"},
 		},
@@ -481,16 +478,13 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: gate
     depends: [code]
     untrusted: false
     script: |
       echo ${code.outputs.tool_calls}
 `,
-			wants: []string{`step "gate"`, `an output of the untrusted step "code"`},
+			wants: []string{`step "gate"`, `data of the untrusted step "code"`},
 		},
 		{
 			name: "output of a step that is untrusted by default, in the command of a trusted step",
@@ -501,9 +495,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: verify
     depends: [code]
     run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
@@ -514,7 +505,7 @@ steps:
     untrusted: false
     run: echo '${steps.verify.outputs.verdict}'
 `,
-			wants: []string{`step "gate"`, "${steps.verify.outputs.verdict}", `an output of the untrusted step "verify"`},
+			wants: []string{`step "gate"`, "${steps.verify.outputs.verdict}", `data of the untrusted step "verify"`},
 		},
 		{
 			name: "untrusted true with secrets in a DAG with an agent.run step",
@@ -525,9 +516,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: push
     depends: [code]
     untrusted: true
@@ -609,9 +597,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: log
     depends: [code]
     untrusted: false
@@ -630,9 +615,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: verify
     depends: [code]
     run: echo ${GIT_TOKEN}
@@ -649,11 +631,43 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
 `,
 			wants: []string{"always untrusted", "remove untrusted: false"},
+		},
+		{
+			name: "agent.run in a step of foreach.steps",
+			yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: item
+          action: agent.run
+          with: { provider: claude, prompt: "check ${foreach.item}" }
+`,
+			wants: []string{"field 'steps[0].foreach.steps[0].action': agent.run is not supported in a step of foreach.steps"},
+		},
+		{
+			// The default makes the body step producer untrusted, and a later
+			// body step can refer to its output (Spec 018).
+			name: "output of a body step untrusted by default in a later body step",
+			yaml: `
+steps:` + trustAgentStep + `
+  - id: each
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
+          outputs:
+            - name: verdict
+        - id: consumer
+          depends: [producer]
+          run: echo '${steps.producer.outputs.verdict}'
+`,
+			wants: []string{"field 'steps[1].foreach.steps[1].run'", `data of the untrusted step "producer"`},
 		},
 		{
 			name: "secrets is a list",
@@ -1219,6 +1233,27 @@ steps:
 			wants: []string{"steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
+			// untrusted: false from a template would let a body step escape
+			// the default of a DAG with an agent.run step.
+			name: "untrusted false from an action template on a foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: false
+      run: ./test.sh
+steps:` + trustAgentStep + `
+  - id: each
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.verify
+`,
+			wants: []string{"steps[1].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "untrusted from an action template on a nested foreach body step",
 			yaml: `
 actions:
@@ -1661,7 +1696,7 @@ steps:
 func TestStepTrustBuildUntrustedAgentDAG(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+	dag, err := loadAgentRun(t, t.TempDir(), trustSecrets+`
 steps:
   - id: clone
     untrusted: false
@@ -1677,9 +1712,6 @@ steps:
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
   - id: plain
     depends: [code]
     run: echo plain
@@ -1688,8 +1720,8 @@ handler_on:
     untrusted: false
     secrets: [API_KEY]
     run: echo "${API_KEY}" > /dev/null
-`))
-	require.NoError(t, err)
+`)
+	requireRefusedOnly(t, err)
 	assert.True(t, dag.SecretStepScope)
 	require.Len(t, dag.Steps, 4)
 	assert.Equal(t, []string{"GIT_TOKEN"}, dag.Steps[0].Secrets)
@@ -1706,47 +1738,12 @@ handler_on:
 	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
 }
 
-// A step in the body of a foreach step is untrusted by default in a DAG that has
-// an agent.run step, so its command can hold an output of an untrusted step. In
-// another DAG, the body step is trusted, and the same command is an error.
-func TestUntrustedOutputInAForeachBody(t *testing.T) {
-	t.Parallel()
-
-	body := `
-  - id: verify
-    depends: [code]
-    run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: verdict
-  - id: each
-    depends: [verify]
-    foreach:
-      items: [a, b]
-      steps:
-        - id: body
-          run: echo '${steps.verify.outputs.verdict}'
-`
-	_, err := spec.LoadYAML(t.Context(), []byte("steps:"+trustAgentStep+body))
-	require.NoError(t, err)
-
-	_, err = spec.LoadYAML(t.Context(), []byte(`
-steps:
-  - id: code
-    run: echo code
-`+strings.Replace(body, "    depends: [code]\n", "    depends: [code]\n    untrusted: true\n", 1)))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `an output of the untrusted step "verify"`)
-}
-
 const trustAgentStep = `
   - id: code
     action: agent.run
     with:
       prompt: hello
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
 `
 
 // Spec 103, "Default of the key": in a DAG that has an agent.run step, a step
@@ -1755,7 +1752,7 @@ const trustAgentStep = `
 func TestStepTrustAgentDefault(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+	dag, err := loadAgentRun(t, t.TempDir(), trustSecrets+`
 steps:
 `+trustAgentStep+`
   - id: shell
@@ -1802,13 +1799,12 @@ steps:
 handler_on:
   exit:
     run: echo exit
-`))
-	require.NoError(t, err)
+`)
+	requireRefusedOnly(t, err)
 
 	untrusted := map[string]bool{}
 	for _, step := range dag.Steps {
 		untrusted[step.Name] = step.Untrusted
-		assert.Nil(t, step.UntrustedKey, "step %s: the loader clears the key", step.Name)
 	}
 	assert.Equal(t, map[string]bool{
 		"code":           true,
@@ -1853,7 +1849,7 @@ handler_on:
 func TestStepTrustAgentSecretsOptOut(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+	dag, err := loadAgentRun(t, t.TempDir(), trustSecrets+`
 steps:
 `+trustAgentStep+`
   - id: push
@@ -1889,8 +1885,8 @@ handler_on:
     untrusted: false
     secrets: [GIT_TOKEN]
     run: echo exit
-`))
-	require.NoError(t, err)
+`)
+	requireRefusedOnly(t, err)
 	require.Len(t, dag.Steps, 6)
 	push := dag.Steps[1]
 	assert.False(t, push.Untrusted)
@@ -1954,4 +1950,174 @@ steps:
 	assert.False(t, dag.Steps[2].Untrusted)
 	assert.False(t, dag.Steps[3].Untrusted)
 	assert.True(t, dag.SecretStepScope, "the marked step makes the step scope")
+}
+
+// A handler of the base config keeps the key untrusted that it was written
+// with, so untrusted: false keeps it trusted in a DAG with an agent.run step.
+func TestStepTrustAgentDefaultBaseHandler(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("steps:"+trustAgentStep),
+		spec.WithBaseConfigContent([]byte(`
+handler_on:
+  exit:
+    untrusted: false
+    run: echo exit
+`)), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	requireRefusedOnly(t, errors.Join(dag.BuildErrors...))
+	require.NotNil(t, dag.HandlerOn.Exit)
+	assert.False(t, dag.HandlerOn.Exit.IsUntrusted())
+}
+
+// A DAG with no agent.run step gets the errors of Spec 103 in the order of the
+// steps, each step with its own errors together.
+func TestStepTrustErrorOrder(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: push
+    untrusted: true
+    secrets: [GIT_TOKEN]
+    run: ./push.sh
+  - id: verify
+    untrusted: true
+    output: VERDICT
+    run: ./test.sh
+  - id: gate
+    secrets: [NOPE, API_KEY, API_KEY]
+    run: echo ${verify.output} ${GIT_TOKEN}
+tasks:
+  - name: done
+    description: The tests pass.
+`), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	var got []string
+	for _, buildErr := range dag.BuildErrors {
+		got = append(got, buildErr.Error())
+	}
+	assert.Equal(t, []string{
+		`field 'steps[0].untrusted': step "push": untrusted steps are not supported in an agent DAG yet`,
+		`field 'steps[0].secrets': untrusted step "push" cannot have the key secrets (value: [GIT_TOKEN])`,
+		`field 'steps[1].untrusted': step "verify": untrusted steps are not supported in an agent DAG yet`,
+		`field 'steps[2].secrets': step "gate": the list secrets names "NOPE", which the secrets block of the DAG does not declare (value: NOPE)`,
+		`field 'steps[2].secrets': step "gate": the secret "API_KEY" occurs two times in the list secrets (value: API_KEY)`,
+		`field 'steps[2].run': step "gate" refers to ${verify.output}, data of the untrusted step "verify": make it the whole value of an env entry, and read it as "$NAME" in a run that sh or bash runs on this host`,
+		`field 'steps[2].run': step "gate" refers to the secret "GIT_TOKEN", which it does not get; add GIT_TOKEN to the secrets of the step`,
+	}, got)
+}
+
+// agent.run in a DAG of type: agent gets an error that names the action, and
+// the other steps of that DAG keep the key as the only source of their trust.
+func TestStepTrustAgentRunInAgentDAG(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: check
+    run: ./check.sh
+tasks:
+  - name: done
+    description: The review is done.
+`)
+	require.Error(t, err)
+	var got []string
+	for _, buildErr := range dag.BuildErrors {
+		got = append(got, buildErr.Error())
+	}
+	assert.Equal(t, []string{
+		"field 'steps[0].action': agent.run is not supported in a DAG of type: agent",
+		"field 'steps.review.action': " + agentRunRefused,
+	}, got)
+}
+
+// In a DAG with an agent.run step, a step that runs its process in a container
+// or on another host is refused: Spec 103 does not yet say whether such a step
+// is trusted. The same step in a DAG without agent.run does not get the error.
+func TestStepTrustAgentRunRemoteSteps(t *testing.T) {
+	t.Parallel()
+
+	const remoteHarness = `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+`
+	for _, tc := range []struct{ name, head, step, path, where string }{
+		{"step container", "", "    container: { image: alpine }\n    run: make\n", "steps[1]", "in a container"},
+		{"docker.run", "", "    action: docker.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a container"},
+		{"container.run", "", "    action: container.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a container"},
+		{"DAG container", "container: { image: alpine }\n", "    run: make\n", "steps[1]", "in a container"},
+		{"kubernetes.run", "", "    action: kubernetes.run\n    with: { image: alpine, command: make }\n", "steps[1]", "in a Kubernetes pod"},
+		{"ssh.run", "", "    action: ssh.run\n    with: { host: app, command: make }\n", "steps[1]", "on another host over SSH"},
+		{"DAG ssh", "ssh: { host: app, user: deploy }\n", "    run: make\n", "steps[1]", "on another host over SSH"},
+		{"nodes", "", "    nodes: web\n    run: make\n", "steps[1]", "on the nodes of the inventory"},
+		{"trusted remote harness", remoteHarness, "    untrusted: false\n    action: harness.run\n    with: { provider: adapter, prompt: hello }\n", "steps[1]", `through the remote agent of the harness "adapter"`},
+		{"remote harness with no key", remoteHarness, "    action: harness.run\n    with: { provider: adapter, prompt: hello }\n", "steps[1]", `through the remote agent of the harness "adapter"`},
+		{"foreach body", "", "    foreach:\n      items: [a]\n      steps:\n        - id: body\n          container: { image: alpine }\n          run: make\n", "steps[1].foreach.steps[0]", "in a container"},
+		{"remote harness in a foreach body", remoteHarness, "    foreach:\n      items: [a]\n      steps:\n        - id: body\n          action: harness.run\n          with: { provider: adapter, prompt: hello }\n", "steps[1].foreach.steps[0]", `through the remote agent of the harness "adapter"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			name := "build"
+			if tc.path != "steps[1]" {
+				name = "body"
+			}
+			want := "field '" + tc.path + "': step \"" + name + "\" runs its process " + tc.where +
+				", which a DAG with an agent.run step does not support yet"
+			_, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:"+trustAgentStep+"  - id: build\n"+tc.step)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+
+			_, err = loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: code\n    run: echo code\n  - id: build\n"+tc.step)
+			if err != nil {
+				assert.NotContains(t, err.Error(), "agent.run")
+			}
+		})
+	}
+}
+
+// The output of a body step is data of an untrusted step only in its own body
+// (Spec 018, "Body Step Scope"): a step of the same name in another body that
+// runs no process stays trusted.
+func TestStepTrustBodyOutputScope(t *testing.T) {
+	t.Parallel()
+
+	_, err := loadAgentRun(t, t.TempDir(), "steps:"+trustAgentStep+`
+  - id: first
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
+          outputs:
+            - name: verdict
+  - id: second
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          call: child-dag
+        - id: consumer
+          depends: [producer]
+          run: echo '${steps.producer.outputs.verdict}'
+`)
+	requireRefusedOnly(t, err)
 }

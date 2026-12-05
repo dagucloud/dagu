@@ -208,10 +208,19 @@ type Server struct {
 
 	// listenLocalSocket opens the local socket, when the server serves one.
 	listenLocalSocket func(context.Context) (net.Listener, error)
+	// socketUser gives the user that a request on the local socket without a
+	// credential acts as, or is nil.
+	socketUser auth.SocketUser
 	// socketServer serves the local socket while it listens, and
 	// socketServed closes once it stops serving.
 	socketServer *http.Server
 	socketServed chan struct{}
+
+	// tcpOptional keeps the server running when TCP does not listen;
+	// tcpErr and socketErr say why TCP and the local socket do not listen.
+	tcpOptional bool
+	tcpErr      error
+	socketErr   error
 }
 
 // ServerOption is a functional option for configuring the Server.
@@ -225,10 +234,20 @@ func WithListener(l net.Listener) ServerOption {
 }
 
 // WithOnReady sets a function called once the server accepts connections,
-// with the URL that opens the web UI from this host.
+// with the URL that opens the web UI from this host, or empty when TCP does
+// not listen.
 func WithOnReady(fn func(url string)) ServerOption {
 	return func(s *Server) {
 		s.onReady = fn
+	}
+}
+
+// WithTCPOptional keeps the server running when its TCP listener cannot
+// listen, serving its local socket alone, if it has one, until its context
+// ends.
+func WithTCPOptional() ServerOption {
+	return func(s *Server) {
+		s.tcpOptional = true
 	}
 }
 
@@ -508,6 +527,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		oidcEnabled     bool
 		oidcButtonLabel string
 		setupRequired   bool
+		socketUser      auth.SocketUser
 	)
 	defaultPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
@@ -586,6 +606,17 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		authSvc = stores.AuthService
 		setupRequired = stores.AuthSetupRequired
 		apiOpts = append(apiOpts, apiv1.WithAuthService(stores.AuthService))
+		switch username := cfg.Server.LocalSocketUser; {
+		case stores.BoundUser != nil:
+			socketUser = stores.BoundUser.Resolve
+			apiOpts = append(apiOpts, apiv1.WithDesktopUser(stores.BoundUser))
+		case cfg.Server.LocalSocket && username != "":
+			socketUser = authservice.NewNamedUser(stores.UserStore, username).Resolve
+			logger.Info(ctx, "Requests on the local socket without a credential act as a user", tag.User(username))
+		}
+		if socketUser != nil {
+			apiOpts = append(apiOpts, apiv1.WithSocketUser(socketUser))
+		}
 
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
@@ -830,6 +861,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
 		authService:          authSvc,
+		socketUser:           socketUser,
 		auditService:         auditSvc,
 		auditStore:           auditStore,
 		eventService:         eventSvc,
@@ -1310,14 +1342,20 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	if err := srv.listen(addr); err != nil {
-		return err
+		if !srv.tcpOptional {
+			return err
+		}
+		srv.tcpErr = err
+		logger.Warn(ctx, "Serving without TCP", tag.Error(err))
 	}
-	if srv.oauthCallbacks != nil {
+	if srv.oauthCallbacks != nil && srv.listener != nil {
 		srv.oauthCallbacks.useMain(srv.listener.Addr(), srv.config.Server.TLS != nil)
 	}
 	if !srv.notificationMonitorsDisabled {
 		if err := srv.startMonitors(ctx); err != nil {
-			_ = srv.listener.Close()
+			if srv.listener != nil {
+				_ = srv.listener.Close()
+			}
 			return err
 		}
 	}
@@ -1333,15 +1371,22 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	srv.startLocalSocket(ctx)
-	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+	var webURL string
+	if srv.listener != nil {
+		webURL = localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+	}
 	metrics.StartUptime(ctx)
-	logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
+	if srv.listener != nil {
+		logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
+	}
 	srv.startPeriodicUpdateCheck(ctx)
 	srv.startAIModelsRefresh(ctx)
 	srv.startEphemeralRunCleanup(ctx)
 
 	serveErr := make(chan error, 1)
-	go srv.startServer(ctx, serveErr)
+	if srv.listener != nil {
+		go srv.startServer(ctx, serveErr)
+	}
 	if srv.onReady != nil {
 		srv.onReady(webURL)
 	}
@@ -1786,7 +1831,7 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	}
 	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell)
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
-	r.Get(wsPath, termHandler.ServeHTTP)
+	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 
@@ -2121,6 +2166,7 @@ func (srv *Server) buildStreamAuthOptions(realm string) auth.Options {
 		if srv.authService.HasAPIKeyStore() {
 			opts.APIKeyValidator = srv.authService
 		}
+		opts.SocketUser = srv.socketUser
 	}
 
 	return opts

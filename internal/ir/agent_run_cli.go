@@ -45,13 +45,3 @@ func (r *AgentRun) EffectiveMaxToolCalls() int {
 	}
 	return r.MaxToolCalls
 }
-
-// AgentCLIConfig holds the tool keys and the skills of an agent.run step.
-type AgentCLIConfig struct {
-	// Tools lists the tool entries, in order: the DAG tools that the tool
-	// bridge serves (the key dags), the mcp entries, then the builtin entry.
-	Tools []ToolEntry `json:"tools,omitempty"`
-	// Skills lists the skills of the step, in order. Dagu mounts each skill as
-	// a file.
-	Skills []SkillEntry `json:"skills,omitempty"`
-}

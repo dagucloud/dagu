@@ -109,9 +109,7 @@ func TestAgentRunCLIServesTheToolBridge(t *testing.T) {
 
 	run := newFakeClaudeRun(t, ir.AgentRun{
 		Prompt: "Use the tools.",
-		CLI: &ir.AgentCLIConfig{Tools: append(bridgeEntries(),
-			ir.ToolEntry{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}}),
-		},
+		CLI:    &ir.AgentCLIConfig{Tools: bridgeEntries(), Builtin: &ir.BuiltinTools{Read: true}},
 	}, nil, streamWith(bridgeConnected, "mcp__dagu__echo", "Read", "mcp__dagu__boom"))
 	run.holdAttempt(t, 1)
 
@@ -323,9 +321,7 @@ func TestAgentRunCLIWithoutDaguToolsStartsNoBridge(t *testing.T) {
 
 	run := newFakeClaudeRun(t, ir.AgentRun{
 		Prompt: "x",
-		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
-			{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}},
-		}},
+		CLI:    &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
 	}, nil, streamWith(""))
 	require.NoError(t, run.run())
 	assert.JSONEq(t, `{"mcpServers":{}}`, run.file(t, "mcp.1.json"))
@@ -396,10 +392,12 @@ func TestBuildBridgeRegistry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none)
 
-	none, err = buildBridgeRegistry(ctx, &ir.AgentCLIConfig{Tools: []ir.ToolEntry{
-		{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}},
-		{Kind: ir.ToolEntryMCP, Name: "docs", MCP: &ir.MCPToolSource{URL: "http://127.0.0.1:1", Allow: []string{"x"}}},
-	}})
+	none, err = buildBridgeRegistry(ctx, &ir.AgentCLIConfig{
+		Tools: []ir.ToolEntry{
+			{Kind: ir.ToolEntryMCP, Name: "docs", MCP: &ir.MCPToolSource{URL: "http://127.0.0.1:1", Allow: []string{"x"}}},
+		},
+		Builtin: &ir.BuiltinTools{Read: true},
+	})
 	require.NoError(t, err)
 	assert.Nil(t, none, "a builtin entry and an mcp entry give no bridge")
 
@@ -410,10 +408,7 @@ func TestBuildBridgeRegistry(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "above max_tools 1")
 
-	registry, err := buildBridgeRegistry(ctx, &ir.AgentCLIConfig{Tools: append(
-		[]ir.ToolEntry{{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}}},
-		bridgeEntries()...,
-	)})
+	registry, err := buildBridgeRegistry(ctx, &ir.AgentCLIConfig{Tools: bridgeEntries(), Builtin: &ir.BuiltinTools{Read: true}})
 	require.NoError(t, err)
 	assert.True(t, registry.HasTools())
 	assert.Len(t, registry.ToolDefinitions(), 2)
@@ -441,7 +436,6 @@ func TestResolveMCPServers(t *testing.T) {
 
 	ctx := newHarnessTestContext(t, nil, ir.Step{Name: "ask"}, "DOCS_URL=http://127.0.0.1:9/mcp", "TOKEN=abc")
 	entries := []ir.ToolEntry{
-		{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}},
 		{Kind: ir.ToolEntryMCP, Name: "docs", MCP: &ir.MCPToolSource{
 			URL: "${DOCS_URL}", Headers: map[string]string{"Authorization": "Bearer ${TOKEN}"}, Allow: []string{"search"},
 		}},
@@ -455,7 +449,7 @@ func TestResolveMCPServers(t *testing.T) {
 	assert.Equal(t, map[string]string{"Authorization": "Bearer abc"}, servers[0].headers)
 	assert.Equal(t, []string{"search"}, servers[0].allow)
 
-	entries[1].MCP.URL = "ftp://x"
+	entries[0].MCP.URL = "ftp://x"
 	_, err = resolveMCPServers(ctx, entries)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "with.tools.mcp[0].url must resolve to an http or https URL")

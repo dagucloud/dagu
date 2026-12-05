@@ -77,19 +77,16 @@ func TestClaudeArgsMinimal(t *testing.T) {
 func TestDeriveClaudeTools(t *testing.T) {
 	t.Parallel()
 
-	entries := []ir.ToolEntry{
-		{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{
-			Read: true, Search: true,
-			Shell: &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}},
-		}},
-		{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Write: true, Edit: true}},
+	builtin := &ir.BuiltinTools{
+		Read: true, Write: true, Edit: true, Search: true,
+		Shell: &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}},
 	}
 	servers := []claudeMCPServer{{name: "docs", allow: []string{"search", "fetch"}}}
 
-	tools := deriveClaudeTools(entries, servers, false)
-	assert.Equal(t, []string{"Read", "Grep", "Glob", "Bash", "Write", "Edit"}, tools.names)
+	tools := deriveClaudeTools(builtin, servers, false)
+	assert.Equal(t, []string{"Read", "Write", "Edit", "Grep", "Glob", "Bash"}, tools.names)
 	assert.Equal(t, []string{
-		"Read", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)", "Write", "Edit",
+		"Read", "Write", "Edit", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)",
 		"mcp__docs__search", "mcp__docs__fetch",
 	}, tools.allow)
 	assert.Equal(t, []string{"Bash(git push *)"}, tools.deny)
@@ -105,13 +102,12 @@ func TestDeriveClaudeTools(t *testing.T) {
 func TestDeriveClaudeToolsWithBridge(t *testing.T) {
 	t.Parallel()
 
-	entries := []ir.ToolEntry{{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}}}
 	servers := []claudeMCPServer{
 		{name: "dagu", allow: []string{"refund", "lookup"}},
 		{name: "docs", allow: []string{"search"}},
 	}
 
-	tools := deriveClaudeTools(entries, servers, false)
+	tools := deriveClaudeTools(&ir.BuiltinTools{Read: true}, servers, false)
 	assert.Equal(t, []string{"Read"}, tools.names, "the bridge tools are not built-in tools")
 	assert.Equal(t, []string{
 		"Read", "mcp__dagu__refund", "mcp__dagu__lookup", "mcp__docs__search",
@@ -134,7 +130,7 @@ func TestClaudeMCPConfig(t *testing.T) {
 func TestDeriveClaudeToolsWithSkill(t *testing.T) {
 	t.Parallel()
 
-	tools := deriveClaudeTools([]ir.ToolEntry{{Kind: ir.ToolEntryBuiltin, Builtin: &ir.BuiltinTools{Read: true}}}, nil, true)
+	tools := deriveClaudeTools(&ir.BuiltinTools{Read: true}, nil, true)
 	assert.Equal(t, []string{"Read", "Skill"}, tools.names)
 	assert.Equal(t, []string{"Read", "Skill"}, tools.allow)
 

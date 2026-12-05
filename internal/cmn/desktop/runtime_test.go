@@ -107,6 +107,56 @@ func TestOpenRuntimeFolderLink(t *testing.T) {
 	require.EqualError(t, err, "Runtime folder "+run+" must be private to this account")
 }
 
+// CheckRuntimeFolder accepts a Desktop folder that does not exist yet, and
+// creates nothing.
+func TestCheckRuntimeFolderMissing(t *testing.T) {
+	desktopFolder := filepath.Join(shortTempDir(t), "D")
+	useFolderAt(t, desktopFolder)
+
+	require.NoError(t, CheckRuntimeFolder(testProfileID("a")))
+	assert.NoDirExists(t, desktopFolder)
+}
+
+// CheckRuntimeFolder refuses what OpenRuntimeFolder refuses, and a socket
+// path that the OS cannot take, naming the runtime folder.
+func TestCheckRuntimeFolderUnusable(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T) string
+	}{
+		{
+			name: "RuntimeFolderNotPrivate",
+			prepare: func(t *testing.T) string {
+				run := filepath.Join(usePrivateFolder(t), "run")
+				require.NoError(t, os.Mkdir(run, 0o750))
+				require.NoError(t, os.Chmod(run, 0o750))
+				return run
+			},
+		},
+		{
+			name: "SocketPathTooLong",
+			prepare: func(t *testing.T) string {
+				folder := filepath.Join(t.TempDir(), strings.Repeat("d", socketPathLimit))
+				useFolderAt(t, folder)
+				return filepath.Join(folder, "run")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := tt.prepare(t)
+
+			err := CheckRuntimeFolder(testProfileID("a"))
+
+			var unusable *UnusableRuntimeFolderError
+			require.ErrorAs(t, err, &unusable)
+			assert.Equal(t, run, unusable.Path)
+		})
+	}
+	openShortRuntimeFolder(t)
+	require.NoError(t, CheckRuntimeFolder(testProfileID("a")), "a runtime folder that a server opened")
+}
+
 func TestLockProfile(t *testing.T) {
 	folder := openRuntimeFolder(t)
 	id, other := testProfileID("a"), testProfileID("b")

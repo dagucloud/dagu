@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -282,10 +283,18 @@ func newCoordinator(
 	httpHealthServer := healthcheck.NewServer("coordinator", cfg.Coordinator.HealthPort)
 
 	// Create listener
-	addr := fmt.Sprintf("%s:%d", cfg.Coordinator.Host, cfg.Coordinator.Port)
+	addr := net.JoinHostPort(unbracketed(cfg.Coordinator.Host), strconv.Itoa(cfg.Coordinator.Port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
+	}
+	// Port 0 leaves the port to the OS.
+	port := cfg.Coordinator.Port
+	if tcp, ok := listener.Addr().(*net.TCPAddr); ok {
+		port = tcp.Port
+	}
+	if ctx.desktopCoordinator != nil {
+		ctx.desktopCoordinator.listening(instanceID, listener.Addr())
 	}
 
 	// The gateway serves the relay of the workers (Spec 094). It reads the
@@ -312,7 +321,7 @@ func newCoordinator(
 		LogDir:                    ctx.projectPaths().LogDir,
 		ArtifactDir:               ctx.projectPaths().ArtifactDir,
 		WorkspaceBundleDir:        workspacebundle.StoreDir(cfg.Paths.DataDir),
-		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: cfg.Coordinator.Port},
+		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: port},
 		DispatchTaskStore:         persistence.DispatchTaskStore,
 		WorkerHeartbeatStore:      persistence.WorkerHeartbeatStore,
 		DAGRunLeaseStore:          persistence.DAGRunLeaseStore,
@@ -348,6 +357,14 @@ func newCoordinator(
 		svc.ServeBuiltinTLS(peerCA.ca, cfg.Core.Peer.PublishedCAFile, peerCA.failed)
 	}
 	return svc, handler, nil
+}
+
+// unbracketed returns host without the brackets of an IPv6 address.
+func unbracketed(host string) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return host[1 : len(host)-1]
+	}
+	return host
 }
 
 // preparedPeerCA is the peer CA of a coordinator, if any, and how the

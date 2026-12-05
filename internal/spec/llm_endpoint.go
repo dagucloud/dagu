@@ -38,7 +38,7 @@ func readEndpointBlock(field string, raw any, action string, effortRef bool) (en
 	if !ok {
 		return block, ir.NewValidationError(field, raw, fmt.Errorf("endpoint must be a block with name and model"))
 	}
-	if err := checkClosedKeys(field, fields, "the block endpoint", endpointBlockKeys); err != nil {
+	if err := checkClosedKeys(field, fields, endpointBlockKeys); err != nil {
 		return block, err
 	}
 	src := agentRunSource{label: field, raw: fields}

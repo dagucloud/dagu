@@ -22,23 +22,30 @@ const maxAgentSchemaBytes = 100000
 func validateAgentOutputSchema(schema map[string]any) error {
 	data, err := json.Marshal(schema)
 	if err != nil {
-		return fmt.Errorf("output_schema cannot be encoded as JSON: %w", err)
+		return fmt.Errorf("output_schema cannot be encoded as JSON")
 	}
 	if len(data) > maxAgentSchemaBytes {
 		return fmt.Errorf("output_schema is %d bytes as one line of JSON, above the limit of %d bytes",
 			len(data), maxAgentSchemaBytes)
 	}
 	if schema["type"] != "object" {
-		return fmt.Errorf("output_schema must declare type: object, got %v", schema["type"])
+		return fmt.Errorf("output_schema must declare type: object")
 	}
 	properties, ok := schema["properties"].(map[string]any)
-	if !ok || len(properties) == 0 {
-		return fmt.Errorf("output_schema must list at least one property under properties")
+	if !ok {
+		return fmt.Errorf("output_schema must have properties, a map of property names to schemas")
 	}
 	if _, clash := properties["tool_calls"]; clash {
 		return fmt.Errorf("output_schema must not have a property named tool_calls; the step publishes it")
 	}
-	return validateClosedSchemaNode(schema, "output_schema")
+	if err := validateClosedSchemaNode(schema, "output_schema"); err != nil {
+		return err
+	}
+	// The error of the resolver can quote the schema, so it is not shown.
+	if _, err := resolveSchemaData(data); err != nil {
+		return fmt.Errorf("output_schema is not a valid JSON Schema: check each $ref, the type of each keyword and each default")
+	}
+	return nil
 }
 
 // validateClosedSchemaNode walks a schema node and the schemas below it, under
@@ -46,13 +53,17 @@ func validateAgentOutputSchema(schema map[string]any) error {
 func validateClosedSchemaNode(node map[string]any, path string) error {
 	if isObjectSchema(node) {
 		if additional, ok := node["additionalProperties"].(bool); !ok || additional {
-			return fmt.Errorf("%s is an object schema and must set additionalProperties: false, got %v",
-				path, node["additionalProperties"])
+			return fmt.Errorf("%s is an object schema and must set additionalProperties: false", path)
 		}
 		properties, _ := node["properties"].(map[string]any)
-		for _, name := range requiredNameList(node["required"]) {
+		required, _ := node["required"].([]any)
+		for i, item := range required {
+			name, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("%s.required[%d] must be a property name", path, i)
+			}
 			if _, listed := properties[name]; !listed {
-				return fmt.Errorf("%s.required names %q, which is not listed under properties", path, name)
+				return fmt.Errorf("%s.required[%d] names a property that is not listed under properties", path, i)
 			}
 		}
 	}
@@ -78,7 +89,7 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 	}
 	// Keywords whose value is one schema or a list of schemas.
 	for _, keyword := range []string{"items", "prefixItems", "additionalItems", "unevaluatedItems", "contains", "not", "if", "then", "else",
-		"propertyNames", "unevaluatedProperties", "anyOf", "allOf", "oneOf"} {
+		"propertyNames", "unevaluatedProperties", "contentSchema", "anyOf", "allOf", "oneOf"} {
 		switch child := node[keyword].(type) {
 		case map[string]any:
 			if err := validateClosedSchemaNode(child, path+"."+keyword); err != nil {
@@ -97,8 +108,15 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 	return nil
 }
 
+// objectSchemaKeywords lists the keywords of draft 07 and draft 2020-12 that
+// admit properties of an object. Keywords that only restrict an object, such
+// as required, do not make a node an object schema.
+var objectSchemaKeywords = []string{
+	"properties", "additionalProperties", "patternProperties", "unevaluatedProperties",
+}
+
 // isObjectSchema reports whether a schema node describes an object: it types
-// the value as object, or it lists properties.
+// the value as object, or it has a keyword that admits properties.
 func isObjectSchema(node map[string]any) bool {
 	switch typed := node["type"].(type) {
 	case string:
@@ -112,20 +130,10 @@ func isObjectSchema(node map[string]any) bool {
 			}
 		}
 	}
-	_, hasProperties := node["properties"]
-	return hasProperties
-}
-
-func requiredNameList(value any) []string {
-	list, ok := value.([]any)
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(list))
-	for _, item := range list {
-		if name, ok := item.(string); ok {
-			names = append(names, name)
+	for _, keyword := range objectSchemaKeywords {
+		if _, ok := node[keyword]; ok {
+			return true
 		}
 	}
-	return names
+	return false
 }

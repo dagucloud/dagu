@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -281,6 +282,9 @@ type Handler struct {
 	// cleanupCursors pick, for each worker, the project whose agent session
 	// cleanups its claim checks besides the default project's.
 	cleanupCursors cleanupCursors
+
+	// admission, while closed, gives pollers no task; nil admits.
+	admission *intake.Gate
 
 	eventSourceInstance string
 }
@@ -581,6 +585,12 @@ func nextDispatchPollWait(current, maxWait time.Duration) time.Duration {
 	return next
 }
 
+// SetAdmission makes Poll hand out no task while gate refuses admission,
+// as when none is pending. It is called before the coordinator serves.
+func (h *Handler) SetAdmission(gate *intake.Gate) {
+	h.admission = gate
+}
+
 // Close cleans up all resources held by the handler.
 // This should be called during coordinator shutdown.
 func (h *Handler) Close(ctx context.Context) {
@@ -662,6 +672,12 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				continue
 			}
 		}
+		if _, closed := h.admission.Closed(); closed {
+			if _, err := h.waitForDispatchPollRetry(ctx, req.PollerId, observedGeneration, h.dispatchPollMaxWait); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		claimed, err := h.dispatchTaskStore.ClaimNext(ctx, dispatch.DispatchTaskClaim{
 			WorkerID:     req.WorkerId,
 			PollerID:     req.PollerId,
@@ -690,6 +706,13 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			}
 		}
 		if claimed != nil && claimed.Task != nil {
+			// Admission that closed during the claim takes the task back.
+			if _, closed := h.admission.Closed(); closed {
+				if err := h.dispatchTaskStore.ReleaseClaim(context.WithoutCancel(ctx), claimed.ClaimToken); err != nil && !errors.Is(err, dispatch.ErrDispatchTaskNotFound) {
+					logger.Warn(ctx, "Failed to return a task to the queue after admission closed", tag.WorkerID(req.WorkerId), tag.Error(err))
+				}
+				continue
+			}
 			claimed.Task.WorkerID = req.WorkerId
 			task, err := convert.DispatchTaskToProto(claimed.Task)
 			if err != nil {

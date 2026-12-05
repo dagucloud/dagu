@@ -13,10 +13,17 @@ not the status of the step.
 
 Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
-to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`. The
-action `agent.run` does not exist yet, so no DAG is an agent DAG, and no step is untrusted by
-default. For now, `dagu validate` also rejects `untrusted: true` on a step of a DAG of `type: agent`,
-naming the step.
+to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`.
+
+`dagu validate` applies the [default of the key](#default-of-the-key) in a DAG with an agent node.
+The loader still refuses the action `agent.run` ([Spec 091](091-agent-node.md)), so the default
+shows only in the errors of `dagu validate`, and no run has a step that is untrusted by default.
+Until Dagu decides whether a step that runs its process in a container or on another host is
+trusted, `dagu validate` rejects such a step in a DAG with an agent node: a step with `container` or
+`nodes`, a step that the DAG `container` or the DAG `ssh` runs, a step with `docker.run`,
+`container.run`, `kubernetes.run` or `ssh.run`, and a `harness.run` step whose harness connects
+to a remote agent. For now, `dagu validate` also rejects `untrusted: true` on a step of a
+DAG of `type: agent`, naming the step.
 
 ## Scope
 
@@ -69,9 +76,10 @@ are untrusted by the key `untrusted` and its [default](#default-of-the-key).
 
 **Trusted step.** Any other step of the run.
 
-**Agent DAG.** A DAG that has an `agent.run` step. Dagu counts the steps of the DAG, the handler
-steps and the steps in the body of each `foreach` step. A step of a sub-DAG does not count for the
-parent.
+**DAG with an agent node.** A DAG that has an `agent.run` step, an agent node of Spec 091. Dagu
+counts the steps of the DAG, the handler steps and the steps in the body of each `foreach` step. A
+step of a sub-DAG does not count for the parent. A DAG of `type: agent` (Spec 032) is another
+feature.
 
 **Restricted user.** The Unix user and group that run an untrusted step. The configuration keys
 `untrusted.uid` and `untrusted.gid` set them.
@@ -115,9 +123,9 @@ steps:
 - a name that appears twice in one list
 - `secrets` on an untrusted step, including a step with `untrusted: true`. The error names the
   step.
-- `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG. The step is
-  untrusted by default, and the author must write `untrusted: false`. See [Default of the
-  key](#default-of-the-key).
+- `secrets` on a step that runs a process and has no key `untrusted`, in a DAG with an agent node.
+  The step is untrusted by default, and the author must write `untrusted: false`. See [Default of
+  the key](#default-of-the-key).
 - `secrets` in `defaults`. The error names the path `defaults.secrets` and tells the author to set
   the key on each step.
 - `secrets` on a step in the body of a `foreach` step. The error has the path
@@ -141,7 +149,7 @@ steps:
 | Without step scope: no untrusted step and no step with `secrets` | Every secret of the DAG, as in Spec 069. |
 | With step scope | Only the secrets that its list names. A step with no list gets no secret. |
 
-An agent DAG always has step scope, because its agent step is untrusted.
+A DAG with an agent node always has step scope, because its agent node is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
 of the step. A secret that the step does not get is absent from both. In a DAG with step scope, a
@@ -262,23 +270,24 @@ it, and `untrusted: false` on it is a validation error.
   step sets untrusted? ---------------- yes --> the value of the key
     | no
     v
-  agent DAG? -------------------------- yes --> untrusted
+  DAG with an agent node? ------------- yes --> untrusted
     | no
     v
   trusted
 ```
 
-In an agent DAG, the agent can change the repository files, and a step that runs a process runs
-them. With this default, a step that the author forgot to mark runs as the restricted user and gets
-no secret, instead of running agent code with the secrets and the rights of the worker. A DAG that
-is not an agent DAG does not change: a step is untrusted only with `untrusted: true`.
+In a DAG with an agent node, the agent can change the repository files, and a step that runs a
+process runs them. With this default, a step that the author forgot to mark runs as the restricted
+user and gets no secret, instead of running agent code with the secrets and the rights of the
+worker. A DAG that has no agent node does not change: a step is untrusted only with
+`untrusted: true`.
 
 The author makes a step trusted with `untrusted: false`. The step then runs as the worker user and
 keeps its `DAGU_` variables.
 
 The key `secrets` does not change the default:
 
-| Agent DAG | `untrusted` | `secrets` | Result |
+| Agent node in the DAG | `untrusted` | `secrets` | Result |
 | --- | --- | --- | --- |
 | Yes | absent | absent | Untrusted. Runs as the restricted user. |
 | Yes | absent | listed | Validation error, shown below. |
@@ -296,15 +305,16 @@ step lists secrets but is untrusted by default in a DAG that has an agent.run st
 The author fixes it in one of two ways: add `untrusted: false`, and the step runs as the worker
 user with its secrets; or remove `secrets`, and the step runs as the restricted user.
 
-A trusted step of an agent DAG checks or publishes, such as the check of the changed files or the
-push. It does not run a file of the repository. See [Spec 104](104-agent-output.md).
+A trusted step of a DAG with an agent node checks or publishes, such as the check of the changed
+files or the push. It does not run a file of the repository. See [Spec 104](104-agent-output.md).
 
-The default does not apply to a step with another action, such as `git.checkout`, `http.request`
-or `chat.completion`. These steps run no process of the work directory. A step that runs a process
-in the body of a `foreach` step cannot have the key, so in an agent DAG it is untrusted by default.
+The default does not apply to a step with another action, such as `git.checkout`, `http.request` or
+`chat.completion`. These steps run no process of the work directory. A step that runs a process in
+the body of a `foreach` step cannot have the key, so in a DAG with an agent node it is untrusted by
+default.
 
-Untrusted steps run one at a time and alone in their run. In an agent DAG most steps are untrusted
-by default, so the steps of the run execute one after the other.
+Untrusted steps run one at a time and alone in their run. In a DAG with an agent node most steps are
+untrusted by default, so the steps of the run execute one after the other.
 
 Dagu computes the effective value once, when it loads the DAG. The runtime, the validation of
 output references and the editor read this value. The editor shows it in the Security section of
@@ -609,7 +619,7 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 
 - a name in a step `secrets` list that the DAG does not declare, or that appears twice
 - `secrets` on an untrusted step, including `untrusted: true` with `secrets`
-- `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG
+- `secrets` on a step that runs a process and has no key `untrusted`, in a DAG with an agent node
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
 - a reference to a secret in `llm` or in a task `description` of a DAG of `type: agent` with step
   scope

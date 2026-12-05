@@ -96,6 +96,9 @@ type Stores struct {
 	// ProjectWiki returns the wiki of a registered project other than the
 	// default one. It is nil while projects are off.
 	ProjectWiki func(project.Project) wiki.PageStore
+	// BoundUser is the desktop user of the desktop service under builtin
+	// authentication. It is nil otherwise.
+	BoundUser *authservice.BoundUser
 }
 
 // ConnectEvents passes the reports of a connect engine, which the stores
