@@ -628,6 +628,32 @@ steps:
 	assert.Equal(t, []string{"git push *"}, builtin.Shell.Deny)
 }
 
+// Each rule of the tool map reports its own error. Every agent.run step is
+// refused at load, so a test that checks only for an error would pass even
+// when the loader accepted the map.
+func TestAgentRunToolMapErrors(t *testing.T) {
+	t.Parallel()
+
+	const pattern = "a command pattern must be a command prefix; an empty pattern and * are not valid"
+	for _, tc := range []struct{ tools, want string }{
+		{"[lookup]", "field 'with.tools': the list form of tools is valid on chat.completion only"},
+		{"lookup", "field 'with.tools': tools must be a map with the category builtin, got a string"},
+		{"{ bogus: 1 }", `with.tools: unknown field "bogus".`},
+		{"{ builtin: {} }", "field 'with.tools.builtin': builtin selects no tool"},
+		{"{ builtin: { read: false } }", "field 'with.tools.builtin.read': read must be true"},
+		{"{ builtin: { shell: true } }", "field 'with.tools.builtin.shell': shell must be an object with allow and deny"},
+		{"{ builtin: { shell: { deny: [x] } } }", "field 'with.tools.builtin.shell.allow': shell needs allow"},
+		{"{ builtin: { shell: { allow: [] } } }", "field 'with.tools.builtin.shell.allow': shell needs allow"},
+		{"{ builtin: { shell: { allow: ['*'] } } }", "field 'with.tools.builtin.shell.allow[0]': " + pattern},
+		{"{ builtin: { shell: { allow: [' * '] } } }", "field 'with.tools.builtin.shell.allow[0]': " + pattern},
+		{"{ builtin: { shell: { allow: [ls], deny: ['  '] } } }", "field 'with.tools.builtin.shell.deny[0]': " + pattern},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, tools: "+tc.tools+" }")
+		require.Error(t, err, tc.tools)
+		assert.Contains(t, err.Error(), tc.want, tc.tools)
+	}
+}
+
 // The entries of dags keep their order and their params.
 func TestAgentRunKeepsTheDaguTools(t *testing.T) {
 	t.Parallel()
