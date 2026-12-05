@@ -371,3 +371,44 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), secret)
 }
+
+// The prompt and the system text of an agent.run step take no data of an
+// untrusted step (Spec 104): no output of another agent.run step or of a step
+// with untrusted: true, and no variable set from one. The exit code is not
+// agent data.
+func TestAgentRunRejectsAgentDataInThePrompt(t *testing.T) {
+	t.Parallel()
+
+	const head = `
+steps:
+  - id: code
+    untrusted: true
+    output: CODE_OUT
+    run: echo hi
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: review }
+  - id: judge
+    depends: [code, review]
+    env:
+      - VERDICT: ${steps.review.outputs.verdict}
+    action: agent.run
+    with:
+      provider: claude
+`
+	for _, tc := range []struct{ with, field, what, source string }{
+		{"prompt: \"Judge ${steps.review.outputs.verdict}.\"", "with.prompt", "${steps.review.outputs.verdict}", "review"},
+		{"prompt: hello\n      system: \"Context ${steps.code.outputs.diff}\"", "with.system", "${steps.code.outputs.diff}", "code"},
+		{"prompt: \"Judge ${CODE_OUT}.\"", "with.prompt", `the variable "CODE_OUT"`, "code"},
+		{"prompt: \"Judge $VERDICT.\"", "with.prompt", `the variable "VERDICT"`, "review"},
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), head+"      "+tc.with+"\n")
+		require.Error(t, err, tc.with)
+		assert.Contains(t, err.Error(), "steps[2]."+tc.field, tc.with)
+		assert.Contains(t, err.Error(),
+			`step "judge" refers to `+tc.what+`, data of the untrusted step "`+tc.source+`": the prompt and the system text of agent.run take no data of an untrusted step`, tc.with)
+	}
+
+	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
+	require.NoError(t, err)
+}
