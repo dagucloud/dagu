@@ -22,6 +22,8 @@ import {
   scheduleAuthSessionExpiry,
   setAuthSession,
 } from '@/lib/authSession';
+import { getSessionHeaders } from '@/lib/authHeaders';
+import { isDesktopSession, pinDesktopGeneration } from '@/lib/desktopSession';
 import {
   effectiveWorkspaceRole,
   normalizeAccess,
@@ -77,7 +79,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     const storedToken = getAuthToken();
-    if (!storedToken) {
+    // A desktop session acts as the desktop user without a token.
+    if (!storedToken && !isDesktopSession()) {
       clearLocalSession();
       setIsLoading(false);
       return;
@@ -85,10 +88,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       const response = await fetch(`${config.apiURL}/auth/me`, {
-        headers: {
-          Authorization: `Bearer ${storedToken}`,
-        },
+        headers: getSessionHeaders(),
       });
+      pinDesktopGeneration(response);
 
       if (response.ok) {
         const data = await response.json();

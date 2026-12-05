@@ -1,6 +1,6 @@
 declare const getConfig: () => { apiURL: string };
 
-import { getAuthToken } from './authSession';
+import { getSessionHeaders } from './authHeaders';
 import { fetchWithTimeout } from './requestTimeout';
 
 /**
@@ -13,12 +13,8 @@ export default async function fetchJson<JSON = unknown>(
   const headers: HeadersInit = {
     ...(init?.headers || {}),
     Accept: 'application/json',
+    ...getSessionHeaders(),
   };
-
-  const token = getAuthToken();
-  if (token) {
-    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
-  }
 
   const response = await fetchWithTimeout(`${getConfig().apiURL}${input}`, {
     ...init,

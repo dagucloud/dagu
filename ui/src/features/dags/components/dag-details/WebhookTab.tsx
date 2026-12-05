@@ -43,7 +43,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { TOKEN_KEY, useIsAdmin } from '../../../../contexts/AuthContext';
+import { useIsAdmin } from '../../../../contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
@@ -186,9 +187,8 @@ function WebhookTab({
 
   // API helpers
   const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
     return {
-      Authorization: `Bearer ${token}`,
+      ...getSessionHeaders(),
       'Content-Type': 'application/json',
     };
   }, []);
