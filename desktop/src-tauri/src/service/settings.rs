@@ -9,6 +9,7 @@ use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -19,6 +20,9 @@ const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
 const ENABLED: &str = "enabled";
 const OPEN_AT_LOGIN: &str = "openAtLogin";
+
+/// Orders the updates of this process, which share a temporary file name.
+static UPDATES: Mutex<()> = Mutex::new(());
 
 /// The members of the settings file that the host and the app read. `dagu`
 /// reads the profile's folders, the desktop user binding, and the store key
@@ -101,6 +105,7 @@ pub(crate) fn update(
     path: &Path,
     change: impl FnOnce(&mut Map<String, Value>) -> bool,
 ) -> io::Result<()> {
+    let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
     let mut settings = match fs::read(path) {
         Ok(data) => match serde_json::from_slice(&data).map_err(|err| unreadable(path, err))? {
             Value::Object(settings) => settings,

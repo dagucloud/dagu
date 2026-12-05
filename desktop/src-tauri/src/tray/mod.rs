@@ -23,7 +23,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rfd::MessageButtons;
 use serde_json::{Map, Value};
@@ -42,6 +42,9 @@ const TRAY: &str = "dagu";
 const TOOLTIP: &str = "Dagu Desktop";
 /// How often the app asks the host and the server how Dagu is.
 const POLL: Duration = Duration::from_secs(10);
+/// How long a restart waits for the new service, and how often it asks.
+const RESTART_WAIT: Duration = Duration::from_secs(60);
+const RESTART_POLL: Duration = Duration::from_millis(500);
 /// Where Dagu releases are, until the app updates itself.
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 const STOP_BUTTON: &str = "Stop Dagu";
@@ -366,19 +369,25 @@ fn confirm_stop(app: &AppHandle) {
     });
 }
 
-/// Restarts the service so that it reads its settings again, unless it is
-/// stopped or stopping, or the host does not answer: the settings then
-/// apply at its next start. Runs in progress keep running.
+/// Restarts the service so that it reads its settings again, and returns
+/// once the new service runs or RESTART_WAIT passed. A stopped service
+/// stays stopped, and without a host the settings apply at its next start.
+/// Runs in progress keep running.
 fn restart() -> Result<(), String> {
-    let Ok(status) = service::send(Command::Status) else {
+    let Ok(before) = service::send(Command::Status) else {
         return Ok(());
     };
-    if matches!(status.state, State::Stopped | State::Stopping) {
-        return Ok(());
+    let mut status = service::send(Command::Restart)?;
+    let deadline = Instant::now() + RESTART_WAIT;
+    while matches!(status.state, State::Stopping | State::Starting)
+        || (status.state == State::Running && status.instance_id == before.instance_id)
+    {
+        if Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(RESTART_POLL);
+        status = service::send(Command::Status)?;
     }
-    // The host starts the service again once the stopped one exits.
-    service::send(Command::Stop)?;
-    service::send(Command::Start)?;
     Ok(())
 }
 

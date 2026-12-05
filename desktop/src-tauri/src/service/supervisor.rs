@@ -16,6 +16,8 @@
 //!
 //! An exit that the host did not ask for, from `starting` or `running`,
 //! counts as a failure. `start` clears the failures and leaves `failed`.
+//! `restart` stops the service and starts it again, so that it reads the
+//! settings again, and leaves the desired state as it is.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -48,6 +50,7 @@ const RESTART_DELAY: Duration = Duration::from_secs(1);
 pub(crate) enum Command {
     Start,
     Stop,
+    Restart,
     Status,
 }
 
@@ -214,6 +217,19 @@ impl Supervisor {
                     self.schedule_start(Instant::now());
                 }
             }
+            // A stopped service starts again once it exits.
+            Command::Restart if self.desired == DesiredState::Running => {
+                self.failures.clear();
+                match &mut self.service {
+                    Some(service) => {
+                        service.lifeline = None;
+                        self.status.state = State::Stopping;
+                    }
+                    None if self.start_at.is_none() => self.schedule_start(Instant::now()),
+                    None => {}
+                }
+            }
+            Command::Restart => {}
             Command::Stop => {
                 self.set_desired(DesiredState::Stopped)?;
                 self.start_at = None;
@@ -527,6 +543,15 @@ exit 1
         let saved = fs::read_to_string(dir.0.join("settings.json")).unwrap();
         assert!(!saved.contains(SECRET));
         assert!(!status.to_string().contains(SECRET));
+
+        let restarting = ipc::request(&run, r#"{"command": "restart"}"#);
+
+        assert_eq!(restarting["status"]["state"], "stopping");
+        wait_for(&run, "running");
+        let saved = read_json(&dir.0.join("settings.json"));
+        assert_eq!(saved.get("desiredState"), None);
+        let relaunched = read_json(&dir.0.join("service-launch.json"))["launchId"].clone();
+        assert_ne!(relaunched, launch_id);
 
         let stopping = ipc::request(&run, r#"{"command": "stop"}"#);
 

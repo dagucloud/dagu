@@ -74,6 +74,9 @@ pub(crate) struct Report {
     pub(crate) url: Option<String>,
     /// The address of the coordinator that the server runs, if any.
     pub(crate) coordinator: Option<String>,
+    /// Why the socket does not accept the desktop user, or None when it
+    /// does.
+    pub(crate) refused: Option<String>,
 }
 
 /// The members of the settings file that the window reads.
@@ -168,13 +171,17 @@ impl Locator {
         Ok(server.connection(socket))
     }
 
-    /// Checks the server and returns its report.
+    /// Checks the server and returns its report, with whether the socket
+    /// accepts the desktop user, which the window needs to be ready (RFC 033
+    /// §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
-        let (_, server, health) = self.reach()?;
+        let (socket, server, health) = self.reach()?;
+        let target = format!("{}/auth/me", server.api_path.trim_end_matches('/'));
         Ok(Report {
             health,
             url: server.url,
             coordinator: server.coordinator,
+            refused: call(&socket, "GET", &target, &[]).err(),
         })
     }
 
@@ -203,14 +210,7 @@ impl Locator {
         );
         let body = serde_json::to_vec(&serde_json::json!({ "newPassword": password }))
             .map_err(|err| err.to_string())?;
-        let (status, reply) = post(&connection.socket, &target, &body)
-            .map_err(|err| format!("Dagu did not answer: {err}"))?;
-        if status == 200 {
-            return Ok(());
-        }
-        Err(serde_json::from_slice::<ApiError>(&reply)
-            .map(|err| err.message)
-            .unwrap_or_else(|_| format!("Dagu answered {status}")))
+        call(&connection.socket, "POST", &target, &body)
     }
 
     /// Returns a checked connection to the server, with the server and its
@@ -373,16 +373,38 @@ fn check(
     Ok((socket, health))
 }
 
-/// Sends a JSON body to target on socket, and returns the status and body
-/// of the reply.
-fn post(socket: &Socket, target: &str, body: &[u8]) -> io::Result<(u16, Vec<u8>)> {
+/// Sends method for target on socket, with body as JSON unless it is empty,
+/// and returns Ok when the server answers 200, else the server's message.
+fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), String> {
+    let (status, reply) = exchange(socket, method, target, body)
+        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+    if status == 200 {
+        return Ok(());
+    }
+    Err(serde_json::from_slice::<ApiError>(&reply)
+        .map(|err| err.message)
+        .unwrap_or_else(|_| format!("Dagu answered {status}")))
+}
+
+/// Sends a request on socket, and returns the status of the reply, with
+/// its body unless the status is 200.
+fn exchange(
+    socket: &Socket,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> io::Result<(u16, Vec<u8>)> {
     socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
     socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
-    let headers: &[(&str, &[u8])] = &[("Content-Type", b"application/json")];
-    http::write_request(&mut &*socket, "POST", target, headers, body, true)?;
+    let json: &[(&str, &[u8])] = &[("Content-Type", b"application/json")];
+    let headers: &[(&str, &[u8])] = if body.is_empty() { &[] } else { json };
+    http::write_request(&mut &*socket, method, target, headers, body, true)?;
     let mut reader = BufReader::new(socket);
     let head = http::read_head(&mut reader)?;
-    let reply = http::read_limited(http::body(reader, &head, "POST")?, MAX_ERROR_SIZE)?;
+    if head.status == 200 {
+        return Ok((head.status, Vec::new()));
+    }
+    let reply = http::read_limited(http::body(reader, &head, method)?, MAX_ERROR_SIZE)?;
     Ok((head.status, reply))
 }
 
@@ -559,15 +581,26 @@ mod tests {
         Vec::new()
     }
 
+    fn ok(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec()
+    }
+
     #[test]
     fn connect_checks_the_server() {
-        let desktop = Desktop::new(PROFILE, no_reply);
+        let desktop = Desktop::new(PROFILE, ok);
         let connection = desktop.locator().connect().unwrap();
         assert_eq!(connection.api_path, "/api/v1");
         let report = desktop.locator().report().unwrap();
         assert_eq!(report.url.as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(report.coordinator.as_deref(), Some("127.0.0.1:50055"));
         assert_eq!(report.health.scheduler.as_deref(), Some("active"));
+        assert_eq!(report.refused, None);
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request.head.starts_with("GET /api/v1/auth/me "),
+            "{}",
+            request.head
+        );
 
         let other = Desktop::new(
             "0000000000000000000000000000000000000000000000000000000000000000",
@@ -584,9 +617,6 @@ mod tests {
 
     #[test]
     fn reset_password_posts_the_password() {
-        fn ok(_: &testing::Received) -> Vec<u8> {
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec()
-        }
         let desktop = Desktop::new(PROFILE, ok);
 
         desktop

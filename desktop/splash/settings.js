@@ -28,9 +28,9 @@
   }
 
   // Runs command, then says done and shows the settings again, or says
-  // why it failed.
+  // why it failed. A save that restarts Dagu returns once Dagu runs again.
   async function run(command, args, done = '') {
-    say('');
+    say(done ? 'Saving…' : '');
     try {
       await invoke(command, args);
       say(done);
@@ -46,13 +46,13 @@
   element('port-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const port = Number(element('port').value);
-    run('save_port', { port }, 'Saved. Dagu restarts on the new port.');
+    run('save_port', { port }, 'Saved.');
   });
   element('coordinator').addEventListener('change', (event) =>
     run(
       'save_coordinator',
       { enabled: event.target.checked },
-      'Saved. Dagu restarts.',
+      'Saved.',
     ),
   );
   // Each button's ID is its command's name, with hyphens.

@@ -133,7 +133,10 @@ pub(crate) async fn show_peer_token(app: AppHandle) -> Result<(), String> {
     )?;
     tell(
         &app,
-        format!("Workers on this computer send this peer token to the coordinator:\n\n{token}"),
+        format!(
+            "Workers on this computer send this peer token to the coordinator, \
+             unless the Dagu config sets peer.token:\n\n{token}"
+        ),
     );
     Ok(())
 }

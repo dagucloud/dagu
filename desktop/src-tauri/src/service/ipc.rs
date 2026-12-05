@@ -7,7 +7,7 @@
 //! A connection carries one request line and one response line of JSON:
 //!
 //! ```text
-//! -> {"command": "start" | "stop" | "status"}
+//! -> {"command": "start" | "stop" | "restart" | "status"}
 //! <- {"status": {"state": "running", "url": "http://127.0.0.1:8080", ...}}
 //! <- {"error": "Cannot read Dagu Desktop settings ..."}
 //! ```
