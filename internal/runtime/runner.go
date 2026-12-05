@@ -2693,7 +2693,7 @@ func NewPlanEnvForNodeWithError(ctx context.Context, node *Node, plan *Plan) (En
 // plan, not nested bodies that belong to other foreach items. A foreach
 // executor passes its enclosing scope into its item context.
 func withPromptProducerSteps(ctx context.Context, env Env, plan *Plan, valueNodes []*Node) Env {
-	if plan == nil || (len(env.Step.HarnessPromptFiles) == 0 && env.Step.Foreach == nil) {
+	if plan == nil || !usesHarnessPromptFiles(env.Step) {
 		return env
 	}
 	producers := make(map[string]ir.Step)
@@ -2727,6 +2727,15 @@ func withPromptProducerSteps(ctx context.Context, env Env, plan *Plan, valueNode
 	}
 	env.promptProducerSteps = producers
 	return env
+}
+
+// usesHarnessPromptFiles reports whether step, or a foreach body at any depth
+// below it, reads prompt files.
+func usesHarnessPromptFiles(step ir.Step) bool {
+	if len(step.HarnessPromptFiles) > 0 {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, usesHarnessPromptFiles)
 }
 
 // planStepInfos returns the inherited step references overlaid with the
