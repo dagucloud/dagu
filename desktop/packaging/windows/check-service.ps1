@@ -87,13 +87,29 @@ function Test-OnPath {
   return ($path -split ';') -contains $Cli
 }
 
-# Runs the uninstaller in place, which makes Start-Process wait for it. The
-# path after _?= takes no quotes.
-function Invoke-Uninstaller {
-  Start-Process -FilePath $Uninstaller -ArgumentList "/S _?=$Desktop" -Wait
+# Runs file with arguments and fails unless it exits with 0 within five
+# minutes.
+function Invoke-Setup([string] $File, [string] $Arguments) {
+  $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
+  if (-not $process.WaitForExit(300000)) {
+    Show-State
+    throw "$File $Arguments did not finish"
+  }
+  Assert "$File $Arguments succeeds" ($process.ExitCode -eq 0)
 }
 
-Start-Process -FilePath $Installer -ArgumentList '/S' -Wait
+# The value of the Run key that the app writes to start at login, and that
+# only an uninstaller removes.
+function Test-StartsAtLogin {
+  $run = Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  return $null -ne $run.GetValue('Dagu Desktop')
+}
+
+function Test-Running([int] $ProcessId) {
+  return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
+}
+
+Invoke-Setup $Installer '/S'
 Assert 'the installer ships dagu' (Test-Path (Join-Path $Cli 'dagu.exe'))
 Assert 'the shipped dagu follows the desktop profile' (Test-Path (Join-Path $Cli 'desktop-profile'))
 Assert 'Dagu Desktop owns the shipped dagu' ((Get-Content (Join-Path $Cli 'install-owner') -Raw).Trim() -eq 'desktop')
@@ -114,24 +130,26 @@ $services = @(Get-CopyProcess | Where-Object Name -eq 'dagu.exe')
 Assert 'the service runs from the copy' ($services.Count -eq 1)
 
 Stop-Process -Id $hostProcesses[0].ProcessId -Force
-Wait-Until 'the service stops once its host ends' { $null -eq (Get-Process -Id $services[0].ProcessId -ErrorAction SilentlyContinue) }
+Wait-Until 'the service stops once its host ends' { -not (Test-Running $services[0].ProcessId) }
 schtasks /Run /TN $Task | Out-Null
 Wait-Until 'the task starts Dagu again' { Test-Admitting }
 
-# An installer that replaces the app runs the old uninstaller marked as a
-# replacement (hooks.nsh).
+# A passive install over the same version runs the old uninstaller from the
+# reinstall page of Tauri's template, which marks the run as a replacement
+# (hooks.nsh).
+Assert 'the app starts at login' (Test-StartsAtLogin)
+$running = @(Get-CopyProcess)
 Stop-Process -Id $app.Id -Force
-$env:DAGU_DESKTOP_REPLACING = '1'
-Invoke-Uninstaller
-Remove-Item Env:DAGU_DESKTOP_REPLACING
-Assert 'a replacing uninstall removes the app' (-not (Test-Path (Join-Path $Desktop 'dagu-desktop.exe')))
-Assert 'a replacing uninstall keeps the task' (Test-Task)
-Assert 'a replacing uninstall keeps Dagu running' (Test-Admitting)
-Start-Process -FilePath $Installer -ArgumentList '/S' -Wait
-Assert 'the replacing install adds the app' (Test-Path (Join-Path $Desktop 'dagu-desktop.exe'))
-Assert 'Dagu kept running through the replacement' (Test-Admitting)
+Invoke-Setup $Installer '/P'
+Assert 'the replacing install ran the old uninstaller' (-not (Test-StartsAtLogin))
+Assert 'the replacing install keeps the task' (Test-Task)
+Assert 'the replacing install keeps the host and the service' (@($running | Where-Object { -not (Test-Running $_.ProcessId) }).Count -eq 0)
+Assert 'Dagu admits runs after the replacing install' (Test-Admitting)
+Assert 'the replacing install adds the app again' (Test-Path (Join-Path $Desktop 'dagu-desktop.exe'))
 
-Invoke-Uninstaller
+# The uninstaller runs in place, so that the wait covers it. The path after
+# _?= takes no quotes.
+Invoke-Setup $Uninstaller "/S _?=$Desktop"
 Assert 'the uninstaller removes the task' (-not (Test-Task))
 Assert 'the uninstaller stops Dagu' ((Get-CopyProcess).Count -eq 0)
 Assert 'the uninstaller removes the copies' (-not (Test-Path $Versions))
