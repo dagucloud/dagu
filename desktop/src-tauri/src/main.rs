@@ -20,5 +20,9 @@ fn main() {
     if let Some(code) = arg.as_deref().and_then(service::agent::run_command) {
         std::process::exit(code);
     }
+    #[cfg(windows)]
+    if let Some(code) = arg.as_deref().and_then(service::installer::run_command) {
+        std::process::exit(code);
+    }
     window::run(arg.as_deref().is_some_and(|arg| arg == tray::HIDDEN));
 }

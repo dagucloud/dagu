@@ -169,8 +169,9 @@ All methods keep the data folder.
 
 - Windows: the uninstaller stops Dagu and removes the logon task and the
   per-user copies. An installer that replaces the app in place runs the old
-  uninstaller with an explicit replacement argument, which keeps the
-  service for the new app's handoff.
+  uninstaller with `DAGU_DESKTOP_REPLACING=1` in its environment, since
+  the NSIS template builds that command line, and the old uninstaller then
+  keeps the service for the new app's handoff.
 - Linux: package removal stops the service (see Linux packages); the
   AppImage has "Remove Dagu Desktop" in Settings.
 - macOS: Settings has "Remove Background Service". An app deleted without

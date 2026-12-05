@@ -1,8 +1,8 @@
 name: Desktop
 
 # Lints, tests, and bundles Dagu Desktop (desktop/) for every release target.
-# The bundles are unsigned. The macOS and Linux bundles carry `dagu` with
-# the web UI: the DMG and the AppImage, whose jobs check the background
+# The bundles are unsigned and carry `dagu` with the web UI: the DMG, the
+# AppImage, and the Windows installers, whose jobs check the background
 # service on the runner, and the .deb and .rpm, which the packages job
 # installs, upgrades, and removes.
 # Builds start from scratch: a Rust cache per target would evict the Go
@@ -64,10 +64,12 @@ jobs:
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
+            goarch: amd64
           - name: Windows arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             rust-targets: aarch64-pc-windows-msvc
+            goarch: arm64
           # Built on the oldest supported Ubuntu, so the AppImage needs no
           # newer glibc than Ubuntu 22.04's.
           - name: Linux x86_64
@@ -131,7 +133,6 @@ jobs:
       # The dagu that the bundles ship serves the web UI, so that the window
       # works; releases wrap the published dagu.
       - name: Build the web UI
-        if: runner.os != 'Windows'
         working-directory: ui
         run: |
           pnpm install --frozen-lockfile
@@ -151,6 +152,26 @@ jobs:
             CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
           fi
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Set up Go
+        if: runner.os == 'Windows'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          # A Go cache would evict the ones that every CI run restores.
+          cache: false
+
+      # The installer ships it as the command line tool, and the app copies
+      # it for the service (desktop/packaging/windows/hooks.nsh).
+      - name: Build dagu
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go build -trimpath -o "$env:RUNNER_TEMP\dagu.exe" ./cmd
+          "DAGU_BINARY=$env:RUNNER_TEMP\dagu.exe" >> $env:GITHUB_ENV
 
       - name: Check formatting
         if: runner.os == 'Linux'
@@ -186,6 +207,16 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: sh packaging/linux/check-service.sh src-tauri/target/"$TARGET"/release/bundle/appimage/*.AppImage
+
+      # Registers a scheduled task, which only a hosted runner may do.
+      - name: Check the background service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $installer = Get-Item "desktop/src-tauri/target/$env:TARGET/release/bundle/nsis/*.exe"
+          ./desktop/packaging/windows/check-service.ps1 -Installer $installer.FullName
 
       # The .deb and .rpm wrap the app that tauri build made and the dagu of
       # the AppImage.

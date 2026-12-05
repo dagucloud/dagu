@@ -116,8 +116,7 @@ pub(super) fn start(
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log);
-    os::detach(&mut command);
-    let mut child = command.spawn()?;
+    let mut child = os::spawn_detached(&mut command)?;
     // The service then holds the only write end, so the pipe ends once it
     // reports or exits.
     drop(report_end);

@@ -137,14 +137,18 @@ fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => NOT_RUNNING.to_owned(),
         _ => format!("Cannot reach the Dagu Desktop service: {err}"),
     };
-    let mut connection = os::connect(run).map_err(unreachable)?;
     let mut data = serde_json::to_vec(request).map_err(|err| err.to_string())?;
     data.push(b'\n');
-    connection.write_all(&data).map_err(unreachable)?;
-    let mut line = String::new();
-    BufReader::new(connection.take(MAX_RESPONSE_SIZE))
-        .read_line(&mut line)
-        .map_err(unreachable)?;
+    let run = run.to_owned();
+    let line = os::within_deadline(move || -> io::Result<String> {
+        let mut connection = os::connect(&run)?;
+        connection.write_all(&data)?;
+        let mut line = String::new();
+        BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut line)?;
+        Ok(line)
+    })
+    .and_then(|line| line)
+    .map_err(unreachable)?;
     match serde_json::from_str::<Response>(&line) {
         Ok(Response {
             status: Some(status),
