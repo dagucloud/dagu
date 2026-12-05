@@ -1157,6 +1157,12 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 			task.QueueName = existingStatus.ProcGroup
 		}
 	}
+	// A bound retry neither reuses nor retries an attempt newer than the one
+	// it is based on. A repeated dispatch finds the attempt it created itself.
+	if expected := task.GetExpectedAttemptId(); expected != "" && findErr == nil &&
+		existingAttempt.ID() != expected && existingAttempt.ID() != task.AttemptId {
+		return nil, fmt.Errorf("%w: attempt %s", errDispatchSuperseded, expected)
+	}
 	if findErr == nil && task.AttemptId != "" && existingAttempt.ID() == task.AttemptId {
 		task.AttemptKey = generateRootAttemptKey(task)
 		return h.repeatedDispatchAttempt(ctx, task, existingAttempt, existingStatus, dag)

@@ -814,6 +814,20 @@ func TestCreateAttemptForTaskRefusesSupersededRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, attempts, 2)
 	require.Equal(t, newer.ID(), attempts[0].ID())
+
+	// Once the newer attempt is queued, the bound retry does not take it over
+	// as the queued attempt to run.
+	queued := ir.InitialStatus(dag)
+	queued.DAGRunID, queued.AttemptID, queued.Status = "run-bound", newer.ID(), ir.Queued
+	require.NoError(t, newer.Open(ctx))
+	require.NoError(t, newer.Write(ctx, queued))
+	require.NoError(t, newer.Close(ctx))
+	_, err = NewHandler(HandlerConfig{DAGRunRepository: repository}).createAttemptForTask(ctx, retry)
+	require.ErrorIs(t, err, errDispatchSuperseded)
+	status, err := newer.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Queued, status.Status)
+	require.Empty(t, retry.AttemptKey)
 }
 
 // A task dispatched with its own selector is persisted with it, so a retry or
