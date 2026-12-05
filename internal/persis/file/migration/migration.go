@@ -472,7 +472,8 @@ func (m *Migrator) waitForV2(ctx context.Context, ticks <-chan time.Time, held f
 }
 
 // waitForRuns returns once no run's process is live, so no process writes
-// the state while it moves.
+// the state while it moves. It fails once ctx ends, even when the last run
+// has just exited, so a stop during the wait moves nothing.
 func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
 	var reported []string
 	for {
@@ -484,7 +485,7 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
 		if len(live) == 0 {
-			return nil
+			return ctx.Err()
 		}
 		if !slices.Equal(live, reported) {
 			logger.Info(ctx, m.runs.waiting, slog.Any("runs", live))

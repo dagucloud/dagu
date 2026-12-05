@@ -332,6 +332,24 @@ func TestRunWaitsForRuns(t *testing.T) {
 	}
 }
 
+// A stop that arrives while migration waits for runs moves nothing, even
+// when the last run exits at that moment.
+func TestRunStopsWhileWaitingForRuns(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+	m := newStateMigrator(t, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	m.runs = AwaitRuns(func(context.Context) ([]string, error) {
+		cancel()
+		return nil, nil
+	})
+
+	require.ErrorIs(t, m.Run(ctx), context.Canceled)
+	assert.FileExists(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+}
+
 func newStateMigrator(t *testing.T, cfg *config.Config) *Migrator {
 	t.Helper()
 	return New(cfg, &fakeServices{}, noLiveRuns)
