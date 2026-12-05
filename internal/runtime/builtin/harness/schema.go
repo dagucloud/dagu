@@ -13,13 +13,13 @@ var configSchema = &jsonschema.Schema{
 	Properties: map[string]*jsonschema.Schema{
 		"provider": {Type: "string", Description: "Harness provider name. Use a built-in CLI provider (aider, amp, claude, cline, codex, copilot, cursor, deepseek, droid, gemini, goose, kilo, kiro, opencode, pi, or qwen) or a custom top-level harnesses entry."},
 		"skills": {
-			Type: "array",
+			Type:        "array",
 			Description: "Project-local Agent Skills to provision before a supported host-local harness CLI attempt.",
 			Items: &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
 					"source": {Type: "string", Description: "GitHub owner/repo, optionally pinned with @<full commit SHA>."},
-					"name": {Type: "string", Description: "Exact Agent Skill name."},
+					"name":   {Type: "string", Description: "Exact Agent Skill name."},
 				},
 				Required: []string{"source", "name"},
 			},
