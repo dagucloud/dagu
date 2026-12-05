@@ -189,21 +189,7 @@ func validateBuildRuntimeOutputReferences(dag *ir.DAG, errs *ir.ErrorList) {
 }
 
 func isPotentiallyReusableBuildStep(dag *ir.DAG, step ir.Step) bool {
-	if dag.Type != ir.TypeBuild || step.ID == "" || len(step.Outputs) != 1 || step.Outputs[0].Path == "" {
-		return false
-	}
-	if step.Output != "" || len(step.StructuredOutput) > 0 || step.StdoutOutputs != nil {
-		return false
-	}
-	if step.HumanTask != nil || step.Approval != nil || step.RepeatPolicy.RepeatMode != "" ||
-		step.Parallel != nil || step.Foreach != nil || step.SubDAG != nil {
-		return false
-	}
-	if dag.Container != nil || step.Container != nil {
-		return false
-	}
-	executorType := step.ExecutorConfig.Type
-	return executorType == "" || executorType == "command" || executorType == "shell"
+	return ir.IsPotentiallyReusableBuildStep(dag, step)
 }
 
 func validateUnsupportedBuildPaths(step ir.Step, field, scope string, errs *ir.ErrorList) {

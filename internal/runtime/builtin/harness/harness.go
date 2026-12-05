@@ -1083,6 +1083,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err := validatePromptCommand(step); err != nil {
 		return nil, err
 	}
+	if len(step.HarnessPromptFiles) > 0 {
+		return nil, fmt.Errorf("harness: prompt files must be resolved before executor creation")
+	}
 
 	cfg := normalizeConfigMap(step.ExecutorConfig.Config)
 	var defs ir.HarnessDefinitions
@@ -1403,6 +1406,12 @@ func validateHarnessStep(step ir.Step) error {
 }
 
 func validatePromptCommand(step ir.Step) error {
+	if len(step.HarnessPromptFiles) > 0 {
+		if len(step.Commands) > 0 || step.AgentRun != nil {
+			return ir.NewValidationError("with.prompt_files", nil, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
+		}
+		return nil
+	}
 	if step.AgentRun != nil {
 		// An agent.run step keeps its prompt in the compiled form, not in the
 		// command, so that no command substitution can run on it.
@@ -1435,6 +1444,11 @@ func validateProviderConfigs(cfg map[string]any) error {
 }
 
 func validateProviderConfig(cfg map[string]any, allowFallback bool) error {
+	for _, key := range []string{"prompt_files", "prompt-files"} {
+		if _, exists := cfg[key]; exists {
+			return fmt.Errorf("harness: prompt_files is a step input, not a provider option")
+		}
+	}
 	if _, exists := cfg["binary"]; exists {
 		return fmt.Errorf("harness: config.binary is not supported; define a named harness under top-level harnesses and reference it via config.provider")
 	}

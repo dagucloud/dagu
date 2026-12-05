@@ -7952,12 +7952,21 @@
         { "$ref": "#/definitions/harnessExecutorConfig" },
         {
           "type": "object",
-          "required": ["prompt"],
+          "oneOf": [
+            { "required": ["prompt"] },
+            { "required": ["prompt_files"] }
+          ],
           "properties": {
             "prompt": {
               "type": "string",
               "minLength": 1,
               "description": "Task prompt passed to the harness CLI."
+            },
+            "prompt_files": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Ordered literal paths relative to the authored DAG directory; file contents are joined by two newlines."
             },
             "stdin": {
               "type": "string",
