@@ -140,9 +140,6 @@ func startBridge(t *testing.T, install *desktopInstall, key string) *bridgeClien
 	require.NoError(t, stdin.Close())
 	t.Cleanup(func() {
 		if t.Failed() {
-			// Waiting for the command also waits for the copy of its
-			// input, which ends when the input closes.
-			_ = input.Close()
 			process.Stop()
 			t.Logf("dagu mcp output:\n%s", process.FailureOutput())
 		}
