@@ -59,6 +59,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { type: array, items: { type: object, properties: {} } } } }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { additionalProperties: { type: string } } } }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { anyOf: [{ type: object }] } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { contentSchema: { type: object } } } }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),

@@ -59,6 +59,7 @@ func TestAgentOutputSchemaClosed(t *testing.T) {
 		"unevaluatedProperties": {closedWith(map[string]any{"additionalProperties": false, "unevaluatedProperties": openObject()}), "output_schema.properties.a.unevaluatedProperties"},
 		"anyOf":                 {closedWith(map[string]any{"anyOf": []any{openObject()}}), "output_schema.properties.a.anyOf[0]"},
 		"$defs":                 {closedWith(map[string]any{"$defs": map[string]any{"x": openObject()}}), "output_schema.properties.a.$defs.x"},
+		"contentSchema":         {closedWith(map[string]any{"contentSchema": openObject()}), "output_schema.properties.a.contentSchema"},
 	} {
 		err := validateAgentOutputSchema(tc.schema)
 		require.Error(t, err, name)

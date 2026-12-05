@@ -89,7 +89,7 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 	}
 	// Keywords whose value is one schema or a list of schemas.
 	for _, keyword := range []string{"items", "prefixItems", "additionalItems", "unevaluatedItems", "contains", "not", "if", "then", "else",
-		"propertyNames", "unevaluatedProperties", "anyOf", "allOf", "oneOf"} {
+		"propertyNames", "unevaluatedProperties", "contentSchema", "anyOf", "allOf", "oneOf"} {
 		switch child := node[keyword].(type) {
 		case map[string]any:
 			if err := validateClosedSchemaNode(child, path+"."+keyword); err != nil {

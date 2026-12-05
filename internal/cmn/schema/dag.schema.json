@@ -7359,6 +7359,7 @@
         "else": { "$ref": "#/definitions/agentRunClosedSchema" },
         "propertyNames": { "$ref": "#/definitions/agentRunClosedSchema" },
         "unevaluatedProperties": { "$ref": "#/definitions/agentRunClosedSchema" },
+        "contentSchema": { "$ref": "#/definitions/agentRunClosedSchema" },
         "anyOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
         "allOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } },
         "oneOf": { "items": { "$ref": "#/definitions/agentRunClosedSchema" } }
