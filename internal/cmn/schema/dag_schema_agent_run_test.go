@@ -11,7 +11,8 @@ import (
 
 // The schema of agent.run accepts what the checks of the loader accept, and
 // refuses what they refuse: the keys of a later version, a key that the
-// provider cannot run, and the rules of Spec 093 that need no catalog.
+// provider cannot run, and the rules of Spec 093 that need neither a catalog
+// nor the harnesses entries.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -24,6 +25,11 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
 		step("", "provider: pi, effort: xhigh"),
 		step("", "provider: copilot, model: m"),
+		// A harnesses entry, of the DAG or of the base config, can take the
+		// name of a built-in CLI, so the loader alone checks the rules of
+		// Spec 093 that depend on the CLI.
+		step("", "provider: copilot, connection: cle1, model: m"),
+		step("", "provider: pi, effort: max"),
 	} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
@@ -41,8 +47,6 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: claude, effort: extreme"),
 		step("", "provider: codex, system: Be brief."),
 		step("", "provider: codex, max_tool_calls: 5"),
-		step("", "provider: copilot, connection: cle1, model: m"),
-		step("", "provider: pi, effort: max"),
 		step("    output_schema: { type: object }\n", "provider: claude"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),

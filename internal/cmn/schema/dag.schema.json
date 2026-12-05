@@ -7303,22 +7303,6 @@
               ]
             }
           }
-        },
-        {
-          "if": {
-            "properties": {
-              "provider": { "enum": ["aider", "amp", "cline", "copilot", "cursor", "deepseek", "droid", "goose", "kilo", "kiro", "qwen"] }
-            },
-            "required": ["provider"]
-          },
-          "then": { "not": { "required": ["connection"] } }
-        },
-        {
-          "if": {
-            "properties": { "provider": { "const": "pi" } },
-            "required": ["provider"]
-          },
-          "then": { "properties": { "effort": { "not": { "const": "max" } } } }
         }
       ],
       "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
