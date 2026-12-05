@@ -57,7 +57,18 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
         return Ok(());
     }
     let blank = Url::parse("about:blank").expect("about:blank is a URL");
-    let window = super::open_window(app, WebviewUrl::External(blank), false)?;
+    let window = match super::open_window(app, WebviewUrl::External(blank), false) {
+        Ok(window) => window,
+        Err(err) => {
+            eprintln!("Dagu Desktop: cannot open the window: {err}");
+            browser_only(
+                app,
+                locator,
+                "Dagu Desktop cannot start Microsoft Edge WebView2 to show Dagu.",
+            );
+            return Ok(());
+        }
+    };
     let checked = window.clone();
     let (app, locator) = (app.clone(), Arc::clone(locator));
     window.with_webview(move |webview| {
