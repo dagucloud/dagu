@@ -95,6 +95,9 @@ is limited to 4 MiB; this does not change provider-specific argument limits.
 Because files are loaded at runtime, their step-output references do not
 infer graph edges. Declare `depends` on referenced producers (or ensure they
 are already upstream); a reference to an unavailable predecessor fails setup.
+Attempt-only outputs of reusable build steps are rejected, just as for inline
+prompts. File reads are confined to the authored directory or materialized
+workspace; symlinks cannot redirect a read outside that root.
 For distributed runs, declare the files under
 step-level `dependencies`; the dependency workspace must contain the authored DAG
 directory. The worker resolves paths inside the materialized workspace.

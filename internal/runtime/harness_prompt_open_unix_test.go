@@ -6,6 +6,7 @@
 package runtime
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -30,4 +31,17 @@ func TestHarnessPromptFileRejectsFIFO(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("opening prompt FIFO blocked")
 	}
+}
+
+func TestHarnessPromptFileRejectsEscapingSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	require.NoError(t, os.WriteFile(outside, []byte("outside content"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link.md")))
+	_, err := readHarnessPromptFile(dir, filepath.Join(dir, "link.md"), maxHarnessPromptBytes)
+	require.Error(t, err)
+	require.NoError(t, os.Symlink(filepath.Dir(outside), filepath.Join(dir, "linked-dir")))
+	_, err = readHarnessPromptFile(dir, filepath.Join(dir, "linked-dir", "outside.md"), maxHarnessPromptBytes)
+	require.Error(t, err)
 }

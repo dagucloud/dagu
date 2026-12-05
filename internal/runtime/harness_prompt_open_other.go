@@ -8,17 +8,28 @@ package runtime
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 func openHarnessPromptFile(root, path string) (*os.File, error) {
-	info, err := os.Lstat(path)
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Lstat(rel)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file")
 	}
-	return untrusted.OpenWorkFile(root, path, os.O_RDONLY, 0)
+	// A replacement between Lstat and Open still cannot escape dir.
+	return fileutil.OpenInRoot(dir, rel)
 }

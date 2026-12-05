@@ -28,6 +28,9 @@ func NormalizeHarnessPromptFilePath(raw string) (string, error) {
 	if clean == "." {
 		return "", errors.New("must name a file")
 	}
+	if clean != strings.TrimSpace(clean) || strings.HasPrefix(clean, "~") {
+		return "", errors.New("must be a literal relative file path")
+	}
 	return clean, nil
 }
 

@@ -37,7 +37,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 
 ## Feature Reference
 
-- Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (a non-empty array of literal paths). Multiline prompt text is preserved. Prompt files are relative to the authored DAG's directory, independent of the step working directory. Dagu joins their contents in order with two newlines, then applies the same value substitution as an inline prompt. Missing, unreadable, or empty files fail the step before the provider starts. Combined raw prompt text is limited to 4 MiB including separators. References to step outputs in files require an existing upstream dependency (use `depends`); they do not infer graph edges and fail setup if the producer is unavailable. For distributed execution, declare every file under step-level `dependencies`; the authored DAG directory must be inside the dependency workspace. Absolute paths, traversal, glob patterns, and variable references in paths are not supported.
+- Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (a non-empty array of literal paths). Multiline prompt text is preserved. Prompt files are relative to the authored DAG's directory, independent of the step working directory. Dagu joins their contents in order with two newlines, then applies the same value substitution as an inline prompt. Missing, unreadable, or empty files fail the step before the provider starts. Combined raw prompt text is limited to 4 MiB including separators. References to step outputs in files require an existing upstream dependency (use `depends`); they do not infer graph edges and fail setup if the producer is unavailable. Attempt-only outputs of reusable build steps are not allowed; use their declared path outputs instead. Prompt reads cannot escape the authored directory or materialized workspace through symlinks. For distributed execution, declare every file under step-level `dependencies`; the authored DAG directory must be inside the dependency workspace. Absolute paths, traversal, glob patterns, and variable references in paths are not supported.
 - `with.stdin` is optional supplementary input for host subprocess runs. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above. Containerized harness runs reject it.
 - Built-in provider adapters are `aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, and `qwen`. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
@@ -380,7 +380,7 @@ steps:
     output: REFINED
 ```
 
-`with.prompt` is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
+The inline `with.prompt` or combined `with.prompt_files` text is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
 
 ## Pattern 3: Parameterized
 

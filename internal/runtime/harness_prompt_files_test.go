@@ -32,6 +32,7 @@ func TestResolveHarnessPromptFiles(t *testing.T) {
 	}, "run-1", "test.log")
 	env := NewEnv(ctx, step)
 	env.Scope = env.Scope.WithEntries(map[string]string{"TARGET": "the patch"}, cmnvalue.EnvSourceStepEnv)
+	env.WorkerID = "local"
 	ctx = WithEnv(ctx, env)
 	got, err := resolveStepCommandArgs(ctx, step)
 	require.NoError(t, err)
@@ -183,4 +184,24 @@ func TestHarnessPromptFilesMatchInlineForProviderModes(t *testing.T) {
 		require.Equal(t, fromInline.ExecutorConfig, fromFiles.ExecutorConfig)
 		require.Equal(t, "Common\n\nReview the patch", fromFiles.Commands[0].CmdWithArgs)
 	}
+}
+
+func TestHarnessPromptFilesRejectReusableBuildRuntimeOutput(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		Type: ir.TypeBuild,
+		Steps: []ir.Step{{
+			Name: "build", ID: "build",
+			Outputs: []ir.StepOutputDeclaration{{Name: "artifact", Path: "artifact.txt"}},
+		}},
+	}
+	ctx := NewContextForTest(context.Background(), dag, "build-run", "test.log")
+	env := NewEnv(ctx, ir.Step{Name: "review"})
+	env.StepMap = map[string]cmnvalue.StepInfo{"build": {}}
+	field := cmnvalue.Field{}
+	require.ErrorContains(t, validateHarnessPromptDependencies(env, field, "${build.stdout}"), "unavailable on reuse")
+	require.ErrorContains(t, validateHarnessPromptDependencies(env, field, "${build.exitCode}"), "unavailable on reuse")
+	require.NoError(t, validateHarnessPromptDependencies(env, field, "${steps.build.outputs.artifact}"))
+	dag.Type = "graph"
+	require.NoError(t, validateHarnessPromptDependencies(env, field, "${build.stdout}"))
 }

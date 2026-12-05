@@ -32,7 +32,7 @@ func loadHarnessPromptFiles(ctx context.Context, paths []string) (string, error)
 		dir = filepath.Join(root, filepath.Dir(filepath.FromSlash(dagPath)))
 	} else {
 		// A worker must not attempt to open a coordinator's source path.
-		if env.WorkerID != "" {
+		if !isLocalWorkerID(env.WorkerID) {
 			return "", fmt.Errorf("with.prompt_files: distributed execution requires file dependencies")
 		}
 		if env.DAG == nil || env.DAG.SourceFile == "" {
@@ -78,7 +78,7 @@ func readHarnessPromptFile(root, path string, remaining int64) (string, error) {
 		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
 	}
 	// On Unix the open is nonblocking, so a FIFO cannot hang setup before
-	// the descriptor-based regular-file check. Linux also protects symlinks.
+	// the descriptor-based regular-file check. Opens are confined to root.
 	f, err := openHarnessPromptFile(root, path)
 	if err != nil {
 		return "", err
@@ -132,6 +132,9 @@ func validateHarnessPromptDependencies(env Env, field cmnvalue.Field, prompt str
 	checkSteps = func(steps []ir.Step) error {
 		for _, step := range steps {
 			if step.ID != "" && field.HasStepRuntimeOutputReference(prompt, step.ID) {
+				if ir.IsPotentiallyReusableBuildStep(env.DAG, step) {
+					return fmt.Errorf("with.prompt_files: runtime outputs from reusable build step %s are unavailable on reuse; use ${steps.%s.outputs.<name>}", step.Name, step.ID)
+				}
 				if err := check(step.ID); err != nil {
 					return err
 				}

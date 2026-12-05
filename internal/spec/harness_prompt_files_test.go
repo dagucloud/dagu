@@ -46,6 +46,8 @@ func TestHarnessPromptFilesValidation(t *testing.T) {
 		{"absolute", "prompt_files: [/a.md]"},
 		{"glob", "prompt_files: ['*.md']"},
 		{"variable", "prompt_files: ['${FILE}']"},
+		{"cleaned tilde", "prompt_files: ['./~task.md']"},
+		{"cleaned space", "prompt_files: ['./ task.md']"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

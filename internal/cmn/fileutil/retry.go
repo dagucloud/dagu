@@ -46,6 +46,18 @@ func Open(path string) (*os.File, error) {
 	return file, err
 }
 
+// OpenInRoot opens a confined file for reading, retrying transient Windows
+// sharing violations without giving up the root's path confinement.
+func OpenInRoot(root *os.Root, name string) (*os.File, error) {
+	var file *os.File
+	err := retryWindowsFileOp(func() error {
+		opened, err := root.Open(name)
+		file = opened
+		return err
+	})
+	return file, err
+}
+
 // ReadFileWithRetry retries transient Windows sharing violations while reading
 // files that may be momentarily held by another process.
 //
