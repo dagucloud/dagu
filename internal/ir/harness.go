@@ -19,7 +19,7 @@ func NormalizeHarnessPromptFilePath(raw string) (string, error) {
 		strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\\:$*?[]\x00\r\n\t") {
 		return "", errors.New("must be a literal relative file path")
 	}
-	for _, part := range strings.Split(raw, "/") {
+	for part := range strings.SplitSeq(raw, "/") {
 		if part == ".." || strings.EqualFold(part, ".git") {
 			return "", errors.New("parent traversal and .git paths are not allowed")
 		}
