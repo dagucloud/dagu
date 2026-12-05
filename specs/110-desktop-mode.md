@@ -892,8 +892,9 @@ Rules:
 
 - `waitingFor` names each running run as `<DAG name>:<run ID>`. Dagu
   Desktop shows `Update waiting for <n> runs`, where `<n>` is its length.
-- A running run is one whose process, or a sub-run's, runs on the host of
-  the service. A run on a worker holds back no migration.
+- A running run is one whose process, or a sub-run's, renews its heartbeat
+  in the profile's folders, from any host. A run on a worker holds back no
+  migration.
 - The desktop CLI and runs in desktop mode never migrate. A command that
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
