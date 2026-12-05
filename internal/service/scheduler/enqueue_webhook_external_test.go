@@ -4,6 +4,7 @@
 package scheduler_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -63,6 +64,35 @@ steps:
 	items, err := th.QueueStore.List(th.Context, dag.ProcGroup())
 	require.NoError(t, err)
 	assert.Len(t, items, 1)
+}
+
+// A webhook's body and headers reach the run exactly as they came, whatever
+// bytes they hold.
+func TestEnqueueWebhookRunKeepsBodyAndHeadersExact(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `name: webhook-exact-params
+steps:
+  - name: step1
+    run: echo "$WEBHOOK_PAYLOAD_FILE"
+`)
+	headers := `{"x-sig":["a\\\"b"]}`
+	for i, body := range []string{
+		`ends in a backslash\`,
+		"a\x00b\\",
+		`quote \" and backslash \\" mixed`,
+		"line\nbreak\ttab",
+	} {
+		runID := fmt.Sprintf("delivery-%d", i)
+		require.NoError(t, enqueueWebhookRun(th, dag.DAG, runID, intake.WebhookRuntimeParams(body, headers)))
+
+		attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, runID))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"WEBHOOK_PAYLOAD=" + body, "WEBHOOK_HEADERS=" + headers}, status.ParamsList, "body %q", body)
+	}
 }
 
 // A run the DAG cannot accept is reported as such, so the delivery is not

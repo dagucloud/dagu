@@ -43,6 +43,29 @@ type dagParamEntry struct {
 	Deferred bool
 }
 
+// payloadDecision records whether a run's webhook body is withheld. It is
+// decided once, at the first point a reference could read the body: where
+// the body enters the scope of the params' evals, or else once the params
+// are resolved. ir.WithholdsWebhookPayload decides it from the params JSON
+// built by then.
+type payloadDecision struct {
+	decided  bool
+	withheld bool
+}
+
+// decide decides for the body in pairs, unless it is decided already, given
+// paramsJSON, the params JSON that pairs build.
+func (d *payloadDecision) decide(pairs []paramPair, paramsJSON string) {
+	if d.decided {
+		return
+	}
+	for _, pair := range pairs {
+		if pair.Name == ir.WebhookPayloadParam {
+			d.decided, d.withheld = true, ir.WithholdsWebhookPayload(pair.Value, paramsJSON)
+		}
+	}
+}
+
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	// A map-form worker selector resolves as the DAG loads and routes the
 	// run, so it needs the params' values: a load that would defer every eval
@@ -68,6 +91,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	defaultPairs := runtimePairsFromEntries(defaultEntries)
 	finalPairs := defaultPairs
 	var deferred []string
+	var payload payloadDecision
 
 	switch plan.kind {
 	case dagParamKindLegacy:
@@ -83,12 +107,13 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		}
 
 		if resolveRuntimeParams {
-			finalEntries, err := resolveLegacyEntries(ctx, plan, ctx.opts.Parameters, ctx.opts.ParametersList, false)
+			finalEntries, finalPayload, err := resolveLegacyEntries(ctx, plan, ctx.opts.Parameters, ctx.opts.ParametersList, false)
 			if err != nil {
 				return nil, err
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
 			deferred = deferredParamNames(finalEntries)
+			payload = finalPayload
 
 			// Eval-backed inline params may depend on mutable state or perform command
 			// execution, so reuse the execution-time resolution instead of running
@@ -99,7 +124,8 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 			}
 		}
 
-		defaultEntries, err = resolveLegacyEntries(ctx, plan, "", nil, true)
+		var defaultPayload payloadDecision
+		defaultEntries, defaultPayload, err = resolveLegacyEntries(ctx, plan, "", nil, true)
 		if err != nil {
 			return nil, err
 		}
@@ -107,6 +133,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		if !resolveRuntimeParams {
 			finalPairs = defaultPairs
 			deferred = deferredParamNames(defaultEntries)
+			payload = defaultPayload
 		}
 
 	case dagParamKindExternalSchema:
@@ -139,13 +166,15 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		params = append(params, pair.String())
 	}
 
-	rawOverride := ctx.opts.Parameters
-	if rawOverride == "" && len(ctx.opts.ParametersList) == 1 {
-		rawOverride = ctx.opts.ParametersList[0]
-	}
-	paramsJSON, err := buildResolvedParamsJSON(finalPairs, rawOverride)
+	paramsJSON, err := buildResolvedParamsJSON(finalPairs, paramsInput(ctx.opts.Parameters, ctx.opts.ParametersList))
 	if err != nil {
 		return nil, err
+	}
+	payload.decide(finalPairs, paramsJSON)
+	if payload.withheld {
+		if paramsJSON, err = withoutParam(paramsJSON, ir.WebhookPayloadParam); err != nil {
+			return nil, err
+		}
 	}
 
 	paramSchema, err := buildRenderableParamSchema(plan.schema)
@@ -154,13 +183,23 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	}
 
 	return &paramsResult{
-		Params:         params,
-		DefaultParams:  defaultParams,
-		ParamDefs:      cloneParamDefs(plan.paramDefs),
-		ParamSchema:    paramSchema,
-		ParamsJSON:     paramsJSON,
-		DeferredParams: deferred,
+		Params:                 params,
+		DefaultParams:          defaultParams,
+		ParamDefs:              cloneParamDefs(plan.paramDefs),
+		ParamSchema:            paramSchema,
+		ParamsJSON:             paramsJSON,
+		WebhookPayloadWithheld: payload.withheld,
+		DeferredParams:         deferred,
 	}, nil
+}
+
+// paramsInput returns the params a run is given as one input, the form in
+// which params JSON input is kept.
+func paramsInput(rawParams string, paramsList []string) string {
+	if rawParams == "" && len(paramsList) == 1 {
+		return paramsList[0]
+	}
+	return rawParams
 }
 
 // workerSelectorReadsValues reports whether the map-form worker selector the

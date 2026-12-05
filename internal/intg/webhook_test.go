@@ -17,9 +17,11 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/stretchr/testify/require"
@@ -128,6 +130,9 @@ name: webhook-large-payload
 params:
   - WEBHOOK_PAYLOAD: '%s'
 
+env:
+  - DAG_PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+
 steps:
   - name: payload-file
     run: echo "$WEBHOOK_PAYLOAD_FILE"
@@ -135,7 +140,7 @@ steps:
       shell: bash
     output: PAYLOAD_FILE
   - name: payload-sizes
-    run: echo "${#WEBHOOK_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ')"
+    run: echo "${#WEBHOOK_PAYLOAD} ${#DAG_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ')"
     with:
       shell: bash
     output: PAYLOAD_SIZES
@@ -153,7 +158,7 @@ steps:
 `, strings.Repeat("a", 200_000)))
 		dag.Agent().RunSuccess(t)
 		dag.AssertOutputs(t, map[string]any{
-			"PAYLOAD_SIZES": "0 200000",
+			"PAYLOAD_SIZES": "0 0 200000",
 			"PARAMS_JSON":   "{}",
 			// Linux refuses to start a step with an entry this long.
 			"ENV_ENTRIES": "fits",
@@ -167,6 +172,236 @@ steps:
 		require.NotEmpty(t, path)
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, "the payload file outlives the run")
+	})
+
+	// A body is withheld when an environment entry that would carry it would
+	// not fit, measured with everything else in it: here the params JSON
+	// entry, though the body would fit in an entry of its own.
+	t.Run("WithheldWhenParamsJSONWouldNotFit", func(t *testing.T) {
+		t.Parallel()
+
+		for name, body := range map[string]string{
+			// The params JSON spells each "<" in six bytes.
+			"EscapedBody": strings.Repeat("<", 25_000),
+			// The headers take the params JSON entry 10 bytes past 128 KiB.
+			"BodyWithHeaders": strings.Repeat("a", 131_020),
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				th := test.Setup(t)
+
+				dag := th.DAG(t, `
+name: webhook-params-json-too-long
+
+steps:
+  - name: payload-sizes
+    run: echo "${#WEBHOOK_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ') $DAG_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PAYLOAD_SIZES
+  - name: longest-env-entry
+    run: |
+      env | awk '{ if (length($0) > max) max = length($0) } END { print (max < 131072 ? "fits" : "too long") }'
+    with:
+      shell: bash
+    output: ENV_ENTRIES
+`)
+				params := intake.WebhookRuntimeParams(body, "{}")
+				loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+				require.NoError(t, err)
+				dag.DAG = loaded
+				dag.Agent().RunSuccess(t)
+				dag.AssertOutputs(t, map[string]any{
+					"PAYLOAD_SIZES": fmt.Sprintf(`0 %d {"WEBHOOK_HEADERS":"{}"}`, len(body)),
+					"ENV_ENTRIES":   "fits",
+				})
+			})
+		}
+	})
+
+	// Params given as JSON lose their whitespace with a withheld body, as
+	// indentation could keep the params JSON from fitting in one entry.
+	t.Run("CompactedJSONParamsWithoutBody", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-compacted-json-params
+
+steps:
+  - name: params-lengths
+    run: echo "${#DAG_PARAMS_JSON} ${#DAGU_PARAMS_JSON}"
+    with:
+      shell: bash
+    output: PARAMS_LENGTHS
+`)
+		// 20,000 zeros, one per indented line: some 140,000 bytes as given.
+		options := strings.Repeat("\n    0,", 19_999) + "\n    0"
+		params := "{\n  \"WEBHOOK_PAYLOAD\": \"a\\u0000b\",\n  \"options\": [" + options + "\n  ]\n}"
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		// {"options":[0,0,...,0]} holds the zeros and the commas between them.
+		compacted := len(`{"options":[]}`) + 2*20_000 - 1
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS_LENGTHS": fmt.Sprintf("%d %d", compacted, compacted),
+		})
+	})
+
+	// Withholding a body from params given as JSON leaves every other param
+	// as it was written, an object still an object.
+	t.Run("WithheldFromJSONParamsOnly", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-withheld-json-params
+
+steps:
+  - name: params
+    run: echo "${#WEBHOOK_PAYLOAD} $DAG_PARAMS_JSON $DAGU_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PARAMS
+`)
+		params := `{"WEBHOOK_PAYLOAD":"` + strings.Repeat("a", 200_000) + `","options":{"dryRun":false}}`
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(params))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS": `0 {"options":{"dryRun":false}} {"options":{"dryRun":false}}`,
+		})
+	})
+
+	// No environment value can hold a NUL byte, so a body holding one reaches
+	// steps only as a file, byte for byte.
+	t.Run("NULOnlyAsFile", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-payload
+
+params:
+  - WEBHOOK_PAYLOAD: "a\0b"
+
+steps:
+  - name: payload
+    run: echo "${#WEBHOOK_PAYLOAD} $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: PAYLOAD
+  - name: params-json
+    run: echo "$DAG_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PARAMS_JSON
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD":     "0 610062",
+			"PARAMS_JSON": "{}",
+		})
+	})
+
+	// A reference to the params, in a step's env or the DAG's, leaves out a
+	// body that only the file can carry, as the environment does.
+	t.Run("NULNotThroughParamReferences", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-param-references
+
+params:
+  - WEBHOOK_PAYLOAD: "a\0b"
+
+env:
+  - DAG_PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+  - DAG_PARAMS: ${params}
+
+steps:
+  - name: param
+    env:
+      - PAYLOAD: ${params.WEBHOOK_PAYLOAD}
+    run: echo "${#PAYLOAD} ${#DAG_PAYLOAD}"
+    with:
+      shell: bash
+    output: PAYLOAD_LENGTHS
+  - name: params
+    env:
+      - ALL_PARAMS: ${params}
+    run: echo "$ALL_PARAMS $DAG_PARAMS"
+    with:
+      shell: bash
+    output: ALL_PARAMS
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD_LENGTHS": "0 0",
+			"ALL_PARAMS":      "{} {}",
+		})
+	})
+
+	// A param derived from the body is resolved without it, so the body
+	// reaches no step's environment through it.
+	t.Run("NULNotThroughDerivedParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-derived-params
+
+params:
+  - name: WEBHOOK_PAYLOAD
+    default: "a\0b"
+  - name: DERIVED
+    eval: "${params.WEBHOOK_PAYLOAD}"
+
+steps:
+  - name: derived
+    run: echo "${#DERIVED} $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: DERIVED
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"DERIVED": "0 610062",
+		})
+	})
+
+	// Params given as JSON of any shape, here an array of objects, reach the
+	// params JSON that steps see without the body and otherwise as written.
+	t.Run("NULNotThroughJSONArrayParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-json-array-params
+
+params:
+  - WEBHOOK_PAYLOAD: ""
+  - options: ""
+
+steps:
+  - name: params
+    env:
+      - ALL_PARAMS: ${params}
+    run: echo "$ALL_PARAMS $DAG_PARAMS_JSON $DAGU_PARAMS_JSON $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: PARAMS
+`)
+		loaded, err := spec.Load(th.Context, dag.Location, spec.WithParams(`[{"WEBHOOK_PAYLOAD":"a\u0000b"},{"options":{"dryRun":false}}]`))
+		require.NoError(t, err)
+		dag.DAG = loaded
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PARAMS": `[{},{"options":{"dryRun":false}}] [{},{"options":{"dryRun":false}}] [{},{"options":{"dryRun":false}}] 610062`,
+		})
 	})
 }
 

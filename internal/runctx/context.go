@@ -248,7 +248,6 @@ type contextOptions struct {
 	Context
 
 	params             []string
-	paramsJSON         *string
 	defaultEnvs        []string
 	envs               []string
 	inheritedEnvs      []cmnvalue.EnvEntry
@@ -391,14 +390,6 @@ func contextInstant(t time.Time) string {
 func WithParams(params []string) ContextOption {
 	return func(o *contextOptions) {
 		o.params = params
-	}
-}
-
-// WithParamsJSON replaces the DAG's params JSON in the environment steps
-// see.
-func WithParamsJSON(paramsJSON string) ContextOption {
-	return func(o *contextOptions) {
-		o.paramsJSON = &paramsJSON
 	}
 }
 
