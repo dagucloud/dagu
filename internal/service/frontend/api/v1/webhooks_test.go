@@ -594,12 +594,34 @@ func TestWebhooks_TriggerWithDagRunID(t *testing.T) {
 	assert.Equal(t, customID, triggerResult.DagRunId)
 
 	// Wait for the DAG run to be recorded, then verify duplicate returns 409 Conflict
+	var duplicate *test.Response
 	require.Eventually(t, func() bool {
-		resp := server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{
+		duplicate = server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{
 			DagRunId: &customID,
 		}).WithBearerToken(webhookToken).Send(t)
-		return resp.Response.StatusCode() == http.StatusConflict
+		return duplicate.Response.StatusCode() == http.StatusConflict
 	}, 30*time.Second, 100*time.Millisecond, "duplicate dag-run ID should return 409 Conflict")
+	requireRefusalReason(t, duplicate, "run_id_exists")
+}
+
+// A webhook for a DAG with a restart_policy is refused while the DAG has an
+// active run, and the refusal names the reason.
+func TestWebhooks_TriggerRefusesSecondServiceRun(t *testing.T) {
+	t.Parallel()
+	server := setupWebhookTestServer(t)
+	token := getWebhookAdminToken(t, server)
+
+	dagName := "webhook_service_test"
+	createTestDAGWithSpec(t, server, token, dagName, "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo hi\n")
+	var created api.WebhookCreateResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/webhook", nil).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+
+	server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{}).
+		WithBearerToken(created.Token).ExpectStatus(http.StatusOK).Send(t)
+	resp := server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{}).
+		WithBearerToken(created.Token).ExpectStatus(http.StatusConflict).Send(t)
+	requireRefusalReason(t, resp, "service_running")
 }
 
 // The dag-run ID becomes part of run storage paths, so the webhook must apply

@@ -253,11 +253,14 @@ the REST API gives the failure, such as `no_coordinator` for `add_worker`.
 
 A refused `start`, `enqueue`, or `stop` carries one of these reasons, so a
 client that chose its own `dagRunId` can tell its own earlier start from
-another run:
+another run. A refusal names the check that refused it. A stored-DAG start
+checks `singleton` and `restart_policy` before `dagRunId`; an `inline_spec`
+start or enqueue checks `dagRunId` first. A stored-DAG `enqueue` with a
+taken `dagRunId` fails as `internal_error` without a reason.
 
 | `reason` | Code | Condition |
 | --- | --- | --- |
-| `run_id_exists` | `conflict` | The DAG already has a run with the requested `dagRunId`, such as one an earlier call with that ID started. It takes precedence over the reasons below. |
+| `run_id_exists` | `conflict` | The DAG already has a run with the requested `dagRunId`, such as one an earlier call with that ID started. |
 | `singleton_running` | `conflict` | `singleton` is set and the DAG has a running run. |
 | `singleton_queued` | `conflict` | `singleton` is set and the DAG has a queued run. |
 | `service_running` | `conflict` | The DAG sets `restart_policy` and another of its runs is active. |

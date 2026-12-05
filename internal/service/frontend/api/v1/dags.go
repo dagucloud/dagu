@@ -1293,12 +1293,6 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	// A repeated request with the same dagRunId reads as such, not as a
-	// conflict with the run that the first request started.
-	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
-		return nil, err
-	}
-
 	if singleton {
 		if err := a.checkSingletonRunning(ctx, dag); err != nil {
 			return nil, err
@@ -1306,6 +1300,10 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+		return nil, err
+	}
+
+	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -1451,12 +1449,6 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
-	// A repeated request with the same dagRunId reads as such, not as a
-	// conflict with the run that the first request started.
-	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
-		return nil, err
-	}
-
 	if singleton {
 		if err := a.checkSingletonRunning(ctx, dag); err != nil {
 			return nil, err
@@ -1464,6 +1456,10 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+		return nil, err
+	}
+
+	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -2163,10 +2159,6 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		if err != nil {
 			return nil, fmt.Errorf("error generating dag-run ID: %w", err)
 		}
-	}
-
-	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
-		return nil, err
 	}
 
 	singleton := valueOf(request.Body.Singleton)

@@ -3617,8 +3617,12 @@ func failedAutoRetryCancelError(status *ir.DAGRunStatus) *Error {
 
 func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Error {
 	currentStatus := "unknown"
+	var details map[string]any
 	if updatedStatus != nil {
 		currentStatus = updatedStatus.Status.String()
+		if !hasAnythingToStop(updatedStatus) {
+			details = notRunningDetails(updatedStatus.Status)
+		}
 	}
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,
@@ -3627,6 +3631,21 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 			"dag-run state changed before cancel could be applied; current status is %s. Refresh and try again.",
 			currentStatus,
 		),
+		Details: details,
+	}
+}
+
+// hasAnythingToStop reports whether a stop of a run in status would act: the
+// run is running or waiting, or failed with a DAG-level automatic retry
+// pending.
+func hasAnythingToStop(status *ir.DAGRunStatus) bool {
+	switch status.Status {
+	case ir.Running, ir.Waiting:
+		return true
+	case ir.Failed:
+		return dagrun.CanCancelFailedAutoRetryPendingRun(status)
+	default:
+		return false
 	}
 }
 

@@ -228,31 +228,27 @@ steps:
 }
 
 // A start with a dagRunId that the DAG already has is refused as
-// run_id_exists on every start path, also when singleton would refuse it,
-// so a client that repeats its start can tell that the first one landed.
+// run_id_exists, so a client that repeats its start can tell that the first
+// one landed.
 func TestStartRefusesExistingDAGRunID(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := "name: dup_run_dag\nsteps:\n  - name: main\n    run: echo ok\n"
 	dag := server.DAG(t, spec)
-	const dagRunID = "dup-run"
-	ref := seedLatestDAGRunStatus(t, server, dag.DAG, dagRunID, ir.Succeeded, seedDAGRunStatusOptions{})
-	// A live process of the DAG makes singleton refuse a start too.
-	holdProcRecord(t, server, test.ReadRunStatus(server.Context, t, server.DAGRunRepository, ref))
+	runID := "dup-run"
+	seedLatestDAGRunStatus(t, server, dag.DAG, runID, ir.Succeeded, seedDAGRunStatusOptions{})
 
-	runID, singleton := dagRunID, true
 	path := "/api/v1/dags/" + dag.FileName()
 	for _, tt := range []struct {
 		name string
 		path string
 		body any
 	}{
-		{"Start", path + "/start", api.ExecuteDAGJSONRequestBody{DagRunId: &runID, Singleton: &singleton}},
-		{"StartSync", path + "/start-sync", api.ExecuteDAGSyncJSONRequestBody{DagRunId: &runID, Singleton: &singleton, Timeout: 5}},
-		{"Enqueue", path + "/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{DagRunId: &runID, Singleton: &singleton}},
-		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID, Singleton: &singleton}},
-		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID, Singleton: &singleton}},
+		{"Start", path + "/start", api.ExecuteDAGJSONRequestBody{DagRunId: &runID}},
+		{"StartSync", path + "/start-sync", api.ExecuteDAGSyncJSONRequestBody{DagRunId: &runID, Timeout: 5}},
+		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID}},
+		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, DagRunId: &runID}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)

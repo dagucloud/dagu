@@ -2327,3 +2327,33 @@ func TestAppendAgentAPIEventCapsHistory(t *testing.T) {
 	assert.Equal(t, int64(2), session.Events[0].Sequence)
 	assert.Equal(t, int64(maxAgentSessionAPIEvents+1), session.Events[len(session.Events)-1].Sequence)
 }
+
+// A stop that lost a race to another stop or to the retry names the run's
+// status as not_running when the run has nothing left to stop, and keeps the
+// message, so a caller can tell it from a run it should stop again.
+func TestFailedAutoRetryCancelStateChangedError(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		status  *ir.DAGRunStatus
+		details map[string]any
+	}{
+		"aborted": {
+			status:  &ir.DAGRunStatus{Status: ir.Aborted},
+			details: map[string]any{"reason": "not_running", "status": "aborted"},
+		},
+		"running": {status: &ir.DAGRunStatus{Status: ir.Running}},
+		"failed with a retry pending": {
+			status: &ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, AutoRetryCount: 1},
+		},
+		"unknown": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := failedAutoRetryCancelStateChangedError(tc.status)
+			require.Equal(t, http.StatusBadRequest, err.HTTPStatus)
+			require.Equal(t, openapiv1.ErrorCodeBadRequest, err.Code)
+			require.Contains(t, err.Message, "dag-run state changed before cancel could be applied")
+			require.Equal(t, tc.details, err.Details)
+		})
+	}
+}

@@ -822,6 +822,7 @@ func (a *API) triggerWebhook(
 			return api.TriggerWebhook409JSONResponse{
 				Code:    api.ErrorCodeAlreadyExists,
 				Message: fmt.Sprintf("dag-run with ID %s already exists", dagRunID),
+				Details: new(refusalDetails(refusalRunIDExists)),
 			}, nil
 		}
 		// If no results, proceed with creating.
@@ -833,6 +834,7 @@ func (a *API) triggerWebhook(
 		return api.TriggerWebhook409JSONResponse{
 			Code:    api.ErrorCodeConflict,
 			Message: err.Error(),
+			Details: new(refusalDetails(refusalServiceRunning)),
 		}, nil
 	}
 
