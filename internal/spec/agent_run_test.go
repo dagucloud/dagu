@@ -466,6 +466,37 @@ steps:
 	requireRefusedOnly(t, err)
 }
 
+// A claude step reads its skills from the skills directory at load, as a chat
+// step does, and the errors of the key are those of chat.completion. A step of
+// another provider reads no skill.
+func TestAgentRunSkills(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	dag, err := loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: [tone, tone]")
+	requireRefusedOnly(t, err)
+	skills := dag.Steps[0].AgentRun.CLI.Skills
+	require.Len(t, skills, 1)
+	assert.Equal(t, "tone", skills[0].Name)
+	assert.Equal(t, "Be kind.\n", skills[0].Body)
+
+	for _, tc := range []struct{ skills, want string }{
+		{"code-style", "field 'with.skills': skills must be a list of skill names, got a string"},
+		{"[missing]", "field 'with.skills[0]'"},
+		{"[{ name: tone }]", "field 'with.skills[0]': a skill item must be a skill name"},
+	} {
+		_, err := loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: "+tc.skills)
+		require.Error(t, err, tc.skills)
+		assert.Contains(t, err.Error(), tc.want, tc.skills)
+	}
+
+	_, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: codex\n      skills: [missing]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `key "skills" is not supported by the provider "codex"`)
+	assert.NotContains(t, err.Error(), "with.skills[0]")
+}
+
 // A fixed input of a DAG tool of an agent.run step takes no data of an
 // untrusted step either (Spec 104), whole or deep in an object. An input that
 // the model sets is not checked at load.
