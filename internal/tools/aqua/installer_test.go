@@ -276,3 +276,34 @@ func TestAquaParamDisablesPolicyAndKeepsChecksumEnforcement(t *testing.T) {
 	assert.True(t, param.EnforceChecksum)
 	assert.True(t, param.EnforceRequireChecksum)
 }
+
+func TestReadyManifestRequiresOriginalNpxEntrypoint(t *testing.T) {
+	t.Parallel()
+	paths := testCacheLayout(t.TempDir())
+	require.NoError(t, os.MkdirAll(paths.BinDir, 0o750))
+	require.NoError(t, os.MkdirAll(paths.RootDir, 0o750))
+	shim := filepath.Join(paths.BinDir, "npx.cmd")
+	target := filepath.Join(paths.RootDir, "npx.cmd")
+	require.NoError(t, os.WriteFile(shim, []byte("wrapper"), 0o600))
+	manifest := &tools.Manifest{
+		Provider: providerAqua, Platform: "windows/amd64", Hash: "hash",
+		RootDir: paths.RootDir, EnvDir: paths.EnvDir, BinDir: paths.BinDir,
+		Config: paths.ConfigFile, ManifestFile: paths.ManifestFile,
+		Commands: map[string]tools.Command{
+			"npx": {Name: "npx", Path: shim, Package: "nodejs/node"},
+		},
+	}
+	require.NoError(t, writeManifest(paths.ManifestFile, manifest))
+	got, err := readyManifest(paths, "windows/amd64", "hash")
+	require.NoError(t, err)
+	require.Nil(t, got, "old manifests need to be regenerated")
+	entry := manifest.Commands["npx"]
+	entry.TargetPath = target
+	manifest.Commands["npx"] = entry
+	require.NoError(t, os.WriteFile(target, []byte("wrapper"), 0o600))
+	require.NoError(t, writeManifest(paths.ManifestFile, manifest))
+	got, err = readyManifest(paths, "windows/amd64", "hash")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, target, got.Commands["npx"].TargetPath)
+}

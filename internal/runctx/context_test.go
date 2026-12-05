@@ -711,3 +711,22 @@ func TestPendingStepRetryJSON(t *testing.T) {
 		assert.Equal(t, 2*time.Second, retry.Interval)
 	})
 }
+
+func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		Env: []string{"PATH=/image/bin", "USER_VAR=user"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runctx.NewContext(t.Context(), dag, "run", "run.log",
+		runctx.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json", "EXTRA=value"))
+	rCtx := runctx.GetContext(ctx)
+	require.Equal(t, "/image/bin", rCtx.UserEnvsMap()["PATH"])
+	require.NotContains(t, rCtx.UserEnvsMap(), "DAGU_TOOLS_MANIFEST")
+	require.Equal(t, "value", rCtx.UserEnvsMap()["EXTRA"])
+	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
+	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
+	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
+}

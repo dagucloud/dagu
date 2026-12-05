@@ -670,6 +670,15 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
+	if raw, ok := with["skills"]; ok {
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err != nil {
+			return ir.NewValidationError("with.skills", nil, err)
+		}
+		if len(skills) == 0 {
+			delete(with, "skills")
+		}
+	}
 	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
 		return err
 	}

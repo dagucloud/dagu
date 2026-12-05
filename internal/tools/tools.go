@@ -101,6 +101,9 @@ type Command struct {
 	Path    string `json:"path"`
 	Package string `json:"package"`
 	Version string `json:"version"`
+	// TargetPath retains the original package entrypoint for commands that
+	// depend on sibling files (notably the Node.js npx wrapper on Windows).
+	TargetPath string `json:"targetPath,omitempty"`
 }
 
 // CachePaths returns the worker-local cache paths for an aqua-backed toolset.

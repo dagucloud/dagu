@@ -1,0 +1,400 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPublishSkill(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(source, "references"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "references", "guide.md"), []byte("guide"), 0o600))
+
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	dest := filepath.Join(workDir, ".agents", "skills", "implement")
+	data, err := fileutil.ReadFile(filepath.Join(dest, "references", "guide.md"))
+	require.NoError(t, err)
+	require.Equal(t, "guide", string(data))
+
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("different"), 0o600))
+	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"), "refusing to overwrite")
+	data, err = fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "skill", string(data))
+}
+
+func TestSkillPrompt(t *testing.T) {
+	t.Parallel()
+	prompt := skillPrompt("Implement", []ir.HarnessSkill{{Name: "test-driven-development"}})
+	require.Contains(t, prompt, "Implement")
+	require.Contains(t, prompt, "test-driven-development")
+	require.Empty(t, configToFlags(map[string]any{"skills": []any{"ignored"}}, nil))
+}
+
+func TestSkillProviderMapping(t *testing.T) {
+	t.Parallel()
+	for provider, agent := range map[string]string{
+		"amp": "amp", "claude": "claude-code", "cline": "cline",
+		"codex": "codex", "copilot": "github-copilot", "cursor": "cursor",
+		"droid": "droid", "gemini": "gemini-cli", "goose": "goose",
+		"kilo": "kilo", "kiro": "kiro-cli", "opencode": "opencode",
+		"pi": "pi", "qwen": "qwen-code",
+	} {
+		t.Run(provider, func(t *testing.T) {
+			cfg := providerConfig{name: provider}
+			require.NoError(t, configureSkillProvider(&cfg))
+			require.Equal(t, agent, cfg.skillAgent)
+		})
+	}
+	require.Error(t, configureSkillProvider(&providerConfig{name: "aider"}))
+	require.Error(t, configureSkillProvider(&providerConfig{name: "deepseek"}))
+	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}))
+	require.Error(t, configureSkillProvider(&providerConfig{name: "opencode", required: true}))
+}
+
+func TestStagedSkillRoots(t *testing.T) {
+	t.Parallel()
+	staging, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(staging, "skills-lock.json"), []byte("{}"), 0o600))
+	for _, root := range []string{".agents", ".claude", ".factory"} {
+		source := filepath.Join(staging, root, "skills", "implement")
+		require.NoError(t, os.MkdirAll(source, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	}
+	roots, err := stagedSkillRoots(staging, "implement")
+	require.NoError(t, err)
+	require.Equal(t, []string{".agents", ".claude", ".factory"}, roots)
+	for _, root := range roots {
+		require.NoError(t, publishSkill(context.Background(), workDir, filepath.Join(staging, root, "skills", "implement"), root, "implement"))
+		require.FileExists(t, filepath.Join(workDir, root, "skills", "implement", "SKILL.md"))
+	}
+	require.NoFileExists(t, filepath.Join(workDir, "skills-lock.json"))
+	_, err = stagedSkillRoots(staging, "missing")
+	require.Error(t, err)
+}
+
+func TestPublishSkillLockRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	root := filepath.Join(workDir, ".agents")
+	require.NoError(t, os.Mkdir(root, 0o750))
+	lock, err := fileutil.TryLockFile(ctx, filepath.Join(root, ".dagu-skill-install.lock"), 0o600)
+	require.NoError(t, err)
+	blockedCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, publishSkill(blockedCtx, workDir, source, ".agents", "implement"), context.DeadlineExceeded)
+	require.NoFileExists(t, filepath.Join(root, "skills", "implement", "SKILL.md"))
+	require.NoError(t, lock.Unlock())
+	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement"))
+}
+
+func TestPublishSkillRejectsPartialSource(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, publishSkill(ctx, workDir, source, ".agents", "implement"), context.Canceled)
+	require.NoFileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
+}
+
+// Test the actual managed-process path without fetching a skill or using npm.
+func TestSkillInstallerDiagnosticsAndStop(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell-based subprocess test")
+	}
+	t.Run("diagnostics go to stderr", func(t *testing.T) {
+		ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+		var stderr, stdout strings.Builder
+		e := &harnessExecutor{stdout: &stdout, stderr: &stderr}
+		cmd := exec.CommandContext(ctx, "sh", "-c", "echo installer-output; echo registry-failure >&2; exit 1")
+		cmd.Cancel = nil
+		err := e.runSkillInstaller(ctx, cmd)
+		require.Error(t, err)
+		require.Contains(t, stderr.String(), "registry-failure")
+		require.Contains(t, stderr.String(), "installer-output")
+		require.Empty(t, stdout.String())
+		require.Nil(t, e.process)
+	})
+	t.Run("force stop reaches installer", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{}), 10*time.Second)
+		defer cancel()
+		e := &harnessExecutor{}
+		cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60")
+		cmd.Cancel = nil
+		done := make(chan error, 1)
+		go func() { done <- e.runSkillInstaller(ctx, cmd) }()
+		require.Eventually(t, func() bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.process != nil
+		}, 3*time.Second, 10*time.Millisecond)
+		require.NoError(t, e.Stop(cmdutil.ForceTermination()))
+		select {
+		case err := <-done:
+			require.Error(t, err)
+			require.Nil(t, e.process)
+		case <-ctx.Done():
+			t.Fatal("installer did not stop promptly")
+		}
+	})
+}
+
+func TestPublishSkillConcurrentReuse(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	root := filepath.Join(workDir, ".agents")
+	require.NoError(t, os.Mkdir(root, 0o750))
+	lock, err := fileutil.TryLockFile(ctx, filepath.Join(root, ".dagu-skill-install.lock"), 0o600)
+	require.NoError(t, err)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- publishSkill(ctx, workDir, source, ".agents", "implement") }()
+	}
+	select {
+	case err := <-done:
+		_ = lock.Unlock()
+		t.Fatalf("publisher returned before lock release: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.NoError(t, lock.Unlock())
+	for range 2 {
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal("publisher did not finish")
+		}
+	}
+	require.FileExists(t, filepath.Join(root, "skills", "implement", "SKILL.md"))
+}
+
+func TestSkillInstallerPreservesRequestedStopCode(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell-based subprocess test")
+	}
+	for _, tc := range []struct {
+		name   string
+		intent cmdutil.TerminationIntent
+		code   int
+	}{
+		{name: "graceful", intent: cmdutil.TerminationFromSignal(syscall.SIGTERM), code: 143},
+		{name: "forced", intent: cmdutil.ForceTermination(), code: 137},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, timeout := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{}), 10*time.Second)
+			defer timeout()
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			e := &harnessExecutor{skillCancel: cancel}
+			cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60")
+			cmd.Cancel = nil
+			done := make(chan error, 1)
+			go func() { done <- e.runSkillInstaller(ctx, cmd) }()
+			require.Eventually(t, func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return e.process != nil
+			}, 3*time.Second, 10*time.Millisecond)
+			require.NoError(t, e.Stop(tc.intent))
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				require.Equal(t, tc.code, e.acpStopCode)
+			case <-time.After(5 * time.Second):
+				t.Fatal("installer did not stop promptly")
+			}
+		})
+	}
+}
+
+func TestCheckoutSkillCommit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+	repo := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(git, args...)
+		cmd.Dir = repo
+		cmd.Env = skillGitEnvironment(cmd.Environ())
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "--quiet")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test")
+	run("config", "commit.gpgsign", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("pinned"), 0o600))
+	run("add", "SKILL.md")
+	run("commit", "--quiet", "-m", "pinned")
+	sha := run("rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte("different"), 0o600))
+	run("add", "SKILL.md")
+	run("commit", "--quiet", "-m", "different")
+
+	projectHead := run("rev-parse", "HEAD")
+	// These values would otherwise redirect init/fetch/checkout into the
+	// source project, changing its HEAD or index.
+	ctx = runtime.WithEnv(ctx, runtime.Env{Scope: cmnvalue.NewEnvScope(nil, true).WithEntries(map[string]string{
+		"GIT_DIR":              filepath.Join(repo, ".git"),
+		"GIT_WORK_TREE":        repo,
+		"GIT_INDEX_FILE":       filepath.Join(repo, ".git", "index"),
+		"GIT_OBJECT_DIRECTORY": filepath.Join(repo, ".git", "objects"),
+	}, cmnvalue.EnvSourceStepEnv)})
+	e := &harnessExecutor{}
+	checkout := t.TempDir()
+	require.NoError(t, e.checkoutSkillCommit(ctx, git, repo, sha, checkout))
+	require.Equal(t, projectHead, run("rev-parse", "HEAD"))
+	data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "pinned", string(data))
+
+	// Git allows a branch or tag whose name is a full object ID. Even if
+	// transport resolves that name, different content must never be accepted.
+	run("branch", sha)
+	run("tag", sha)
+	checkout = t.TempDir()
+	if err := e.checkoutSkillCommit(ctx, git, repo, sha, checkout); err == nil {
+		data, err := fileutil.ReadFile(filepath.Join(checkout, "SKILL.md"))
+		require.NoError(t, err)
+		require.Equal(t, "pinned", string(data))
+	} else {
+		require.NoFileExists(t, filepath.Join(checkout, "SKILL.md"))
+	}
+}
+
+// Model a flattened Aqua toolset bin and an original Node package directory.
+// The installer must select the original wrapper even when the shim exists.
+func TestResolveSkillInstallerUsesPackageEntrypoint(t *testing.T) {
+	t.Parallel()
+	name := "npx"
+	if goruntime.GOOS == "windows" {
+		name += ".cmd"
+	}
+	bin, pkg := t.TempDir(), t.TempDir()
+	shim, target := filepath.Join(bin, name), filepath.Join(pkg, name)
+	require.NoError(t, os.WriteFile(shim, []byte("flattened shim"), 0o700))
+	require.NoError(t, os.WriteFile(target, []byte("original wrapper"), 0o700))
+	manifestPath := filepath.Join(t.TempDir(), "manifest.json")
+	manifest := dagutools.Manifest{Commands: map[string]dagutools.Command{
+		"npx": {Name: "npx", Package: "nodejs/node", Path: shim, TargetPath: target},
+	}}
+	data, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
+	got, err := resolveSkillInstaller(t.TempDir(), map[string]string{
+		"PATH": bin, dagutools.EnvManifest: manifestPath,
+	})
+	require.NoError(t, err)
+	require.Equal(t, target, got)
+}
+
+func TestSkillGitEnvironment(t *testing.T) {
+	t.Parallel()
+	input := []string{"PATH=/bin", "GIT_DIR=/project/.git", "GIT_WORK_TREE=/project", "GIT_COMMON_DIR=/project/.git",
+		"GIT_INDEX_FILE=/project/index", "GIT_OBJECT_DIRECTORY=/project/objects", "GIT_ALTERNATE_OBJECT_DIRECTORIES=/other",
+		"git_dir=/lowercase", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.worktree",
+		"GIT_CONFIG_VALUE_0=/project", "GIT_SSH_COMMAND=ssh"}
+	require.Equal(t, []string{"PATH=/bin", "GIT_SSH_COMMAND=ssh"}, skillGitEnvironment(input))
+}
+
+func TestSkillWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		cd   any
+		fail bool
+	}{
+		{name: "default"},
+		{name: "same absolute", cd: workDir},
+		{name: "same relative", cd: "."},
+		{name: "different absolute", cd: t.TempDir(), fail: true},
+		{name: "different relative", cd: "subdirectory", fail: true},
+		{name: "multiple values", cd: []string{".", "other"}, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}} {
+				cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: tc.cd}}
+				err := validateSkillWorkingDirectory(cfg, workDir)
+				if tc.fail {
+					require.ErrorContains(t, err, "working_dir")
+				} else {
+					require.NoError(t, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSkillWorkingDirectoryRejectsFallbackBeforeExecution(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{WorkingDir: t.TempDir()}
+	step := ir.Step{
+		Name:     "implement",
+		Commands: []ir.CommandEntry{{Command: "Implement"}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "harness",
+			Config: map[string]any{
+				"provider": "claude",
+				"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
+				"fallback": []map[string]any{{"provider": "opencode", "managed": false, "dir": t.TempDir()}},
+			},
+		},
+	}
+	ctx := newHarnessTestContext(t, dag, step)
+	_, err := newHarness(ctx, step)
+	require.ErrorContains(t, err, "working_dir")
+}
+
+func TestStoppedHostHarnessPreservesExitCode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		intent cmdutil.TerminationIntent
+		code   int
+	}{
+		{name: "graceful", intent: cmdutil.TerminationFromSignal(syscall.SIGTERM), code: 143},
+		{name: "forced", intent: cmdutil.ForceTermination(), code: 137},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &harnessExecutor{configs: []providerConfig{{name: "codex"}, {name: "claude"}}}
+			require.NoError(t, e.Stop(tc.intent))
+			ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+			require.ErrorIs(t, e.Run(ctx), context.Canceled)
+			require.Equal(t, tc.code, e.ExitCode())
+		})
+	}
+}

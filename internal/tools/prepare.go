@@ -45,6 +45,12 @@ func ValidateDAGSupported(dag *ir.DAG) error {
 	if dag.Container != nil {
 		return fmt.Errorf("tools are not supported with DAG-level container yet")
 	}
+	// Skill provisioning consumes this inferred dependency only on host-local
+	// harness steps (validated by spec and runtime). Unrelated container/remote
+	// steps need not use it. Explicit DAG-wide tools retain the old restriction.
+	if dag.Tools.HasOnlyInferredHarnessSkills() {
+		return nil
+	}
 	for _, step := range dag.Steps {
 		if step.Container != nil {
 			return fmt.Errorf("tools are not supported with step container %q yet", step.Name)
