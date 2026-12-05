@@ -174,6 +174,10 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// NewContext took the profile lock and the start lock of a socket server.
+	profile := ctx.profile
+	defer profile.release()
+
 	// Create a signal-aware context for services
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
@@ -247,7 +251,15 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	if cloudAccess != nil {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
-	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
+	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
+	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
+		profile.started()
+		// Quiet and headless servers print no banner.
+		if printBanner != nil {
+			printBanner(url)
+		}
+	}))
+	serverOpts = append(serverOpts, profile.serverOptions()...)
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	// The server is listed before its cache opens any store, so a delete
@@ -293,7 +305,8 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
-	err = restartExit(server.Serve(serviceCtx))
+	// The listeners close under the start lock, which release frees.
+	err = restartExit(server.Serve(profile.webContext(serviceCtx, serviceStopTimeout)))
 	stop() // Let a second SIGINT end deferred cleanup; SIGTERM stays absorbed.
 	if err != nil {
 		return fmt.Errorf("failed to start server: %w", withPortInUseHint(err, webPortInUseHint))

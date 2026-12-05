@@ -5,6 +5,7 @@ package spec110_desktop_mode
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -129,9 +130,16 @@ func (d *desktopInstall) startAll(t *testing.T) string {
 	return ""
 }
 
-// call sends body as JSON, decodes the answer into out when it is not nil,
-// and returns the status code, or zero when the request fails.
+// call sends body as JSON without a credential; see send.
 func call(t *testing.T, method, url string, body, out any) int {
+	t.Helper()
+	return send(t, http.DefaultClient, method, url, "", body, out)
+}
+
+// send sends body as JSON with client and, unless token is empty, token as
+// the bearer credential. It decodes a successful answer into out when out is
+// not nil, and returns the status code, or zero when the request fails.
+func send(t *testing.T, client *http.Client, method, url, token string, body, out any) int {
 	t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -139,17 +147,22 @@ func call(t *testing.T, method, url string, body, out any) int {
 		require.NoError(t, err)
 		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, url, reader)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	if out != nil && resp.StatusCode == http.StatusOK {
+	if out != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		require.NoError(t, json.Unmarshal(data, out), "%s", data)
 	}
 	return resp.StatusCode

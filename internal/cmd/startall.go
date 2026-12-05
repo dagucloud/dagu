@@ -252,6 +252,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	}))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
+	serverOpts = append(serverOpts, profile.serverOptions()...)
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
