@@ -146,8 +146,8 @@ type Step struct {
 	// key").
 	Untrusted bool `json:"untrusted,omitempty"`
 	// UntrustedKey is the value of the key untrusted that the author wrote, or nil
-	// when the key is absent. The loader reads it once to set Untrusted for the
-	// whole DAG, and then clears it. It is not stored.
+	// when the key is absent. The loader reads it to set Untrusted for the whole
+	// DAG. It is not stored.
 	UntrustedKey *bool `json:"-"`
 }
 

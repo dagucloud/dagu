@@ -5,6 +5,7 @@ package spec_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -1893,4 +1894,22 @@ steps:
 	assert.False(t, dag.Steps[2].Untrusted)
 	assert.False(t, dag.Steps[3].Untrusted)
 	assert.True(t, dag.SecretStepScope, "the marked step makes the step scope")
+}
+
+// A handler of the base config keeps the key untrusted that it was written
+// with, so untrusted: false keeps it trusted in a DAG with an agent.run step.
+func TestStepTrustAgentDefaultBaseHandler(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("steps:"+trustAgentStep),
+		spec.WithBaseConfigContent([]byte(`
+handler_on:
+  exit:
+    untrusted: false
+    run: echo exit
+`)), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	requireRefusedOnly(t, errors.Join(dag.BuildErrors...))
+	require.NotNil(t, dag.HandlerOn.Exit)
+	assert.False(t, dag.HandlerOn.Exit.IsUntrusted())
 }

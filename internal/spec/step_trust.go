@@ -62,15 +62,15 @@ func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
 // setEffectiveTrust gives each step its effective value of Untrusted (Spec 103,
 // "Default of the key"). In a DAG that has an agent.run step, a step that runs a
 // process is untrusted, unless it has untrusted: false. Secrets do not change
-// the default. In another DAG, the key decides alone. The function clears
-// UntrustedKey, so the built DAG holds only the effective value.
+// the default. In another DAG, the key decides alone.
 func setEffectiveTrust(dag *ir.DAG) {
-	agentDAG := dag.HasAgentRunStep()
+	if !dag.HasAgentRunStep() {
+		return
+	}
 	eachTrustStep(dag, func(_ string, step *ir.Step) {
-		if agentDAG && step.UntrustedKey == nil && runsLocalProcess(step) {
+		if step.UntrustedKey == nil && runsLocalProcess(step) {
 			step.Untrusted = true
 		}
-		step.UntrustedKey = nil
 	})
 }
 
@@ -242,7 +242,7 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	var errs ir.ErrorList
 	// These checks need the key as written, before setEffectiveTrust gives the
-	// default of a DAG with an agent.run step and clears the key.
+	// default of a DAG with an agent.run step.
 	secretsDefault := stepsWithSecretsAndDefaultTrust(dag)
 	for _, ts := range trustSteps(dag) {
 		step := ts.step
