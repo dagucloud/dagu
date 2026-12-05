@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func TestLaunchRecord(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, filepath.Join(folder.Path(), id.Key()+".launch-1.launch.json"), path)
-	data, err := os.ReadFile(path) //nolint:gosec // test-owned file
+	data, err := fileutil.ReadFile(path)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"launchId":"launch-1","pid":4242}`, string(data))
 	if runtime.GOOS != "windows" {
