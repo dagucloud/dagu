@@ -96,12 +96,12 @@ pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
 
 /// Creates folder and its missing parents. They inherit the Desktop
 /// folder's access, which only the user, SYSTEM, and administrators have.
-pub(super) fn create_private_dir(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 
 /// Returns options that create files with the access of their folder.
-pub(super) fn private_options() -> OpenOptions {
+pub(crate) fn private_options() -> OpenOptions {
     OpenOptions::new()
 }
 
@@ -120,7 +120,7 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Reports whether the process pid runs.
-pub(super) fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     // SAFETY: the handle, if any, is owned below.
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
     if handle.is_null() {

@@ -20,6 +20,9 @@ const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
 const ENABLED: &str = "enabled";
 const OPEN_AT_LOGIN: &str = "openAtLogin";
+const PROFILE: &str = "profile";
+const PROFILE_ID: &str = "id";
+const DESKTOP_USER: &str = "desktopUser";
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -70,9 +73,12 @@ pub(crate) struct DesktopUser {
 /// What the host passes the service of the desktop profile.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Profile {
+    /// The profile ID that `dagu desktop report` printed, which only the app
+    /// reads.
+    pub(crate) id: Option<String>,
     /// The profile's folders by `paths.*` setting, which `dagu` applies.
     #[serde(default)]
-    pub(super) paths: BTreeMap<String, String>,
+    pub(crate) paths: BTreeMap<String, String>,
     /// Non-secret `DAGU_*` settings, by variable name.
     #[serde(default)]
     pub(super) environment: BTreeMap<String, String>,
@@ -150,6 +156,17 @@ pub(crate) fn set_open_at_login(settings: &mut Map<String, Value>, enabled: bool
     settings.insert(OPEN_AT_LOGIN.to_owned(), enabled.into());
 }
 
+/// Records profile as the desktop profile. A binding of the desktop user
+/// names the users folder of the profile, so it goes when the profile ID
+/// changes.
+pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
+    let id = |profile: Option<&Value>| profile.and_then(|profile| profile.get(PROFILE_ID)).cloned();
+    if id(settings.get(PROFILE)) != id(Some(&profile)) {
+        settings.remove(DESKTOP_USER);
+    }
+    settings.insert(PROFILE.to_owned(), profile);
+}
+
 /// Records port as the port of the service, unless one is recorded.
 pub(super) fn keep_first_port(settings: &mut Map<String, Value>, port: u16) -> bool {
     if settings.get(PORT).is_some_and(|port| !port.is_null()) {
@@ -161,7 +178,7 @@ pub(super) fn keep_first_port(settings: &mut Map<String, Value>, port: u16) -> b
 
 /// Records fingerprint as the store key fingerprint of data_dir, unless one
 /// is recorded for it (Spec 110).
-pub(super) fn keep_store_key(
+pub(crate) fn keep_store_key(
     settings: &mut Map<String, Value>,
     data_dir: &str,
     fingerprint: &str,

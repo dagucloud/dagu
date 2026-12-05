@@ -153,7 +153,8 @@ pub(super) fn service_env(
     env
 }
 
-fn is_dagu_variable(name: &OsStr) -> bool {
+/// Reports whether Dagu reads the variable name.
+pub(crate) fn is_dagu_variable(name: &OsStr) -> bool {
     let Some(prefix) = name.as_encoded_bytes().get(..DAGU_PREFIX.len()) else {
         return false;
     };
@@ -247,7 +248,7 @@ pub(super) fn free_port_or_any(preferred: u16) -> u16 {
 }
 
 /// Returns the port of a URL such as `http://127.0.0.1:8080/dagu`.
-pub(super) fn url_port(url: &str) -> Option<u16> {
+pub(crate) fn url_port(url: &str) -> Option<u16> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split('/').next()?;
     authority.rsplit_once(':')?.1.parse().ok()

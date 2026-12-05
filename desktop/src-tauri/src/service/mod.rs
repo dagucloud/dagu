@@ -17,6 +17,7 @@
 //! service without ending its runs.
 
 pub(crate) mod credentials;
+pub(crate) mod environment;
 mod ipc;
 mod launch;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -31,9 +32,10 @@ use std::path::{Path, PathBuf};
 
 use credentials::Keychain;
 pub(crate) use ipc::{NOT_RUNNING, send};
-pub(crate) use os::desktop_folder;
+pub(crate) use launch::{is_dagu_variable, url_port};
 #[cfg(unix)]
 pub(crate) use os::{account_home, connect_as_user, owned_folder};
+pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
 use supervisor::Supervisor;
 pub(crate) use supervisor::{Command, State, Status};
 
