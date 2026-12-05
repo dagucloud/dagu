@@ -117,7 +117,12 @@ func runDesktopReport(cmd *cobra.Command, _ []string) error {
 // once and writes nothing.
 func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string) (*desktopReport, error) {
 	configFile := profileConfigFile(cfg)
-	profileID, err := desktop.ProfileID(cfg.Paths.DataDir, cfg.Paths.DAGsDir, cfg.Paths.UsersDir, configFile)
+	profileID, err := desktop.NewProfileID(desktop.ProfilePaths{
+		DataDir:    cfg.Paths.DataDir,
+		DAGsDir:    cfg.Paths.DAGsDir,
+		UsersDir:   cfg.Paths.UsersDir,
+		ConfigFile: configFile,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("compute the profile ID: %w", err)
 	}
@@ -135,9 +140,13 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string)
 	if err != nil {
 		return nil, err
 	}
+	key, err := crypto.LookupKey(cfg.Paths.DataDir)
+	if err != nil {
+		return nil, err
+	}
 	var fingerprint *string
-	if key := crypto.LookupKey(cfg.Paths.DataDir); key != "" {
-		value := crypto.KeyFingerprint(key)
+	if key != "" {
+		value := crypto.Fingerprint(key)
 		fingerprint = &value
 	}
 	var legacyFlagsDir *string
@@ -152,7 +161,7 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, environ []string)
 	}
 	env := config.SortProfileEnv(environ)
 	return &desktopReport{
-		ProfileID:             profileID,
+		ProfileID:             string(profileID),
 		ConfigFile:            configFile,
 		Paths:                 config.ProfilePaths(cfg.Paths),
 		BasePath:              basePath,

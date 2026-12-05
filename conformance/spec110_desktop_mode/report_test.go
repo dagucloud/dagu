@@ -80,8 +80,10 @@ func TestDesktopReport(t *testing.T) {
 	assert.Equal(t, home, report.Kept["DAGU_HOME"])
 	assert.Subset(t, report.Credentials, []string{"DAGU_AUTH_TOKEN_SECRET", "DAGU_ENCRYPTION_KEY", "DAGU_SECRETS_VAULT_ADDRESS"})
 	assert.Contains(t, report.Unsupported, "DAGU_EXPERIMENT")
+	// A recorded fingerprint must stay valid across versions, so the value
+	// for a known key is fixed.
 	require.NotNil(t, report.StoreKeyFingerprint)
-	assert.NotEmpty(t, *report.StoreKeyFingerprint)
+	assert.Equal(t, "1096651e3cbc7b3c7ae94bd6c9d855b5078c9d53b8cb5fcf04fd63698f1c7854", *report.StoreKeyFingerprint)
 	assert.Equal(t, eligibility{Verdict: "window", Reason: "setup"}, report.Eligibility)
 	for _, value := range secrets {
 		result.ExpectStdoutNotContains(value)
