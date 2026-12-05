@@ -121,3 +121,22 @@ func TestExposedCredential(t *testing.T) {
 	_, exposed = env.ExposedCredential(`{"paths.log_dir": "/work/logs"}`)
 	assert.False(t, exposed)
 }
+
+// TestExposedCredentialPasswordForms shows a password found when it ends in a
+// colon, which the user part must not take, and in the form Load gives it
+// when it expands a $VAR.
+func TestExposedCredentialPasswordForms(t *testing.T) {
+	t.Setenv("REPORT_TOKEN", "expanded-2")
+	env := SortProfileEnv([]string{
+		"DAGU_LOG_DIR=https://dagu:colon-1:@example.com/logs",
+		"DAGU_HOME=https://dagu:${REPORT_TOKEN}@example.com/home",
+	})
+
+	name, exposed := env.ExposedCredential("/work/https:/dagu:colon-1:@example.com/logs")
+	assert.True(t, exposed)
+	assert.Equal(t, "DAGU_LOG_DIR", name)
+
+	name, exposed = env.ExposedCredential("/work/https:/dagu:expanded-2@example.com/home")
+	assert.True(t, exposed)
+	assert.Equal(t, "DAGU_HOME", name)
+}

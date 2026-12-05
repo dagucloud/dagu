@@ -139,8 +139,7 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 // paths that a desktop profile records: every one that has a value, except
 // paths.executable, the deprecated paths.docs_dir, and the folders that
 // follow paths.data_dir unless the configuration sets them. Setting one of
-// those moves where projects keep their runs and ends the fallback to legacy
-// suspend flags.
+// those changes how Dagu reads it, such as where projects keep their runs.
 func ProfilePaths(paths PathsConfig) map[string]string {
 	values := pathSettingValues(paths)
 	delete(values, "paths.executable")

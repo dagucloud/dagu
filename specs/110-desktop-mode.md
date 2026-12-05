@@ -574,9 +574,10 @@ login shell on first start and records what it needs.
   flags and environment.
 - It only reads: it creates no folder or file, generates no key, migrates
   nothing, and opens no listener.
-- It prints no value of a credential. When a path it would print shows the
-  password of a URL that a `DAGU_*` variable holds, it exits with code 1
-  and the message of [Messages](#messages), and prints no report.
+- It prints no value of a credential. When a path it would print, in the
+  report or in an error, shows the password of a URL that a `DAGU_*`
+  variable holds, it exits with code 1 and the message of
+  [Messages](#messages), and prints no report.
 - A configuration error exits with code 1 and the error, as other commands
   do.
 
@@ -604,7 +605,7 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those moves where projects keep their runs and ends the fallback to legacy suspend flags |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
 | `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |

@@ -6,6 +6,7 @@ package config
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,12 +30,13 @@ type ProfileEnv struct {
 }
 
 // urlWithPassword matches a URL whose user information holds a password,
-// such as https://user:token@example.com. The user information ends at the
-// last @ of the authority, as URL parsers take it, so it may hold an @.
-var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/?#\s]*:([^/?#\s]*)@`)
+// such as https://user:token@example.com, and captures the password. As URL
+// parsers take it, the user ends at the first colon and the password at the
+// last @ of the authority, so either may hold an @.
+var urlWithPassword = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^:/?#\s]*:([^/?#\s]*)@`)
 
-// ExposedCredential returns the variable whose URL password the JSON text
-// holds, as written or escaped, such as in a path that Load resolved from a
+// ExposedCredential returns the variable whose URL password text holds, as
+// written or escaped for JSON, such as in a path that Load resolved from a
 // variable holding a URL. It returns false when text holds none.
 func (e ProfileEnv) ExposedCredential(text string) (string, bool) {
 	for _, name := range slices.Sorted(maps.Keys(e.passwords)) {
@@ -102,8 +104,11 @@ func SortProfileEnv(environ []string) ProfileEnv {
 		kind, read := readable[key]
 		urls := urlWithPassword.FindAllStringSubmatch(value, -1)
 		for _, url := range urls {
-			if url[1] != "" {
-				env.passwords[name] = append(env.passwords[name], url[1])
+			// Load expands a $VAR in a path, so the expanded password can show.
+			for _, password := range []string{url[1], os.ExpandEnv(url[1])} {
+				if password != "" && !slices.Contains(env.passwords[name], password) {
+					env.passwords[name] = append(env.passwords[name], password)
+				}
 			}
 		}
 		switch {

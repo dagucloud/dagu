@@ -102,25 +102,34 @@ func runDesktopReport(cmd *cobra.Command, _ []string) error {
 	// Load makes path variables absolute in the environment, which can
 	// break a URL apart, so the report sorts them as the process got them.
 	env := config.SortProfileEnv(os.Environ())
-	cfg, _, err := loadCommandConfig(cmd, nil, config.WithoutDesktopProfile())
-	if err != nil {
-		return err
-	}
-	report, err := newDesktopReport(cmd.Context(), cfg, env)
-	if err != nil {
-		return err
-	}
-	out, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return err
-	}
+	out, err := desktopReportJSON(cmd, env)
 	// A folder that Load resolved from a variable holding a URL with a
-	// password would show the password.
+	// password would show the password, in the report or in an error.
 	if name, exposed := env.ExposedCredential(string(out)); exposed {
 		return fmt.Errorf("%s holds a URL with a password, which the profile would show: remove it from the environment", name)
 	}
+	if err != nil {
+		if name, exposed := env.ExposedCredential(err.Error()); exposed {
+			return fmt.Errorf("%s holds a URL with a password, which the profile would show: remove it from the environment", name)
+		}
+		return err
+	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(out))
 	return err
+}
+
+// desktopReportJSON returns the report of the profile that cmd resolves, as
+// indented JSON.
+func desktopReportJSON(cmd *cobra.Command, env config.ProfileEnv) ([]byte, error) {
+	cfg, _, err := loadCommandConfig(cmd, nil, config.WithoutDesktopProfile())
+	if err != nil {
+		return nil, err
+	}
+	report, err := newDesktopReport(cmd.Context(), cfg, env)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(report, "", "  ")
 }
 
 // newDesktopReport returns the report of the profile of cfg, which was
