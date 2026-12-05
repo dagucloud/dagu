@@ -503,6 +503,15 @@ steps:
     with:
       prompt: hi
 `, `field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"agent.run step", secrets + `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      dags: [{ name: lookup, params: { AUTH: '${TOKEN}' } }]
+`, `field 'steps[0].with.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
