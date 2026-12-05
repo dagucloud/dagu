@@ -649,6 +649,27 @@ steps:
 			wants: []string{"field 'steps[0].foreach.steps[0].action': agent.run is not supported in a step of foreach.steps"},
 		},
 		{
+			// The default makes the body step producer untrusted, and a later
+			// body step can refer to its output (Spec 018).
+			name: "output of a body step untrusted by default in a later body step",
+			yaml: `
+steps:` + trustAgentStep + `
+  - id: each
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
+          outputs:
+            - name: verdict
+        - id: consumer
+          depends: [producer]
+          run: echo '${steps.producer.outputs.verdict}'
+`,
+			wants: []string{"field 'steps[1].foreach.steps[1].run'", `data of the untrusted step "producer"`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
@@ -2048,4 +2069,34 @@ harnesses:
 			}
 		})
 	}
+}
+
+// The output of a body step is data of an untrusted step only in its own body
+// (Spec 018, "Body Step Scope"): a step of the same name in another body that
+// runs no process stays trusted.
+func TestStepTrustBodyOutputScope(t *testing.T) {
+	t.Parallel()
+
+	_, err := loadAgentRun(t, t.TempDir(), "steps:"+trustAgentStep+`
+  - id: first
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
+          outputs:
+            - name: verdict
+  - id: second
+    depends: [code]
+    foreach:
+      items: [a]
+      steps:
+        - id: producer
+          call: child-dag
+        - id: consumer
+          depends: [producer]
+          run: echo '${steps.producer.outputs.verdict}'
+`)
+	requireRefusedOnly(t, err)
 }
