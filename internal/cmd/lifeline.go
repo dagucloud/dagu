@@ -73,16 +73,16 @@ func watchLifeline(r io.Reader) <-chan struct{} {
 // signal. The service watches from before it waits for anything, until it
 // exits, so that no stop is lost between its startup and its services.
 func watchStop(ctx context.Context, lifeline <-chan struct{}) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancelCause(ctx)
+	closed, cancel := context.WithCancelCause(ctx)
 	go func() {
 		select {
 		case <-lifeline:
 			cancel(errLifelineClosed)
-		case <-ctx.Done():
+		case <-closed.Done():
 		}
 	}()
-	ctx, stopSignals := notifyShutdownContext(ctx, shutdownSignals...)
-	return ctx, func() {
+	stopping, stopSignals := notifyShutdownContext(closed, shutdownSignals...)
+	return stopping, func() {
 		stopSignals()
 		cancel(nil)
 	}
