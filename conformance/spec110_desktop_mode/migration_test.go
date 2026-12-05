@@ -37,11 +37,12 @@ type migrationHealth struct {
 }
 
 // TestMigrationWaitsForRuns shows the desktop service that finds state to
-// migrate while a run runs. It cancels no run: it answers health on TCP and
-// on the socket with the run it waits for, and every other request with 503,
-// while the desktop CLI refuses to migrate. Closing the lifeline ends the
-// wait with nothing migrated. The next service migrates once the run
-// finishes, and the run has succeeded.
+// migrate while a run runs. It cancels no run: it reports on its report pipe
+// and answers health on TCP and on the socket with the run it waits for, and
+// every other request with 503, while the desktop CLI refuses to migrate.
+// Closing the lifeline ends the wait with nothing migrated. The next service,
+// on port 0, migrates once the run finishes and serves at the URL it
+// reported while it waited, and the run has succeeded.
 func TestMigrationWaitsForRuns(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -65,11 +66,15 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
 
 	port := harness.FreePort(t)
-	service, lifeline := install.startDesktopService(t, migrationEnv(port))
+	service, lifeline, pipe := install.startReportingService(t, migrationEnv(port))
+	report := decodeLaunchReport(t, readPipe(t, pipe))
+	require.NotNil(t, report.URL)
+	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), *report.URL)
+	assert.NotEmpty(t, report.StoreKeyFingerprint)
 	waiting := func(h migrationHealth) bool { return h.Migration.Phase == "waiting-for-runs" }
 	overTCP := pollHealth(t, service, http.DefaultClient, apiURL(port), waiting)
 	assert.Equal(t, "migrating", overTCP.Status)
-	assert.NotEmpty(t, overTCP.InstanceID)
+	assert.Equal(t, report.InstanceID, overTCP.InstanceID)
 	assert.Equal(t, p.id(t), overTCP.ProfileID)
 	assert.Equal(t, "closed", overTCP.Admission)
 	assert.NotEmpty(t, overTCP.AdmissionReason)
@@ -84,12 +89,14 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	requireExit(t, service, 0)
 	install.run(t, projectsEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
 
-	port = harness.FreePort(t)
-	service, lifeline = install.startDesktopService(t, migrationEnv(port))
-	pollHealth(t, service, http.DefaultClient, apiURL(port), waiting)
+	service, lifeline, pipe = install.startReportingService(t, migrationEnv(0))
+	report = decodeLaunchReport(t, readPipe(t, pipe))
+	require.NotNil(t, report.URL)
+	api := *report.URL + "/api/v1"
+	pollHealth(t, service, http.DefaultClient, api, waiting)
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
 	requireExit(t, run, 0)
-	pollHealth(t, service, http.DefaultClient, apiURL(port), func(h migrationHealth) bool { return h.Status == "healthy" })
+	pollHealth(t, service, http.DefaultClient, api, func(h migrationHealth) bool { return h.Status == "healthy" })
 	result = install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "Succeeded")
