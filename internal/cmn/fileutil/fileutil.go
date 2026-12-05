@@ -323,17 +323,38 @@ func CreateTempDAGFile(subDir, dagName string, yamlData []byte, extraDocs ...[]b
 // the destination contains the complete new contents after a process or host
 // crash, provided the underlying filesystem honors fsync.
 func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true)
+}
+
+// CreateTempFunc creates a temporary file the way os.CreateTemp does.
+type CreateTempFunc func(dir, pattern string) (*os.File, error)
+
+// WriteFileAtomicNoDirSync replaces filePath with data like WriteFileAtomic,
+// but does not fsync the parent directory. The new contents are synced to
+// disk before the rename, so a reader never sees a partial file, but after a
+// host crash the old file may still be there. Use it for data that is
+// rewritten often and can be rebuilt, such as a heartbeat. createTemp creates
+// the temporary file in the destination directory; pass os.CreateTemp unless a
+// caller needs to wrap it.
+func WriteFileAtomicNoDirSync(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc) error {
+	return writeFileAtomic(filePath, data, perm, createTemp, false)
+}
+
+func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, syncParentDir bool) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
-	tempPath, err := writeSyncedTempFile(dir, base, data, perm)
+	tempPath, err := writeSyncedTempFile(dir, base, data, perm, createTemp)
 	if err != nil {
 		return err
 	}
 
 	if err := ReplaceFile(tempPath, filePath); err != nil {
-		_ = os.Remove(tempPath)
+		_ = Remove(tempPath)
 		return fmt.Errorf("failed to rename %s to %s: %w", tempPath, filePath, err)
+	}
+	if !syncParentDir {
+		return nil
 	}
 	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
@@ -382,7 +403,7 @@ func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) er
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
-	tempPath, err := writeSyncedTempFile(dir, base, data, perm)
+	tempPath, err := writeSyncedTempFile(dir, base, data, perm, os.CreateTemp)
 	if err != nil {
 		return err
 	}
@@ -404,15 +425,22 @@ func RemoveFileDurable(path string) error {
 	return SyncDir(filepath.Dir(path))
 }
 
-func writeSyncedTempFile(dir, base string, data []byte, perm os.FileMode) (string, error) {
-	tempFile, err := os.CreateTemp(dir, base+".tmp.*")
+func writeSyncedTempFile(dir, base string, data []byte, perm os.FileMode, createTemp CreateTempFunc) (string, error) {
+	// Creating a file can hit a sharing violation while another process is
+	// removing or scanning the directory, so retry it like the other ops.
+	var tempFile *os.File
+	err := retryWindowsFileOp(func() error {
+		created, err := createTemp(dir, base+".tmp.*")
+		tempFile = created
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp file in %s: %w", dir, err)
 	}
 	tempPath := tempFile.Name()
 	cleanup := func() {
 		_ = tempFile.Close()
-		_ = os.Remove(tempPath)
+		_ = Remove(tempPath)
 	}
 
 	if _, err := tempFile.Write(data); err != nil {
@@ -428,7 +456,7 @@ func writeSyncedTempFile(dir, base string, data []byte, perm os.FileMode) (strin
 		return "", fmt.Errorf("failed to sync temp file %s: %w", tempPath, err)
 	}
 	if err := tempFile.Close(); err != nil {
-		_ = os.Remove(tempPath)
+		_ = Remove(tempPath)
 		return "", fmt.Errorf("failed to close temp file %s: %w", tempPath, err)
 	}
 	return tempPath, nil
