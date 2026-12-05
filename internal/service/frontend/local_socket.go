@@ -94,9 +94,11 @@ func (srv *Server) startLocalSocket(ctx context.Context) {
 		IdleTimeout:       srv.httpServer.IdleTimeout,
 		WriteTimeout:      srv.httpServer.WriteTimeout,
 	}
-	srv.socketServer = socket
+	served := make(chan struct{})
+	srv.socketServer, srv.socketServed = socket, served
 	logger.Info(ctx, "Serving the local socket", tag.Path(listener.Addr().String()))
 	go func() {
+		defer close(served)
 		if err := socket.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			logger.Warn(ctx, "Local socket unavailable: "+err.Error())
 		}
@@ -110,6 +112,19 @@ func (srv *Server) httpServers() []*http.Server {
 		return []*http.Server{srv.httpServer}
 	}
 	return []*http.Server{srv.httpServer, srv.socketServer}
+}
+
+// awaitLocalSocket waits until the local socket no longer serves, and so has
+// closed its listener and removed the socket, or until ctx ends. A Serve
+// that starts after the shutdown closes the listener itself.
+func (srv *Server) awaitLocalSocket(ctx context.Context) {
+	if srv.socketServed == nil {
+		return
+	}
+	select {
+	case <-srv.socketServed:
+	case <-ctx.Done():
+	}
 }
 
 // shutdownHTTPServers shuts servers down together, so that each stops

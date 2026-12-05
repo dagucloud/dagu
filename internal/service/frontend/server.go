@@ -206,8 +206,10 @@ type Server struct {
 
 	// listenLocalSocket opens the local socket, when the server serves one.
 	listenLocalSocket func(context.Context) (net.Listener, error)
-	// socketServer serves the local socket while it listens.
+	// socketServer serves the local socket while it listens, and
+	// socketServed closes once it stops serving.
 	socketServer *http.Server
+	socketServed chan struct{}
 }
 
 // ServerOption is a functional option for configuring the Server.
@@ -2206,7 +2208,9 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 			}
 		}
 		actions.shutdownHTTP = func(shutdownCtx context.Context) error {
-			return shutdownHTTPServers(shutdownCtx, srv.httpServers())
+			err := shutdownHTTPServers(shutdownCtx, srv.httpServers())
+			srv.awaitLocalSocket(shutdownCtx)
+			return err
 		}
 	}
 	if srv.terminalManager != nil {
