@@ -392,6 +392,17 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
 		"{ provider: codex, prompt: hello, system: " + secret + " }",
+		"{ provider: claude, prompt: hello, tools: " + secret + " }",
+		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
+		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: " + secret + " } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { read: " + secret + " } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: " + secret + " } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: " + secret + " } } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: [ls], bogus: " + secret + " } } } }",
+		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: [{ a: " + secret + " }] } } } }",
+		"{ provider: claude, prompt: hello, dags: [{ name: a, bogus: " + secret + " }] }",
+		"{ provider: claude, prompt: hello, skills: [{ name: " + secret + " }] }",
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), with)
 		require.Error(t, err, with)

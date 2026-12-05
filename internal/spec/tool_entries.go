@@ -240,7 +240,7 @@ func parseAgentTools(with map[string]any, label string) (*toolMap, error) {
 	if raw, present := with["tools"]; present {
 		path := label + ".tools"
 		if _, isList := raw.([]any); isList {
-			return nil, ir.NewValidationError(path, raw,
+			return nil, ir.NewValidationError(path, nil,
 				fmt.Errorf("the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"))
 		}
 		if err := tm.addTools(raw, path); err != nil {
@@ -257,10 +257,10 @@ func (tm *toolMap) addTools(raw any, path string) error {
 	categories := []string{toolCategoryBuiltin}
 	object, ok := raw.(map[string]any)
 	if !ok {
-		return ir.NewValidationError(path, raw,
+		return ir.NewValidationError(path, nil,
 			fmt.Errorf("tools must be a map with the categories %s, got %s", strings.Join(categories, ", "), describeYAMLKind(raw)))
 	}
-	if err := checkClosedKeys(path, object, "the tool map", categories); err != nil {
+	if err := checkClosedKeys(path, object, categories); err != nil {
 		return err
 	}
 	if rawBuiltin, present := object[toolCategoryBuiltin]; present {
@@ -273,13 +273,12 @@ func (tm *toolMap) addTools(raw any, path string) error {
 	return nil
 }
 
-// checkClosedKeys checks the keys of a closed block at path. The error names the
-// first unknown key in sorted order, the block and the valid keys.
-func checkClosedKeys(path string, raw map[string]any, block string, valid []string) error {
+// checkClosedKeys checks the keys of a closed block at path. The error names
+// the first unknown key in sorted order, as unknownEntryKey does.
+func checkClosedKeys(path string, raw map[string]any, valid []string) error {
 	for _, key := range sortedKeys(raw) {
 		if !slices.Contains(valid, key) {
-			return ir.NewValidationError(path+"."+key, raw[key],
-				fmt.Errorf("unknown key %q in %s; valid keys are %s", key, block, strings.Join(valid, ", ")))
+			return unknownEntryKey(path, key, valid)
 		}
 	}
 	return nil
@@ -311,10 +310,10 @@ func describeYAMLKind(value any) string {
 func parseBuiltinTools(raw any, path string) (*ir.BuiltinTools, error) {
 	object, ok := raw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError(path, raw,
+		return nil, ir.NewValidationError(path, nil,
 			fmt.Errorf("builtin must be an object with the keys %s", strings.Join(builtinToolKeys, ", ")))
 	}
-	if err := checkClosedKeys(path, object, "builtin", builtinToolKeys); err != nil {
+	if err := checkClosedKeys(path, object, builtinToolKeys); err != nil {
 		return nil, err
 	}
 	tools := &ir.BuiltinTools{}
@@ -324,7 +323,7 @@ func parseBuiltinTools(raw any, path string) (*ir.BuiltinTools, error) {
 		switch key {
 		case "read", "write", "edit", "search":
 			if on, ok := value.(bool); !ok || !on {
-				return nil, ir.NewValidationError(keyPath, value, fmt.Errorf("%s must be true; omit the key to leave the tool out", key))
+				return nil, ir.NewValidationError(keyPath, nil, fmt.Errorf("%s must be true; omit the key to leave the tool out", key))
 			}
 			switch key {
 			case "read":
@@ -345,7 +344,7 @@ func parseBuiltinTools(raw any, path string) (*ir.BuiltinTools, error) {
 		}
 	}
 	if !tools.Read && !tools.Write && !tools.Edit && !tools.Search && tools.Shell == nil {
-		return nil, ir.NewValidationError(path, raw, fmt.Errorf("builtin selects no tool"))
+		return nil, ir.NewValidationError(path, nil, fmt.Errorf("builtin selects no tool"))
 	}
 	return tools, nil
 }
@@ -354,10 +353,10 @@ func parseBuiltinTools(raw any, path string) (*ir.BuiltinTools, error) {
 func parseBuiltinShell(value any, path string) (*ir.BuiltinShell, error) {
 	object, ok := value.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError(path, value,
+		return nil, ir.NewValidationError(path, nil,
 			fmt.Errorf("shell must be an object with allow and deny; the value true is not valid because it allows every command"))
 	}
-	if err := checkClosedKeys(path, object, "shell", []string{"allow", "deny"}); err != nil {
+	if err := checkClosedKeys(path, object, []string{"allow", "deny"}); err != nil {
 		return nil, err
 	}
 	shell := &ir.BuiltinShell{}
@@ -368,13 +367,13 @@ func parseBuiltinShell(value any, path string) (*ir.BuiltinShell, error) {
 		}
 		list, ok := raw.([]any)
 		if !ok {
-			return nil, ir.NewValidationError(path+"."+key, raw, fmt.Errorf("%s must be a list of command patterns", key))
+			return nil, ir.NewValidationError(path+"."+key, nil, fmt.Errorf("%s must be a list of command patterns", key))
 		}
 		patterns := make([]string, 0, len(list))
 		for i, item := range list {
 			pattern, ok := item.(string)
 			if !ok || strings.TrimSpace(pattern) == "" || strings.TrimSpace(pattern) == "*" {
-				return nil, ir.NewValidationError(fmt.Sprintf("%s.%s[%d]", path, key, i), item,
+				return nil, ir.NewValidationError(fmt.Sprintf("%s.%s[%d]", path, key, i), nil,
 					fmt.Errorf("a command pattern must be a command prefix; an empty pattern and * are not valid"))
 			}
 			patterns = append(patterns, strings.TrimSpace(pattern))
@@ -386,7 +385,7 @@ func parseBuiltinShell(value any, path string) (*ir.BuiltinShell, error) {
 		}
 	}
 	if len(shell.Allow) == 0 {
-		return nil, ir.NewValidationError(path+".allow", object["allow"],
+		return nil, ir.NewValidationError(path+".allow", nil,
 			fmt.Errorf("shell needs allow, a non-empty list of command patterns"))
 	}
 	return shell, nil
