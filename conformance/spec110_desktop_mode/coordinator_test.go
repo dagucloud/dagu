@@ -102,6 +102,36 @@ func TestCoordinatorBuiltinTLSOnly(t *testing.T) {
 	assert.Empty(t, workers.Errors, "the server did not reach the coordinator")
 }
 
+// TestCoordinatorDesktopCLI shows the desktop CLI reaching the coordinator of
+// the desktop service at the address of the service's private discovery
+// record: dagu start of a DAG with a worker selector gets the coordinator's
+// answer that no worker is available, where a CLI that finds no coordinator
+// says so.
+func TestCoordinatorDesktopCLI(t *testing.T) {
+	t.Parallel()
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	writeFile(t, filepath.Join(p.dagsDir, "remote.yaml"),
+		"worker_selector:\n  gpu: \"true\"\nsteps:\n  - id: hello\n    run: echo hello\n")
+	server := install.dagu.StartWithEnv(append([]string{
+		"DAGU_COORDINATOR_ENABLED=true",
+		"DAGU_COORDINATOR_PORT=" + strconv.Itoa(harness.FreePort(t)),
+		// A dispatch that no worker can take fails at once.
+		"DAGU_COORDINATOR_WORKER_WAIT_TIMEOUT=0s",
+	}, install.env...), startAllArgs(harness.FreePort(t))...)
+	waitForOutput(t, server, serverListening, servingBuiltinTLSOnly)
+	records := filepath.Join(install.folder, runtimeFolder, "web-servers")
+	require.Eventually(t, func() bool {
+		entries, err := os.ReadDir(records)
+		return err == nil && len(entries) > 0
+	}, harness.WaitTimeout(t), 50*time.Millisecond, "no private discovery record")
+
+	result := install.run(t, nil, "start", "remote")
+
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains("no available workers")
+}
+
 // TestCoordinatorRefused shows the desktop service exiting before it opens
 // a listener when its coordinator would serve own certificates or listen
 // beyond this computer.

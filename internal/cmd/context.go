@@ -294,10 +294,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 		}, nil
 	}
-	// A run that the desktop service launched reaches its coordinator.
+	// A run that the desktop service launched reaches its coordinator, and
+	// the desktop CLI the one its private discovery record names.
 	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
 	if err != nil {
 		return nil, err
+	}
+	if desktopCoord == nil {
+		desktopCoord = recordedDesktopCoordinator(ctx, cfg, commandName)
 	}
 	// Only a local context calls the coordinator. start-all logs the line
 	// once its coordinator has published the CA certificate, dagu worker

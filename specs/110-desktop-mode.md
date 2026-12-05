@@ -25,7 +25,7 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | [Migration Wait](#migration-wait) | D16 | Not implemented |
 | [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
 | [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
-| [Coordinator](#coordinator) | D20 | Not implemented |
+| [Coordinator](#coordinator) | D20 | Implemented |
 | [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
 
 Until a part lands, its flags, keys, files, routes, and fields have no

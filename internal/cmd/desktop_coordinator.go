@@ -9,11 +9,16 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/discovery"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -30,10 +35,14 @@ const (
 
 // desktopCoordinator is the coordinator of the Dagu Desktop service. It does
 // not register in the service registry: the service's clients, and the runs
-// the service launches, reach it at the address it listens on.
+// the service launches, reach it at the address it listens on, and the
+// desktop CLI at the address a private discovery record names.
 type desktopCoordinator struct {
-	// member is its entry for clients, once it listens.
+	// member is its entry for clients, once it is known.
 	member atomic.Pointer[serviceregistry.HostInfo]
+	// find, when set, finds the entry the first time a client needs it.
+	find     func() *serviceregistry.HostInfo
+	findOnce sync.Once
 }
 
 // desktopServiceError is a setting that the desktop service refuses, with
@@ -88,23 +97,82 @@ func desktopCoordinatorAt(address string) (*desktopCoordinator, error) {
 	if address == "" {
 		return nil, nil
 	}
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, fmt.Errorf("coordinator of the Dagu Desktop service: %w", err)
-	}
-	number, err := strconv.Atoi(port)
+	member, err := desktopMemberAt(address)
 	if err != nil {
 		return nil, fmt.Errorf("coordinator of the Dagu Desktop service: %w", err)
 	}
 	coord := &desktopCoordinator{}
-	coord.member.Store(&serviceregistry.HostInfo{
+	coord.member.Store(member)
+	return coord, nil
+}
+
+// recordedDesktopCoordinator returns, for the desktop CLI, the coordinator
+// that a private discovery record of a server of the profile of cfg names,
+// read the first time a client needs it. It returns nil outside desktop
+// mode and for the commands that serve or launch runs, which find the
+// coordinator as other installs do.
+func recordedDesktopCoordinator(ctx context.Context, cfg *config.Config, command string) *desktopCoordinator {
+	if cfg.Desktop == nil || launchesRuns(command) || command == "coordinator" {
+		return nil
+	}
+	return &desktopCoordinator{find: func() *serviceregistry.HostInfo {
+		member, err := findRecordedCoordinator(cfg)
+		if err != nil {
+			logger.Debug(ctx, "No coordinator of the Dagu Desktop service", tag.Error(err))
+		}
+		return member
+	}}
+}
+
+// findRecordedCoordinator returns the coordinator that a private discovery
+// record of a running server of the profile of cfg names, or nil.
+func findRecordedCoordinator(cfg *config.Config) (*serviceregistry.HostInfo, error) {
+	id, err := profileID(cfg)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := desktop.OpenExistingRuntimeFolder()
+	if err != nil || folder == nil {
+		return nil, err
+	}
+	records, err := discovery.Private(folder.Path()).Running(string(id))
+	for _, record := range records {
+		if record.Coordinator != "" {
+			return desktopMemberAt(record.Coordinator)
+		}
+	}
+	return nil, err
+}
+
+// desktopMemberAt returns the entry of the desktop coordinator at address.
+func desktopMemberAt(address string) (*serviceregistry.HostInfo, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil {
+		return nil, err
+	}
+	return &serviceregistry.HostInfo{
 		ID:     address,
 		Host:   host,
 		Port:   number,
 		Status: serviceregistry.ServiceStatusActive,
 		TLS:    serviceregistry.TLSBuiltin,
-	})
-	return coord, nil
+	}, nil
+}
+
+// current returns its entry, or nil while it is not known.
+func (c *desktopCoordinator) current() *serviceregistry.HostInfo {
+	if c.find != nil {
+		c.findOnce.Do(func() {
+			if member := c.find(); member != nil {
+				c.member.Store(member)
+			}
+		})
+	}
+	return c.member.Load()
 }
 
 // listening records that the coordinator, whose instance ID is id, listens
@@ -189,7 +257,7 @@ func (r desktopCoordinatorRegistry) GetServiceMembers(ctx context.Context, name 
 	if name != serviceregistry.ServiceNameCoordinator {
 		return r.ServiceRegistry.GetServiceMembers(ctx, name)
 	}
-	if member := r.coordinator.member.Load(); member != nil {
+	if member := r.coordinator.current(); member != nil {
 		return []serviceregistry.HostInfo{*member}, nil
 	}
 	return nil, nil
