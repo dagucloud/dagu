@@ -922,9 +922,10 @@ func TestRemoteSkillDownloadBodyAfterHeaders(t *testing.T) {
 	// The client waits for its body to end even after the deadline, so the
 	// deadline also ends the body.
 	context.AfterFunc(ctx, func() { _ = bodyWriter.CloseWithError(ctx.Err()) })
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL+"/api/v1/skills-download?remoteNode=edge", bodyReader)
+	// The head is readable at once; only the rest waits for the headers.
+	body := io.MultiReader(strings.NewReader(head), bodyReader)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL+"/api/v1/skills-download?remoteNode=edge", body)
 	require.NoError(t, err)
-	go func() { _, _ = bodyWriter.Write([]byte(head)) }()
 	resp, err := proxy.Client().Do(request)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()

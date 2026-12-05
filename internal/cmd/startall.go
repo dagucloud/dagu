@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -241,7 +242,15 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	defer unregister()
+	// A server still serving when start-all gives up waiting may still be
+	// draining project git pulls, so it stays listed; its entry goes stale
+	// once the process ends, and no delete overlaps the pulls.
+	var serving atomic.Bool
+	defer func() {
+		if !serving.Load() {
+			unregister()
+		}
+	}()
 	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
@@ -331,7 +340,10 @@ func runStartAll(ctx *Context, _ []string) error {
 			tag.Host(serviceCtx.Config.Server.Host),
 			tag.Port(serviceCtx.Config.Server.Port),
 		)
-		if err := server.Serve(serviceCtx); err != nil {
+		serving.Store(true)
+		err := server.Serve(serviceCtx)
+		serving.Store(false)
+		if err != nil {
 			select {
 			case errCh <- fmt.Errorf("server failed: %w", withPortInUseHint(err, webPortInUseHint)):
 			default:

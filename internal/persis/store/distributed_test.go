@@ -1383,6 +1383,7 @@ func TestDispatchTaskStore_ReleaseClaimRejectsMissingAndMalformedClaim(t *testin
 
 func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -1406,7 +1407,7 @@ func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testi
 	putPendingDuplicateFromClaim(t, col, claimed.ClaimToken)
 	waitDispatchIndexReconcileInterval()
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -1421,6 +1422,7 @@ func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testi
 
 func TestDispatchTaskStore_KeepsNewerPendingDuplicateDuringActiveClaimCleanup(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -1444,7 +1446,7 @@ func TestDispatchTaskStore_KeepsNewerPendingDuplicateDuringActiveClaimCleanup(t 
 	putNewerPendingDuplicateFromClaim(t, col, claimed.ClaimToken)
 	waitDispatchIndexReconcileInterval()
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }
@@ -1607,14 +1609,14 @@ func TestDispatchTaskStore_DueIDReconciliationSkipsRecordReadsWhenIDsUnchanged(t
 		}))
 	}
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
 
 	col.Reset()
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
 
@@ -1719,7 +1721,7 @@ func TestDispatchTaskStore_DueIDReconciliationRebuildsWhenPendingIDsChange(t *te
 	col := newCountingRecordIDsCollection(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
 	s := store.NewDispatchTaskStore(col)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Zero(t, count)
 
@@ -1734,7 +1736,7 @@ func TestDispatchTaskStore_DueIDReconciliationRebuildsWhenPendingIDsChange(t *te
 	col.Reset()
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	assert.Greater(t, col.GetCount(), int64(0), "changed IDs should trigger a full rebuild")
@@ -1822,6 +1824,49 @@ func TestDispatchTaskStore_TwoStoreInstancesClaimExactlyOnce(t *testing.T) {
 	assert.Equal(t, 1, claimedCount)
 }
 
+// beforePendingDelete runs hook once, right before the first pending record
+// is deleted, as a claim does after it wrote itself.
+type beforePendingDelete struct {
+	persis.Collection
+	hook  func()
+	armed atomic.Bool
+}
+
+func (c *beforePendingDelete) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
+	if strings.HasPrefix(expected.ID, "pending/") && c.armed.CompareAndSwap(true, false) {
+		c.hook()
+	}
+	return c.Collection.CompareAndDelete(ctx, expected)
+}
+
+// A claim writes itself before it deletes the pending record it takes.
+// Another coordinator's cleanup that runs in between must not drop that
+// record as a duplicate of the claim, or the claim fails and the task is
+// lost.
+func TestDispatchTaskStore_CleanupDuringClaim(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	other := store.NewDispatchTaskStore(base)
+	col := &beforePendingDelete{Collection: base}
+	col.hook = func() {
+		// worker-2 cannot take the task, so the poll only runs the cleanup.
+		taken, err := other.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+		require.NoError(t, err)
+		require.Nil(t, taken)
+	}
+	s := store.NewDispatchTaskStore(col)
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a", TargetWorkerID: "worker-1",
+	}))
+	col.armed.Store(true)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed, "the claim keeps its task")
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
 func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconcile(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, time.Hour)
 	ctx := context.Background()
@@ -1829,7 +1874,7 @@ func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconci
 	first := store.NewDispatchTaskStore(col)
 	second := store.NewDispatchTaskStore(col)
 
-	count, err := first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Zero(t, count)
 
@@ -1841,13 +1886,13 @@ func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconci
 		AttemptKey: "attempt-key-admission-count",
 	}))
 
-	count, err = first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count, "external enqueue may be hidden until reconciliation is due")
 
 	store.MarkDispatchIndexReconcileDueForTest(t, first)
 
-	count, err = first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
@@ -2202,7 +2247,7 @@ func TestDispatchTaskStore_OutstandingQueryRebuildsAfterExternalPendingIDReplace
 		AttemptID:  "attempt-versioned",
 		AttemptKey: "attempt-key-versioned-a",
 	}))
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 
@@ -2219,10 +2264,10 @@ func TestDispatchTaskStore_OutstandingQueryRebuildsAfterExternalPendingIDReplace
 	}, time.Now().UTC())
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
-	count, err = s.CountOutstandingByQueue(ctx, "queue-b-updated", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-b-updated", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	hasOutstanding, err := s.HasOutstandingAttempt(ctx, "attempt-key-versioned-a", time.Second)
@@ -2295,7 +2340,7 @@ func TestDispatchTaskStore_CountOutstandingKeepsFreshenedClaimWhenIndexLooksExpi
 		payload.ClaimedAt = time.Now().UTC().UnixMilli()
 	})
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
@@ -2323,7 +2368,7 @@ func TestDispatchTaskStore_CountOutstandingRemovesClaimMissingDuringCleanup(t *t
 	require.NotNil(t, claimed)
 	time.Sleep(150 * time.Millisecond)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 	assert.True(t, col.removed.Load())
@@ -2343,7 +2388,7 @@ func TestDispatchTaskStore_CountOutstandingSkipsTasklessClaimRecord(t *testing.T
 		ClaimedAt:    time.Now().UTC().UnixMilli(),
 	})
 
-	count, err := s.CountOutstandingByQueue(ctx, "", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 }
@@ -2365,7 +2410,7 @@ func TestDispatchTaskStore_OutstandingQueriesUseIndexAfterWarmup(t *testing.T) {
 		}))
 	}
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 8, count)
 	hasOutstanding, err := s.HasOutstandingAttempt(ctx, "attempt-key-outstanding-a", time.Second)
@@ -2375,7 +2420,7 @@ func TestDispatchTaskStore_OutstandingQueriesUseIndexAfterWarmup(t *testing.T) {
 	col.Reset()
 
 	for range 3 {
-		count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+		count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 		require.NoError(t, err)
 		require.Equal(t, 8, count)
 		hasOutstanding, err = s.HasOutstandingAttempt(ctx, "attempt-key-outstanding-h", time.Second)
@@ -2409,7 +2454,7 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 		WorkerSelector: map[string]string{"type": "queue-b"},
 	}))
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -2426,7 +2471,7 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count, "claimed reservations must still count against queue admission")
 	hasOutstanding, err = s.HasOutstandingAttempt(ctx, "attempt-key-a", time.Second)
@@ -2435,7 +2480,7 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 
 	require.NoError(t, s.DeleteClaim(ctx, claimed.ClaimToken))
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 
@@ -2460,7 +2505,7 @@ func TestDispatchTaskStore_UsesStoreReservationTTLForCleanup(t *testing.T) {
 	}))
 	agePendingDispatchRecords(t, col, 2*time.Second)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Millisecond)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Millisecond)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -3021,4 +3066,25 @@ func (c *transitioningListCollection) List(ctx context.Context, q persis.ListQue
 		c.afterClaims()
 	}
 	return page, nil
+}
+
+// A queue's outstanding tasks count apart from another project's tasks in a
+// queue of the same name.
+func TestDispatchTaskStore_CountOutstandingByQueueKeepsProjectsApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	weather := dispatch.ProjectScope{ID: "weather"}
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-weather", Target: "dag-a", QueueName: "queue-a", AttemptID: "attempt-weather",
+		AttemptKey: "key-weather", Project: weather,
+	}))
+
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	count, err = s.CountOutstandingByQueue(ctx, weather, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
 }

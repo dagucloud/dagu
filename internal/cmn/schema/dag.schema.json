@@ -7388,8 +7388,9 @@
       "type": "object",
       "propertyNames": { "pattern": "\\S" },
       "additionalProperties": {
-        "if": { "type": "object", "required": ["from_ai"], "maxProperties": 1 },
+        "if": { "type": "object", "required": ["from_ai"] },
         "then": {
+          "maxProperties": 1,
           "properties": {
             "from_ai": {
               "oneOf": [
@@ -7404,7 +7405,7 @@
           }
         }
       },
-      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object whose only key is from_ai. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
+      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object with the key from_ai, which takes no other key. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
     },
     "toolDAGEntry": {
       "type": "object",

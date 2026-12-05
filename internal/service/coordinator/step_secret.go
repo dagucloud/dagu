@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -15,11 +16,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Spec 092, "Secrets of a step", "Resolution". In a DAG with step scope, the
-// coordinator gives the value of a registry secret only to a step of the DAG of
-// the attempt that lists the secret, while neither the attempt nor the step has
-// a final status. The check of a secret at the start of the run has no value
-// and names no step.
+// Spec 103, "Resolution". In a DAG with step scope, the coordinator gives the
+// value of a registry secret only to a step of the DAG of the attempt that
+// lists the secret, while neither the attempt nor the step has a final status;
+// an action of an agent DAG has no final status while its attempt runs.
+// The check of a secret at the start of the run has no value and names no
+// step. A secret that a DAG-level field that only Dagu reads refers to
+// resolves at the start of the run.
 
 // authorizeStepSecretReference applies the rules of a step to a request that
 // passed the checks of the lease, the attempt, the DAG and the workspace.
@@ -32,10 +35,10 @@ func (h *Handler) authorizeStepSecretReference(
 ) error {
 	stepName := req.GetStepName()
 	if stepName == "" {
-		if req.GetCheckOnly() || !dag.HasSecretStepScope() {
+		if req.GetCheckOnly() || !dag.StepFetchesSecret(ref.Name) {
 			return nil
 		}
-		return stepSecretDenied("", ref.Name, "a DAG with step scope gives a registry secret only to a step that lists it")
+		return stepSecretDenied("", ref.Name, "a DAG with step scope gives a registry secret only to a step that lists it, when the step starts; a worker that asks for it at the start of the run needs an upgrade")
 	}
 
 	step, ok := dag.SecretStep(stepName)
@@ -57,8 +60,16 @@ func (h *Handler) authorizeStepSecretReference(
 		return stepSecretDenied(stepName, ref.Name, fmt.Sprintf("the attempt has the final status %s", runStatus.Status))
 	}
 	// The status of the attempt holds the steps of its own DAG only. A step of a
-	// child DAG that runs in the same process has its status elsewhere.
+	// child DAG that runs in the same process has its status in the child run,
+	// which the request does not name, so only the attempt is checked for it.
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
+		return nil
+	}
+	// The agent of an agent DAG can run an action, a step of dag.Steps, again
+	// while the attempt runs, and the request comes before the worker reports
+	// the new run, so the last status of an action is not final. A handler
+	// runs once.
+	if dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == stepName }) {
 		return nil
 	}
 	if node := statusNode(runStatus, stepName); node != nil && !nodeMayFetchSecret(node.Status) {
@@ -79,15 +90,15 @@ func attemptMayFetchSecret(s ir.Status) bool {
 	return false
 }
 
-// nodeMayFetchSecret reports whether a step with the status can still start. A
-// step that waits for an approval already ran its process. An unknown status is
-// final.
+// nodeMayFetchSecret reports whether a step with the status has no final
+// status. A step that waits for an approval can start again after a push back,
+// as its attempt can. An unknown status is final.
 func nodeMayFetchSecret(s ir.NodeStatus) bool {
 	switch s {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
 		return true
 	case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped,
-		ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+		ir.NodePartiallySucceeded, ir.NodeRejected:
 		return false
 	}
 	return false

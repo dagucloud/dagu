@@ -28,6 +28,7 @@ const (
 	CollectionDAGRunLeases          = "dag_run_leases"
 	CollectionDAGSettings           = "dag_settings"
 	CollectionDAGState              = "dag_state"
+	CollectionGitSync               = "git_sync"
 	CollectionDispatchTasks         = "dispatch_tasks"
 	CollectionHostKeys              = "host_keys"
 	CollectionIncidents             = "incidents"

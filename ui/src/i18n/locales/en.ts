@@ -3207,6 +3207,12 @@ export const baseEnglish = {
     'Update available: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
     'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}',
+  'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop':
+    'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop',
+  'Update available: v{current} → {latest} {guideLink} · Update with apt':
+    'Update available: v{current} → {latest} {guideLink} · Update with apt',
+  'Update available: v{current} → {latest} {guideLink} · Update with dnf':
+    'Update available: v{current} → {latest} {guideLink} · Update with dnf',
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update available: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Update now',

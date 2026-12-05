@@ -5,7 +5,6 @@ package runctx
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -50,8 +49,11 @@ func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 		return e
 	}
 	all := e.EnvScope.AllSecrets()
+	// A deferred secret has no entry until a step fetches it, so a variable
+	// of its name from another source is dropped in its place.
 	scope := e.EnvScope.Without(func(entry cmnvalue.EnvEntry) bool {
-		return entry.Source == cmnvalue.EnvSourceSecret && !policy.Allows(entry.Key)
+		isSecret := entry.Source == cmnvalue.EnvSourceSecret || e.RunSecrets.defers(entry.Key)
+		return isSecret && !policy.Allows(entry.Key)
 	})
 	kept := scope.AllSecrets()
 	withheld := make(map[string]string)
@@ -82,41 +84,40 @@ func WithWithheldSecrets(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
 	return scope.WithEntries(restored, cmnvalue.EnvSourceSecret)
 }
 
-// fetchedSecretPrefix starts the label of each deferred registry secret that a
-// step of the run fetched, in the masked set of the scope of another step.
+// fetchedSecretPrefix starts the label of each registry secret value that a
+// step of the run fetched, in the masked set of the scope of every later step.
 const fetchedSecretPrefix = "fetched-secret:" //nolint:gosec // A mask label prefix, not a credential.
 
-// StepContextWithDeferred returns StepContext(step) with the deferred registry
-// secrets of the list of the step (Spec 103, "Resolution"). With fetch, the
-// step makes a request for each one that it did not fetch before. Without
-// fetch, only a value that the step fetched before joins the scope. The values
-// that other steps fetched join the masked set. On an error, the returned
-// context has the scope of the step without the value.
-func (e Context) StepContextWithDeferred(ctx context.Context, step ir.Step, fetch bool) (Context, error) {
+// FetchStepSecrets returns StepContext(step) with the value of each registry
+// secret of the list of the step that comes when the step starts (Spec 103,
+// "Resolution"). The step asks for each value; a context that already holds
+// the values of the step, such as the one of a retry or a repeat, asks for
+// none. The values that steps fetched before join the masked set. On an error
+// the returned context has the scope of the step without the value, and the
+// error names the step and the secret and has no value.
+func (e Context) FetchStepSecrets(ctx context.Context, step ir.Step) (Context, error) {
 	stepCtx := e.StepContext(step)
-	if step.Name == "" || stepCtx.EnvScope == nil || !e.RunSecrets.hasDeferred() {
+	if step.Name == "" || stepCtx.EnvScope == nil || e.RunSecrets == nil {
 		return stepCtx, nil
 	}
-	stepCtx.EnvScope = stepCtx.EnvScope.WithMaskedSecrets(e.RunSecrets.fetchedMasks())
-	fetched := make(map[string]string)
+	stepCtx.EnvScope = stepCtx.EnvScope.WithMaskedSecrets(e.RunSecrets.masks())
+	if e.fetchedStep == step.Name {
+		return stepCtx, nil
+	}
+	values := make(map[string]string)
 	for _, name := range e.DAG.SecretScopeOf(step).Names {
-		if !e.RunSecrets.IsDeferred(name) {
+		ref, deferred := e.RunSecrets.deferred[name]
+		if !deferred {
 			continue
 		}
-		if value, ok := e.RunSecrets.Fetched(step.Name, name); ok {
-			fetched[name] = value
-			continue
-		}
-		if !fetch {
-			continue
-		}
-		value, err := e.RunSecrets.Fetch(ctx, step.Name, name)
+		value, err := e.RunSecrets.fetch(ctx, step.Name, ref)
 		if err != nil {
 			return stepCtx, err
 		}
-		fetched[name] = value
+		values[name] = value
 	}
-	stepCtx.EnvScope = stepCtx.EnvScope.WithEntries(fetched, cmnvalue.EnvSourceSecret)
+	stepCtx.EnvScope = stepCtx.EnvScope.WithEntries(values, cmnvalue.EnvSourceSecret)
+	stepCtx.fetchedStep = step.Name
 	return stepCtx, nil
 }
 
@@ -126,157 +127,112 @@ type StepSecretResolver interface {
 	ResolveStepReference(ctx context.Context, step string, ref secretref.Ref) (string, error)
 }
 
-// RunSecrets holds the registry secrets of a run that a step fetches when it
-// starts, and the NAME=value pairs that the status of the run masks, which
-// grow with each fetched value. A RunSecrets is safe for concurrent use; the
-// copies of a Context share one.
+// RunSecrets holds the registry secrets of a run whose value a step fetches
+// when it starts, and each value fetched so far, which the run keeps only to
+// mask it. A RunSecrets is safe for concurrent use; the copies of a Context
+// share one.
 type RunSecrets struct {
-	mu       sync.RWMutex
-	pairs    []string
-	seen     map[string]struct{}
-	version  int
 	deferred map[string]secretref.Ref
 	resolver StepSecretResolver
-	fetched  map[stepSecretKey]string
+
+	mu       sync.Mutex
+	fetched  []string
+	seen     map[string]struct{}
+	watchers map[*func(...string)]struct{}
 }
 
-type stepSecretKey struct {
-	step string
-	name string
-}
-
-// NewRunSecrets returns a holder with the NAME=value pairs. resolver fetches
-// the deferred registry secrets; it can be nil when deferred is empty.
-func NewRunSecrets(pairs []string, deferred []secretref.Ref, resolver StepSecretResolver) *RunSecrets {
+// NewRunSecrets returns the holder of the deferred registry secrets, which
+// resolver fetches. It returns nil when deferred is empty; resolver must not
+// be nil otherwise.
+func NewRunSecrets(deferred []secretref.Ref, resolver StepSecretResolver) *RunSecrets {
+	if len(deferred) == 0 {
+		return nil
+	}
 	s := &RunSecrets{
-		seen:     make(map[string]struct{}),
 		deferred: make(map[string]secretref.Ref, len(deferred)),
 		resolver: resolver,
-		fetched:  make(map[stepSecretKey]string),
+		seen:     make(map[string]struct{}),
+		watchers: make(map[*func(...string)]struct{}),
 	}
 	for _, ref := range deferred {
 		s.deferred[ref.Name] = ref
 	}
-	s.AddPairs(pairs...)
 	return s
 }
 
-// AddPairs adds NAME=value pairs to mask.
-func (s *RunSecrets) AddPairs(pairs ...string) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, pair := range pairs {
-		if _, value, ok := strings.Cut(pair, "="); !ok || value == "" {
-			continue
-		}
-		if _, dup := s.seen[pair]; dup {
-			continue
-		}
-		s.seen[pair] = struct{}{}
-		s.pairs = append(s.pairs, pair)
-		s.version++
-	}
-}
-
-// Pairs returns the NAME=value pairs to mask.
+// Pairs returns each fetched value as a NAME=value pair to mask, in the order
+// of the fetches. The list only grows.
 func (s *RunSecrets) Pairs() []string {
 	if s == nil {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return slices.Clone(s.pairs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.fetched)
 }
 
-// Version changes each time that a pair is added.
-func (s *RunSecrets) Version() int {
+// Watch calls add with each value fetched so far, then with each value that a
+// later fetch brings, until stop is called. It lets a step that already runs
+// mask a value that another step fetches. add must not call s.
+func (s *RunSecrets) Watch(add func(values ...string)) (stop func()) {
 	if s == nil {
-		return 0
+		return func() {}
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.version
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	values := make([]string, 0, len(s.fetched))
+	for _, pair := range s.fetched {
+		_, value, _ := strings.Cut(pair, "=")
+		values = append(values, value)
+	}
+	add(values...)
+	key := &add
+	s.watchers[key] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.watchers, key)
+	}
 }
 
-// IsDeferred reports whether the value of the secret comes when a step that
-// lists it starts.
-func (s *RunSecrets) IsDeferred(name string) bool {
+// defers reports whether the secret with the name waits for its step.
+func (s *RunSecrets) defers(name string) bool {
 	if s == nil {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	_, ok := s.deferred[name]
 	return ok
 }
 
-func (s *RunSecrets) hasDeferred() bool {
-	if s == nil {
-		return false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.deferred) > 0
-}
-
-// Fetched returns the value that the step fetched before, with no request.
-func (s *RunSecrets) Fetched(step, name string) (string, bool) {
-	if s == nil {
-		return "", false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	value, ok := s.fetched[stepSecretKey{step: step, name: name}]
-	return value, ok
-}
-
-// fetchedMasks returns each value that a step of the run fetched, keyed by a
-// mask label.
-func (s *RunSecrets) fetchedMasks() map[string]string {
-	if s == nil {
-		return nil
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	masks := make(map[string]string, len(s.fetched))
-	for key, value := range s.fetched {
-		masks[fetchedSecretPrefix+key.step+":"+key.name] = value
+// masks returns each fetched value keyed by a mask label.
+func (s *RunSecrets) masks() map[string]string {
+	pairs := s.Pairs()
+	masks := make(map[string]string, len(pairs))
+	for i, pair := range pairs {
+		_, value, _ := strings.Cut(pair, "=")
+		masks[fmt.Sprintf("%s%d", fetchedSecretPrefix, i)] = value
 	}
 	return masks
 }
 
-// ErrStepSecretUnavailable is the cause of a failed fetch of a deferred
-// registry secret.
-var ErrStepSecretUnavailable = errors.New("the secret is not available to the step")
-
-// Fetch returns the value of a deferred registry secret for the step. A retry
-// or a repetition of the step uses the value of the first fetch. The value
-// joins the pairs to mask before Fetch returns it. The error names the step and
-// the secret and has no value.
-func (s *RunSecrets) Fetch(ctx context.Context, step, name string) (string, error) {
-	if value, ok := s.Fetched(step, name); ok {
-		return value, nil
-	}
-	if s == nil {
-		return "", fmt.Errorf("step %q: secret %q: %w", step, name, ErrStepSecretUnavailable)
-	}
-	s.mu.RLock()
-	ref, deferred := s.deferred[name]
-	resolver := s.resolver
-	s.mu.RUnlock()
-	if !deferred || resolver == nil {
-		return "", fmt.Errorf("step %q: secret %q: %w", step, name, ErrStepSecretUnavailable)
-	}
-	value, err := resolver.ResolveStepReference(ctx, step, ref)
+// fetch asks for the value of ref for the step. The value joins the pairs to
+// mask before fetch returns it.
+func (s *RunSecrets) fetch(ctx context.Context, step string, ref secretref.Ref) (string, error) {
+	value, err := s.resolver.ResolveStepReference(ctx, step, ref)
 	if err != nil {
-		return "", fmt.Errorf("step %q: secret %q: %w", step, name, err)
+		return "", fmt.Errorf("step %q: secret %q: %w", step, ref.Name, err)
 	}
-	s.AddPairs(name + "=" + value)
-	s.mu.Lock()
-	s.fetched[stepSecretKey{step: step, name: name}] = value
-	s.mu.Unlock()
+	if value != "" {
+		pair := ref.Name + "=" + value
+		s.mu.Lock()
+		if _, dup := s.seen[pair]; !dup {
+			s.seen[pair] = struct{}{}
+			s.fetched = append(s.fetched, pair)
+			for add := range s.watchers {
+				(*add)(value)
+			}
+		}
+		s.mu.Unlock()
+	}
 	return value, nil
 }

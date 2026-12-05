@@ -84,6 +84,18 @@ jobs:
           account: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           profile: ${{ vars.AZURE_SIGNING_PROFILE }}
 
+      # Signs the .rpm packages, see .goreleaser.yaml. Until the key exists
+      # they ship unsigned.
+      - name: Prepare package signing
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKAGES_SIGNING_KEY" ]; then
+            key="${RUNNER_TEMP}/packages-signing-key.asc"
+            printf '%s\n' "$PACKAGES_SIGNING_KEY" >"$key"
+            echo "RPM_SIGNING_KEY_FILE=${key}" >>"$GITHUB_ENV"
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@ec59f474b9834571250b370d4735c50f8e2d1e29 # v7.0.0
         with:
@@ -307,3 +319,31 @@ jobs:
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${current_id}"
           fi
           echo "Published ${asset} on ${RELEASE_TAG}"
+
+  # WinGet installs a copy of the Windows installer that winget.yaml uploads
+  # once per release, so it runs on the tag push alone and a manual rebuild
+  # leaves WinGet's copy as it was. Stable releases only, like Homebrew and
+  # Scoop. It runs apart from the jobs above, so a rejected WinGet submission
+  # does not fail the release.
+  winget:
+    needs: windows-installer
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+    # A called workflow can't hold more than its caller grants. winget.yaml
+    # uploads the copy and checks out the manifests.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/winget.yaml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+
+  # Publishes the .deb and .rpm packages to the apt and dnf repository at
+  # https://pkg.dagu.sh, stable releases and prereleases alike. It runs apart
+  # from the jobs above, so a failed upload leaves the release whole.
+  linux-packages:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-packages.yaml

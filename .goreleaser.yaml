@@ -39,6 +39,24 @@ builds:
       - goos: windows
         goarch: arm
         goarm: "7"
+      # Built by dagu-linux below.
+      - goos: linux
+        goarch: amd64
+      - goos: linux
+        goarch: arm64
+
+  # The Linux targets that the .deb and .rpm packages also carry. nfpms
+  # selects binaries only by build, so these are built apart from the rest.
+  - id: dagu-linux
+    dir: ./cmd
+    binary: dagu
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - "amd64"
+      - "arm64"
 
 release:
   mode: keep-existing
@@ -73,6 +91,82 @@ archives:
       - goos: windows
         formats:
           - zip
+
+# The server package: the binary, a system unit that runs it as the dagu
+# account, and an install-owner marker that tells `dagu upgrade` to defer to
+# apt or dnf. The marker sits next to the binary, so the binary lives in
+# /usr/lib/dagu and /usr/bin/dagu links to it.
+nfpms:
+  - id: dagu
+    package_name: dagu
+    ids:
+      - dagu-linux
+    formats:
+      - deb
+      - rpm
+    vendor: Dagu
+    homepage: "https://github.com/dagucloud/dagu"
+    maintainer: "Dagu <company@descarty.com>"
+    description: "A compact, portable, and language-agnostic workflow engine"
+    license: "GPL-3.0-or-later"
+    section: admin
+    bindir: /usr/lib/dagu
+    contents:
+      # An rpm removes only the directories that it lists.
+      - dst: /usr/lib/dagu
+        type: dir
+      - dst: /etc/dagu
+        type: dir
+      - src: /usr/lib/dagu/dagu
+        dst: /usr/bin/dagu
+        type: symlink
+      - src: scripts/packaging/linux/deb/install-owner
+        dst: /usr/lib/dagu/install-owner
+        packager: deb
+      - src: scripts/packaging/linux/rpm/install-owner
+        dst: /usr/lib/dagu/install-owner
+        packager: rpm
+      - src: scripts/packaging/linux/dagu.service
+        dst: /usr/lib/systemd/system/dagu.service
+        file_info:
+          mode: 0644
+      - src: scripts/packaging/linux/dagu.env
+        dst: /etc/dagu/dagu.env
+        type: config|noreplace
+        file_info:
+          mode: 0600
+      # preinstall creates the account before the files are unpacked.
+      - dst: /var/lib/dagu
+        type: dir
+        file_info:
+          mode: 0750
+          owner: dagu
+          group: dagu
+    scripts:
+      preinstall: scripts/packaging/linux/preinstall.sh
+    # preinstall runs groupadd and useradd before anything is unpacked.
+    deb:
+      predepends:
+        - passwd
+    # dnf installs only signed packages from the package repository. The
+    # release workflow provides the key; without it the .rpm is unsigned.
+    rpm:
+      signature:
+        key_file: '{{ envOrDefault "RPM_SIGNING_KEY_FILE" "" }}'
+    overrides:
+      deb:
+        scripts:
+          postinstall: scripts/packaging/linux/deb/postinst.sh
+          preremove: scripts/packaging/linux/deb/prerm.sh
+          postremove: scripts/packaging/linux/deb/postrm.sh
+      rpm:
+        # rpm installs a requirement before the package that needs it.
+        dependencies:
+          - shadow-utils
+        scripts:
+          postinstall: scripts/packaging/linux/rpm/post.sh
+          preremove: scripts/packaging/linux/rpm/preun.sh
+          postremove: scripts/packaging/linux/rpm/postun.sh
 
 brews:
   - skip_upload: auto

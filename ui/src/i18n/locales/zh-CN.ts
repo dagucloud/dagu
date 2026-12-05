@@ -3120,6 +3120,12 @@ export const baseChinese = {
     '有可用更新：v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
     '有可用更新：v{current} → {latest} {guideLink} · 将容器镜像更新为 {latest}',
+  'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop':
+    '有可用更新：v{current} → {latest} {guideLink} · 在 Dagu Desktop 中更新',
+  'Update available: v{current} → {latest} {guideLink} · Update with apt':
+    '有可用更新：v{current} → {latest} {guideLink} · 使用 apt 更新',
+  'Update available: v{current} → {latest} {guideLink} · Update with dnf':
+    '有可用更新：v{current} → {latest} {guideLink} · 使用 dnf 更新',
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '有可用更新：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '立即更新',

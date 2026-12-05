@@ -1,0 +1,18 @@
+# The exit handler prints exit:token when it gets the secret TOKEN,
+# exit:marker when it gets the variable DAGU_SPEC103_MARKER, and exit:done.
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SPEC103_TOKEN
+env:
+  - DAGU_SPEC103_MARKER: "1"
+steps:
+  - id: build
+    run: echo build:done
+handler_on:
+  exit:
+    untrusted: true
+    run: |
+      if env | grep -q '^TOKEN='; then echo exit:token; fi
+      if env | grep -q '^DAGU_SPEC103_MARKER='; then echo exit:marker; fi
+      echo exit:done

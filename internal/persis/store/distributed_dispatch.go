@@ -40,6 +40,9 @@ const (
 
 var (
 	dispatchIndexReconcileInterval = 30 * time.Second
+	// dispatchClaimSettleTime bounds the time between a claim writing itself
+	// and deleting the pending record it took, on slow storage too.
+	dispatchClaimSettleTime = 30 * time.Second
 )
 
 const dispatchNoMatchCacheLimit = 1024
@@ -90,8 +93,8 @@ type dispatchTaskIndexEntry struct {
 	taskFileName string
 	queueName    string
 	attemptKey   string
-	// projectID is the ID of the project whose run the task starts.
-	projectID      string
+	// project is the project whose run the task starts.
+	project        dispatch.ProjectScope
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
@@ -379,7 +382,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
-		entry.projectID = payload.Task.Project.ID
+		entry.project = payload.Task.Project
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
@@ -931,11 +934,11 @@ func (s *DispatchTaskStore) ListBundleDigests(ctx context.Context) ([]string, er
 }
 
 // CountOutstandingByQueue returns the number of pending+claimed dispatch
-// records matching queueName. External store changes can be invisible until the
+// records of scope's runs matching queueName. External store changes can be invisible until the
 // lazy ID reconciliation interval elapses. A task transitioning between pending
 // and claim during the scan may be counted as both for a sub-millisecond window,
 // which only under-reports available capacity.
-func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueName string, _ time.Duration) (int, error) {
+func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -953,7 +956,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueNa
 		if !entry.hasTask {
 			continue
 		}
-		if queueName != "" && entry.queueName != queueName {
+		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -962,7 +965,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueNa
 		if !entry.hasTask {
 			continue
 		}
-		if queueName != "" && entry.queueName != queueName {
+		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -1039,7 +1042,7 @@ func (s *DispatchTaskStore) HasProjectTask(ctx context.Context, projectID string
 		}
 		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
 			for _, entry := range entries {
-				if entry.projectID == projectID {
+				if entry.project.ID == projectID {
 					return true, nil
 				}
 			}
@@ -1566,7 +1569,9 @@ func (s *DispatchTaskStore) removePendingRecordsWithActiveClaims(ctx context.Con
 			continue
 		}
 		claimedAt := dispatchRecordTimestamp(entry.claimedAt, entry.updatedAt)
-		if now.Sub(claimedAt) < s.reservationTTL {
+		// Until a claim settles, the pending record of its task may be the
+		// one it is taking, not a duplicate; deleting it fails the claim.
+		if age := now.Sub(claimedAt); age >= dispatchClaimSettleTime && age < s.reservationTTL {
 			if prev, ok := activeTaskFiles[entry.taskFileName]; !ok || claimedAt.After(prev) {
 				activeTaskFiles[entry.taskFileName] = claimedAt
 			}

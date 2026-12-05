@@ -38,8 +38,16 @@ type stepSecretFixture struct {
 
 // newStepSecretFixture makes a running attempt of a DAG with step scope. The
 // step push lists the secret and runs, the step other has no list, the step
-// verify is untrusted, and the step done lists the secret and succeeded.
-func newStepSecretFixture(t *testing.T) *stepSecretFixture {
+// verify is untrusted, the step done lists the secret and succeeded, and the
+// step review lists the secret and waits for an approval. runStartSecrets names the secrets that a DAG-level field reads.
+func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFixture {
+	t.Helper()
+	return newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.RunStartSecrets = runStartSecrets })
+}
+
+// newStepSecretFixtureOf makes the attempt of newStepSecretFixture with the DAG
+// that edit changes.
+func newStepSecretFixtureOf(t *testing.T, edit func(*ir.DAG)) *stepSecretFixture {
 	t.Helper()
 	ctx := context.Background()
 	enc, err := crypto.NewEncryptor("test-key-for-step-secrets")
@@ -70,9 +78,11 @@ func newStepSecretFixture(t *testing.T) *stepSecretFixture {
 			{Name: "other"},
 			{Name: "verify", Untrusted: true},
 			{Name: "done", Secrets: []string{"GIT_TOKEN"}},
+			{Name: "review", Secrets: []string{"GIT_TOKEN"}},
 		},
 		HandlerOn: ir.HandlerOn{Exit: &ir.Step{Name: "on_exit", Secrets: []string{"GIT_TOKEN"}}},
 	}
+	edit(dag)
 	attempt, err := dagRunRepository.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
 	require.NoError(t, err)
 	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
@@ -90,6 +100,7 @@ func newStepSecretFixture(t *testing.T) *stepSecretFixture {
 			{Step: dag.Steps[1], Status: ir.NodeNotStarted},
 			{Step: dag.Steps[2], Status: ir.NodeNotStarted},
 			{Step: dag.Steps[3], Status: ir.NodeSucceeded},
+			{Step: dag.Steps[4], Status: ir.NodeWaiting},
 		},
 	}
 	require.NoError(t, attempt.Write(ctx, runStatus))
@@ -124,7 +135,7 @@ func (f *stepSecretFixture) request(step string, checkOnly bool) *coordinatorv1.
 	}
 }
 
-// Spec 092, "Resolution": the coordinator gives the value of a registry secret
+// Spec 103, "Resolution": the coordinator gives the value of a registry secret
 // only to a step of the DAG that lists it, while neither the attempt nor the
 // step has a final status. Each refusal is PermissionDenied, names the step and
 // the secret, and has no value.
@@ -139,6 +150,10 @@ func TestStepSecretAuthorization(t *testing.T) {
 
 	resp, err = f.handler.ResolveSecretReference(ctx, f.request("on_exit", false))
 	require.NoError(t, err, "a handler that lists the secret gets it")
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+
+	resp, err = f.handler.ResolveSecretReference(ctx, f.request("review", false))
+	require.NoError(t, err, "a waiting step can start again after a push back")
 	assert.Equal(t, stepSecretValue, resp.GetValue())
 
 	check, err := f.handler.ResolveSecretReference(ctx, f.request("", true))
@@ -183,4 +198,56 @@ func TestStepSecretAfterTheAttempt(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.Contains(t, err.Error(), "the attempt has the final status succeeded")
 	assert.NotContains(t, err.Error(), stepSecretValue)
+}
+
+// A registry secret that a DAG-level field that only Dagu reads refers to, such
+// as the SMTP login, resolves when the run starts, with no step.
+func TestStepSecretRunStart(t *testing.T) {
+	t.Parallel()
+	f := newStepSecretFixture(t, "GIT_TOKEN")
+
+	resp, err := f.handler.ResolveSecretReference(context.Background(), f.request("", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+}
+
+// Spec 103, "Resolution": the agent of an agent DAG can run an action again
+// while the attempt runs, so an action that finished before still gets the
+// secret of its list. The list and the attempt are still checked, and a
+// handler, which runs once, keeps the check of its status.
+func TestStepSecretAgentAction(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.Type = ir.TypeAgent })
+	withHandler := f.status
+	withHandler.OnExit = &ir.Node{Step: ir.Step{Name: "on_exit"}, Status: ir.NodeSucceeded}
+	require.NoError(t, f.attempt.Write(ctx, withHandler))
+
+	resp, err := f.handler.ResolveSecretReference(ctx, f.request("done", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+
+	for _, tc := range []struct {
+		name     string
+		step     string
+		finished bool
+		want     string
+	}{
+		{"action without the list", "other", false, "does not list"},
+		{"finished handler", "on_exit", false, "the step has the final status succeeded"},
+		// Last: it writes the final status of the attempt.
+		{"finished attempt", "done", true, "the attempt has the final status succeeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.finished {
+				finished := withHandler
+				finished.Status = ir.Succeeded
+				require.NoError(t, f.attempt.Write(ctx, finished))
+			}
+			_, err := f.handler.ResolveSecretReference(ctx, f.request(tc.step, false))
+			require.Error(t, err)
+			assert.Equal(t, codes.PermissionDenied, status.Code(err))
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 }

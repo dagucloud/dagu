@@ -1479,7 +1479,7 @@ func TestHandler_Poll(t *testing.T) {
 		require.Equal(t, codes.Internal, st.Code())
 		require.Contains(t, st.Message(), "failed to prepare attempt")
 
-		count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), "test-queue", time.Second)
+		count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.ProjectScope{}, "test-queue", time.Second)
 		require.NoError(t, countErr)
 		assert.Zero(t, count)
 	})
@@ -1730,7 +1730,7 @@ func TestHandler_DispatchRejectsStaleQueueDispatchRetry(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, st.Code())
 	require.Contains(t, st.Message(), "stale queue dispatch")
 
-	count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), "test-queue", time.Second)
+	count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.ProjectScope{}, "test-queue", time.Second)
 	require.NoError(t, countErr)
 	assert.Zero(t, count)
 
@@ -1851,7 +1851,7 @@ func TestHandlerDispatchRejectsChangedNamedDAGBeforeAttemptCreation(t *testing.T
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.ErrorContains(t, err, "changed after remote resolution")
 	assert.Empty(t, dagRunStore.attempts)
-	count, countErr := dispatchStore.CountOutstandingByQueue(ctx, "default", time.Minute)
+	count, countErr := dispatchStore.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "default", time.Minute)
 	require.NoError(t, countErr)
 	assert.Zero(t, count)
 }
@@ -1946,7 +1946,7 @@ func (s *failingDispatchTaskStore) ListBundleDigests(context.Context) ([]string,
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) CountOutstandingByQueue(context.Context, string, time.Duration) (int, error) {
+func (s *failingDispatchTaskStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 

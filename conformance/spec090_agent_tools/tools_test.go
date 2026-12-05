@@ -208,6 +208,21 @@ func TestValidateRejectsBadToolEntries(t *testing.T) {
 	}
 }
 
+// Spec 090, "params": an input with from_ai has no other key. dagu validate
+// rejects one, with the path of the input and the other key, and never prints
+// the value.
+func TestValidateRejectsAKeyBesideFromAI(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("validate", "invalid_from_ai_beside_another_key.yaml")
+	result.ExpectNonZeroExitCode()
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, `llm.dags[0].params.AMOUNT`)
+	require.Contains(t, output, `cannot have the key "description"`)
+	require.NotContains(t, output, "Amount to refund")
+}
+
 // Spec 090, "The list form of tools (deprecated)": a list of DAG names stays
 // valid. dagu validate accepts it with exit code 0 and prints a warning.
 func TestValidateAcceptsTheDeprecatedToolsList(t *testing.T) {

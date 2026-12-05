@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Spec 092, "Resolution": in a DAG with step scope, the worker checks a
+// Spec 103, "Resolution": in a DAG with step scope, the worker checks a
 // registry secret at the start of the run with no value, and asks for the value
 // when the step that lists it starts. The request names the step. A step that
 // does not list the secret does not get it.

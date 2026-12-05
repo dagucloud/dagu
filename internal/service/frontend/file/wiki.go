@@ -684,3 +684,164 @@ func (v *wikiView) ExactDirectoryExists(ctx context.Context, id string) (bool, e
 	}
 	return v.store.ExactDirectoryExists(ctx, storedID)
 }
+
+// projectWiki is the wiki of one registered project. Each call opens the
+// project's wiki again, so a migrated project moves to its own wiki
+// directory as soon as that directory exists.
+type projectWiki struct {
+	wikis   *projectWikis
+	project project.Project
+}
+
+// projectStore returns the wiki of p, a registered project.
+func (w *projectWikis) projectStore(p project.Project) wiki.PageStore {
+	return projectWiki{wikis: w, project: p}
+}
+
+func (p projectWiki) store(ctx context.Context) (wiki.PageStore, error) {
+	return p.wikis.storeOf(ctx, p.project)
+}
+
+func (p projectWiki) List(ctx context.Context, opts wiki.ListPagesOptions) (*pagination.PaginatedResult[*wiki.PageTreeNode], error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.List(ctx, opts)
+}
+
+func (p projectWiki) ListFlat(ctx context.Context, opts wiki.ListPagesOptions) (*pagination.PaginatedResult[wiki.PageMetadata], error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.ListFlat(ctx, opts)
+}
+
+func (p projectWiki) Get(ctx context.Context, id string) (*wiki.Page, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
+func (p projectWiki) Create(ctx context.Context, id, content string) error {
+	s, err := p.store(ctx)
+	if err != nil {
+		return err
+	}
+	return s.Create(ctx, id, content)
+}
+
+func (p projectWiki) Update(ctx context.Context, id, content string) error {
+	s, err := p.store(ctx)
+	if err != nil {
+		return err
+	}
+	return s.Update(ctx, id, content)
+}
+
+func (p projectWiki) Delete(ctx context.Context, id string) error {
+	s, err := p.store(ctx)
+	if err != nil {
+		return err
+	}
+	return s.Delete(ctx, id)
+}
+
+func (p projectWiki) DeleteBatch(ctx context.Context, ids []string) ([]string, []wiki.DeleteError, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.DeleteBatch(ctx, ids)
+}
+
+func (p projectWiki) Rename(ctx context.Context, oldID, newID string) error {
+	s, err := p.store(ctx)
+	if err != nil {
+		return err
+	}
+	return s.Rename(ctx, oldID, newID)
+}
+
+func (p projectWiki) Backlinks(ctx context.Context, target, pathPrefix string) ([]wiki.PageMetadata, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Backlinks(ctx, target, pathPrefix)
+}
+
+func (p projectWiki) ListRevisions(ctx context.Context, id string) ([]wiki.PageRevision, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.ListRevisions(ctx, id)
+}
+
+func (p projectWiki) GetRevision(ctx context.Context, id, rev string) (*wiki.PageRevision, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetRevision(ctx, id, rev)
+}
+
+func (p projectWiki) PutAttachment(ctx context.Context, id, name string, content io.Reader) (*wiki.PageAttachment, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.PutAttachment(ctx, id, name, content)
+}
+
+func (p projectWiki) OpenAttachment(ctx context.Context, id, name string) (io.ReadCloser, *wiki.PageAttachment, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.OpenAttachment(ctx, id, name)
+}
+
+func (p projectWiki) Search(ctx context.Context, query string) ([]*wiki.PageSearchResult, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Search(ctx, query)
+}
+
+func (p projectWiki) SearchCursor(ctx context.Context, opts wiki.SearchPagesOptions) (*pagination.CursorResult[wiki.PageSearchResult], error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.SearchCursor(ctx, opts)
+}
+
+func (p projectWiki) SearchMatches(ctx context.Context, id string, opts wiki.SearchPageMatchesOptions) (*pagination.CursorResult[*textsearch.Match], error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.SearchMatches(ctx, id, opts)
+}
+
+func (p projectWiki) PathExists(ctx context.Context, id string) (bool, bool, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	return s.PathExists(ctx, id)
+}
+
+func (p projectWiki) ExactDirectoryExists(ctx context.Context, id string) (bool, error) {
+	s, err := p.store(ctx)
+	if err != nil {
+		return false, err
+	}
+	return s.ExactDirectoryExists(ctx, id)
+}

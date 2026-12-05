@@ -725,16 +725,17 @@ func (d *queueDispatcher) queueCapacity(
 	}
 	capacity.distributedAliveCount = distributedAliveCount
 
-	if d.dispatchAdmissionStore == nil {
-		outstandingDispatchCount, err := d.countOutstandingDispatchReservations(ctx, queueName)
-		if err != nil {
-			logger.Error(ctx, "Failed to count outstanding distributed dispatch reservations", tag.Error(err), tag.Queue(queueName))
-			capacity.availability = queueDispatchStateUnavailable
-			capacity.err = fmt.Errorf("count outstanding distributed dispatch reservations: %w", err)
-			return capacity
-		}
-		capacity.outstandingDispatchCount = outstandingDispatchCount
+	// A dispatched run whose task waits for a worker holds its slot. Its
+	// admission's slot is not counted here as well: the task is counted until
+	// a worker takes it, and its lease after, so each run counts once.
+	outstandingDispatchCount, err := d.countOutstandingDispatchReservations(ctx, queueName)
+	if err != nil {
+		logger.Error(ctx, "Failed to count outstanding distributed dispatch reservations", tag.Error(err), tag.Queue(queueName))
+		capacity.availability = queueDispatchStateUnavailable
+		capacity.err = fmt.Errorf("count outstanding distributed dispatch reservations: %w", err)
+		return capacity
 	}
+	capacity.outstandingDispatchCount = outstandingDispatchCount
 	return capacity
 }
 
@@ -2013,7 +2014,7 @@ func (d *queueDispatcher) countOutstandingDispatchReservations(ctx context.Conte
 	if d.dispatchTaskStore == nil {
 		return 0, nil
 	}
-	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, queueName, d.leaseStaleThresholdOrDefault())
+	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, queueName, d.leaseStaleThresholdOrDefault())
 	if err != nil {
 		return 0, fmt.Errorf("list outstanding distributed dispatches for queue %q: %w", queueName, err)
 	}

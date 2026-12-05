@@ -580,6 +580,8 @@ Rules:
   under that name while that DAG exists, and otherwise the default
   project's DAG of that name.
 - Neither URL reaches a library DAG: a request for one gets `404`.
+- The API paths that list webhooks or create and change a DAG's webhook
+  take `project` and address that project's webhooks.
 - A project's webhooks, public ones included, belong to that project. Each
   is the webhook of one DAG name in that project, so two projects may each
   have a webhook for a DAG of the same name, each with its own token.
@@ -974,6 +976,10 @@ Rules:
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
 - A project's auto sync fetches its repository once per interval.
+- The server runs each project's git sync. It stops a project's git sync
+  before it releases the project for a delete. A project's own git sync
+  does not refuse its delete: its clone is in the state directory, which
+  the delete removes.
 
 ### User Interface
 

@@ -3296,6 +3296,12 @@ export const baseFrench = {
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Mettez à jour l’image du conteneur vers {latest}',
+  'Update available: v{current} → {latest} {guideLink} · Update from Dagu Desktop':
+    'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Mettez à jour depuis Dagu Desktop',
+  'Update available: v{current} → {latest} {guideLink} · Update with apt':
+    'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Mettez à jour avec apt',
+  'Update available: v{current} → {latest} {guideLink} · Update with dnf':
+    'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Mettez à jour avec dnf',
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Mettre à jour maintenant',

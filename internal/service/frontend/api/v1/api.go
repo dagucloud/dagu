@@ -200,6 +200,9 @@ type NotificationService interface {
 	GetChannel(ctx context.Context, channelID string) (*notificationmodel.Channel, error)
 	SaveChannel(ctx context.Context, channel *notificationmodel.Channel, updatedBy string) (*notificationmodel.Channel, error)
 	DeleteChannel(ctx context.Context, channelID string) error
+	// CheckChannelUnused returns an error wrapping ErrChannelInUse when the
+	// service's settings or routes name the channel.
+	CheckChannelUnused(ctx context.Context, channelID string) error
 	SendChannelTest(ctx context.Context, channelID string, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	SendTest(ctx context.Context, dagName, targetID string, eventType eventstore.EventType, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	CommandChannelsEnabled() bool
@@ -210,6 +213,9 @@ type IncidentService interface {
 	GetProvider(ctx context.Context, providerID string) (*incidentmodel.Provider, error)
 	SaveProvider(ctx context.Context, provider *incidentmodel.Provider, updatedBy string) (*incidentmodel.Provider, error)
 	DeleteProvider(ctx context.Context, providerID string) error
+	// CheckProviderUnused returns an error wrapping ErrProviderInUse when
+	// the service's policy sets name the provider.
+	CheckProviderUnused(ctx context.Context, providerID string) error
 	GetPolicySet(ctx context.Context, scope incidentmodel.PolicyScope, workspaceName, dagName string) (*incidentmodel.PolicySet, error)
 	ListPolicySets(ctx context.Context) ([]*incidentmodel.PolicySet, error)
 	SavePolicySet(ctx context.Context, policySet *incidentmodel.PolicySet, updatedBy string) (*incidentmodel.PolicySet, error)

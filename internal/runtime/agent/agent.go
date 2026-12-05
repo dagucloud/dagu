@@ -331,12 +331,14 @@ type Agent struct {
 	secretValues map[string]string
 	// redirectRoot is where the run writes step redirect files.
 	redirectRoot runtime.RedirectRoot
-	// runSecrets holds every secret value of the run, also the registry secrets
-	// that a step fetches when it starts (Spec 092). secretMaskerVersion is the
-	// version of runSecrets that secretMasker covers.
-	runSecrets          *runctx.RunSecrets
-	secretMaskerVersion int
-	secretMaskerMu      sync.Mutex
+	// runSecrets holds the registry secrets that a step fetches when it
+	// starts (Spec 103). statusSecrets are the values that the run resolved
+	// at its start. secretMasker covers them and the first maskedFetched
+	// values of runSecrets.
+	runSecrets     *runctx.RunSecrets
+	statusSecrets  []string
+	maskedFetched  int
+	secretMaskerMu sync.Mutex
 
 	// remoteDAGLoader loads a DAG from a remote source when local store misses.
 	remoteDAGLoader RemoteDAGLoader
@@ -812,13 +814,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
+	stepResolver, _ := a.secretReferenceResolver.(runctx.StepSecretResolver)
 	a.secretMaskerMu.Lock()
 	a.secretMasker = newStatusSecretMasker(statusSecrets)
-	// The SSH credential masks join the run secrets, so that the masker rebuilt
-	// after a step fetches a deferred secret still covers them.
-	a.runSecrets = runctx.NewRunSecrets(statusSecrets,
-		deferredSecrets, stepSecretResolver(a.secretReferenceResolver, deferredSecrets))
-	a.secretMaskerVersion = a.runSecrets.Version()
+	a.statusSecrets = statusSecrets
+	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
 	for _, warning := range resolvedEnv.Warnings {
@@ -1675,11 +1675,37 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 		if a.artifactFinalizer != nil && a.artifactDir != "" {
 			return true
 		}
+		if a.handlerFetchesSecret() {
+			return true
+		}
 		_, streamsSchedulerLog := a.logWriterFactory.(runtime.SchedulerLogStreamer)
 		return streamsSchedulerLog
 	default:
 		return false
 	}
+}
+
+// handlerFetchesSecret reports whether a handler that runs after the steps
+// fetches a registry secret when it starts (Spec 103). The fetch needs the
+// lease of the attempt, which a terminal status ends, so the terminal status
+// waits for the handlers.
+func (a *Agent) handlerFetchesSecret() bool {
+	a.secretMaskerMu.Lock()
+	deferring := a.runSecrets != nil
+	a.secretMaskerMu.Unlock()
+	if !deferring {
+		return false
+	}
+	handlers := a.dag.HandlerOn
+	for _, handler := range []*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit} {
+		if handler == nil {
+			continue
+		}
+		if slices.ContainsFunc(a.dag.SecretScopeOf(*handler).Names, a.dag.StepFetchesSecret) {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeToModelNode converts a runner NodeData to an ir.Node.
@@ -1801,13 +1827,14 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAG
 	// Mask any secrets in output values to prevent exposing sensitive data
 	// Use EnvScope.AllSecrets() for unified source tracking
 	rCtx := runtime.GetDAGContext(ctx)
-	secrets := rCtx.EnvScope.AllSecrets()
-	if len(secrets) > 0 {
-		// Convert secret envs map to the format expected by masker
-		var secretEnvs []string
-		for k, v := range secrets {
-			secretEnvs = append(secretEnvs, k+"="+v)
-		}
+	// Convert secret envs map to the format expected by masker
+	var secretEnvs []string
+	for k, v := range rCtx.EnvScope.AllSecrets() {
+		secretEnvs = append(secretEnvs, k+"="+v)
+	}
+	// A value that a step fetched is not in the scope of the run.
+	secretEnvs = append(secretEnvs, a.runSecrets.Pairs()...)
+	if len(secretEnvs) > 0 {
 		masker := masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
@@ -2443,13 +2470,13 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(statusJSON)
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
-			// Handle Stop request for the dag-run.
+			// Handle Stop request for the dag-run. The stop is recorded
+			// before the reply, so a run still starting up when the caller
+			// reads OK starts no step.
+			logger.Info(ctx, "Stop request received")
+			a.requestStop(ctx, syscall.SIGTERM, true)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))
-			go func() {
-				logger.Info(ctx, "Stop request received")
-				a.stopChildren(ctx, syscall.SIGTERM, true)
-			}()
 		default:
 			// Unknown request
 			encodeError(
@@ -2703,9 +2730,9 @@ func profileEntries(resolved *profilepkg.Resolved) []ir.RuntimeProfileEntry {
 // environment variable strings in "NAME=value" format.
 //
 // In a DAG with step scope on a worker, a registry secret has two phases (Spec
-// 092): the run start checks it with no value, and the step that lists it
-// fetches the value when it starts. resolveSecrets returns such a secret in
-// deferred.
+// 103, "Resolution"): the run start checks it with no value, and a step that
+// lists it fetches the value when it starts. resolveSecrets returns such a
+// secret in deferred.
 func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfileValues) (resolved []string, deferred []secretref.Ref, err error) {
 	if len(a.dag.Secrets) == 0 {
 		return nil, nil, nil
@@ -2733,10 +2760,10 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 	}()
 
 	refs := a.dag.Secrets
-	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep && a.dag.HasSecretStepScope() {
+	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep {
 		refs = nil
 		for _, ref := range a.dag.Secrets {
-			if ref.Ref == "" {
+			if !a.dag.StepFetchesSecret(ref.Name) {
 				refs = append(refs, ref)
 				continue
 			}
@@ -2754,16 +2781,6 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 
 	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)), slog.Int("deferred", len(deferred)))
 	return resolvedSecrets, deferred, nil
-}
-
-// stepSecretResolver returns the resolver of the deferred registry secrets, or
-// nil when no secret is deferred.
-func stepSecretResolver(resolver providers.ReferenceResolver, deferred []secretref.Ref) runctx.StepSecretResolver {
-	if len(deferred) == 0 {
-		return nil
-	}
-	stepResolver, _ := resolver.(runctx.StepSecretResolver)
-	return stepResolver
 }
 
 // secretsFromValues returns each secret as NAME=value from values, by name.

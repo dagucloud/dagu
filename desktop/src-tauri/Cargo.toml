@@ -1,0 +1,16 @@
+[package]
+name = "dagu-desktop"
+# Release builds take the version of the Dagu release they wrap.
+version = "0.0.0"
+description = "Dagu Desktop"
+authors = ["Yota Hamada"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/dagucloud/dagu"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[dependencies]
+tauri = "2.13.0"

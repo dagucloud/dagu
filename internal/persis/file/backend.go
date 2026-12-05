@@ -145,6 +145,7 @@ func projectCollectionSpecs(p config.ProjectPaths) map[string]collectionSpec {
 		persis.CollectionDAGPins:              {dir: other("dag-pins"), indented: true},
 		persis.CollectionDAGSettings:          {dir: other("dag-settings"), indented: true},
 		persis.CollectionDAGState:             {dir: p.DAGStateDir},
+		persis.CollectionGitSync:              {dir: settings("git-sync"), indented: true},
 		persis.CollectionHostKeys:             {dir: settings("host-keys"), indented: true},
 		persis.CollectionIncidents:            {dir: settings(incidentsDirName), idPrefixes: incidentIDPrefixes, indented: true},
 		persis.CollectionInventories:          {dir: settings("inventories"), indented: true},

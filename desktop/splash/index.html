@@ -1,0 +1,81 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Yota Hamada
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dagu</title>
+    <!-- Colors follow the web UI's theme tokens (ui/src/styles/global.css). -->
+    <style>
+      :root {
+        color-scheme: light dark;
+        --background: #f9f9fa;
+        --foreground: #111114;
+        --muted-foreground: #6b6b76;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #0e0e11;
+          --foreground: #ededf0;
+          --muted-foreground: #9a9aa5;
+        }
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: var(--background);
+        color: var(--foreground);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+          sans-serif;
+        user-select: none;
+        cursor: default;
+      }
+
+      svg {
+        width: 40px;
+        height: 40px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      p {
+        margin: 0;
+        font-size: 14px;
+        color: var(--muted-foreground);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The DaguMark of ui/src/components/DaguMark.tsx. -->
+    <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path
+        d="M15 8.5C29.5 11 37.5 17 37.5 24C37.5 31 29.5 37 15 39.5"
+        stroke="currentColor"
+        stroke-width="9.5"
+        stroke-linecap="round"
+      />
+      <circle cx="11.5" cy="24" r="5.4" fill="currentColor" />
+    </svg>
+    <h1>Dagu</h1>
+    <p>Starting Dagu…</p>
+  </body>
+</html>

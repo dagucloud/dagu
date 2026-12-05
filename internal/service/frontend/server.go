@@ -47,9 +47,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders" // Register LLM providers
+	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -177,6 +179,8 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
+	// projectSyncs runs the projects' git syncs while projects are on.
+	projectSyncs         *projectSyncs
 	listener             net.Listener
 	onReady              func(url string)
 	onStopped            func()
@@ -518,7 +522,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	syncSvc := initSyncService(ctx, cfg, stores.Inventory)
+	// While projects are on, git_sync leaves out what the projects sync,
+	// and starts once the projects are known.
+	var projectGitSyncs *projectSyncs
+	if setup.ProjectStores != nil {
+		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
+	}
+	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
 	if syncSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
@@ -747,8 +757,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithWorkerNodeStore(stores.WorkerNodes))
 	}
 
-	var notificationSvc *notificationservice.Service
-	if stores.Notification != nil && eventSvc != nil && stores.NotificationState != nil {
+	// Each project's API reads and changes the routes and policies in its
+	// own store through services built the same way.
+	notificationsAvailable := eventSvc != nil && stores.NotificationState != nil
+	newNotificationService := func(
+		store notification.Store,
+		dags *persis.DAGRepository,
+		runs *persis.DAGRunRepository,
+	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
@@ -757,9 +773,24 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
 		if cfg.Server.Permissions[config.PermissionWriteDAGs] && cfg.Server.Permissions[config.PermissionRunDAGs] {
-			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), dagRunRepository))
+			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), runs))
 		}
-		notificationSvc = notificationservice.New(stores.Notification, dr, notificationOpts...)
+		return notificationservice.New(store, dags, notificationOpts...)
+	}
+	newIncidentService := func(store incident.Store) *incidentservice.Service {
+		return incidentservice.New(
+			store,
+			incidentservice.WithIncidentsEnabled(func() bool {
+				return license.HasActiveLicense(licenseChecker)
+			}),
+			incidentservice.WithPublicURL(cfg.Server.PublicURL),
+			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+		)
+	}
+
+	var notificationSvc *notificationservice.Service
+	if stores.Notification != nil && notificationsAvailable {
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -767,14 +798,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = incidentservice.New(
-			stores.Incident,
-			incidentservice.WithIncidentsEnabled(func() bool {
-				return license.HasActiveLicense(licenseChecker)
-			}),
-			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-		)
+		incidentSvc = newIncidentService(stores.Incident)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -808,6 +832,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		notificationState:    stores.NotificationState,
 		newNotificationLease: stores.NewNotificationLease,
 		syncService:          syncSvc,
+		projectSyncs:         projectGitSyncs,
 		metricsRegistry:      mr,
 		dagRepository:        dr,
 		dagRunRepository:     dagRunRepository,
@@ -924,12 +949,24 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
 		base := allAPIOptions
+		settings := projectSettingServices{
+			publicURL: resolvePublicURL,
+			wiki:      stores.ProjectWiki,
+			missing:   projectMissing(stores.ProjectLifecycle),
+		}
+		if srv.notificationService != nil {
+			settings.notifications = newNotificationService
+		}
+		if srv.incidentService != nil {
+			settings.incidents = newIncidentService
+		}
 		apis.build = func(p project.Project, stores *persisfile.ProjectStores) (*apiv1.API, error) {
 			pcfg := projectConfig(cfg, stores)
 			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
 			if err != nil {
 				return nil, err
 			}
+			opts = append(opts, settings.options(ctx, p, stores)...)
 			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
 			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
 				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
@@ -1030,8 +1067,10 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService creates and returns a Git sync service if enabled.
-// inventories are the default project's node inventories, or nil.
-func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore) gitsync.Service {
+// inventories are the default project's node inventories, or nil. While
+// projects are on, projects is not nil: the service leaves out what they
+// sync, and they start it.
+func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
 	}
@@ -1041,9 +1080,12 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
+	if projects != nil {
+		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
+	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
-	if syncCfg.AutoSync.Enabled {
+	if syncCfg.AutoSync.Enabled && projects == nil {
 		if err := svc.Start(ctx); err != nil {
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {
@@ -1263,6 +1305,16 @@ func (srv *Server) Serve(ctx context.Context) error {
 			_ = srv.listener.Close()
 			return err
 		}
+	}
+
+	if srv.projectSyncs != nil {
+		// The syncs start once the server listens, so a server that fails
+		// to start leaves no pull running after it unregisters.
+		var global gitsync.Service
+		if srv.syncService != nil && srv.config.GitSync.AutoSync.Enabled {
+			global = srv.syncService
+		}
+		srv.projectSyncs.follow(global)
 	}
 
 	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
@@ -2105,8 +2157,13 @@ func newShutdownPhaseContext(parent context.Context, budget time.Duration) (cont
 func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	actions := shutdownActions{}
 
-	if srv.syncService != nil {
+	if srv.syncService != nil || srv.projectSyncs != nil {
 		actions.stopSync = func() error {
+			// The projects' syncs start and stop git_sync.
+			if srv.projectSyncs != nil {
+				srv.projectSyncs.stop()
+				return nil
+			}
 			if err := srv.syncService.Stop(); err != nil {
 				logger.Warn(ctx, "Failed to stop git sync service", tag.Error(err))
 				return err

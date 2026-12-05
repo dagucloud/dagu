@@ -414,7 +414,7 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
 
-	resp := projectGet(t, server, token, "/api/v1/dags/etl/settings?project=payments")
+	resp := projectGet(t, server, token, "/api/v1/dags/etl/webhook/public?project=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 

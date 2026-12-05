@@ -412,19 +412,39 @@ func TestToolEntryDAGKeys(t *testing.T) {
 	assert.Equal(t, ir.ToolParam{FromAI: true}, entry.Params["note"])
 }
 
-// Only an object whose only key is from_ai leaves the input to the model. An
-// object with another key is a fixed value (Spec 090, "params").
-func TestToolEntryObjectBesideFromAIIsFixed(t *testing.T) {
+// An object with the key from_ai takes no other key. The error names the
+// input and the other key, and never a value (Spec 090, "params").
+func TestToolEntryKeyBesideFromAI(t *testing.T) {
+	t.Parallel()
+
+	for name, params := range map[string]string{
+		"description beside true":   "{x: {from_ai: true, description: secret-text}}",
+		"description beside object": "{x: {from_ai: {description: d}, description: secret-text}}",
+		"description beside false":  "{x: {from_ai: false, description: secret-text}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadToolDAG(t, "      dags:\n        - name: a\n          params: "+params+"\n")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `field 'llm.dags[0].params.x': an input with from_ai cannot have the key "description"`)
+			assert.NotContains(t, err.Error(), "secret-text")
+		})
+	}
+}
+
+// The key from_ai counts only at the top of an input. An object deeper in a
+// fixed value may hold it, and stays fixed data.
+func TestToolEntryNestedFromAIIsFixed(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := loadToolDAG(t, `
       dags:
         - name: refund
           params:
-            config: {from_ai: true, mode: strict}
+            config: {rule: {from_ai: true, mode: strict}}
 `)
 	require.NoError(t, err)
-	assert.Equal(t, ir.ToolParam{Value: map[string]any{"from_ai": true, "mode": "strict"}}, cfg.ToolEntries[0].Params["config"])
+	assert.Equal(t, ir.ToolParam{Value: map[string]any{"rule": map[string]any{"from_ai": true, "mode": "strict"}}}, cfg.ToolEntries[0].Params["config"])
 }
 
 // The step resolves the fixed inputs of a dags entry when it starts, the text

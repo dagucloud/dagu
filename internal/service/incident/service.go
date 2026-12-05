@@ -215,6 +215,18 @@ func (s *Service) DeleteProvider(ctx context.Context, providerID string) error {
 	if s.store == nil {
 		return incidentmodel.ErrProviderNotFound
 	}
+	if err := s.CheckProviderUnused(ctx, providerID); err != nil {
+		return err
+	}
+	return s.store.DeleteProvider(ctx, providerID)
+}
+
+// CheckProviderUnused returns an error wrapping ErrProviderInUse when a
+// policy set of the service's store names the provider.
+func (s *Service) CheckProviderUnused(ctx context.Context, providerID string) error {
+	if s.store == nil {
+		return nil
+	}
 	policySets, err := s.store.ListPolicySets(ctx)
 	if err != nil {
 		return err
@@ -229,7 +241,7 @@ func (s *Service) DeleteProvider(ctx context.Context, providerID string) error {
 			}
 		}
 	}
-	return s.store.DeleteProvider(ctx, providerID)
+	return nil
 }
 
 func (s *Service) GetPolicySet(ctx context.Context, scope incidentmodel.PolicyScope, workspaceName, dagName string) (*incidentmodel.PolicySet, error) {

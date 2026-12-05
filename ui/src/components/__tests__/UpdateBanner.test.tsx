@@ -75,6 +75,22 @@ describe('UpdateBanner', () => {
     ).toBeInTheDocument();
   });
 
+  // An install-owner marker leaves updates to its owner, whose instruction
+  // takes the place of a command.
+  it.each([
+    ['desktop', 'Update from Dagu Desktop'],
+    ['managed-copy', 'Update from Dagu Desktop'],
+    ['apt', 'Update with apt'],
+    ['dnf', 'Update with dnf'],
+  ] as const)('tells a %s install how to update', (method, instruction) => {
+    renderBanner({ installMethod: method, upgradeCommand: '' });
+
+    expect(screen.getByText(new RegExp(instruction))).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Copy command' })
+    ).not.toBeInTheDocument();
+  });
+
   it('renders nothing when Dagu is up to date', () => {
     const { container } = renderBanner({ updateAvailable: false });
 
@@ -97,6 +113,18 @@ describe('UpdateBanner', () => {
       renderBanner({ upgradeCommand: 'brew upgrade dagu' });
       expect(screen.getByText(/v2\.0\.0 → v2\.1\.0/)).toBeInTheDocument();
       expect(screen.queryByText('brew upgrade dagu')).not.toBeInTheDocument();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  // The owner's instruction needs no terminal.
+  it("keeps the owner's instruction on a phone", () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      renderBanner({ installMethod: 'apt', upgradeCommand: '' });
+      expect(screen.getByText(/Update with apt/)).toBeInTheDocument();
     } finally {
       window.innerWidth = width;
     }

@@ -57,19 +57,9 @@ func (e *commandExecutor) ExitCode() int {
 }
 
 func (e *commandExecutor) Run(ctx context.Context) error {
-	e.mu.Lock()
-
-	// Run holds the lock until the process exists, so a stop either lands
-	// here or reaches the started process.
-	if e.stoppedBeforeStart {
-		e.mu.Unlock()
-		return errStoppedBeforeStart
-	}
-
 	if e.config.Script != "" {
 		scriptFile, err := setupScriptForExecution(e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
 		if err != nil {
-			e.mu.Unlock()
 			return fmt.Errorf("failed to setup script: %w", err)
 		}
 		e.scriptFile = scriptFile
@@ -79,7 +69,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		// The restricted user reads the script and cannot write it (Spec 103,
 		// "Isolation", rule 6).
 		if err := untrusted.FromContext(ctx).ShareReadOnly(scriptFile); err != nil {
-			e.mu.Unlock()
 			return err
 		}
 	}
@@ -95,7 +84,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	// file because a relative stdin path resolves against it.
 	if e.config.Dir != "" {
 		if err := os.MkdirAll(e.config.Dir, 0750); err != nil {
-			e.mu.Unlock()
 			return fmt.Errorf("failed to create working directory: %w", err)
 		}
 	}
@@ -105,12 +93,10 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	if e.config.StdinPath != "" {
 		stdinPath, err := resolveStdinPath(e.config.StdinPath, e.config.Dir)
 		if err != nil {
-			e.mu.Unlock()
 			return err
 		}
 		stdin, err := runtime.OpenStepFile(ctx, stdinPath, os.O_RDONLY, 0)
 		if err != nil {
-			e.mu.Unlock()
 			return fmt.Errorf("failed to open stdin file %q: %w", stdinPath, err)
 		}
 		defer func() { _ = stdin.Close() }()
@@ -119,10 +105,16 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 
 	cmd, err := e.config.newCmd(ctx, e.scriptFile)
 	if err != nil {
-		e.mu.Unlock()
 		return fmt.Errorf("failed to create command: %w", err)
 	}
 
+	// The setup above runs unlocked, so a stop during it lands here and the
+	// command does not start; a later stop reaches the started process.
+	e.mu.Lock()
+	if e.stoppedBeforeStart {
+		e.mu.Unlock()
+		return errStoppedBeforeStart
+	}
 	process, err := untrusted.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)

@@ -167,7 +167,7 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 	svc := &Service{
 		store:                   store,
 		dagRepository:           dagRepository,
-		http:                    &http.Client{Timeout: 30 * time.Second},
+		http:                    &http.Client{Timeout: 30 * time.Second, Transport: newDeliveryTransport()},
 		logger:                  slog.Default(),
 		reusableChannelsEnabled: func() bool { return true },
 		publicURL:               func() string { return "" },
@@ -181,6 +181,17 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 		opt(svc)
 	}
 	return svc
+}
+
+// newDeliveryTransport keeps deliveries off http.DefaultTransport, whose idle
+// connections other code in the process may close. Closing one can fail a
+// request whose response already arrived, and the retry then delivers the
+// event twice.
+func newDeliveryTransport() http.RoundTripper {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return base.Clone()
+	}
+	return http.DefaultTransport
 }
 
 func (s *Service) reusableChannelsAllowed() bool {
@@ -356,6 +367,19 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 	if s.store == nil {
 		return notificationmodel.ErrChannelNotFound
 	}
+	if err := s.CheckChannelUnused(ctx, channelID); err != nil {
+		return err
+	}
+	return s.store.DeleteChannel(ctx, channelID)
+}
+
+// CheckChannelUnused returns an error wrapping ErrChannelInUse when a DAG's
+// notification settings or a route set of the service's store names the
+// channel.
+func (s *Service) CheckChannelUnused(ctx context.Context, channelID string) error {
+	if s.store == nil {
+		return nil
+	}
 	settings, err := s.listSettings(ctx)
 	if err != nil {
 		return err
@@ -378,7 +402,7 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 			}
 		}
 	}
-	return s.store.DeleteChannel(ctx, channelID)
+	return nil
 }
 
 func (s *Service) Save(ctx context.Context, settings *notificationmodel.Settings, updatedBy string) (*notificationmodel.Settings, error) {

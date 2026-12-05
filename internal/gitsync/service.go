@@ -194,12 +194,88 @@ type serviceImpl struct {
 	stateManager *StateManager
 	gitClient    *GitClient
 	mu           sync.Mutex
-	stopCh       chan struct{}
-	running      bool
+	// loopMu guards stopCh and running apart from mu, so Stop does not
+	// wait for an operation in flight to take them.
+	loopMu  sync.Mutex
+	stopCh  chan struct{}
+	running bool
+
+	// loops runs the auto-sync loop, so Stop can wait for it to end.
+	loops sync.WaitGroup
 
 	// inventories are the node inventories a pull keeps in step with the
 	// inventory file, or nil.
 	inventories InventoryStore
+
+	// excluded returns the paths the service leaves out, or is nil.
+	excluded func(cfg *Config) ([]string, error)
+	// excludedNow holds excluded's paths while an operation runs, so that
+	// all of its passes leave out the same paths, and excludedErr the
+	// error excluded returned. mu guards both.
+	excludedNow []string
+	excludedErr error
+}
+
+// WithExcludedPaths makes the service leave out the paths that excluded
+// returns for the service's configuration: slash-separated paths relative
+// to the repository's root, matched without regard to case, "." for the
+// whole repository. A
+// pull writes and deletes nothing under them, and nothing is published,
+// deleted, or moved there; their items leave the sync state while their
+// local files stay. excluded is called once per operation. While it
+// returns an error, pulls and every write to the repository fail with it.
+func WithExcludedPaths(excluded func(cfg *Config) ([]string, error)) ServiceOption {
+	return func(s *serviceImpl) {
+		s.excluded = excluded
+	}
+}
+
+// isExcluded reports whether relPath, an item ID or a path relative to
+// Config.Path, lies under a path that the service leaves out. The caller
+// holds mu and the paths.
+func (s *serviceImpl) isExcluded(relPath string) bool {
+	return s.isRepoPathExcluded(path.Join(cleanRepoPath(s.cfg.Path), relPath))
+}
+
+// isRepoPathExcluded reports whether repoPath, a path relative to the
+// repository's root, lies under a path that the service leaves out. The
+// caller holds mu and the paths.
+func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
+	repoPath = strings.ToLower(cleanRepoPath(repoPath))
+	for _, dir := range s.excludedNow {
+		dir = strings.ToLower(dir)
+		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkWritable returns an error when the service may not write the file
+// at relPath, relative to Config.Path: it lies under an excluded path, or
+// the excluded paths are unknown. The caller holds mu and the paths.
+func (s *serviceImpl) checkWritable(relPath string) error {
+	if s.excludedErr != nil {
+		return s.excludedErr
+	}
+	if s.isExcluded(relPath) {
+		return &InvalidDAGIDError{DAGID: relPath, Reason: "lies in a path this git sync leaves out"}
+	}
+	return nil
+}
+
+// holdExcluded fixes the paths the service leaves out until the returned
+// func is called. The caller holds mu.
+func (s *serviceImpl) holdExcluded() (release func()) {
+	if s.excluded == nil {
+		return func() {}
+	}
+	s.excludedNow, s.excludedErr = s.excluded(s.cfg)
+	if s.excludedErr != nil {
+		s.excludedErr = fmt.Errorf("cannot tell which paths projects sync: %w", s.excludedErr)
+		s.excludedNow = nil
+	}
+	return func() { s.excludedNow, s.excludedErr = nil, nil }
 }
 
 // NewService creates a new Git sync service. Empty Wiki and calendar paths
@@ -236,8 +312,14 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	// Ensure repo is cloned and opened
 	if err := s.ensureRepoReady(ctx); err != nil {
@@ -574,7 +656,7 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 		prefix := strings.TrimSuffix(filepath.ToSlash(path.Clean(s.cfg.Path)), "/") + "/"
 		relPath = strings.TrimPrefix(repoPath, prefix)
 	}
-	if relPath == "" || relPath == "." || s.isInventoryFile(repoPath) {
+	if relPath == "" || relPath == "." || s.isInventoryFile(repoPath) || s.isExcluded(relPath) {
 		return repoSyncItem{}, false
 	}
 
@@ -817,6 +899,12 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
 
+	// Local files under an excluded path belong to another sync.
+	for itemID, itemState := range state.Items {
+		if itemState.Status == StatusUntracked && s.isExcluded(itemID+s.syncItemFileExtension(itemID, itemState)) {
+			delete(state.Items, itemID)
+		}
+	}
 	return nil
 }
 
@@ -1056,6 +1144,14 @@ func (s *serviceImpl) reconcile(state *State) bool {
 	var toDelete []string
 
 	for dagID, dagState := range state.Items {
+		// The item's file name counts too: a project may sync a directory
+		// named like it, such as ops.yaml/.
+		if s.isExcluded(dagID + s.syncItemFileExtension(dagID, dagState)) {
+			// Another sync owns the item now; its file stays as it is.
+			toDelete = append(toDelete, dagID)
+			changed = true
+			continue
+		}
 		fileExtension := s.syncItemFileExtension(dagID, dagState)
 		filePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
 		if err != nil {
@@ -1125,8 +1221,14 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1223,8 +1325,14 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	result := &SyncResult{Timestamp: time.Now()}
+	if err := s.excludedErr; err != nil {
+		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		return result, err
+	}
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1331,6 +1439,7 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1340,6 +1449,10 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 	dagState := state.Items[dagID]
 	if dagState == nil {
 		return &DAGNotFoundError{DAGID: dagID}
+	}
+
+	if err := s.checkWritable(dagID + s.syncItemFileExtension(dagID, dagState)); err != nil {
+		return err
 	}
 
 	// Open repo
@@ -1406,6 +1519,7 @@ func (s *serviceImpl) Forget(_ context.Context, itemIDs []string) ([]string, err
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1453,6 +1567,7 @@ func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1485,6 +1600,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1587,6 +1703,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1747,6 +1864,7 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -1806,6 +1924,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -2000,6 +2119,7 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	status.Repository = s.cfg.Repository
 	status.Branch = s.cfg.Branch
@@ -2069,6 +2189,7 @@ func (s *serviceImpl) GetSyncItemStatus(_ context.Context, itemID string) (*Sync
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -2098,6 +2219,7 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.holdExcluded()()
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
@@ -2294,8 +2416,13 @@ func (s *serviceImpl) fetchRemoteContent(itemID string, kind SyncItemKind, fileE
 }
 
 // GetConfig returns the current configuration.
+// It is a copy, so a caller that changes it changes nothing until
+// UpdateConfig.
 func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
-	return s.cfg, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := *s.cfg
+	return &cfg, nil
 }
 
 // UpdateConfig updates the configuration.
@@ -2341,59 +2468,74 @@ func (s *serviceImpl) TestConnection(ctx context.Context) (*ConnectionResult, er
 
 // Start starts the auto-sync background worker.
 func (s *serviceImpl) Start(ctx context.Context) error {
-	if !s.cfg.Enabled {
+	s.mu.Lock()
+	cfg := s.cfg
+	s.mu.Unlock()
+	if !cfg.Enabled {
 		return nil
 	}
 
-	s.mu.Lock()
+	s.loopMu.Lock()
 	if s.running {
-		s.mu.Unlock()
+		s.loopMu.Unlock()
 		return nil
 	}
 	s.running = true
-	s.stopCh = make(chan struct{})
-	s.mu.Unlock()
+	stop := make(chan struct{})
+	s.stopCh = stop
+	s.loopMu.Unlock()
 
 	// Initial sync on startup
-	if s.cfg.AutoSync.OnStartup {
+	if cfg.AutoSync.OnStartup {
 		_, _ = s.Pull(ctx)
 	}
 
-	// Start periodic sync if interval > 0
-	if s.cfg.AutoSync.Enabled && s.cfg.AutoSync.Interval > 0 {
-		go s.runAutoSync(ctx)
+	// Start periodic sync if interval > 0, unless Stop came during the
+	// initial sync.
+	if interval := cfg.AutoSync.Interval; cfg.AutoSync.Enabled && interval > 0 {
+		s.loopMu.Lock()
+		if s.stopCh == stop && s.running {
+			s.loops.Go(func() { s.runAutoSync(ctx, stop, time.Duration(interval)*time.Second) })
+		}
+		s.loopMu.Unlock()
 	}
 
 	return nil
 }
 
-// Stop stops the auto-sync background worker.
+// Stop stops the auto-sync background worker and waits until it has ended.
 func (s *serviceImpl) Stop() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	s.loopMu.Lock()
 	if !s.running {
+		s.loopMu.Unlock()
 		return nil
 	}
-
 	close(s.stopCh)
 	s.running = false
+	s.loopMu.Unlock()
 
+	s.loops.Wait()
 	return nil
 }
 
 // runAutoSync runs the auto-sync loop.
-func (s *serviceImpl) runAutoSync(ctx context.Context) {
-	ticker := time.NewTicker(time.Duration(s.cfg.AutoSync.Interval) * time.Second)
+func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-s.stopCh:
+		case <-stop:
 			return
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// A tick that races Stop must not start a pull after it.
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			if _, err := s.Pull(ctx); err != nil {
 				// We don't return error here to keep the loop running,
 				// but the error is already updated in s.updateLastSyncError via s.Pull
@@ -3153,6 +3295,12 @@ func (s *serviceImpl) safeItemRepoPath(itemID string, kind SyncItemKind, extensi
 	if s.isInventoryFile(repoPath) {
 		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "is the git sync inventory file, which Dagu never writes"}
 	}
+	if s.excludedErr != nil {
+		return "", s.excludedErr
+	}
+	if s.isRepoPathExcluded(repoPath) {
+		return "", &InvalidDAGIDError{DAGID: itemID, Reason: "lies in a path this git sync leaves out"}
+	}
 	return repoPath, nil
 }
 
@@ -3520,8 +3668,9 @@ func (s *serviceImpl) selectRepoWikiDir() (string, error) {
 	if s.cfg != nil && s.cfg.Path != "" {
 		root = filepath.Join(root, s.cfg.Path)
 	}
-	wikiExists := pathExists(filepath.Join(root, wikiDir))
-	docsExists := pathExists(filepath.Join(root, legacyDocsDir))
+	// A directory that another sync owns is not this sync's wiki.
+	wikiExists := pathExists(filepath.Join(root, wikiDir)) && !s.isExcluded(wikiDir)
+	docsExists := pathExists(filepath.Join(root, legacyDocsDir)) && !s.isExcluded(legacyDocsDir)
 	if wikiExists && docsExists {
 		return "", fmt.Errorf("git sync repository contains both %q and legacy %q Wiki directories", wikiDir, legacyDocsDir)
 	}

@@ -7243,6 +7243,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of webhooks"
@@ -7266,6 +7267,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Workspace notification settings"
@@ -7328,6 +7330,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of notification route sets"
@@ -7357,6 +7360,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Global notification route set"
@@ -7385,6 +7389,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -7523,6 +7528,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of notification channels"
@@ -7594,6 +7600,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: channelId
           in: path
           required: true
@@ -7773,6 +7780,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of incident providers"
@@ -7842,6 +7850,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: providerId
           in: path
           required: true
@@ -8014,6 +8023,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of incident routing scopes"
@@ -8043,6 +8053,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Global incident routing"
@@ -8071,6 +8082,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -8209,6 +8221,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8241,6 +8254,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "201":
@@ -8270,6 +8284,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -8299,6 +8314,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8332,6 +8348,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -8378,6 +8395,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -8428,6 +8446,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/WebhookProfileTokenId"
       responses:
@@ -8465,6 +8484,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -8504,6 +8524,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -8568,6 +8589,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -8631,6 +8653,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8673,6 +8696,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8924,6 +8948,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8953,6 +8978,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -9000,6 +9026,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -9026,6 +9053,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -9057,6 +9085,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -9089,6 +9118,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -9123,6 +9153,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -9170,6 +9201,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -9196,6 +9228,7 @@ paths:
         - "notifications"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -9238,6 +9271,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -9273,6 +9307,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -9320,6 +9355,7 @@ paths:
         - "incidents"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -10973,6 +11009,7 @@ paths:
         - "settings"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Base configuration"
@@ -11019,6 +11056,7 @@ paths:
         - "settings"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -11745,6 +11783,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/WikiPagePrefix"
         - $ref: "#/components/parameters/Page"
@@ -11807,6 +11846,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       requestBody:
         required: true
@@ -11852,6 +11892,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: q
           in: query
@@ -11891,6 +11932,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: target
           in: query
@@ -11923,6 +11965,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -11959,6 +12002,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12003,6 +12047,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12065,6 +12110,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12115,6 +12161,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12150,6 +12197,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12194,6 +12242,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12226,6 +12275,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
@@ -12277,6 +12327,7 @@ paths:
         - "wiki"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       requestBody:
         required: true
@@ -12484,6 +12535,7 @@ paths:
         - basicAuth: []
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Runtime profiles"
@@ -12520,6 +12572,7 @@ paths:
         - basicAuth: []
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -12576,6 +12629,7 @@ paths:
         - basicAuth: []
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Global runtime profile defaults"
@@ -12611,6 +12665,7 @@ paths:
         - basicAuth: []
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -12666,6 +12721,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -12721,6 +12777,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -12775,6 +12832,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Global runtime profile default entry deleted"
@@ -13113,6 +13171,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileName"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Runtime profile"
@@ -13159,6 +13218,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileName"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13217,6 +13277,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileName"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Runtime profile deleted"
@@ -13267,6 +13328,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13333,6 +13395,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13398,6 +13461,7 @@ paths:
           schema:
             $ref: "#/components/schemas/RuntimeProfileKey"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Runtime profile entry deleted"
@@ -15316,6 +15380,7 @@ paths:
         - "secrets"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: workspace
           in: query
           description: "Single secret scope. Use global for workspace-less secrets or a workspace name. Omit for global. all and default are not supported for secrets."
@@ -15370,6 +15435,7 @@ paths:
         - "secrets"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15427,6 +15493,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Secret metadata"
@@ -15470,6 +15537,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15525,6 +15593,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Secret deleted"
@@ -15567,6 +15636,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15624,6 +15694,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Secret disabled"
@@ -15669,6 +15740,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Secret enabled"

@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
@@ -667,6 +668,43 @@ func runSyncMove(ctx *Context, args []string) error {
 	return nil
 }
 
+// projectSyncExclusions returns the paths that git_sync, whose settings are
+// global, leaves out by the git sync settings each project has stored.
+func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, error) {
+	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	var syncs []*gitsync.Config
+	for _, p := range projects {
+		// A project marked deleting keeps its path out until it is gone.
+		if strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, p.Name)
+		if err != nil {
+			return nil, err
+		}
+		store, err := settings.GitSyncStore()
+		if err != nil {
+			return nil, err
+		}
+		// Settings whose credentials do not decrypt still name the
+		// project's repository and path.
+		projectSync, err := store.Get(ctx)
+		if err != nil && projectSync == nil {
+			return nil, fmt.Errorf("project %q: %w", p.Name, err)
+		}
+		// A delete removes the settings before the registry entry, so a
+		// deleting project without them may still own files.
+		if p.Deleting && projectSync == nil {
+			return nil, fmt.Errorf("project %q is being deleted; run the command again once the delete has ended", p.Name)
+		}
+		syncs = append(syncs, projectSync)
+	}
+	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
@@ -686,6 +724,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	if ctx.Config.ProjectsEnabled {
+		excluded, err := projectSyncExclusions(ctx, syncCfg)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

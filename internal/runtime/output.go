@@ -62,6 +62,9 @@ type OutputCoordinator struct {
 
 	// Masker for environment variable masking
 	masker *masking.Masker
+	// stopSecretWatch ends the feed of registry secret values that other
+	// steps of the run fetch into masker.
+	stopSecretWatch func()
 }
 
 func (oc *OutputCoordinator) StdoutFile() string {
@@ -109,13 +112,19 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
-	// while it runs and Google token formats in its logs.
-	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" {
+	// while it runs and Google token formats in its logs. So does a step of
+	// a run in which a step can fetch a registry secret while this one runs
+	// (Spec 103).
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
 	} else {
 		oc.masker = nil
+	}
+	oc.stopSecretWatchLocked()
+	if rCtx.RunSecrets != nil {
+		oc.stopSecretWatch = rCtx.RunSecrets.Watch(oc.masker.Add)
 	}
 	// A retry keeps masking the tokens of earlier attempts, whose output
 	// the capture keeps.
@@ -124,6 +133,15 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	}
 
 	return nil
+}
+
+// stopSecretWatchLocked ends the feed of fetched registry secret values into
+// the masker. The caller holds oc.mu.
+func (oc *OutputCoordinator) stopSecretWatchLocked() {
+	if oc.stopSecretWatch != nil {
+		oc.stopSecretWatch()
+		oc.stopSecretWatch = nil
+	}
 }
 
 // tokenMaskerLocked returns the masker of the step's connection tokens,
@@ -379,6 +397,7 @@ func (oc *OutputCoordinator) closeResources() error {
 		return nil
 	}
 	oc.closed = true
+	oc.stopSecretWatchLocked()
 
 	var lastErr error
 

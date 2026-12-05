@@ -302,6 +302,11 @@ type DAG struct {
 	// SecretStepScope is true when a step is untrusted or has the key secrets.
 	// A step then gets only the secrets that its list names (Spec 103).
 	SecretStepScope bool `json:"secretStepScope,omitempty"`
+	// RunStartSecrets names the secrets that a DAG-level field that only Dagu
+	// reads refers to, such as the SSH login or smtp, and the model key of an
+	// agent DAG. In a DAG with step scope they resolve when the run starts,
+	// also on a worker (Spec 103).
+	RunStartSecrets []string `json:"runStartSecrets,omitempty"`
 	// Connections lists the connections that the DAG's steps and mail
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.

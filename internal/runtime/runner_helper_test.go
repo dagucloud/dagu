@@ -468,6 +468,8 @@ type planHelper struct {
 	steps []ir.Step
 	// localDAGs are the local DAGs of the DAG the run context carries.
 	localDAGs map[string]*ir.DAG
+	// handlerOn are the handlers of the DAG the run context carries.
+	handlerOn ir.HandlerOn
 	// contextOpts are applied to the run context.
 	contextOpts []runtime.ContextOption
 }
@@ -475,7 +477,7 @@ type planHelper struct {
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs}
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn}
 	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
 	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
 
