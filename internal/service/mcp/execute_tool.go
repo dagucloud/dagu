@@ -180,7 +180,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"attemptId": {
 				"type": "string",
-				"description": "For retry, approve, reject, and push_back: the attemptId from the dagu_read run details the action is based on. The action is refused with conflict, and details.attemptId names the run's current attempt, when the run has moved to another attempt since that read. Without it, retry applies to the run's latest attempt."
+				"description": "For retry, approve, reject, and push_back: the attemptId from the dagu_read run details the action is based on. The action is refused with conflict, and details.attemptId names the run's current attempt, when the run has moved to another attempt since that read. Without it, retry applies to the run's latest attempt. Must not be blank."
 			},
 			"wait": {
 				"type": "boolean",
@@ -727,6 +727,11 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		case input.AttemptID != "" && input.Action != executeActionRetry:
 			return executeInputError("The attemptId field is only valid for retry, approve, reject, and push_back.", executeFieldAttemptID)
 		}
+	}
+	// A blank attemptId would silently bind nothing, so it is refused rather
+	// than treated as absent.
+	if provided[executeFieldAttemptID] && input.AttemptID == "" {
+		return executeInputError("The attemptId field must not be blank.", executeFieldAttemptID)
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {
 		return executeInputError("The inputs field is only valid for approve and push_back.", executeFieldInputs)

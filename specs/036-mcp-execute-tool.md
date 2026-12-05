@@ -77,7 +77,8 @@ Rules:
   and unknown `targetType` values fail with `invalid_tool_input`.
 - `null` field values are treated as absent.
 - String values other than `spec` are trimmed of leading and trailing
-  whitespace; a string that is empty after trimming is treated as absent.
+  whitespace; a string that is empty after trimming is treated as absent,
+  except `attemptId`, which then fails with `invalid_tool_input`.
 - `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`, and
   `push_back`, and those actions require it.
 - `params`, `singleton`, `noReuse`, `profile`, and `scheduleTime` are
@@ -130,14 +131,22 @@ Rules:
   Spec 021 run detail reports as `attemptId`, the call fails with `conflict`,
   starts nothing, and reports the latest attempt as `details.attemptId`.
   `reason` is `attempt_superseded` when `attemptId` names an earlier attempt
-  of the run, and `attempt_not_found` when the run has no such attempt. A
+  of the run, a dequeued one included, and `attempt_not_found` when the run has no such attempt. A
   client passes the `attemptId` it read, so a retry based on that read does
   not retry an attempt made after it, such as one an automatic retry or
   another caller started.
-- A retry of a DAG that runs through a queue admits the named attempt only
-  while it is still the latest. A retry that starts a process or dispatches
-  to a worker checks the attempt just before it starts, so an attempt created
-  between that check and the start is not detected.
+- The check holds until the retry's new attempt exists: the retry creates
+  that attempt only while the named attempt is still the run's newest,
+  including an attempt another caller has created but not yet recorded a
+  status for. A retry that runs through a queue is admitted only while the
+  named attempt is the latest, and its queue item runs only for that
+  admission; an item whose attempt a newer one replaced is dropped and
+  starts nothing.
+- When the retry's process or worker finds a newer attempt before it
+  creates its own, the call fails with the same `conflict` while the caller
+  still waits for it.
+- `attemptId` that is empty after trimming fails with `invalid_tool_input`
+  rather than being treated as absent.
 
 ### Backfill actions
 
