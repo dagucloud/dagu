@@ -33,6 +33,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
 			"$defs: { item: { type: object, additionalProperties: false, properties: { b: { type: string } } } } }\n", "provider: claude"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: { email: { type: string }, phone: { type: string } }, "+
+			"anyOf: [{ required: [email] }, { required: [phone] }] }\n", "provider: claude"),
 	} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}

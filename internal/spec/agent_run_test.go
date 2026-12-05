@@ -365,6 +365,9 @@ func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
 		"{ type: object, additionalProperties: false, required: [verdict], properties: { verdict: { type: string, enum: [accept, reject] } } }",
 		"{ type: object, additionalProperties: false, properties: { items: { type: array, items: { $ref: \"#/$defs/item\" } } }, " +
 			"$defs: { item: { type: object, additionalProperties: false, properties: { name: { type: string } } } } }",
+		// A branch that only restricts the object is not an object schema.
+		"{ type: object, additionalProperties: false, properties: { email: { type: string }, phone: { type: string } }, " +
+			"anyOf: [{ required: [email] }, { required: [phone] }] }",
 	} {
 		_, err := loadAgentRun(t, t.TempDir(),
 			"steps:\n  - action: agent.run\n    output_schema: "+schema+"\n    with: { provider: claude, prompt: hello }\n")

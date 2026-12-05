@@ -109,15 +109,14 @@ func validateClosedSchemaNode(node map[string]any, path string) error {
 }
 
 // objectSchemaKeywords lists the keywords of draft 07 and draft 2020-12 that
-// apply only to an object value.
+// admit properties of an object. Keywords that only restrict an object, such
+// as required, do not make a node an object schema.
 var objectSchemaKeywords = []string{
-	"properties", "additionalProperties", "patternProperties", "propertyNames",
-	"unevaluatedProperties", "required", "dependentRequired", "dependentSchemas",
-	"dependencies", "minProperties", "maxProperties",
+	"properties", "additionalProperties", "patternProperties", "unevaluatedProperties",
 }
 
 // isObjectSchema reports whether a schema node describes an object: it types
-// the value as object, or it has a keyword that applies only to an object.
+// the value as object, or it has a keyword that admits properties.
 func isObjectSchema(node map[string]any) bool {
 	switch typed := node["type"].(type) {
 	case string:
