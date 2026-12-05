@@ -22,8 +22,8 @@ push-back.
 
 ## Goal
 
-`dagu_execute` gives MCP clients one way to start, enqueue, retry, and stop
-DAG-runs, to decide steps that wait for a person, and optionally to wait for an
+`dagu_execute` gives MCP clients one way to start, enqueue, retry, stop, and
+dequeue DAG-runs, to decide steps that wait for a person, and optionally to wait for an
 identified run's result inside the same tool call.
 
 ## Behavior
@@ -44,11 +44,11 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
-| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, and `push_back`, `inline_spec` when `spec` is present, otherwise `dag`. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `dequeue`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
+| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `dequeue`, `approve`, `reject`, and `push_back`, `inline_spec` when `spec` is present, otherwise `dag`. |
 | `name` | string | Required, except for `add_worker`, which refuses it. | DAG name, including the identity used for inline runs. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
-| `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, and `push_back`; optional override for `start` and `enqueue`. | DAG-run identifier. |
+| `dagRunId` | string | Required for `retry`, `stop`, `dequeue`, `approve`, `reject`, and `push_back`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
 | `queue` | string | Optional for `enqueue`. | Queue override. |
 | `singleton` | boolean | Optional for `start` and `enqueue`. | Reject duplicate running or queued DAG-runs. |
@@ -68,7 +68,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `dryRun`, `revision` | boolean, string | Optional for `backfill` and `backfill_resume`. | Return the plan only; refuse a plan that changed since `revision`. |
 | `stopRunning` | boolean | Optional for `backfill_cancel`. | Also stop the backfill's running and waiting runs. |
 | `address`, `reusable`, `expiresIn` | string, boolean, string | Optional for `add_worker`. | The invite to create, as [Spec 108](108-peer-transport.md) §MCP Action states. |
-| `wait` | boolean | Optional. | Wait for the identified run to reach a terminal state. |
+| `wait` | boolean | Optional, except for `dequeue`, which refuses it. | Wait for the identified run to reach a terminal state. |
 | `waitTimeoutSeconds` | integer | Optional. Requires `wait`. From `1` through `300`; defaults to `60`. | Maximum wait duration. |
 
 Rules:
@@ -78,8 +78,8 @@ Rules:
 - `null` field values are treated as absent.
 - String values other than `spec` are trimmed of leading and trailing
   whitespace; a string that is empty after trimming is treated as absent.
-- `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`, and
-  `push_back`, and those actions require it.
+- `targetType=run` is valid only for `retry`, `stop`, `dequeue`, `approve`,
+  `reject`, and `push_back`, and those actions require it.
 - `params`, `singleton`, `noReuse`, `profile`, and `scheduleTime` are
   valid only for `start` and `enqueue`; `labels` is valid only for `start`,
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
@@ -108,6 +108,7 @@ Rules:
 | `enqueue` | Enqueues a stored DAG or inline spec for queue-based execution. |
 | `retry` | Retries an existing DAG-run, optionally scoped to `stepName` and its downstream steps. |
 | `stop` | Requests termination of an existing DAG-run. |
+| `dequeue` | Removes a queued DAG-run from its queue before it starts and aborts it. |
 | `approve` | Approves a waiting approval gate, or completes a waiting human task. |
 | `reject` | Rejects a waiting approval gate. |
 | `push_back` | Pushes a waiting approval gate or human task back for re-execution. |
@@ -115,6 +116,22 @@ Rules:
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
 | `add_worker` | Returns join readiness and, with `address`, creates a worker invite, as [Spec 108](108-peer-transport.md) §MCP Action states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+
+### Dequeue
+
+Rules:
+
+- `dequeue` takes the same fields as `stop` except `wait` and
+  `waitTimeoutSeconds`.
+- It acts as the REST dequeue operation does: under the queue's lock, the
+  run's queued attempt becomes aborted only if it is still queued, and its
+  queue item is removed. The run leaves run history unless an earlier attempt
+  of it remains.
+- A run whose status is not queued fails with `invalid_tool_input`, changes
+  nothing, and the message names the run's current status. `stop` refuses a
+  queued run, so `dequeue` is the way to cancel one.
+- It requires the same authorization as the REST dequeue operation; a caller
+  without it fails with `unauthorized` and changes nothing.
 
 ### Backfill actions
 
@@ -209,8 +226,11 @@ Structured output rules:
   `references`, except for `add_worker`, whose output Spec 108 §MCP Action
   defines.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
-  `dagu://runs/...` URIs.
-- Without `wait`, output for an identified run has `subscribe` guidance text.
+  `dagu://runs/...` URIs, except for `dequeue`.
+- Without `wait`, output for an identified run has `subscribe` guidance text,
+  except for `dequeue`.
+- `dequeue` output has `status` and `statusLabel` of the dequeued attempt:
+  aborted.
 - `start` and `enqueue` output has `warnings`, an array of strings, when the
   request drew any, such as a `scheduleTime` that is not a fire time.
 - Step decision output also has `stepName`, and `subDAGRunId` when given.
@@ -295,6 +315,16 @@ Stop a run:
   "action": "stop",
   "name": "nightly-report",
   "dagRunId": "20260701T010000Z"
+}
+```
+
+Take a queued run out of its queue:
+
+```json
+{
+  "action": "dequeue",
+  "name": "nightly-report",
+  "dagRunId": "20260701T020000Z"
 }
 ```
 
