@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { getSessionHeaders } from './authHeaders';
 import { getAuthToken } from './authSession';
 
 /** Saves a blob to disk via a temporary object URL. */
@@ -24,10 +25,7 @@ export async function downloadFromUrl(
   url: string,
   fallbackFilename: string
 ): Promise<void> {
-  const token = getAuthToken();
-  const response = await fetch(url, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  const response = await fetch(url, { headers: getSessionHeaders() });
 
   if (!response.ok) {
     throw new Error(`Download failed: ${response.statusText}`);

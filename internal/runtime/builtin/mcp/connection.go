@@ -89,8 +89,8 @@ func (c *caller) connect(ctx context.Context, base http.RoundTripper) (*connecti
 // the MCP server of its server's preset, or the resource of an mcp
 // connection. The token goes to it only over HTTPS on a bound host.
 func endpoint(conn *connection.Connection, cfg config) (string, error) {
-	if conn.Provider == connection.ProviderMCP && cfg.Server != "" {
-		return "", errors.New("with.server is not allowed with an mcp connection, which has one MCP server")
+	if conn.Provider.ResourceBound() && cfg.Server != "" {
+		return "", fmt.Errorf("with.server is not allowed with an %s connection, which has one MCP server", conn.Provider)
 	}
 	target := cfg.URL
 	switch {
@@ -101,7 +101,7 @@ func endpoint(conn *connection.Connection, cfg config) (string, error) {
 			return "", fmt.Errorf("service %q has no MCP server", cfg.Server)
 		}
 		target = p.MCPURL
-	case conn.Provider == connection.ProviderMCP:
+	case conn.Provider.ResourceBound():
 		target = conn.Resource
 	default:
 		return "", errors.New("with.server or with.url is required with this connection")

@@ -5,14 +5,14 @@ import {
   createInfiniteHook,
 } from 'swr-openapi';
 import type { paths } from '../api/v1/schema';
-import { getAuthToken, handleAuthResponse } from '../lib/authSession';
+import { getSessionHeaders } from '../lib/authHeaders';
+import { handleAuthResponse } from '../lib/authSession';
 import { fetchWithTimeout } from '../lib/requestTimeout';
 
 const authMiddleware: Middleware = {
   async onRequest({ request }) {
-    const token = getAuthToken();
-    if (token) {
-      request.headers.set('Authorization', `Bearer ${token}`);
+    for (const [name, value] of Object.entries(getSessionHeaders())) {
+      request.headers.set(name, value);
     }
     return request;
   },

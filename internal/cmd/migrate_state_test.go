@@ -74,8 +74,22 @@ func TestWarnMigratedWithProjectsOff(t *testing.T) {
 	assert.Contains(t, out.String(), "migrated to projects")
 }
 
+// In desktop mode, a process other than the desktop service refuses state
+// that needs a migration and migrates nothing.
+func TestDesktopCLIDoesNotMigrate(t *testing.T) {
+	t.Parallel()
+	cfg := v2StopperConfig(t)
+	cfg.Desktop = &config.DesktopMode{}
+
+	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{})
+
+	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
+		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
+	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
+}
+
 // noLiveRuns stops no run: the test's data directory has none.
-func noLiveRuns(context.Context) ([]string, error) { return nil, nil }
+var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
 
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()

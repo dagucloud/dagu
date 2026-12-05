@@ -315,7 +315,7 @@ func (callbackProvider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 	return oauth2.Endpoint{AuthURL: "https://provider.example/authorize", TokenURL: callbackTokenURL}, nil
 }
 
-func (callbackProvider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (callbackProvider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return nil
 }
 

@@ -101,12 +101,21 @@ func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, 
 // serverOptions returns the options that make the web server serve the
 // local socket of the profile, for a socket server.
 func (h *profileHold) serverOptions() []frontend.ServerOption {
-	if h == nil || !h.socket {
+	if !h.servesSocket() {
 		return nil
 	}
-	return []frontend.ServerOption{frontend.WithLocalSocket(func(ctx context.Context) (net.Listener, error) {
-		return h.folder.ListenSocket(ctx, h.id)
-	})}
+	return []frontend.ServerOption{frontend.WithLocalSocket(h.listenSocket)}
+}
+
+// servesSocket reports whether the hold is of a socket server, which serves
+// the local socket of the profile.
+func (h *profileHold) servesSocket() bool {
+	return h != nil && h.socket
+}
+
+// listenSocket opens the local socket of the profile, for a socket server.
+func (h *profileHold) listenSocket(ctx context.Context) (net.Listener, error) {
+	return h.folder.ListenSocket(ctx, h.id)
 }
 
 // holdStart takes the start lock of the profile id when the runtime folder

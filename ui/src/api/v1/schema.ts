@@ -5846,7 +5846,7 @@ export interface paths {
         };
         /**
          * List connection providers
-         * @description Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
+         * @description Lists every provider, with available false for one this server cannot connect yet, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
          */
         get: operations["listConnectionProviders"];
         put?: never;
@@ -11377,6 +11377,7 @@ export interface components {
             /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
             pkce: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
             /** @enum {string} */
             status: OAuthAppStatus;
             statusReason?: string;
@@ -11391,6 +11392,10 @@ export interface components {
          * @enum {string}
          */
         OAuthTokenAuth: OAuthTokenAuth;
+        /** @description oauth2 only: parameters that every authorization URL of the app carries beyond those Dagu sets, such as access_type=offline. At most 16; a name has 1 to 64 bytes without spaces, control characters, '=', or '&', and a value 1 to 512 bytes without control characters. Names that Dagu sets or that guard the sign-in are refused, in any case: response_type, response_mode, client_id, client_secret, client_assertion, client_assertion_type, redirect_uri, scope, state, code, code_challenge, code_challenge_method, code_verifier, grant_type, request, and request_uri. resource is allowed, since an oauth2 request never sets it. So is a name that holds a credential refused, as for an endpoint URL's query: one ending in secret, token, password, or key, or sig, ignoring case and '_', '-', and '.'. A name that the authorize URL's own query has keeps its value. When an authorize URL is set, on create or in a change of it, its query may not name response_type, client_id, redirect_uri, scope, state, code_challenge, or code_challenge_method, which the sign-in request sets itself; a stored URL is never refused for it. An app whose authorization URL is on accounts.google.com also sends access_type=offline and prompt=consent unless it sets them. The device code and client credentials grants send none. In a change, the object replaces the stored parameters, and an empty one clears them. */
+        OAuthAuthorizationParams: {
+            [key: string]: string;
+        };
         /** @description The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
         OAuthAppEndpoints: {
             /** @description Needed for the authorization code grant. */
@@ -11423,6 +11428,7 @@ export interface components {
             /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -11435,6 +11441,7 @@ export interface components {
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
@@ -11605,6 +11612,8 @@ export interface components {
         };
         ConnectionProvider: {
             name: components["schemas"]["ConnectionProviderName"];
+            /** @description False for a provider that this server cannot connect yet, which is listed so a client can show it as coming. Absent means available: a server that does not send it lists only the providers it connects. */
+            available?: boolean;
             /** @description Scopes every connection that signs in a user asks for, whatever its services. */
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
@@ -11617,6 +11626,7 @@ export interface components {
             appCallbacks?: boolean;
             /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
             redirects: components["schemas"]["ConnectionRedirect"][];
+            /** @description Every provider, in the order a client offers them. */
             providers: components["schemas"]["ConnectionProvider"][];
         };
         ConnectionTemplate: {

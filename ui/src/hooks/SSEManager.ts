@@ -8,6 +8,11 @@ import {
   handleAuthResponse,
   isBuiltinAuthMode,
 } from '@/lib/authSession';
+import {
+  type EventSourceLike,
+  isDesktopSession,
+  openEventSource,
+} from '@/lib/desktopSession';
 
 const MAX_RETRY_DELAY_MS = 16000;
 const CONNECT_TIMEOUT_MS = 15000;
@@ -37,7 +42,7 @@ interface ManagedConnection {
   key: string;
   apiURL: string;
   remoteNode: string;
-  eventSource: EventSource | null;
+  eventSource: EventSourceLike | null;
   sessionId: string | null;
   lastEventId: string;
   retryCount: number;
@@ -477,7 +482,7 @@ export class SSEManager {
     }
 
     const token = getAuthToken();
-    if (isBuiltinAuthMode() && !token) {
+    if (isBuiltinAuthMode() && !token && !isDesktopSession()) {
       this.updateState(conn, {
         isConnected: false,
         isConnecting: false,
@@ -505,7 +510,7 @@ export class SSEManager {
     if (token) {
       url.searchParams.set('token', token);
     }
-    const eventSource = new EventSource(url.toString());
+    const eventSource = openEventSource(url);
     conn.eventSource = eventSource;
     conn.sessionId = null;
     conn.serverTopics.clear();

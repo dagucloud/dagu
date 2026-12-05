@@ -139,7 +139,8 @@ func TestConnectionToolsJSON(t *testing.T) {
 }
 
 // providers prints the redirect modes with the URI to register, and each
-// provider's services and setup pages.
+// available provider's services and setup pages. A provider without the
+// available flag, as an older server lists it, is available.
 func TestConnectionProviders(t *testing.T) {
 	t.Parallel()
 	_, client := newFakeConnectionAPI(t, map[string]any{"GET /connection-providers": api.ConnectionProviderListResponse{
@@ -155,7 +156,7 @@ func TestConnectionProviders(t *testing.T) {
 				{Name: "chat", Preview: true, Apis: []string{"chat.googleapis.com"}},
 			},
 			SetupLinks: &api.ConnectionProviderSetupLinks{AdminTrust: new("https://admin.google.com/ac/owl")},
-		}},
+		}, {Name: api.ConnectionProviderNameMicrosoft, Available: new(false)}},
 	}})
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
@@ -168,6 +169,7 @@ func TestConnectionProviders(t *testing.T) {
 	assert.Contains(t, printed, "gmail    yes                     gmail.googleapis.com")
 	assert.Contains(t, printed, "chat     no (developer preview)")
 	assert.Contains(t, printed, "Admin trust:  https://admin.google.com/ac/owl")
+	assert.NotContains(t, printed, "Provider microsoft")
 }
 
 // providers names the public_url config key when the server has no

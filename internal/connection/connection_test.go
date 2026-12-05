@@ -124,6 +124,99 @@ func TestAppValidate(t *testing.T) {
 	}
 }
 
+// A Google or Microsoft app uses its provider's token endpoint, Microsoft's
+// for the app's tenant; an oauth2 app uses the one it names.
+func TestTokenEndpoint(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		app  connection.App
+		want string
+	}{
+		{name: "Google", app: connection.App{Provider: connection.ProviderGoogle}, want: "https://oauth2.googleapis.com/token"},
+		{
+			name: "MicrosoftTenant", app: connection.App{Provider: connection.ProviderMicrosoft, Tenant: "contoso.onmicrosoft.com"},
+			want: "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token",
+		},
+		{name: "MicrosoftCommon", app: connection.App{Provider: connection.ProviderMicrosoft}, want: "https://login.microsoftonline.com/common/oauth2/v2.0/token"},
+		{
+			name: "OAuth2", app: connection.App{Provider: connection.ProviderOAuth2, Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"}},
+			want: "https://auth.example.com/token",
+		},
+		{name: "OAuth2WithoutEndpoints", app: connection.App{Provider: connection.ProviderOAuth2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.app.TokenEndpoint())
+		})
+	}
+}
+
+// An oauth2 app's authorization parameters may not set what the connect
+// flow sets or what guards the sign-in, in any case, nor name a
+// credential, and are bounded. No other provider takes them. An oauth2
+// request never sets resource, so the parameters may. A stored authorize
+// URL is never refused for its query, which is checked only when it is
+// set.
+func TestAppAuthorizationParams(t *testing.T) {
+	t.Parallel()
+	many := make(map[string]string)
+	for i := range 17 {
+		many[strings.Repeat("p", i+1)] = "v"
+	}
+	tests := []struct {
+		name      string
+		provider  connection.Provider
+		authorize string
+		params    map[string]string
+		wantErr   string
+	}{
+		{name: "Valid", params: map[string]string{"access_type": "offline", "audience": "https://api.example.com"}},
+		{name: "State", params: map[string]string{"state": "x"}, wantErr: `authorization parameter "state" is one that Dagu sets`},
+		{name: "RedirectURIUpperCase", params: map[string]string{"Redirect_URI": "https://evil.example"}, wantErr: `"Redirect_URI" is one that Dagu sets`},
+		{name: "CodeChallenge", params: map[string]string{"code_challenge": "x"}, wantErr: "is one that Dagu sets"},
+		{name: "RequestURI", params: map[string]string{"request_uri": "urn:x"}, wantErr: "is one that Dagu sets"},
+		{name: "Resource", params: map[string]string{"resource": "https://api.example.com"}},
+		{name: "ResponseMode", params: map[string]string{"response_mode": "form_post"}, wantErr: "is one that Dagu sets"},
+		{name: "EmptyValue", params: map[string]string{"prompt": ""}, wantErr: "a value has 1 to 512 bytes"},
+		{name: "LongValue", params: map[string]string{"prompt": strings.Repeat("v", 513)}, wantErr: "a value has 1 to 512 bytes"},
+		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 bytes"},
+		{name: "TooMany", params: many, wantErr: "at most 16 authorization parameters"},
+		{name: "OtherProvider", provider: connection.ProviderMCP, params: map[string]string{"prompt": "consent"}, wantErr: "set only for oauth2"},
+		{name: "APIKey", params: map[string]string{"api_key": "k"}, wantErr: `"api_key" names a credential`},
+		{name: "AccessToken", params: map[string]string{"access_token": "t"}, wantErr: `"access_token" names a credential`},
+		{name: "CamelCaseSecret", params: map[string]string{"clientSecret": "s"}, wantErr: `"clientSecret" names a credential`},
+		{name: "StoredAuthorizeQuery", authorize: "https://auth.example.com/authorize?state=x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app := &connection.App{
+				Name: "server", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+				ClientID: "client-id", ClientType: connection.ClientTypeDesktop, Status: connection.AppStatusOK,
+				Endpoints: &connection.Endpoints{
+					Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token",
+				},
+				AuthorizationParams: tt.params,
+			}
+			if tt.provider != "" {
+				app.Provider = tt.provider
+			}
+			if tt.authorize != "" {
+				app.Endpoints.Authorize = tt.authorize
+			}
+			err := app.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, connection.ErrInvalid)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // An MCP server's URL is kept in the canonical form of RFC 8707, which
 // names the resource in every token request, and must be HTTPS without a
 // credential.

@@ -105,13 +105,13 @@ const SERVICE_LABELS: Record<string, string> = {
   search: 'Search',
 };
 
-// Each enabled tile opens its wizard at start; C20 enables the other.
-const GALLERY: { provider: ConnectionProviderName; start?: Step }[] = [
-  { provider: ConnectionProviderName.google, start: 'services' },
-  { provider: ConnectionProviderName.microsoft },
-  { provider: ConnectionProviderName.mcp, start: 'mcp' },
-  { provider: ConnectionProviderName.oauth2, start: 'oauth2-app' },
-];
+// The step at which each provider's wizard starts. A provider without a
+// wizard, or one the server cannot connect, shows as not available yet.
+const WIZARD_STARTS: Partial<Record<ConnectionProviderName, Step>> = {
+  [ConnectionProviderName.google]: 'services',
+  [ConnectionProviderName.mcp]: 'mcp',
+  [ConnectionProviderName.oauth2]: 'oauth2-app',
+};
 
 /** The scopes the chosen services ask for, with the provider's own. */
 function requestedScopes(
@@ -430,13 +430,13 @@ export function NewConnectionDialog({
               onRetry={() => void reloadProviders()}
             />
           ) : (
-            step !== 'gallery' &&
             !providers && (
               <p className="text-muted-foreground">{ts('Loading...')}</p>
             )
           )}
-          {step === 'gallery' && (
+          {step === 'gallery' && providers && (
             <Gallery
+              providers={providers.providers}
               onPick={(start) => {
                 // Each wizard lists its own provider's apps, so an app
                 // picked in one never carries into the other.
@@ -559,9 +559,12 @@ export function NewConnectionDialog({
   );
 }
 
+/** One tile for each provider the server lists, in its order. */
 function Gallery({
+  providers,
   onPick,
 }: {
+  providers: Provider[];
   onPick: (start: Step) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -578,26 +581,30 @@ function Gallery({
   };
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      {GALLERY.map(({ provider, start }) => (
-        <button
-          key={provider}
-          type="button"
-          disabled={!start}
-          onClick={() => start && onPick(start)}
-          className="rounded-md border border-border bg-card px-3 py-2 text-left transition-colors enabled:hover:border-border-strong enabled:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <span className="block font-medium">
-            {provider === ConnectionProviderName.oauth2
-              ? ts('Custom OAuth2')
-              : provider === ConnectionProviderName.mcp
-                ? ts('Any MCP server')
-                : PROVIDER_LABELS[provider]}
-          </span>
-          <span className="block text-xs text-muted-foreground">
-            {start ? descriptions[provider] : ts('Not available yet.')}
-          </span>
-        </button>
-      ))}
+      {providers.map(({ name: provider, available }) => {
+        // An older server sends no flag and lists only what it connects.
+        const start = available !== false ? WIZARD_STARTS[provider] : undefined;
+        return (
+          <button
+            key={provider}
+            type="button"
+            disabled={!start}
+            onClick={() => start && onPick(start)}
+            className="rounded-md border border-border bg-card px-3 py-2 text-left transition-colors enabled:hover:border-border-strong enabled:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span className="block font-medium">
+              {provider === ConnectionProviderName.oauth2
+                ? ts('Custom OAuth2')
+                : provider === ConnectionProviderName.mcp
+                  ? ts('Any MCP server')
+                  : PROVIDER_LABELS[provider]}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {start ? descriptions[provider] : ts('Not available yet.')}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

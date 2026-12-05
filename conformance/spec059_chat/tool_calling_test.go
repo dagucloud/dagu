@@ -172,6 +172,9 @@ func TestFailedTool(t *testing.T) {
 	})
 }
 
+// loopPrompt is the prompt of the iteration limit fixtures.
+const loopPrompt = "Keep calling the tool forever."
+
 // max_tool_iterations bounds the tool loop: reaching it still succeeds the
 // step (it is not a failure), stopping after exactly that many requests.
 // With no override, the default is 10. The subtest "list form" runs the
@@ -189,7 +192,16 @@ func TestToolIterationLimit(t *testing.T) {
 	} {
 		toolForms(t, tc.fixture, func(t *testing.T, fixture string) {
 			var requestCount atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Other conformance processes can reach a reused loopback
+				// port, so only this run's chat requests count.
+				var req toolChatRequest
+				if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" ||
+					json.NewDecoder(r.Body).Decode(&req) != nil ||
+					len(req.Messages) == 0 || req.Messages[0].Content != loopPrompt {
+					http.Error(w, "unexpected request", http.StatusNotFound)
+					return
+				}
 				requestCount.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				// Unknown calls keep the request loop active without spawning tool DAGs.

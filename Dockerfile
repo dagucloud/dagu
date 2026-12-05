@@ -31,7 +31,7 @@ RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -tags netgo,osusergo -ldflags="${LDFLAGS} -linkmode=external -extldflags=-static" -o ./bin/dagu ./cmd
 
 # Stage 3: Final Image
-FROM --platform=$TARGETPLATFORM ubuntu:24.04
+FROM --platform=$TARGETPLATFORM ubuntu:26.04
 
 ARG USER="dagu"
 ARG USER_UID=1000
@@ -107,12 +107,11 @@ RUN set -eux; \
                "${USER}") && \
     chmod +x /entrypoint.sh
 
-# Create user and set permissions
+# Create user and set permissions. The original sudo replaces sudo-rs,
+# which ignores the -E that entrypoint.sh relies on to keep DAGU_* settings.
 RUN set -eux; \
-    { \
-        echo 'dagu ALL=(ALL) NOPASSWD:ALL'; \
-        echo 'Defaults:dagu !requiretty'; \
-    } > /etc/sudoers.d/99-dagu && \
+    update-alternatives --set sudo /usr/bin/sudo.ws && \
+    echo 'dagu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/99-dagu && \
     chmod 0440 /etc/sudoers.d/99-dagu && \
     visudo -cf /etc/sudoers.d/99-dagu
 

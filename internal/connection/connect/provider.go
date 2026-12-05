@@ -25,9 +25,10 @@ type Provider interface {
 	// Endpoint returns the authorization and token URLs of app.
 	Endpoint(app *connection.App) (oauth2.Endpoint, error)
 	// AuthorizationParams returns the parameters that an authorization
-	// request for conn sends beyond the client, redirect URI, scopes,
-	// state, and PKCE challenge, such as Google's access_type=offline.
-	AuthorizationParams(conn *connection.Connection) []oauth2.AuthCodeOption
+	// request for conn, through app, sends beyond the client, redirect
+	// URI, scopes, state, and PKCE challenge, such as Google's
+	// access_type=offline.
+	AuthorizationParams(app *connection.App, conn *connection.Connection) []oauth2.AuthCodeOption
 	// Exchange trades code for the tokens of a consent. cfg holds the
 	// client, endpoint, redirect URI, and requested scopes; opts carry the
 	// PKCE verifier.
@@ -81,6 +82,9 @@ type Advisor interface {
 type Guide interface {
 	// SetupLinks returns the provider's setup pages.
 	SetupLinks() SetupLinks
+	// ServiceAPIs returns the API IDs of the provider that the service of
+	// a preset needs enabled in a client's project, or nil.
+	ServiceAPIs(service string) []string
 	// EnableAPIsLink returns the page that enables apis, which are API IDs
 	// of the provider, in a client's project, or "" when it has none.
 	EnableAPIsLink(apis []string) string

@@ -3,7 +3,7 @@
 
 import { act, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -545,5 +545,30 @@ describe('App license routing', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible();
 
     consoleError.mockRestore();
+  });
+});
+
+describe('App in a desktop session', () => {
+  afterEach(() => {
+    vi.stubGlobal('daguDesktop', undefined);
+  });
+
+  // The window offers no remote node, even one that the browser selected.
+  it('keeps every request on the local node', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+    });
+    localStorage.setItem('dagu-selected-remote-node', 'remote');
+
+    renderAt('/home', makeConfig({ remoteNodes: 'local,remote' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Select remote' })
+    );
+
+    await waitFor(() => expect(clientGetMock).toHaveBeenCalled());
+    for (const [, init] of clientGetMock.mock.calls) {
+      expect(init?.params?.query?.remoteNode).toBe('local');
+    }
   });
 });

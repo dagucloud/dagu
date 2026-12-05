@@ -107,6 +107,66 @@ func TestConnect(t *testing.T) {
 	}
 }
 
+// An authorization URL carries the app's authorization parameters. One on
+// accounts.google.com also asks for offline access and consent, so Google
+// returns a refresh token on every connect, unless the app sets its own
+// value; another server gets nothing beyond what the app sets. A name in
+// the authorization URL's own query keeps that value and is sent once.
+func TestAuthorizationParams(t *testing.T) {
+	t.Parallel()
+	const googleAuthorize = "https://accounts.google.com/o/oauth2/v2/auth"
+	tests := []struct {
+		name      string
+		authorize string
+		params    map[string]string
+		want      map[string]string
+	}{
+		{name: "OtherServer", want: map[string]string{"access_type": "", "prompt": ""}},
+		{
+			name:   "AppParams",
+			params: map[string]string{"audience": "https://api.example.com", "prompt": "login"},
+			want:   map[string]string{"audience": "https://api.example.com", "prompt": "login", "access_type": ""},
+		},
+		{name: "Google", authorize: googleAuthorize, want: map[string]string{"access_type": "offline", "prompt": "consent"}},
+		{
+			name: "GoogleAppWins", authorize: googleAuthorize,
+			params: map[string]string{"prompt": "select_account", "hd": "example.com"},
+			want:   map[string]string{"access_type": "offline", "prompt": "select_account", "hd": "example.com"},
+		},
+		{
+			name: "AuthorizeURLQueryWins", authorize: googleAuthorize + "?access_type=online&prompt=none",
+			params: map[string]string{"prompt": "login"},
+			want:   map[string]string{"access_type": "online", "prompt": "none"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{})
+			conn := f.connection(t, connection.GrantAuthorizationCode, func(app *connection.App) {
+				app.Endpoints.Authorize = cmp.Or(tt.authorize, app.Endpoints.Authorize)
+				app.AuthorizationParams = tt.params
+			})
+
+			auth, err := f.engine.Start(t.Context(), conn, paste)
+
+			require.NoError(t, err)
+			u, err := url.Parse(auth.URL)
+			require.NoError(t, err)
+			// Each parameter is sent once, or not at all for an empty want.
+			for key, want := range tt.want {
+				var values []string
+				if want != "" {
+					values = []string{want}
+				}
+				assert.Equal(t, values, u.Query()[key], key)
+			}
+			assert.Equal(t, clientID, u.Query().Get("client_id"))
+			assert.Equal(t, "read write", u.Query().Get("scope"))
+		})
+	}
+}
+
 // A device code connection of a public client gets its user code at the
 // start, and the server's poll receives the tokens once the user approves
 // on another device. The account comes from the ID token, and the tokens

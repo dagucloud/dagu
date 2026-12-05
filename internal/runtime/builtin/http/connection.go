@@ -213,14 +213,14 @@ func acceptsProvider(provider connection.Provider) bool {
 // refuseProvider returns why http.request takes no connection of
 // provider, or nil when it takes one.
 func refuseProvider(provider connection.Provider) error {
-	// A Microsoft connection has a token per resource, which its service
-	// presets select; a step asks for the only one.
-	if provider == connection.ProviderMicrosoft {
-		return errors.New("http.request cannot use a Microsoft connection yet")
+	// A connection with a token per resource needs its service presets to
+	// select one; a step asks for the only one.
+	if provider.TokenPerResource() {
+		return fmt.Errorf("http.request cannot use a %s connection yet", provider.Label())
 	}
 	// An mcp connection's token is minted for its MCP server alone.
-	if provider == connection.ProviderMCP {
-		return fmt.Errorf("with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", connection.ProviderMCP)
+	if provider.ResourceBound() {
+		return fmt.Errorf("with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
 	}
 	return nil
 }

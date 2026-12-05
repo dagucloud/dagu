@@ -386,7 +386,7 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		e.releaseCallback(sessionID)
 		return nil, err
 	}
-	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
+	authOpts = append(authOpts, provider.AuthorizationParams(app, conn)...)
 	return &Authorization{
 		SessionID: sessionID,
 		URL:       cfg.AuthCodeURL(state, authOpts...),
