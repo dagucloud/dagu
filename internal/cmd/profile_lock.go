@@ -31,8 +31,6 @@ type profileHold struct {
 	mu sync.Mutex
 	// start is the start lock while the hold has it.
 	start *fileutil.FileLock
-	// listening is set once the web server listens.
-	listening bool
 	// stopping is set once the server stops, so that the start lock, taken
 	// again, stays held until the listeners close.
 	stopping bool
@@ -88,7 +86,6 @@ func (h *profileHold) started() {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.listening = true
 	if !h.stopping {
 		h.releaseStart()
 	}
@@ -138,21 +135,18 @@ func (h *profileHold) webContext(ctx context.Context, timeout time.Duration) con
 	return web
 }
 
-// closed releases the start lock once the web server, if it listened, has
-// closed its listener, which webStopped reports, waiting at most timeout.
-// The other listeners are closed when it is called.
-func (h *profileHold) closed(webStopped <-chan struct{}, timeout time.Duration) {
+// closed releases the start lock once the web server has closed its
+// listener, which webStopped reports, or has returned without one, which
+// webReturned reports, waiting at most timeout. The other listeners are
+// closed when it is called.
+func (h *profileHold) closed(webStopped, webReturned <-chan struct{}, timeout time.Duration) {
 	if h == nil {
 		return
 	}
-	h.mu.Lock()
-	listening := h.listening
-	h.mu.Unlock()
-	if listening {
-		select {
-		case <-webStopped:
-		case <-time.After(timeout):
-		}
+	select {
+	case <-webStopped:
+	case <-webReturned:
+	case <-time.After(timeout):
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

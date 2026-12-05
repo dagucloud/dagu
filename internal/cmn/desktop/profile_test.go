@@ -65,6 +65,15 @@ func TestNewProfileIDResolvesLinks(t *testing.T) {
 	linked.UsersDir = filepath.Join(link, "users")
 
 	requireSameProfile(t, paths, linked)
+
+	// A config file that is a link to a file not created yet keeps its ID
+	// once the file exists.
+	configLink := filepath.Join(root, "config-link.yaml")
+	require.NoError(t, os.Symlink("config.yaml", configLink))
+	linked.ConfigFile = configLink
+	requireSameProfile(t, paths, linked)
+	require.NoError(t, os.WriteFile(paths.ConfigFile, nil, 0o600))
+	requireSameProfile(t, paths, linked)
 }
 
 // On a case-insensitive file system, a path spelled in another letter case

@@ -21,6 +21,9 @@ const (
 	profileIDVersion = "dagu-profile-v1"
 	// profileKeyLength is the number of digits of a profile key.
 	profileKeyLength = 16
+	// maxMissingLinks bounds the links to missing targets that a path
+	// follows, as the OS bounds a chain of links.
+	maxMissingLinks = 40
 )
 
 // ProfileID identifies a profile: the lowercase hexadecimal SHA-256 of its
@@ -69,7 +72,7 @@ func canonicalPath(path string) (string, error) {
 		return "", err
 	}
 	existing, missing := path, ""
-	for {
+	for links := 0; ; {
 		// On Windows, EvalSymlinks also spells each element as its folder
 		// lists it.
 		resolved, err := filepath.EvalSymlinks(existing)
@@ -87,9 +90,19 @@ func canonicalPath(path string) (string, error) {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
+		// A link whose target is missing stands for its target, so the ID
+		// stays when the target appears.
+		if target, err := os.Readlink(existing); err == nil && links < maxMissingLinks {
+			links++
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(existing), target)
+			}
+			existing, missing = filepath.Join(target, missing), ""
+			continue
+		}
 		parent := filepath.Dir(existing)
 		if parent == existing {
-			return path, nil
+			return filepath.Join(existing, missing), nil
 		}
 		missing = filepath.Join(filepath.Base(existing), missing)
 		existing = parent

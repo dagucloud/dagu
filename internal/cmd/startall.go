@@ -350,7 +350,9 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	// Start server
 	webCtx := profile.webContext(serviceCtx, serviceStopTimeout)
+	webReturned := make(chan struct{})
 	wg.Go(func() {
+		defer close(webReturned)
 		// Give scheduler and coordinator a moment to start
 		time.Sleep(100 * time.Millisecond)
 		logger.Info(serviceCtx, "Server initialization",
@@ -413,7 +415,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err := resourceService.Stop(ctx); err != nil {
 		logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
 	}
-	profile.closed(webStopped, serviceStopTimeout)
+	profile.closed(webStopped, webReturned, serviceStopTimeout)
 
 	if awaitStop(runsDone, &wg, serviceStopTimeout) {
 		logger.Info(ctx, "All services stopped gracefully")
