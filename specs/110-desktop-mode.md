@@ -317,8 +317,10 @@ The start lock orders the starts, stops, and discovery of one profile.
 - A process that reads discovery records to decide whether to start a
   server, such as the app's startup decision, holds the start lock while it
   reads and decides.
-- A process waits while another holds the start lock. The start lock ends
-  as the profile lock does.
+- A process waits while another holds the start lock. A server that stops
+  waits at most 30 seconds, then closes its listeners without it, so a
+  stuck holder cannot keep it running. The start lock ends as the profile
+  lock does.
 
 ### Lifeline
 
