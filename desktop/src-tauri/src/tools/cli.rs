@@ -49,12 +49,16 @@ pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
         .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
     let copy = super::copy(&desktop, &service::bundled_dagu()?)
         .map_err(|err| format!("Cannot copy dagu to the Dagu Desktop folder: {err}"))?;
-    let link = link(&home, &copy)?;
     let folder = link_folder(&home);
+    // A startup file may add the folder only when it exists, as Ubuntu's
+    // .profile does. A login shell then finds it at once, but on Linux new
+    // terminals keep the PATH of the session until the next login.
+    let trusted = cfg!(target_os = "macos") || folder.is_dir();
+    let link = link(&home, &copy)?;
     let installed = format!("Installed {}.", link.display());
     // A login shell that cannot be read gets the offer; the block is added
     // only once.
-    if environment::login_environment().is_ok_and(|env| on_path(&env, &folder)) {
+    if trusted && environment::login_environment().is_ok_and(|env| on_path(&env, &folder)) {
         return Ok(format!("{installed} Open a new terminal and run dagu."));
     }
     let manual = format!(
