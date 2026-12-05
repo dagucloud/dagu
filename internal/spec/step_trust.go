@@ -383,8 +383,8 @@ func eachString(v reflect.Value, visit func(string)) {
 // variable of the step, or an env entry set from the output. Dagu writes the
 // value into that text, so the value would run as code with the rights of the
 // worker. Only a plain $NAME that Dagu leaves to the shell stays valid. The
-// prompt and the system text of an agent.run step take no such reference at
-// all: an agent's text never reaches another agent (Spec 091, "Free text").
+// prompt and the system text of an agent.run step take no such reference in
+// any form, since the model reads them.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
 	sources := make(map[string]string)
 	variables := make(map[string]string)
@@ -412,14 +412,13 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 			return
 		}
 		reported[key] = struct{}{}
+		advice := hint + " in a run that sh or bash runs on this host"
 		if field.agentText {
-			hint = "the prompt and the system text of agent.run take no data of an untrusted step"
-		} else {
-			hint += " in a run that sh or bash runs on this host"
+			advice = "the prompt and the system text of agent.run take no data of an untrusted step"
 		}
 		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
 			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s",
-				field.OwnerStepName, what, source, hint)))
+				field.OwnerStepName, what, source, advice)))
 	}
 	for _, field := range ReferenceFields(dag) {
 		if field.OwnerStepPath == "" || !field.runsAsCommand() && !field.agentText {
