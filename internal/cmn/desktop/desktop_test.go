@@ -38,6 +38,22 @@ func TestReadSettings(t *testing.T) {
 		assert.Equal(t, settingsFile, settings.File)
 	})
 
+	t.Run("StoreKeys", func(t *testing.T) {
+		writeSettings(t, settingsFile, `{"storeKeys": {"`+jsonPath(dataDir+string(filepath.Separator))+`": "fingerprint"}}`)
+		settings, err := ReadSettings()
+		require.NoError(t, err)
+		assert.Equal(t, "fingerprint", settings.StoreKeyFingerprint(dataDir))
+		assert.Empty(t, settings.StoreKeyFingerprint(filepath.Join(folder, "other")))
+
+		if runtime.GOOS == "windows" {
+			t.Skip("creating a symbolic link needs a privilege on Windows")
+		}
+		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+		link := filepath.Join(t.TempDir(), "data")
+		require.NoError(t, os.Symlink(dataDir, link))
+		assert.Equal(t, "fingerprint", settings.StoreKeyFingerprint(link))
+	})
+
 	invalid := []struct {
 		name    string
 		content string
@@ -51,6 +67,12 @@ func TestReadSettings(t *testing.T) {
 			name:    "RelativePath",
 			content: `{"profile": {"configFile": "` + jsonPath(configFile) + `", "paths": {"paths.data_dir": "data"}}}`,
 			cause:   "profile.paths paths.data_dir \"data\" is not an absolute path",
+		},
+		{name: "RelativeStoreKeyFolder", content: `{"storeKeys": {"data": "fingerprint"}}`, cause: "storeKeys \"data\" is not an absolute path"},
+		{
+			name:    "EmptyFingerprint",
+			content: `{"storeKeys": {"` + jsonPath(dataDir) + `": ""}}`,
+			cause:   "has an empty fingerprint",
 		},
 	}
 	for _, tt := range invalid {
