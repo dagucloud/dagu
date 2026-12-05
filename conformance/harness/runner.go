@@ -666,6 +666,12 @@ func commandTimeout(t *testing.T) time.Duration {
 	return timeout
 }
 
+// Binary returns the configured Dagu binary, from DAGU_BIN.
+func Binary(t *testing.T) string {
+	t.Helper()
+	return daguBinary(t)
+}
+
 func (r *Runner) binaryPath() string {
 	r.t.Helper()
 	if r.binary != "" {
