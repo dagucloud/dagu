@@ -18,6 +18,8 @@
 
 pub(crate) mod credentials;
 pub(crate) mod environment;
+#[cfg(windows)]
+pub(crate) mod installer;
 mod ipc;
 mod launch;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -27,6 +29,8 @@ pub(crate) mod settings;
 mod supervisor;
 #[cfg(target_os = "linux")]
 pub(crate) mod systemd;
+#[cfg(windows)]
+pub(crate) mod task;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -45,6 +49,9 @@ pub(crate) use supervisor::{Command, State, Status};
 
 /// The argument that runs the app as the service host.
 pub(crate) const FLAG: &str = "--service";
+/// The folder beside the app that holds the `dagu` it bundles on Windows,
+/// which the installer can add to `PATH`.
+const CLI_FOLDER: &str = "bin";
 
 /// Runs the service host until the OS ends it, and returns its exit code.
 pub(crate) fn run() -> i32 {
@@ -62,10 +69,17 @@ fn serve() -> io::Result<()> {
     let folder = executable.parent().unwrap_or(Path::new(""));
     let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
     let paths = Paths::new(&os::desktop_folder()?, dagu);
-    let Some(_lock) = lock_host(&paths.lock)? else {
+    let Some(lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
         return Ok(());
     };
+    // Ending the logon task would end a host in its job, and with it the
+    // lifeline, so the host goes on outside the job (RFC 033).
+    #[cfg(windows)]
+    if !std::env::args_os().any(|arg| arg == os::RELAUNCHED) && os::in_job()? {
+        drop(lock);
+        return os::relaunch(&executable);
+    }
     let listener = os::listen(&paths.run)?;
     let settings = paths.settings.clone();
     let inherited = std::env::vars_os().collect();
@@ -85,14 +99,26 @@ fn serve() -> io::Result<()> {
         requests.send(command)
     });
     supervisor.run();
+    drop(lock);
     Ok(())
 }
 
-/// Returns the `dagu` that the app bundles, beside its executable.
+/// Returns the `dagu` that the app bundles.
 pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
         .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
-    Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
+    Ok(dagu_of(&executable))
+}
+
+/// Returns the `dagu` that the app at executable bundles: beside it, or on
+/// Windows in its CLI_FOLDER.
+fn dagu_of(executable: &Path) -> PathBuf {
+    let dagu = format!("dagu{}", std::env::consts::EXE_SUFFIX);
+    if cfg!(windows) {
+        executable.with_file_name(CLI_FOLDER).join(dagu)
+    } else {
+        executable.with_file_name(dagu)
+    }
 }
 
 /// How the OS service manager runs the host for the running app, as the tray
