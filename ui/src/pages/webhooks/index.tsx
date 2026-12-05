@@ -29,7 +29,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanManageWebhooks } from '@/contexts/AuthContext';
+import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -109,9 +110,8 @@ export default function WebhooksPage() {
   }, [appBarContext]);
 
   const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
     return {
-      Authorization: `Bearer ${token}`,
+      ...getSessionHeaders(),
       'Content-Type': 'application/json',
     };
   }, []);

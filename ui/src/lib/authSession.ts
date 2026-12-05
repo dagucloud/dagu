@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { isDesktopSession, noteDesktopResponse } from './desktopSession';
+
 export const TOKEN_KEY = 'dagu_auth_token';
 export const AUTH_TOKEN_EXPIRES_AT_KEY = 'dagu_auth_token_expires_at';
 export const AUTH_SESSION_CHANGED_EVENT = 'dagu:auth-session-changed';
@@ -149,6 +151,10 @@ export function scheduleAuthSessionExpiry(): () => void {
 }
 
 export function getAuthToken(): string | null {
+  // A desktop session acts as the desktop user and sends no token.
+  if (isDesktopSession()) {
+    return null;
+  }
   const token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     return null;
@@ -164,6 +170,11 @@ export function getAuthToken(): string | null {
 }
 
 export function handleAuthResponse(response: Response): void {
+  // A desktop session holds no token to clear, and keeps the page.
+  if (isDesktopSession()) {
+    noteDesktopResponse(response);
+    return;
+  }
   if (response.status !== 401 || !isBuiltinAuthMode()) {
     return;
   }

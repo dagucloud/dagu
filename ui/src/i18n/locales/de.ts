@@ -3423,6 +3423,8 @@ export const baseGerman = {
   'Pinned key': 'Festgelegter Schlüssel',
   "Couldn't load inventories.": 'Inventare konnten nicht geladen werden.',
   "Couldn't load node labels.": 'Knoten-Labels konnten nicht geladen werden.',
+  'Dagu restarted. Reload to continue.':
+    'Dagu wurde neu gestartet. Zum Fortfahren neu laden.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

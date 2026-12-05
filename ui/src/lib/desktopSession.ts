@@ -1,0 +1,182 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/**
+ * The desktop session of Spec 110: a page that the Dagu Desktop window
+ * loads. The page acts as the desktop user without a token, pins the
+ * generation of its first `GET <api>/auth/me`, and opens its streams
+ * through the bridge that the app gives it.
+ *
+ * @module lib/desktopSession
+ */
+import { ErrorCode } from '@/api/v1/schema';
+
+/** The part of EventSource that the page uses. */
+export type EventSourceLike = Pick<
+  EventSource,
+  'addEventListener' | 'close' | 'onerror'
+>;
+
+/** The part of WebSocket that the page uses. */
+export type WebSocketLike = Pick<
+  WebSocket,
+  | 'readyState'
+  | 'send'
+  | 'close'
+  | 'onopen'
+  | 'onmessage'
+  | 'onerror'
+  | 'onclose'
+>;
+
+/**
+ * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
+ * UI loads; it makes the page a desktop session. Each method opens a stream
+ * of url, an absolute URL on the page's origin, whose request carries
+ * headers.
+ */
+export interface DesktopBridge {
+  /** Opens a server-sent event stream that behaves as an EventSource. */
+  openEventSource(
+    url: string,
+    headers: Record<string, string>
+  ): EventSourceLike;
+  /** Opens a connection that behaves as a WebSocket. */
+  openWebSocket(url: string, headers: Record<string, string>): WebSocketLike;
+}
+
+declare global {
+  interface Window {
+    daguDesktop?: DesktopBridge;
+  }
+}
+
+const GENERATION_HEADER = 'Dagu-Desktop-Generation';
+const START_TIMEOUT_MS = 10_000;
+
+let pinnedGeneration: string | null = null;
+let sessionChanged = false;
+const sessionChangeListeners = new Set<() => void>();
+
+/** Returns the bridge of a desktop session, or undefined outside one. */
+function desktopBridge(): DesktopBridge | undefined {
+  const bridge = window.daguDesktop;
+  // An element whose id is daguDesktop also shows on window; only the
+  // bridge has these methods.
+  if (
+    typeof bridge?.openEventSource !== 'function' ||
+    typeof bridge.openWebSocket !== 'function'
+  ) {
+    return undefined;
+  }
+  return bridge;
+}
+
+/** Reports whether the page is in a desktop session. */
+export function isDesktopSession(): boolean {
+  return desktopBridge() !== undefined;
+}
+
+/**
+ * Pins the generation that response carries, unless the page has pinned
+ * one already. It has no effect outside a desktop session.
+ */
+export function pinDesktopGeneration(response: Response): void {
+  if (pinnedGeneration !== null || !isDesktopSession()) {
+    return;
+  }
+  pinnedGeneration = response.headers.get(GENERATION_HEADER);
+}
+
+/**
+ * Sends `GET <api>/auth/me`, which a desktop session sends before any other
+ * API request, and pins the generation of its response. It resolves once
+ * the response arrives or the request fails.
+ */
+export async function startDesktopSession(apiURL: string): Promise<void> {
+  try {
+    pinDesktopGeneration(
+      await fetch(`${apiURL}/auth/me`, {
+        signal: AbortSignal.timeout(START_TIMEOUT_MS),
+      })
+    );
+  } catch {
+    // The page loads the user again, and pins the generation then.
+  }
+}
+
+/** Returns the headers that every API request of a desktop session carries. */
+export function desktopSessionHeaders(): Record<string, string> {
+  return pinnedGeneration !== null && isDesktopSession()
+    ? { [GENERATION_HEADER]: pinnedGeneration }
+    : {};
+}
+
+/**
+ * Marks the session changed when response refuses a request of an older
+ * generation. It has no effect outside a desktop session.
+ */
+export function noteDesktopResponse(response: Response): void {
+  if (
+    response.status !== 401 ||
+    response.bodyUsed ||
+    sessionChanged ||
+    !isDesktopSession()
+  ) {
+    return;
+  }
+  void response
+    .clone()
+    .json()
+    .then(
+      (body: { code?: unknown } | null) => {
+        if (body?.code === ErrorCode.auth_desktop_session_changed) {
+          markSessionChanged();
+        }
+      },
+      () => undefined
+    );
+}
+
+function markSessionChanged(): void {
+  if (sessionChanged) {
+    return;
+  }
+  sessionChanged = true;
+  for (const listener of sessionChangeListeners) {
+    listener();
+  }
+}
+
+/** Reports whether the server refused a request of the pinned generation. */
+export function isDesktopSessionChanged(): boolean {
+  return sessionChanged;
+}
+
+/** Calls listener once the session changes. Returns its removal. */
+export function addDesktopSessionChangeListener(
+  listener: () => void
+): () => void {
+  sessionChangeListeners.add(listener);
+  return () => sessionChangeListeners.delete(listener);
+}
+
+/** Opens the server-sent event stream of url, a URL on the page's origin. */
+export function openEventSource(url: URL): EventSourceLike {
+  const bridge = desktopBridge();
+  if (bridge) {
+    return bridge.openEventSource(url.toString(), desktopSessionHeaders());
+  }
+  return new EventSource(url.toString());
+}
+
+/** Opens the WebSocket of url, an http or https URL on the page's origin. */
+export function openWebSocket(url: URL): WebSocketLike {
+  const bridge = desktopBridge();
+  if (bridge) {
+    return bridge.openWebSocket(url.toString(), desktopSessionHeaders());
+  }
+  const socketURL = new URL(url);
+  socketURL.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return new WebSocket(socketURL.toString());
+}

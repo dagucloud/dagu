@@ -3411,6 +3411,8 @@ export const baseJapanese = {
   'Pinned key': '固定された鍵',
   "Couldn't load inventories.": 'インベントリを読み込めませんでした。',
   "Couldn't load node labels.": 'ノードのラベルを読み込めませんでした。',
+  'Dagu restarted. Reload to continue.':
+    'Dagu が再起動しました。続行するには再読み込みしてください。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
