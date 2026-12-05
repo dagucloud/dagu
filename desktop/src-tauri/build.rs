@@ -5,7 +5,8 @@
 /// capability grants: the window of Dagu those of the stream adapter
 /// (`capabilities/window.json`, RFC 033 §Desktop window), and Settings and
 /// the welcome panel their own (`capabilities/settings.json`,
-/// `capabilities/welcome.json`).
+/// `capabilities/welcome.json`). The app has `install_cli` and
+/// `set_up_mcp_client` only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
@@ -20,6 +21,8 @@ const COMMANDS: &[&str] = &[
     "change_browser_password",
     "read_welcome",
     "keep_credentials",
+    "install_cli",
+    "set_up_mcp_client",
 ];
 
 fn main() {

@@ -346,7 +346,11 @@ fn choice(answer: &MessageDialogResult, run: &str) -> Choice {
 }
 
 /// Shows message with buttons in a native dialog, and returns the answer.
-fn ask(app: &AppHandle, message: String, buttons: MessageButtons) -> MessageDialogResult {
+pub(crate) fn ask(
+    app: &AppHandle,
+    message: String,
+    buttons: MessageButtons,
+) -> MessageDialogResult {
     let (answer, answered) = mpsc::channel();
     window::ask(app, message, buttons, move |result| {
         let _ = answer.send(result);

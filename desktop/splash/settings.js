@@ -3,7 +3,8 @@
 
 // The Settings page. It may call only the commands that
 // capabilities/settings.json grants, and receives no credential: the app
-// shows the peer token and the browser password in native dialogs.
+// shows the peer token and the browser password in native dialogs, and
+// writes an MCP client's API key to the client's settings.
 'use strict';
 
 (() => {
@@ -30,6 +31,22 @@
     element('coordinator-address').textContent =
       view.coordinatorAddress ?? 'Not running';
     element('ca-file').textContent = view.caFile ?? 'Not created yet';
+    element('cli-section').hidden = !view.commandLineTool;
+    const clients = view.mcpClients ?? [];
+    const client = element('mcp-client');
+    const chosen = client.value;
+    client.replaceChildren(
+      ...clients.map(({ id, name }) => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = name;
+        return option;
+      }),
+    );
+    if (clients.some(({ id }) => id === chosen)) {
+      client.value = chosen;
+    }
+    element('mcp-section').hidden = clients.length === 0;
   }
 
   // Runs command, then says done and shows the settings again, or says
@@ -64,6 +81,27 @@
       'Saved.',
     ),
   );
+  // Runs command, which returns what to tell the user.
+  async function tell(command, args, pending) {
+    say(pending);
+    try {
+      say(await invoke(command, args));
+    } catch (err) {
+      say(String(err));
+    }
+  }
+
+  element('install-cli').addEventListener('click', () =>
+    tell('install_cli', {}, 'Installing…'),
+  );
+  element('mcp-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    tell(
+      'set_up_mcp_client',
+      { client: element('mcp-client').value, role: element('mcp-role').value },
+      'Setting up…',
+    );
+  });
   // Each button's ID is its command's name, with hyphens.
   for (const command of [
     'show_peer_token',

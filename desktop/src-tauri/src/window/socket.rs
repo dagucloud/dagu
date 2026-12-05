@@ -31,6 +31,10 @@ const RECORDS_FOLDER: &str = "web-servers";
 /// The path of the REST API without `base_path` or `api_base_path`.
 const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
+/// The route of API keys in the REST API, which MCP setup uses on macOS
+/// and Linux.
+#[cfg(unix)]
+const API_KEYS: &str = "api-keys";
 
 /// Why the window cannot reach Dagu, in words for the user.
 #[derive(Debug)]
@@ -181,6 +185,29 @@ struct ApiError {
     message: String,
 }
 
+/// The API keys that the server lists.
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiKeys {
+    api_keys: Vec<ListedKey>,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+struct ListedKey {
+    id: String,
+    name: String,
+}
+
+/// An API key that the server created. It has no Debug, which would show
+/// the key.
+#[cfg(unix)]
+#[derive(Deserialize)]
+struct CreatedKey {
+    key: String,
+}
+
 impl Locator {
     /// Returns a locator for the profile that the settings file of the
     /// user's Desktop folder records. It reads the file once.
@@ -289,11 +316,7 @@ impl Locator {
     /// user, over a checked connection. Only the app sends this request;
     /// the window refuses it to pages.
     pub(crate) fn reset_password(&self, user_id: &str, password: &str) -> Result<(), String> {
-        if user_id.is_empty()
-            || !user_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
+        if !is_route_id(user_id) {
             return Err("The desktop user ID of the settings file is not valid.".to_owned());
         }
         let connection = self.connect().map_err(|err| err.0)?;
@@ -304,6 +327,50 @@ impl Locator {
         let body = serde_json::to_vec(&serde_json::json!({ "newPassword": password }))
             .map_err(|err| err.to_string())?;
         call(&connection.socket, "POST", &target, &body)
+    }
+
+    /// Creates an API key named name for the MCP surface with role, as the
+    /// desktop user, and returns its secret. It first deletes the keys of
+    /// that name, which earlier setups of the client made. Only the app
+    /// sends these requests; the window refuses them to pages.
+    #[cfg(unix)]
+    pub(crate) fn create_mcp_key(&self, name: &str, role: &str) -> Result<String, String> {
+        let send = |method: &str, route: &str, body: &[u8]| -> Result<(u16, Vec<u8>), String> {
+            let connection = self.connect().map_err(|err| err.0)?;
+            let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
+            exchange(&connection.socket, method, &target, body, true)
+                .map_err(|err| format!("Dagu did not answer: {err}"))
+        };
+        let badly = |err: serde_json::Error| format!("Dagu answered badly: {err}");
+        let (status, reply) = send("GET", API_KEYS, &[])?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        let keys: ApiKeys = serde_json::from_slice(&reply).map_err(badly)?;
+        for key in keys.api_keys.iter().filter(|key| key.name == name) {
+            if !is_route_id(&key.id) {
+                return Err("Dagu listed an API key with an invalid ID.".to_owned());
+            }
+            let (status, reply) = send("DELETE", &format!("{API_KEYS}/{}", key.id), &[])?;
+            if status != 204 {
+                return Err(api_message(&reply, status));
+            }
+        }
+        let body = serde_json::to_vec(&serde_json::json!({
+            "name": name,
+            "description": "An MCP client that Dagu Desktop set up",
+            "role": role,
+            "allowedSurfaces": ["mcp"],
+            "attributionClass": "service_account",
+            "serviceAccountName": name,
+        }))
+        .map_err(badly)?;
+        let (status, reply) = send("POST", API_KEYS, &body)?;
+        if status != 201 {
+            return Err(api_message(&reply, status));
+        }
+        let created: CreatedKey = serde_json::from_slice(&reply).map_err(badly)?;
+        Ok(created.key)
     }
 
     /// Sets up or binds the desktop user with username and password, by
@@ -509,6 +576,14 @@ fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), 
         return Ok(());
     }
     Err(api_message(&reply, status))
+}
+
+/// Reports whether id can name a resource in a route.
+fn is_route_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Returns the message of reply, an error reply of the REST API with

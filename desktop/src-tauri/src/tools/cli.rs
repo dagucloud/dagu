@@ -1,0 +1,236 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! "Install the Command Line Tool": the link `~/.local/bin/dagu` to the copy
+//! of the app's `dagu`, and the block that adds `~/.local/bin` to the `PATH`
+//! of the login shell, as `installer.sh` adds its own. A `dagu` that another
+//! method installed there stays.
+
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use rfd::MessageButtons;
+use tauri::AppHandle;
+
+use crate::service::{self, environment};
+use crate::{startup, window};
+
+/// The folder of the link, in the home folder.
+const LINK_FOLDER: [&str; 2] = [".local", "bin"];
+const LINK: &str = "dagu";
+/// The marker of install ownership, and the values of copies that Dagu
+/// Desktop makes (Spec 110, Install Ownership).
+const OWNER_MARKER: &str = "install-owner";
+const DESKTOP_OWNERS: [&str; 2] = ["desktop", "managed-copy"];
+/// The block that adds the link's folder to `PATH`, after the folders that
+/// `PATH` names already, so that it shadows no other `dagu`.
+const PATH_BLOCK_START: &str = "# >>> dagu desktop >>>";
+const PATH_BLOCK: &str = "\n# >>> dagu desktop >>>\n\
+    export PATH=\"$PATH:$HOME/.local/bin\"\n\
+    # <<< dagu desktop <<<\n";
+const ADD_TO_PATH: &str = "Add to PATH";
+const NOT_NOW: &str = "Not Now";
+
+/// Links `~/.local/bin/dagu` to the copy of the app's `dagu`, and offers to
+/// add `~/.local/bin` to the `PATH` of the login shell when it lacks it. It
+/// returns what to tell the user.
+#[tauri::command]
+pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
+    let home =
+        service::account_home().map_err(|err| format!("Cannot find your home folder: {err}"))?;
+    let desktop = service::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let copy = super::copy(&desktop, &service::bundled_dagu()?)
+        .map_err(|err| format!("Cannot copy dagu to the Dagu Desktop folder: {err}"))?;
+    let link = link(&home, &copy)?;
+    let folder = link_folder(&home);
+    let installed = format!("Installed {}.", link.display());
+    // A login shell that cannot be read gets the offer; the block is added
+    // only once.
+    if environment::login_environment().is_ok_and(|env| on_path(&env, &folder)) {
+        return Ok(format!("{installed} Open a new terminal and run dagu."));
+    }
+    let profile = profile_file(&home, &environment::login_shell().unwrap_or_default());
+    let question = format!(
+        "Add {} to your PATH?\n\nTerminals then find dagu. Dagu Desktop adds a line to {}.",
+        folder.display(),
+        profile.display()
+    );
+    let buttons = MessageButtons::OkCancelCustom(ADD_TO_PATH.to_owned(), NOT_NOW.to_owned());
+    if !window::chose(&startup::ask(&app, question, buttons), ADD_TO_PATH) {
+        return Ok(format!(
+            "{installed} Add {} to your PATH to run dagu in a terminal.",
+            folder.display()
+        ));
+    }
+    add_to_path(&profile).map_err(|err| format!("Cannot change {}: {err}", profile.display()))?;
+    Ok(format!("{installed} Open a new terminal and run dagu."))
+}
+
+fn link_folder(home: &Path) -> PathBuf {
+    LINK_FOLDER
+        .iter()
+        .fold(home.to_owned(), |path, part| path.join(part))
+}
+
+/// Links dagu in the link folder of home to copy, and returns the link. It
+/// replaces only a link to a copy that Dagu Desktop made.
+fn link(home: &Path, copy: &Path) -> Result<PathBuf, String> {
+    let folder = link_folder(home);
+    let link = folder.join(LINK);
+    match fs::symlink_metadata(&link) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("Cannot read {}: {err}", link.display())),
+        Ok(found) if found.is_symlink() && links_to_desktop_copy(&link, copy) => {
+            if fs::read_link(&link).is_ok_and(|target| target == copy) {
+                return Ok(link);
+            }
+        }
+        Ok(_) => {
+            return Err(format!(
+                "{} is a dagu that another method installed. Dagu Desktop leaves it as it is.",
+                link.display()
+            ));
+        }
+    }
+    let linked = fs::create_dir_all(&folder).and_then(|()| {
+        // The new link replaces the old one at once.
+        let temp = folder.join(format!(".{LINK}.{}.tmp", std::process::id()));
+        let _ = fs::remove_file(&temp);
+        symlink(copy, &temp)?;
+        fs::rename(&temp, &link).inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+    });
+    linked.map_err(|err| format!("Cannot create {}: {err}", link.display()))?;
+    Ok(link)
+}
+
+/// Reports whether link names copy, or another copy that Dagu Desktop made,
+/// by the install-owner marker beside it.
+fn links_to_desktop_copy(link: &Path, copy: &Path) -> bool {
+    if fs::read_link(link).is_ok_and(|target| target == copy) {
+        return true;
+    }
+    fs::canonicalize(link)
+        .ok()
+        .and_then(|target| fs::read_to_string(target.with_file_name(OWNER_MARKER)).ok())
+        .is_some_and(|owner| DESKTOP_OWNERS.contains(&owner.trim()))
+}
+
+/// Reports whether the `PATH` of env names folder.
+fn on_path(env: &[(OsString, OsString)], folder: &Path) -> bool {
+    env.iter()
+        .find(|(name, _)| name == "PATH")
+        .is_some_and(|(_, path)| std::env::split_paths(path).any(|entry| entry == folder))
+}
+
+/// Returns the startup file in home of shell that gets the `PATH` block, as
+/// `installer.sh` chooses it.
+fn profile_file(home: &Path, shell: &Path) -> PathBuf {
+    match shell.file_name().and_then(|name| name.to_str()) {
+        Some("zsh") => home.join(".zprofile"),
+        Some("bash") if home.join(".bash_profile").is_file() => home.join(".bash_profile"),
+        Some("bash") => home.join(".bashrc"),
+        _ => home.join(".profile"),
+    }
+}
+
+/// Appends the `PATH` block to the startup file profile, unless it holds it.
+fn add_to_path(profile: &Path) -> io::Result<()> {
+    match fs::read(profile) {
+        Ok(text) if String::from_utf8_lossy(&text).contains(PATH_BLOCK_START) => return Ok(()),
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(profile)?
+        .write_all(PATH_BLOCK.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    #[test]
+    fn link_leaves_another_dagu() {
+        let home = TestDir::new();
+        let copy = home.0.join("desktop/bin/dagu");
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, "dagu").unwrap();
+        let installed = home.0.join(".local/bin/dagu");
+
+        assert_eq!(link(&home.0, &copy).unwrap(), installed);
+        assert_eq!(fs::read_link(&installed).unwrap(), copy);
+        // Installing again keeps the link.
+        assert_eq!(link(&home.0, &copy).unwrap(), installed);
+
+        // A link to another copy of Dagu Desktop, such as one of an older
+        // Desktop folder, is replaced.
+        let older = home.0.join("older/dagu");
+        fs::create_dir_all(older.parent().unwrap()).unwrap();
+        fs::write(&older, "dagu").unwrap();
+        fs::write(older.with_file_name(OWNER_MARKER), "managed-copy\n").unwrap();
+        fs::remove_file(&installed).unwrap();
+        symlink(&older, &installed).unwrap();
+        link(&home.0, &copy).unwrap();
+        assert_eq!(fs::read_link(&installed).unwrap(), copy);
+
+        // A dagu of installer.sh, or a link to another dagu, stays.
+        let other = home.0.join("other/dagu");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, "dagu").unwrap();
+        fs::remove_file(&installed).unwrap();
+        symlink(&other, &installed).unwrap();
+        let err = link(&home.0, &copy).unwrap_err();
+        assert!(err.contains("another method installed"), "{err}");
+        assert_eq!(fs::read_link(&installed).unwrap(), other);
+        fs::remove_file(&installed).unwrap();
+        fs::write(&installed, "installer").unwrap();
+        assert!(link(&home.0, &copy).is_err());
+        assert_eq!(fs::read(&installed).unwrap(), b"installer");
+    }
+
+    #[test]
+    fn add_to_path_adds_the_block_once() {
+        let home = TestDir::new();
+        let folder = link_folder(&home.0);
+        let env = |path: &str| vec![(OsString::from("PATH"), OsString::from(path))];
+        assert!(on_path(
+            &env(&format!("/usr/bin:{}/", folder.display())),
+            &folder
+        ));
+        assert!(!on_path(&env("/usr/bin"), &folder));
+
+        let zsh = profile_file(&home.0, Path::new("/bin/zsh"));
+        assert_eq!(zsh, home.0.join(".zprofile"));
+        assert_eq!(
+            profile_file(&home.0, Path::new("/bin/bash")),
+            home.0.join(".bashrc")
+        );
+        fs::write(home.0.join(".bash_profile"), "").unwrap();
+        assert_eq!(
+            profile_file(&home.0, Path::new("/usr/local/bin/bash")),
+            home.0.join(".bash_profile")
+        );
+        assert_eq!(
+            profile_file(&home.0, Path::new("/usr/bin/fish")),
+            home.0.join(".profile")
+        );
+
+        fs::write(&zsh, "export EDITOR=vi\n").unwrap();
+        add_to_path(&zsh).unwrap();
+        add_to_path(&zsh).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&zsh).unwrap(),
+            format!("export EDITOR=vi\n{PATH_BLOCK}")
+        );
+    }
+}

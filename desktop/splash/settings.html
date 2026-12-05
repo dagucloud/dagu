@@ -58,6 +58,32 @@ SPDX-License-Identifier: GPL-3.0-or-later
         </div>
       </section>
 
+      <section id="cli-section" hidden>
+        <h2>Command line tool</h2>
+        <p class="hint">Run dagu in a terminal with the same workflows and data.</p>
+        <button type="button" id="install-cli">Install the Command Line Tool…</button>
+      </section>
+
+      <section id="mcp-section" hidden>
+        <h2>MCP clients</h2>
+        <form id="mcp-form" class="row">
+          <select id="mcp-client" aria-label="Client"></select>
+          <select id="mcp-role" aria-label="Role">
+            <option value="viewer">Viewer</option>
+            <option value="operator">Operator</option>
+            <option value="developer" selected>Developer</option>
+            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button type="submit">Set Up</button>
+        </form>
+        <p class="hint">
+          Dagu Desktop creates an API key with the role for the client and
+          writes it to the client's settings. Setting a client up again
+          replaces its key.
+        </p>
+      </section>
+
       <p id="status" role="status"></p>
     </main>
   </body>

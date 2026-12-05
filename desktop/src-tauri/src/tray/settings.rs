@@ -3,8 +3,10 @@
 
 //! The Settings window, a page of the app, and the commands that only it
 //! may call (`capabilities/settings.json`). The page reads and saves the
-//! settings of the service; the peer token and the browser password never
-//! reach it, and show only in native dialogs when the user asks.
+//! settings of the service, installs the command line tool, and sets up MCP
+//! clients. The peer token and the browser password never reach it, and
+//! show only in native dialogs when the user asks; API keys go only to the
+//! MCP client's settings.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ use crate::window::{self, Locator};
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
 const TITLE: &str = "Dagu Desktop Settings";
-const SIZE: (f64, f64) = (560.0, 620.0);
+const SIZE: (f64, f64) = (560.0, 760.0);
 /// The variable of the peer token, which the keychain keeps when the
 /// profile sets it (Spec 108).
 const PEER_TOKEN: &str = "DAGU_PEER_TOKEN";
@@ -50,6 +52,12 @@ pub(crate) struct View {
     coordinator_address: Option<String>,
     /// The CA certificate that workers verify the coordinator with.
     ca_file: Option<PathBuf>,
+    /// Whether the app installs the command line tool and sets up MCP
+    /// clients, as on macOS and Linux.
+    command_line_tool: bool,
+    /// The MCP clients that the app can set up.
+    #[cfg(unix)]
+    mcp_clients: Vec<&'static crate::tools::mcp::Client>,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -89,11 +97,15 @@ fn is_page(url: &Url) -> bool {
 pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<View, String> {
     let settings = read()?;
     let report = locator.report().ok();
-    Ok(view(
-        &settings,
-        report.as_ref().and_then(|report| report.url.clone()),
-        report.and_then(|report| report.coordinator),
-    ))
+    Ok(View {
+        #[cfg(unix)]
+        mcp_clients: crate::tools::mcp::clients(),
+        ..view(
+            &settings,
+            report.as_ref().and_then(|report| report.url.clone()),
+            report.and_then(|report| report.coordinator),
+        )
+    })
 }
 
 /// Saves port as the port of the service, which restarts to listen on it.
@@ -235,6 +247,9 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         coordinator: settings.coordinator.enabled,
         coordinator_address,
         ca_file,
+        command_line_tool: cfg!(unix),
+        #[cfg(unix)]
+        mcp_clients: Vec::new(),
     }
 }
 

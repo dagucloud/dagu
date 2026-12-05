@@ -4,8 +4,9 @@
 //! The welcome panel of the first start (RFC 033 §First launch), a page of
 //! the app that only its window may show and whose commands only it may
 //! call (`capabilities/welcome.json`). It says that Dagu keeps running and
-//! where, and offers to keep the shell's credentials in the keychain. The
-//! values of the credentials never reach the page.
+//! where, offers to install the command line tool, and offers to keep the
+//! shell's credentials in the keychain. The values of the credentials never
+//! reach the page.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -47,6 +48,9 @@ pub(crate) struct View {
     /// The names of the shell credentials that the keychain can keep.
     credentials: Vec<String>,
     unsupported: Vec<String>,
+    /// Whether the app installs the command line tool, as on macOS and
+    /// Linux; the Windows installer adds dagu to `PATH`.
+    command_line_tool: bool,
 }
 
 /// Opens the welcome panel with what the first start found.
@@ -135,6 +139,7 @@ fn view(welcome: &Welcome, settings: &settings::Settings, url: Option<String>) -
         browser_password: welcome.browser_password,
         credentials: welcome.credentials.keys().cloned().collect(),
         unsupported: welcome.unsupported.clone(),
+        command_line_tool: cfg!(unix),
     }
 }
 
@@ -168,7 +173,8 @@ mod tests {
                 "username": "alice",
                 "browserPassword": true,
                 "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
-                "unsupported": ["DAGU_EXPERIMENT"]
+                "unsupported": ["DAGU_EXPERIMENT"],
+                "commandLineTool": cfg!(unix)
             })
         );
         assert!(!page.to_string().contains(SECRET));

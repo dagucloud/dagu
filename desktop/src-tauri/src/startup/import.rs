@@ -97,7 +97,7 @@ pub(super) enum Verdict {
 pub(super) fn login_profile() -> Result<Report, String> {
     let env = service::environment::login_environment()
         .map_err(|err| format!("Cannot read the environment of your login shell: {err}"))?;
-    report(&bundled_dagu()?, &env, None)
+    report(&service::bundled_dagu()?, &env, None)
 }
 
 /// Returns a separate, empty profile in the Desktop folder desktop, which
@@ -109,7 +109,7 @@ pub(super) fn separate_profile(desktop: &Path) -> Result<Report, String> {
     let env: Vec<_> = std::env::vars_os()
         .filter(|(name, _)| !service::is_dagu_variable(name))
         .collect();
-    report(&bundled_dagu()?, &env, Some(&home))
+    report(&service::bundled_dagu()?, &env, Some(&home))
 }
 
 /// Records report as the desktop profile in the settings file of the
@@ -200,13 +200,6 @@ impl Report {
             .map(|data| Path::new(data).join(SUSPEND_FOLDER))
             .ok_or_else(|| "The Dagu profile has no data folder.".to_owned())
     }
-}
-
-/// Returns the `dagu` that the app bundles, beside its executable.
-fn bundled_dagu() -> Result<PathBuf, String> {
-    let executable = std::env::current_exe()
-        .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
-    Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// Runs `dagu desktop report` with env as its whole environment, and with

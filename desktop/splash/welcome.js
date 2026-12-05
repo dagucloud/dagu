@@ -51,7 +51,17 @@
     element('credentials-section').hidden = view.credentials.length === 0;
     element('unsupported').textContent = view.unsupported.join(', ');
     element('unsupported-section').hidden = view.unsupported.length === 0;
+    element('cli-section').hidden = !view.commandLineTool;
   }
+
+  element('install-cli').addEventListener('click', async () => {
+    say('Installing…');
+    try {
+      say(await invoke('install_cli'));
+    } catch (err) {
+      say(String(err));
+    }
+  });
 
   element('keep').addEventListener('click', async () => {
     const names = [
