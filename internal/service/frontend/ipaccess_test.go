@@ -158,7 +158,8 @@ func TestNewIPAccessPolicyRejectsInvalidNetworks(t *testing.T) {
 
 // Identity headers count only when the direct peer is a trusted proxy, or a
 // loopback peer when no trusted proxies are configured. Forwarded headers do
-// not change the peer.
+// not change the peer. A request on the local socket, whose peer reads as
+// loopback, never counts.
 func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 	t.Parallel()
 
@@ -166,6 +167,7 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 		name           string
 		trustedProxies []string
 		remoteAddr     string
+		localSocket    bool
 		want           bool
 	}{
 		{name: "DefaultLoopbackIPv4", remoteAddr: "127.0.0.1:1234", want: true},
@@ -175,6 +177,7 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 		{name: "UnlistedLoopback", trustedProxies: []string{"10.42.0.0/16"}, remoteAddr: "127.0.0.1:1234"},
 		{name: "UnlistedRemote", trustedProxies: []string{"10.42.0.0/16"}, remoteAddr: "203.0.113.10:1234"},
 		{name: "InvalidPeer", remoteAddr: "invalid"},
+		{name: "LocalSocket", remoteAddr: localSocketPeer, localSocket: true},
 	}
 
 	for _, tt := range tests {
@@ -185,6 +188,9 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/proxy-login", nil)
 			req.RemoteAddr = tt.remoteAddr
 			req.Header.Set("X-Forwarded-For", "127.0.0.1")
+			if tt.localSocket {
+				req = onLocalSocket(req)
+			}
 
 			assert.Equal(t, tt.want, policy.fromTrustedProxy(req))
 		})

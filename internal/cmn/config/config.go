@@ -428,6 +428,9 @@ type Server struct {
 	// home.arpa are always accepted. Entries are exact names, ".example.com"
 	// for a domain and its subdomains, or "*" for any name.
 	AllowedHosts []string
+	// LocalSocket makes a start-all or server also serve on the local socket
+	// of its profile, private to the user who runs it (Spec 110).
+	LocalSocket bool
 }
 
 // IPAccessConfig restricts HTTP access by client network address.

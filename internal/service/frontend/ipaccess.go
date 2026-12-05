@@ -81,8 +81,12 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 }
 
 // fromTrustedProxy reports whether the request's direct peer is a trusted
-// proxy. With no trusted proxies configured, only loopback peers qualify.
+// proxy. With no trusted proxies configured, only loopback peers qualify. A
+// request on the local socket never does.
 func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
+	if fromLocalSocket(r) {
+		return false
+	}
 	peer, err := parseRequestIP(r.RemoteAddr)
 	if err != nil {
 		return false

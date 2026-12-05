@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"net"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
 // profileHold is what a server holds on its profile in the runtime folder:
@@ -24,6 +26,9 @@ type profileHold struct {
 	folder  *desktop.RuntimeFolder
 	id      desktop.ProfileID
 	profile *fileutil.FileLock
+	// socket is set for a socket server, which serves the local socket of
+	// the profile.
+	socket bool
 	// stopOnce makes the first stop take the start lock again, and the
 	// others wait for it.
 	stopOnce sync.Once
@@ -37,10 +42,11 @@ type profileHold struct {
 }
 
 // holdProfile takes the start lock and then the profile lock of the profile
-// of cfg, for a start-all in desktop mode. A server that serves the local
-// socket takes them too, once it has one. Other servers get a nil hold.
-func holdProfile(ctx context.Context, cfg *config.Config) (*profileHold, error) {
-	if !desktop.IsDesktopBinary() {
+// of cfg, for a start-all in desktop mode and for a socket server: a
+// start-all or server with server.local_socket. Other servers get a nil hold.
+func holdProfile(ctx context.Context, command string, cfg *config.Config) (*profileHold, error) {
+	desktopMode := command == "start-all" && desktop.IsDesktopBinary()
+	if !desktopMode && !cfg.Server.LocalSocket {
 		return nil, nil
 	}
 	id, err := profileID(cfg)
@@ -61,7 +67,18 @@ func holdProfile(ctx context.Context, cfg *config.Config) (*profileHold, error) 
 		return nil, err
 	}
 	logger.Debug(ctx, "Holding the profile lock", tag.ID(string(id)), tag.Dir(folder.Path()))
-	return &profileHold{folder: folder, id: id, profile: profile, start: start}, nil
+	return &profileHold{folder: folder, id: id, profile: profile, socket: cfg.Server.LocalSocket, start: start}, nil
+}
+
+// serverOptions returns the options that make the web server serve the
+// local socket of the profile, for a socket server.
+func (h *profileHold) serverOptions() []frontend.ServerOption {
+	if h == nil || !h.socket {
+		return nil
+	}
+	return []frontend.ServerOption{frontend.WithLocalSocket(func(ctx context.Context) (net.Listener, error) {
+		return h.folder.ListenSocket(ctx, h.id)
+	})}
 }
 
 // profileID returns the ID of the profile that cfg resolves.
@@ -159,6 +176,9 @@ func (h *profileHold) release() {
 	if h == nil {
 		return
 	}
+	// A released hold takes the start lock no more, as when a server that
+	// failed leaves its web context running.
+	h.stopOnce.Do(func() {})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	_ = h.profile.Unlock()
