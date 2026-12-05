@@ -286,3 +286,42 @@ func TestPrepareDAGAllowsInferredSkillToolsWithUnrelatedExecutors(t *testing.T) 
 		})
 	}
 }
+
+type mixedToolInstaller struct {
+	configs []*ir.ToolConfig
+}
+
+func (f *mixedToolInstaller) Install(_ context.Context, cfg *ir.ToolConfig, _ InstallOptions) (*Manifest, error) {
+	f.configs = append(f.configs, cfg)
+	root := "/cache/explicit"
+	if len(cfg.Packages) == 2 {
+		root = "/cache/combined"
+	}
+	return &Manifest{
+		RootDir:      "/cache/root",
+		BinDir:       root + "/bin",
+		Config:       root + "/aqua.yaml",
+		ManifestFile: root + "/manifest.json",
+	}, nil
+}
+
+func TestPrepareDAGSeparatesMixedSkillTools(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Tools: &ir.ToolConfig{Provider: "aqua", Packages: []ir.ToolPackage{
+		{Package: "jqlang/jq", Version: "jq-1.7.1"},
+		{Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, InferredForHarnessSkills: true},
+	}}}
+	installer := &mixedToolInstaller{}
+	envs, err := PrepareDAG(t.Context(), dag, installer, InstallOptions{}, "/ambient")
+	require.NoError(t, err)
+	require.Len(t, installer.configs, 2)
+	require.Len(t, installer.configs[0].Packages, 2)
+	require.Len(t, installer.configs[1].Packages, 1)
+	require.Equal(t, "jqlang/jq", installer.configs[1].Packages[0].Package)
+	require.Len(t, dag.Tools.Packages, 2)
+	require.Contains(t, envs, "PATH=/cache/explicit/bin"+string(os.PathListSeparator)+"/ambient")
+	require.Contains(t, envs, EnvManifest+"=/cache/explicit/manifest.json")
+	require.Contains(t, envs, HarnessSkillEnvPrefix+"PATH=/cache/combined/bin"+string(os.PathListSeparator)+"/ambient")
+	require.Contains(t, envs, HarnessSkillEnvPrefix+EnvManifest+"=/cache/combined/manifest.json")
+	require.True(t, IsManagedEnvKey(HarnessSkillEnvPrefix+EnvManifest))
+}

@@ -84,10 +84,31 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 	if !filepath.IsAbs(cd) {
 		cd = filepath.Join(base, cd)
 	}
-	if filepath.Clean(cd) != base {
-		return fmt.Errorf("harness: with.%s differs from the skill installation directory; use step working_dir instead", key)
+	if sameSkillDirectory(base, filepath.Clean(cd)) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("harness: with.%s differs from the skill installation directory; use step working_dir instead", key)
+}
+
+// sameSkillDirectory accepts different spellings of the same directory,
+// including drive-letter case on Windows. Do not equate distinct directories
+// on a case-sensitive filesystem.
+func sameSkillDirectory(base, other string) bool {
+	if base == other {
+		return true
+	}
+	if os.PathSeparator == '\\' {
+		baseVolume, otherVolume := filepath.VolumeName(base), filepath.VolumeName(other)
+		if strings.EqualFold(baseVolume, otherVolume) && base[len(baseVolume):] == other[len(otherVolume):] {
+			return true
+		}
+	}
+	baseInfo, err := fileutil.Stat(base)
+	if err != nil || !baseInfo.IsDir() {
+		return false
+	}
+	otherInfo, err := fileutil.Stat(other)
+	return err == nil && otherInfo.IsDir() && os.SameFile(baseInfo, otherInfo)
 }
 
 func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) error {

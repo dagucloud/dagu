@@ -410,3 +410,19 @@ func TestFallbackSkillsRejectedAtRuntime(t *testing.T) {
 	}, nil)
 	require.ErrorContains(t, err, "declare skills on the step, not inside fallback providers")
 }
+
+func TestSkillWorkingDirectoryWindowsVolumeCase(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "windows" {
+		t.Skip("Windows drive letter spelling")
+	}
+	workDir := t.TempDir()
+	volume := filepath.VolumeName(workDir)
+	if len(volume) != 2 || volume[1] != ':' {
+		t.Skip("requires a drive-letter path")
+	}
+	for _, spelling := range []string{strings.ToLower(volume), strings.ToUpper(volume)} {
+		cfg := providerConfig{name: "codex", flags: map[string]any{"cd": spelling + workDir[len(volume):]}}
+		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
+	}
+}

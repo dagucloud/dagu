@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1184,4 +1185,36 @@ func TestInferredSkillToolsUseEffectiveWindowsPath(t *testing.T) {
 	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.UserEnvsMap()["PATH"])
 	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.Scope.AllSecrets()["PATH"])
 	require.Equal(t, "C:\\project\\bin", env.Scope.AllSecrets()["inferred_skill_original_path"])
+}
+
+func TestMixedSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		WorkingDir: t.TempDir(),
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{
+			{Package: "jqlang/jq"},
+			{Package: "nodejs/node", InferredForHarnessSkills: true},
+		}},
+	}
+	explicitPath := "/explicit/bin" + string(os.PathListSeparator) + "/ambient"
+	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
+		runtime.WithEnvVars("PATH="+explicitPath, tools.EnvManifest+"=/explicit/manifest.json",
+			tools.HarnessSkillEnvPrefix+"PATH=/combined/bin"+string(os.PathListSeparator)+"/ambient",
+			tools.HarnessSkillEnvPrefix+tools.EnvManifest+"=/combined/manifest.json"))
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	local := runtime.NewEnv(ctx, step)
+	require.Equal(t, "/combined/bin"+string(os.PathListSeparator)+explicitPath, local.UserEnvsMap()["PATH"])
+	require.Equal(t, "/combined/manifest.json", local.UserEnvsMap()[tools.EnvManifest])
+	other := runtime.NewEnv(ctx, ir.Step{})
+	require.Equal(t, explicitPath, other.UserEnvsMap()["PATH"])
+	require.Equal(t, "/explicit/manifest.json", other.UserEnvsMap()[tools.EnvManifest])
+	for _, env := range []runtime.Env{local, other} {
+		require.NotContains(t, env.UserEnvsMap(), tools.HarnessSkillEnvPrefix+"PATH")
+		require.NotContains(t, env.UserEnvsMap(), tools.HarnessSkillEnvPrefix+tools.EnvManifest)
+	}
 }

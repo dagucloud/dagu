@@ -657,6 +657,17 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	// Mixed toolsets carry a separate complete environment for skill steps.
+	// Consume its transport keys here; they must never reach subprocesses.
+	for key, value := range selectedEnvs {
+		if name, ok := strings.CutPrefix(key, tools.HarnessSkillEnvPrefix); ok && tools.IsManagedEnvKey(name) {
+			if options.HarnessSkillToolEnvs == nil {
+				options.HarnessSkillToolEnvs = make(map[string]string)
+			}
+			options.HarnessSkillToolEnvs[name] = value
+			delete(selectedEnvs, key)
+		}
+	}
 	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
 		options.HarnessSkillToolEnvs = make(map[string]string)
 		for key, value := range selectedEnvs {
