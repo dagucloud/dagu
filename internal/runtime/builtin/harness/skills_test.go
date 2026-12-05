@@ -346,7 +346,7 @@ func TestSkillWorkingDirectory(t *testing.T) {
 		{name: "multiple values", cd: []string{".", "other"}, fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}} {
+			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
 				cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: tc.cd}}
 				err := validateSkillWorkingDirectory(cfg, workDir)
 				if tc.fail {
@@ -424,5 +424,15 @@ func TestSkillWorkingDirectoryWindowsVolumeCase(t *testing.T) {
 	for _, spelling := range []string{strings.ToLower(volume), strings.ToUpper(volume)} {
 		cfg := providerConfig{name: "codex", flags: map[string]any{"cd": spelling + workDir[len(volume):]}}
 		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
+	}
+}
+
+func TestSkillWorkingDirectoryNormalizesProviderOverride(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
+		cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: "link/.."}}
+		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
+		require.Equal(t, workDir, cfg.flags[provider.key])
 	}
 }

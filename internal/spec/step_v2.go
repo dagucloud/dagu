@@ -671,12 +671,10 @@ func optionalCommandAction(executorType, field string) builtinAction {
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
 	if raw, ok := with["skills"]; ok {
-		skills, err := ir.ParseHarnessSkills(raw)
-		if err != nil {
+		// An explicit empty list must survive normalization so a child
+		// handler can clear inherited skills.
+		if _, err := ir.ParseHarnessSkills(raw); err != nil {
 			return ir.NewValidationError("with.skills", nil, err)
-		}
-		if len(skills) == 0 {
-			delete(with, "skills")
 		}
 	}
 	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {

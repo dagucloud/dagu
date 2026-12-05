@@ -63,6 +63,8 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 		key = "cd"
 	case "opencode":
 		key = "dir"
+	case "cursor":
+		key = "workspace"
 	default:
 		return nil
 	}
@@ -85,6 +87,10 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 		cd = filepath.Join(base, cd)
 	}
 	if sameSkillDirectory(base, filepath.Clean(cd)) {
+		// Pass the validated absolute directory, not the original spelling:
+		// a symlink followed by ".." can resolve differently from lexical
+		// path cleaning when the provider interprets it.
+		cfg.flags[key] = base
 		return nil
 	}
 	return fmt.Errorf("harness: with.%s differs from the skill installation directory; use step working_dir instead", key)

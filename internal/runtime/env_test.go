@@ -1144,7 +1144,7 @@ func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
 	}
 	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
 		runtime.WithEnvVars("PATH=/worker/bin"+string(os.PathListSeparator)+"/base/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
-		runtime.WithSecrets([]string{"PATH=/secret/bin"}))
+		runtime.WithSecrets([]string{"PATH=/secret/bin", "inferred_skill_original_path=existing-secret", "inferred_skill_original_path_=another-secret"}))
 	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
 		Type: "harness",
 		Config: map[string]any{"skills": []map[string]any{
@@ -1155,8 +1155,9 @@ func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
 	combined := "/worker/bin" + string(os.PathListSeparator) + "/secret/bin"
 	require.Equal(t, combined, env.UserEnvsMap()["PATH"])
 	require.Equal(t, combined, env.Scope.AllSecrets()["PATH"])
-	require.Contains(t, env.Scope.AllSecrets(), "inferred_skill_original_path")
-	require.Equal(t, "/secret/bin", env.Scope.AllSecrets()["inferred_skill_original_path"])
+	require.Equal(t, "existing-secret", env.Scope.AllSecrets()["inferred_skill_original_path"])
+	require.Equal(t, "another-secret", env.Scope.AllSecrets()["inferred_skill_original_path_"])
+	require.Equal(t, "/secret/bin", env.Scope.AllSecrets()["inferred_skill_original_path__"])
 	other := runtime.NewEnv(ctx, ir.Step{})
 	require.Equal(t, "/secret/bin", other.UserEnvsMap()["PATH"])
 }

@@ -3976,6 +3976,30 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	if err := merge(dest, src); err != nil {
 		return inherited, err
 	}
+	// Unlike an omitted key, an explicitly empty skills list clears
+	// inherited skills. Preserve this distinction across zero-value merges.
+	for _, pair := range [][2]*ir.Step{
+		{current.Init, dest.HandlerOn.Init},
+		{current.Failure, dest.HandlerOn.Failure},
+		{current.Success, dest.HandlerOn.Success},
+		{current.Abort, dest.HandlerOn.Abort},
+		{current.Exit, dest.HandlerOn.Exit},
+		{current.Wait, dest.HandlerOn.Wait},
+	} {
+		authored, effective := pair[0], pair[1]
+		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		raw, ok := authored.ExecutorConfig.Config["skills"]
+		if !ok {
+			continue
+		}
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err == nil && len(skills) == 0 {
+			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)
+			effective.ExecutorConfig.Config["skills"] = raw
+		}
+	}
 	return dest.HandlerOn, nil
 }
 

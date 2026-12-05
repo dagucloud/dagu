@@ -235,6 +235,17 @@ handler_on:
 	require.Equal(t, "harness", dag.HandlerOn.Success.ExecutorConfig.Type)
 	require.Contains(t, dag.HandlerOn.Success.ExecutorConfig.Config, "skills")
 	require.True(t, dag.Tools.HasOnlyInferredHarnessSkills())
+
+	clearChild := append([]byte("handler_on:\n  success:\n    action: harness.run\n    with:\n      provider: codex\n      prompt: Continue without skills\n      skills: []\n"), child...)
+	dag, err = LoadYAML(context.Background(), clearChild, WithBaseConfigContent(base))
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Success)
+	raw, ok := dag.HandlerOn.Success.ExecutorConfig.Config["skills"]
+	require.True(t, ok)
+	skills, err := ir.ParseHarnessSkills(raw)
+	require.NoError(t, err)
+	require.Empty(t, skills)
+	require.Nil(t, dag.Tools)
 }
 
 func TestHarnessSkillsRejectFallbackOnlyDeclarations(t *testing.T) {

@@ -122,7 +122,15 @@ func withInferredSkillToolEnvs(scope *cmnvalue.EnvScope, toolEnvs map[string]str
 	}
 	if path.Source == cmnvalue.EnvSourceSecret && path.Value != "" {
 		// Keep the original value masked as well as the augmented PATH.
-		scope = scope.WithMaskedSecrets(map[string]string{"inferred_skill_original_path": path.Value})
+		label := "inferred_skill_original_path"
+		secrets := scope.AllSecrets()
+		for {
+			if _, exists := secrets[label]; !exists {
+				break
+			}
+			label += "_"
+		}
+		scope = scope.WithMaskedSecrets(map[string]string{label: path.Value})
 	}
 	path.Key = "PATH"
 	if path.Value == "" {
