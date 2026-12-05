@@ -52,7 +52,7 @@ func validateAuthorizationParams(params map[string]string) error {
 	for key, value := range params {
 		switch {
 		case key == "" || len(key) > maxAuthorizationParamKey || strings.ContainsFunc(key, notParamNameRune):
-			return invalidf("authorization parameter %q: a name has 1 to %d characters, without spaces, '=', or '&'", key, maxAuthorizationParamKey)
+			return invalidf("authorization parameter %q: a name has 1 to %d bytes, without spaces, control characters, '=', or '&'", key, maxAuthorizationParamKey)
 		case reservedAuthorizationParam(key):
 			return invalidf("authorization parameter %q is one that Dagu sets or protects (%s)", key, strings.Join(reservedAuthorizationParams, ", "))
 		case secretParamName(key):

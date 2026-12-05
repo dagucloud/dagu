@@ -178,7 +178,7 @@ func TestAppAuthorizationParams(t *testing.T) {
 		{name: "Resource", params: map[string]string{"resource": "https://api.example.com"}, wantErr: "is one that Dagu sets"},
 		{name: "EmptyValue", params: map[string]string{"prompt": ""}, wantErr: "a value has 1 to 512 bytes"},
 		{name: "LongValue", params: map[string]string{"prompt": strings.Repeat("v", 513)}, wantErr: "a value has 1 to 512 bytes"},
-		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 characters"},
+		{name: "NameWithSpace", params: map[string]string{"access type": "offline"}, wantErr: "a name has 1 to 64 bytes"},
 		{name: "TooMany", params: many, wantErr: "at most 16 authorization parameters"},
 		{name: "OtherProvider", provider: connection.ProviderMCP, params: map[string]string{"prompt": "consent"}, wantErr: "set only for oauth2"},
 		{name: "APIKey", params: map[string]string{"api_key": "k"}, wantErr: `"api_key" names a credential`},
