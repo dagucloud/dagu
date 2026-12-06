@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -493,4 +494,44 @@ func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
 	left, err := f.server.List(f.ctx, sharedQueue)
 	require.NoError(t, err)
 	assert.Empty(t, left)
+}
+
+// A missing project's run that reads as running on a worker whose lease
+// and task are gone frees its slot.
+func TestServerQueueFreesSlotOfMissingProjectDeadWorker(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	ref := f.writeRun("weather", "run-1", ir.Running)
+	attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, ref)
+	require.NoError(t, err)
+	st, err := attempt.ReadStatus(f.ctx)
+	require.NoError(t, err)
+	st.WorkerID = "worker-1"
+	require.NoError(t, attempt.Open(f.ctx))
+	require.NoError(t, attempt.Write(f.ctx, *st))
+	require.NoError(t, attempt.Close(f.ctx))
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
+		ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour),
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	weather := f.projects["weather"]
+	a := f.supervisor.server
+	a.processorOf = func(id string) (*QueueProcessor, unitPresence) {
+		if id == "weather" {
+			return nil, unitAbsent
+		}
+		return f.projects[id].processor, unitRunning
+	}
+	a.runsOf = func(string) (*persis.DAGRunRepository, *persis.ProcRepository) { return weather.runs, weather.procs }
+	held := true
+	a.handedOff = func(context.Context, string, ir.DAGRunRef, dagrun.Attempt, *ir.DAGRunStatus) bool { return held }
+
+	holding, err := a.occupied(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Len(t, holding, 1, "kept while the worker's lease holds it")
+	held = false
+	holding, err = a.occupied(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Empty(t, holding, "freed once no lease or task holds it")
 }

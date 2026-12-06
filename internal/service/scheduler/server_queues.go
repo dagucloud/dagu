@@ -211,7 +211,16 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		// live process, checked above, and no fresh worker lease, it holds
 		// no slot.
 		leased, err := processor.newQueueDispatcher().hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
-		return err == nil && !leased
+		if err != nil || leased {
+			return false
+		}
+		// The pass read the live processes before this status: a process
+		// that started in between shows now.
+		if processor.procRepository != nil {
+			alive, err := processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
+			return err == nil && !alive
+		}
+		return true
 	}
 	// A run a worker claimed reads as not started until the worker starts
 	// it; it waits for a worker as a queued run does.
@@ -301,8 +310,12 @@ func runFinished(
 		return false
 	}
 	if status.Status == ir.Running {
-		// Running here, its process, checked above, is gone.
-		return procs != nil && localWorker(status.WorkerID)
+		// Running here, its process, checked above, is gone. Running on a
+		// worker, it holds the slot while the worker's lease or task does.
+		if localWorker(status.WorkerID) {
+			return procs != nil
+		}
+		return handedOff != nil && !handedOff(ctx, queueName, ref, attempt, status)
 	}
 	if status.Status != ir.Queued && status.Status != ir.NotStarted {
 		return true
