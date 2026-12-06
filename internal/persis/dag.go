@@ -90,8 +90,9 @@ type DAGDefinitionStore interface {
 	// reports false when no saved listing can be read.
 	SavedServiceDAGNames() ([]string, bool)
 	// SavedServiceDAGs is SavedServiceDAGNames with the listing item of each
-	// DAG instead of its name.
-	SavedServiceDAGs() ([]DAGListItem, bool)
+	// DAG instead of its name, leaving out the DAGs the caller of ctx may
+	// not read, as Catalog does.
+	SavedServiceDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)

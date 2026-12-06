@@ -287,12 +287,14 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 // A default-project file that migration recorded for an unsettled
 // workspace label does not load on an install that had workspaces. On one
 // that had none it loads, and a caller whose only role in the default
-// project is the fallback grant neither lists nor finds it.
+// project is the fallback grant neither lists nor finds it. Once its label
+// is removed, the file loads for everyone.
 func TestProjectLookupUnsettledFiles(t *testing.T) {
 	t.Parallel()
 
 	l := newProjectLayout(t)
-	labelled := "labels:\n  - workspace: gone\n" + projectDAG
+	// gone is also a service DAG, which the saved service listing serves.
+	labelled := "labels:\n  - workspace: gone\nrestart_policy: always\n" + projectDAG
 	typo := filepath.Join(l.dags, "typo.yaml")
 	gone := filepath.Join(l.dags, "gone.yaml")
 	for _, path := range []string{typo, gone} {
@@ -337,7 +339,7 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 		_, err := store.Get(ctx, "gone")
 		assert.NoError(t, err, name)
 		_, err = store.Get(ctx, "typo")
-		assert.ErrorContains(t, err, `does not load: migration found its workspace label "workspace=nowhere"`, name)
+		assert.ErrorContains(t, err, `does not load: migration could not place its workspace label "workspace=nowhere"`, name)
 	}
 
 	names, _ := listed(fallbackOnly)
@@ -349,6 +351,24 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 	}
 	_, err = store.Get(fallbackOnly, "plain")
 	assert.NoError(t, err)
+	services, ok := store.SavedServiceDAGs(fallbackOnly)
+	require.True(t, ok)
+	assert.Empty(t, services)
+	services, ok = store.SavedServiceDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, services, 1, "the blocked typo is left out for every caller")
+	assert.Equal(t, "gone", services[0].ID)
+
+	for _, path := range []string{typo, gone} {
+		writeDAG(t, path)
+	}
+	names, issues := listed(fallbackOnly)
+	assert.ElementsMatch(t, []string{"gone", "plain", "typo"}, names)
+	assert.Empty(t, issues)
+	for _, target := range []string{"gone", "typo", typo} {
+		_, err := store.Get(fallbackOnly, target)
+		assert.NoError(t, err, target)
+	}
 }
 
 func TestOwnersOf(t *testing.T) {

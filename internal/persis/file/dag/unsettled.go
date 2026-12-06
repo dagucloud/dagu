@@ -7,11 +7,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -33,17 +33,46 @@ const (
 // unsettledAccess returns how the caller of ctx reaches the file that owner
 // places in the store's project.
 func (scope *projectScope) unsettledAccess(ctx context.Context, owner Owner) (unsettledAccess, error) {
-	if owner.UnsettledLabel == "" || !owner.Is(scope.name) {
+	switch {
+	case !owner.Is(scope.name):
 		return unsettledReadable, nil
-	}
-	if !owner.hideOnly {
+	case owner.UnsettledLabel != "":
 		return unsettledBlocked, nil
+	case owner.hiddenLabel == "":
+		return unsettledReadable, nil
 	}
 	hidden, err := scope.owners.fallbackOnly(ctx)
 	if err != nil || !hidden {
 		return unsettledReadable, err
 	}
 	return unsettledHidden, nil
+}
+
+// unsettledOwner returns the owner of the default project's file at path,
+// with the record migration made of it for an unsettled workspace label. A
+// record applies while the file's first document has a workspace label,
+// and also while the file is absent or does not parse.
+func (o *Owners) unsettledOwner(ctx context.Context, path string) (Owner, error) {
+	owner := Owner{Project: project.DefaultName}
+	if o.inPlace == nil {
+		return owner, nil
+	}
+	label, hideOnly, err := o.inPlace.UnsettledLabel(ctx, path)
+	if err != nil || label == "" {
+		return owner, err
+	}
+	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	if err == nil {
+		if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
+			return owner, nil
+		}
+	}
+	if hideOnly {
+		owner.hiddenLabel = label
+	} else {
+		owner.UnsettledLabel = label
+	}
+	return owner, nil
 }
 
 // fallbackOnly reports whether the role of the caller of ctx in the default
@@ -85,19 +114,19 @@ func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, o
 // workspace label is settled.
 func unsettledLoadError(target, label string) error {
 	return &projectLookupError{msg: fmt.Sprintf(
-		"DAG %s does not load: migration found its workspace label %q, which names no workspace that became a project; "+
+		"DAG %s does not load: migration could not place its workspace label %q in a project; "+
 			"remove the workspace label from the file's first document, or move the file into a project's DAG directory",
 		target, label)}
 }
 
 // unsettledFilter leaves out of one listing of a store the files that the
-// caller may not read. Migration records no file whose label names a
-// project it made, so the filter reads the registry once and looks up the
-// records of the other labelled files alone.
+// caller may not read. Migration records no file whose label names exactly
+// the workspace a project was made from, so the filter reads the registry
+// once and looks up the records of the other labelled files alone.
 type unsettledFilter struct {
 	store *Store
-	// placed holds the workspace names and the folded names of the
-	// registered projects, once read.
+	// placed holds the workspace names the registered projects were made
+	// from, once read.
 	placed map[string]bool
 }
 
@@ -117,7 +146,7 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 		if err != nil {
 			return false, "", err
 		}
-		if placed[label] || placed[strings.ToLower(label)] {
+		if placed[label] {
 			return false, "", nil
 		}
 	}
@@ -136,8 +165,8 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	}
 }
 
-// placedLabels returns the labels that name a project migration made: the
-// workspace name it was made from, and its name in lower case.
+// placedLabels returns the workspace names the registered projects were
+// made from.
 func (f *unsettledFilter) placedLabels(ctx context.Context) (map[string]bool, error) {
 	if f.placed != nil {
 		return f.placed, nil
@@ -151,7 +180,6 @@ func (f *unsettledFilter) placedLabels(ctx context.Context) (map[string]bool, er
 		for _, p := range projects {
 			if p.MigratedFrom != "" {
 				placed[p.MigratedFrom] = true
-				placed[strings.ToLower(p.Name)] = true
 			}
 		}
 	}

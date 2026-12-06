@@ -2905,14 +2905,14 @@ func TestSavedServiceDAGs(t *testing.T) {
 	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
 	write("plain", "steps:\n  - run: echo ok\n")
 
-	_, ok := store.SavedServiceDAGs()
+	_, ok := store.SavedServiceDAGs(t.Context())
 	assert.False(t, ok)
 	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
 
 	_, err := store.Catalog(context.Background())
 	require.NoError(t, err)
 	write("later", service)
-	items, ok := store.SavedServiceDAGs()
+	items, ok := store.SavedServiceDAGs(t.Context())
 	require.True(t, ok)
 	require.Len(t, items, 1)
 	assert.Equal(t, "svc", items[0].ID)

@@ -235,10 +235,15 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 	t.Run("WithWorkspaces", func(t *testing.T) {
 		t.Parallel()
 		in := newWorkspaceInstall(t)
+		// con becomes con-2, and a label of the new name named no
+		// workspace on v2.
+		in.writeDAG(t, "renamed", "con-2")
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		label, hideOnly := unsettled(in.cfg, "typo")
 		assert.Equal(t, "workspace=nowhere", label)
 		assert.False(t, hideOnly)
+		label, _ = unsettled(in.cfg, "renamed")
+		assert.Equal(t, "workspace=con-2", label)
 		for _, settled := range []string{"invoices", "cleanup"} {
 			label, _ := unsettled(in.cfg, settled)
 			assert.Empty(t, label, settled)

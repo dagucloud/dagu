@@ -52,9 +52,6 @@ type scannedDAG struct {
 	// label is the workspace label of the file's first document as written,
 	// such as "workspace=ops", or "" when it has none.
 	label string
-	// labelName is the workspace name the label gives, or "" when it gives
-	// no valid name.
-	labelName string
 }
 
 // workspaceLabel is the key of the label that placed a DAG in a v2
@@ -91,7 +88,7 @@ func workspaceMovePlanner(
 			if err != nil {
 				return nil, err
 			}
-			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags, nil), true, held)
+			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags), true, held)
 		}
 		dags, err := scanDAGs(ctx, cfg, workspaces)
 		if err != nil {
@@ -101,7 +98,7 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
-		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags, names), false, held); err != nil {
+		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), false, held); err != nil {
 			return nil, err
 		}
 		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
@@ -109,22 +106,14 @@ func workspaceMovePlanner(
 }
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
-// label places it in no project: a label that names neither a workspace of
-// names, which maps each workspace to its project's name, nor one of those
-// projects. A label that names a project in another case is left to the
-// check that refuses a default-project DAG labelled for a migrated project.
-func unsettledFiles(dags []scannedDAG, names map[string]string) map[string]string {
-	placed := make(map[string]bool, 2*len(names))
-	for ws, name := range names {
-		placed[strings.ToLower(ws)] = true
-		placed[strings.ToLower(name)] = true
-	}
+// label placed it in no v2 workspace, a label that names a migrated
+// project by its new name included.
+func unsettledFiles(dags []scannedDAG) map[string]string {
 	files := make(map[string]string)
 	for _, dag := range dags {
-		if dag.label == "" || dag.workspace != "" || (dag.labelName != "" && placed[strings.ToLower(dag.labelName)]) {
-			continue
+		if dag.label != "" && dag.workspace == "" {
+			files[dag.path] = dag.label
 		}
-		files[dag.path] = dag.label
 	}
 	return files
 }
@@ -219,11 +208,8 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 		if values := dag.Labels.Get(workspaceLabel); len(values) > 0 {
 			scanned.label = workspaceLabel + "=" + strings.Join(values, ",")
 		}
-		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
-			scanned.labelName = ws
-			if slices.Contains(workspaces, ws) {
-				scanned.workspace = ws
-			}
+		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok && slices.Contains(workspaces, ws) {
+			scanned.workspace = ws
 		}
 		dags = append(dags, scanned)
 	}
