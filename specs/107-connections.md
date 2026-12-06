@@ -166,8 +166,8 @@ Implemented so far:
 - Provider traits ([Providers](#providers)), with every provider in
   `GET /connection-providers` and the gallery drawn from it.
 - The provider `model` with the grants `api_key` and `none`, in the API
-  only, as the Status of [Spec 093](093-model-connections.md#status)
-  states. `GET /connection-providers` does not list it yet.
+  and the CLI's `add model` and `rotate`, as the Status of
+  [Spec 093](093-model-connections.md#status) states. `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -1635,10 +1635,13 @@ dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
     [--auth-param KEY=VALUE]...] [--no-browser]
 dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
     [--workspace W]
+dagu connection add model [NAME] --preset P [--base-url PROTOCOL=URL]... [--auth PROTOCOL=FORM]... \
+    [--allowed-model ID]... [--key-stdin | --no-key]
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
 dagu connection reconnect NAME
+dagu connection rotate NAME [--key-stdin]
 dagu connection remove NAME [--yes]
 dagu connection tools NAME [--server S] [--json]
 dagu connection call NAME --tool T [--server S] [--args JSON] [--yes]
@@ -1658,6 +1661,16 @@ dagu connection apps remove APP
   scopes and bound hosts, and, with `--device-code`, a reconnect in
   device code mode. It reads the refresh token without echo on a
   terminal, and from a redirected stdin only with `--refresh-token-stdin`.
+- `add model` creates a model connection of Spec 093 on a preset. Without
+  `--base-url` or `--auth` it serves every protocol of the preset with its
+  defaults; once either names a protocol, it serves only the protocols
+  they name. `--no-key` creates one of the grant `none`. `rotate`
+  replaces the key of a model connection. Both read the key without echo
+  on a terminal, and from a redirected stdin only with `--key-stdin`. No
+  flag takes the key as a value. `reconnect` on a model connection names
+  `rotate`.
+- `list` and `show` print a model connection's preset, each protocol's
+  origin and auth form, its allowed models, and when its key was set.
 - The group works against a remote server through a context. With the
   local context it calls the REST API of the server that the host's
   configuration describes, at `localhost` when that server binds every

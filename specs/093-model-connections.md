@@ -21,6 +21,9 @@ Implemented so far:
   ([Binding](#binding)), closed bodies of at most 1 MiB, and responses
   and [Audit](#audit) entries that show origins, `keySet`, and
   `keyUpdatedAt`.
+- The CLI of Spec 107 [CLI](107-connections.md#cli): `dagu connection
+  add model`, `rotate`, which read the key from stdin or without echo on
+  a terminal, and `list` and `show`.
 - Every consumer of Spec 107 refuses a model connection: admission of
   `http.request`, `mcp.call`, and `secrets` entries, mail, the token
   broker, and the coordinator's answers to workers.
@@ -30,7 +33,7 @@ Not implemented yet: shared keys, `models_url` and the
 [Adapters](#adapters), [Policy](#policy), `protocol_mismatch`, the
 loopback check of [Binding](#binding), the transition to
 `needs_reconnect` on a 401, `GET /model-choices`, the `ai`
-[Configuration](#configuration), the CLI, and the
+[Configuration](#configuration), and the
 [User Interface](#user-interface).
 
 **Open items.** These points are not decided:
