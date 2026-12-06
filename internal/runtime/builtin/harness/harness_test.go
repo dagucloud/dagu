@@ -2254,24 +2254,32 @@ func TestHarnessExecutorRun_UsesPATHFromRuntimeEnv(t *testing.T) {
 // A step that uses a model connection in any attempt, its own or the DAG's
 // llm.connection on an untrusted step, fails before any CLI starts, even
 // with a provider key in the environment: this version has no model gateway
-// (Spec 094). A trusted step without its own connection runs the CLI.
+// (Spec 094). An option that conflicts with the connection fails first,
+// also on a provider that was a reference until set-up. A trusted step
+// without its own connection runs the CLI.
 func TestModelConnectionRefused(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("Skipping shell-based test on Windows")
 	}
 
-	llm := &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"}
+	const noGateway = `step "review": connection "anthropic-main": the model gateway is not available`
 	tests := []struct {
 		name      string
 		config    map[string]any
 		untrusted bool
-		refused   bool
+		wantErr   string
 	}{
-		{name: "Own", config: map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"}, refused: true},
+		{name: "Own", config: map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{name: "Fallback", config: map[string]any{"provider": "copilot", "fallback": []any{
 			map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"},
-		}}, refused: true},
-		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, refused: true},
+		}}, wantErr: noGateway},
+		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
+		{
+			// The provider was ${CLI} at load, where attach was a flag of an
+			// unknown CLI.
+			name: "ResolvedOptionConflict", config: map[string]any{"provider": "opencode", "attach": "http://127.0.0.1:4096"},
+			untrusted: true, wantErr: `step "review": option_conflict: option "attach" changes the provider, base URL, credential, or server of opencode`,
+		},
 		{name: "Trusted", config: map[string]any{"provider": "claude"}},
 	}
 	for _, tt := range tests {
@@ -2279,7 +2287,7 @@ func TestModelConnectionRefused(t *testing.T) {
 			binDir := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "cli-ran")
 			script := "#!/bin/sh\necho \"$ANTHROPIC_API_KEY\" > " + marker + "\n"
-			for _, name := range []string{"claude", "copilot"} {
+			for _, name := range []string{"claude", "copilot", "opencode"} {
 				require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
 			}
 			step := ir.Step{
@@ -2288,13 +2296,13 @@ func TestModelConnectionRefused(t *testing.T) {
 				Commands:       []ir.CommandEntry{{Command: "Review."}},
 				ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tt.config},
 			}
+			llm := &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
 			ctx := newHarnessTestContext(t, &ir.DAG{LLM: llm}, step,
 				"PATH="+binDir+":/usr/bin:/bin", "ANTHROPIC_API_KEY=sk-ant-environment-key")
 
 			exec, err := newHarness(ctx, step)
-			if tt.refused {
-				require.ErrorIs(t, err, errNoModelGateway)
-				assert.ErrorContains(t, err, `step "review": connection "`)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
 				assert.NoFileExists(t, marker)
 				return
 			}

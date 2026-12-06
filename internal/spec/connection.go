@@ -413,17 +413,6 @@ func missingConnectionModel(name string) error {
 	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
 }
 
-// harnessConflictOptions lists, for each CLI with an adapter, the options
-// that change the CLI's provider, base URL, credential, or server, which a
-// model connection decides (Spec 093 "Keys"). An option set to false
-// changes nothing.
-var harnessConflictOptions = map[string][]string{
-	connection.ConsumerClaude:   {"settings"},
-	connection.ConsumerCodex:    {"config", "profile", "oss", "local-provider"},
-	connection.ConsumerOpenCode: {"attach", "managed"},
-	connection.ConsumerPi:       {"api-key"},
-}
-
 // checkHarnessConnections checks the model connections of a harness.run
 // step (Spec 093 "Keys", "Errors"): a connection is a literal name on a
 // provider with an adapter, never beside a provider that is a reference,
@@ -490,16 +479,12 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 				add(prefix+"effort", effortUnsupported(use.Provider, levels))
 			}
 		}
-		for _, key := range sortedKeys(attempt) {
-			option := strings.ReplaceAll(key, "_", "-")
-			if !slices.Contains(harnessConflictOptions[use.Provider], option) || attempt[key] == false {
-				continue
-			}
-			add(prefix+key, fmt.Errorf("option_conflict: option %q changes the provider, base URL, credential, or server of %s, which connection %q decides", key, use.Provider, use.Name))
+		for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
+			add(prefix+key, ir.HarnessOptionConflict(use, key))
 		}
 		if inContainer && !containerConflict {
 			containerConflict = true
-			add("container", fmt.Errorf("option_conflict: a harness.run step that runs in a container cannot use model connection %q yet", use.Name))
+			add("container", ir.HarnessContainerConflict(use))
 		}
 	}
 	return errs

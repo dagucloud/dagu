@@ -265,6 +265,43 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 	return uses
 }
 
+// harnessConflictOptions lists, for each CLI with an adapter, the options
+// that change the CLI's provider, base URL, credential, or server, which a
+// model connection decides (Spec 093 "Keys").
+var harnessConflictOptions = map[string][]string{
+	"claude":   {"settings"},
+	"codex":    {"config", "profile", "oss", "local-provider"},
+	"opencode": {"attach", "managed"},
+	"pi":       {"api-key"},
+}
+
+// HarnessConflictingOptions returns the sorted keys of attempt, an attempt
+// of provider on a model connection, that conflict with the connection. An
+// option set to false changes nothing.
+func HarnessConflictingOptions(provider string, attempt map[string]any) []string {
+	var keys []string
+	for key, value := range attempt {
+		option := strings.ReplaceAll(key, "_", "-")
+		if slices.Contains(harnessConflictOptions[provider], option) && value != false {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// HarnessOptionConflict is the option_conflict error of the option key of
+// an attempt that uses use.
+func HarnessOptionConflict(use HarnessModelConnection, key string) error {
+	return fmt.Errorf("option_conflict: option %q changes the provider, base URL, credential, or server of %s, which connection %q decides", key, use.Provider, use.Name)
+}
+
+// HarnessContainerConflict is the option_conflict error of a step that runs
+// in a container and uses use, which no adapter supports there yet.
+func HarnessContainerConflict(use HarnessModelConnection) error {
+	return fmt.Errorf("option_conflict: a harness.run step that runs in a container cannot use model connection %q yet", use.Name)
+}
+
 // HarnessAttempts returns the provider attempts of a harness step config: the
 // config itself, then each entry of its fallback.
 func HarnessAttempts(config map[string]any) []map[string]any {
