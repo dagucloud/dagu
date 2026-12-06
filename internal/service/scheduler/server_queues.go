@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
@@ -57,6 +58,9 @@ type serverAdmission struct {
 	// processorOf returns the queue processor of the project with the given
 	// ID, "" for the default project.
 	processorOf func(projectID string) (*QueueProcessor, unitPresence)
+	// contextOf, when set, returns ctx for work done in the project with
+	// the given ID.
+	contextOf func(ctx context.Context, projectID string) context.Context
 	// held holds the admitted runs whose slot a goroutine of this process
 	// frees, by admittedKey.
 	held sync.Map
@@ -84,30 +88,30 @@ func projectLabel(id string) string {
 	return id
 }
 
-// occupied returns how many slots of the queue are held. It first frees
-// the slots of the runs it reads as ended.
-func (a *serverAdmission) occupied(ctx context.Context, queueName string) (int, error) {
+// occupied returns the admittedKey of each run that holds a slot of the
+// queue. It first frees the slots of the runs it reads as ended.
+func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[string]struct{}, error) {
 	runs, err := a.store.Admitted(ctx, queueName)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count := 0
+	holding := make(map[string]struct{}, len(runs))
 	for _, run := range runs {
 		key := admittedKey(queueName, run)
 		if _, held := a.held.Load(key); held || !a.ended(ctx, queueName, run) {
-			count++
+			holding[key] = struct{}{}
 			continue
 		}
 		if err := a.store.Release(ctx, queueName, run); err != nil {
 			logger.Error(ctx, "Failed to free the queue slot of an admitted run that ended; retrying on the next pass",
 				append(admittedRunAttrs(queueName, run), tag.Error(err))...)
-			count++
+			holding[key] = struct{}{}
 			continue
 		}
 		a.warned.Delete(key)
 		logger.Info(ctx, "Freed the queue slot of an admitted run that ended", admittedRunAttrs(queueName, run)...)
 	}
-	return count, nil
+	return holding, nil
 }
 
 // ended reports whether run no longer holds its slot: it is neither
@@ -118,6 +122,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	switch presence {
 	case unitUnregistered:
 		return true
+	case unitRunning:
 	case unitPending:
 		return false
 	case unitAbsent:
@@ -279,7 +284,8 @@ func (p *QueueProcessor) processServerQueue(
 	workerSnapshot *workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
-	occupied, err := p.server.occupied(ctx, queueName)
+	holding, err := p.server.occupied(ctx, queueName)
+	occupied := len(holding)
 	if err != nil {
 		logger.Error(ctx, "Failed to read the runs admitted to the queue", tag.Error(err))
 		return
@@ -318,7 +324,7 @@ func (p *QueueProcessor) processServerQueue(
 		p.finishQueueScan(q, generation, false)
 		return
 	}
-	picked, retryScan := p.pickServerQueueItems(ctx, queueName, page.Items, free, workerSnapshot)
+	picked, retryScan := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
 	if len(picked) == 0 {
 		if page.HasMore && page.NextCursor != "" {
 			q.advanceScan(generation, page.NextCursor, retryScan)
@@ -347,12 +353,15 @@ func (p *QueueProcessor) processServerQueue(
 }
 
 // pickServerQueueItems picks, in line, up to free items that can run now.
-// The items of a project whose processor does not run wait.
+// The items of a project whose processor does not run wait, and so does an
+// item whose run holds a slot already, which an earlier hand-off left
+// behind; it leaves the queue once that run ends.
 func (p *QueueProcessor) pickServerQueueItems(
 	ctx context.Context,
 	queueName string,
 	items []queuedomain.QueuedItemData,
 	free int,
+	holding map[string]struct{},
 	workerSnapshot *workerHeartbeatSnapshot,
 ) ([]pickedItem, bool) {
 	var picked []pickedItem
@@ -362,6 +371,12 @@ func (p *QueueProcessor) pickServerQueueItems(
 			break
 		}
 		projectID := itemProject(item)
+		if ref, err := item.Data(); err == nil {
+			key := admittedKey(queueName, queuedomain.AdmittedRun{ProjectID: projectID, DAGRun: *ref})
+			if _, ok := holding[key]; ok {
+				continue
+			}
+		}
 		processor, presence := p.server.processorOf(projectID)
 		if presence != unitRunning {
 			retryScan = true
@@ -393,6 +408,10 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	}
 	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, AdmittedAt: time.Now()}
 	ctx = logger.WithValues(ctx, slog.String("project", projectLabel(pick.projectID)))
+	if p.server.contextOf != nil {
+		// The run's events go to its own project's event store.
+		ctx = p.server.contextOf(ctx, pick.projectID)
+	}
 	admitted, err := p.server.store.Admit(ctx, queueName, run)
 	if err != nil {
 		logger.Error(ctx, "Failed to admit a queued run", tag.Error(err), tag.RunID(ref.ID))
@@ -451,7 +470,7 @@ func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Depende
 	if deps.WorkerStaleAfter != 0 {
 		processor.workerStaleAfter = deps.WorkerStaleAfter
 	}
-	processor.server = &serverAdmission{store: queues, processorOf: s.queueProcessorOf}
+	processor.server = &serverAdmission{store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext}
 	return &serverQueues{processor: processor, store: queues}
 }
 
@@ -486,6 +505,23 @@ func (q *serverQueues) unitStarted() {
 	}
 	q.processor.server.units.Add(1)
 	q.processor.wakeUp()
+}
+
+// projectContext returns ctx for work done in the project with the given
+// ID: a unit's run events go to its project's event store, as the unit's
+// own loops record them.
+func (s *Scheduler) projectContext(ctx context.Context, projectID string) context.Context {
+	if projectID == "" {
+		return ctx
+	}
+	r, ok := s.units.current()[projectID]
+	if !ok {
+		return ctx
+	}
+	if source, ok := eventstore.SourceFromContext(ctx); ok && r.scheduler.events != nil {
+		return eventstore.WithContext(ctx, r.scheduler.events, source)
+	}
+	return ctx
 }
 
 // start starts the processor until stop. It does nothing on a nil q.

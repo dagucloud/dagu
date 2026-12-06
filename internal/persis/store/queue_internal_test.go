@@ -171,3 +171,30 @@ func TestQueueStoreCreateQueueItemSkipsExistingTimestamp(t *testing.T) {
 	wantQueuedAt := start.Add(time.Nanosecond)
 	assert.Equal(t, newQueueItemID(priority, dagRun.ID, wantQueuedAt), gotID)
 }
+
+// A restore that stopped after writing its item but before indexing it is
+// finished by the next restore of that item, so a scan finds it.
+func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	source := NewQueueStore(backend.Collection("source"))
+	require.NoError(t, source.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "run-1")))
+	items, err := source.List(ctx, "shared")
+	require.NoError(t, err)
+	server := NewServerQueueStore(backend.Collection("server"))
+	_, err = server.Revision(ctx, "shared") // builds the empty index
+	require.NoError(t, err)
+
+	from := items[0].(*queueItem)
+	data, err := persis.Encode(queueItemPayload{FileName: from.id + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt, Project: "p1"})
+	require.NoError(t, err)
+	require.NoError(t, server.col.Create(ctx, &persis.Record{ID: queueRecordID("shared", from.id), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt}))
+
+	created, err := server.Restore(ctx, "shared", items[0], "p1")
+	require.NoError(t, err)
+	assert.False(t, created)
+	page, err := server.ListCursor(ctx, "shared", "", 10)
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 1)
+}

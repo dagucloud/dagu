@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -121,6 +122,15 @@ func mustItems(t *testing.T, s *store.QueueStore) []queue.QueuedItemData {
 // the migrated project, not to the default project again.
 func TestServerQueuesPlannerResumesSharedRun(t *testing.T) {
 	t.Parallel()
+	for _, removed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("removed=%v", removed), func(t *testing.T) {
+			t.Parallel()
+			resumeSharedRun(t, removed)
+		})
+	}
+}
+
+func resumeSharedRun(t *testing.T, removed bool) {
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
 	cfg.Queues.Enabled = true
@@ -149,13 +159,16 @@ func TestServerQueuesPlannerResumesSharedRun(t *testing.T) {
 	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
 	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
 
-	// The killed attempt moved the first item to the default project.
+	// The killed attempt copied the first item to the default project; a
+	// variant also removed it from the source.
 	items, err := local.List(ctx, "shared")
 	require.NoError(t, err)
 	_, err = server.QueueStore.Restore(ctx, "shared", items[0], "")
 	require.NoError(t, err)
-	_, err = local.DeleteByItemIDs(ctx, "shared", []string{items[0].ID()})
-	require.NoError(t, err)
+	if removed {
+		_, err = local.DeleteByItemIDs(ctx, "shared", []string{items[0].ID()})
+		require.NoError(t, err)
+	}
 
 	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
 	require.NoError(t, err)
@@ -164,4 +177,5 @@ func TestServerQueuesPlannerResumesSharedRun(t *testing.T) {
 	require.Len(t, moved, 2)
 	assert.Equal(t, "", moved[0].(queue.ProjectItem).ProjectID())
 	assert.Equal(t, billing.ID, moved[1].(queue.ProjectItem).ProjectID())
+	assert.Empty(t, mustItems(t, local))
 }

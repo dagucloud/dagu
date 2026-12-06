@@ -198,3 +198,22 @@ func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the slot frees once the process is gone")
 }
+
+// A run whose item an earlier hand-off left in the queue holds its slot
+// already; the next run in line takes a free slot rather than waiting
+// behind that item.
+func TestServerQueueSkipsAdmittedItem(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 2)
+	running := f.writeRun("weather", "run-1", ir.Running)
+	require.NoError(t, f.projects["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, running))
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	require.NoError(t, err)
+	require.True(t, ok)
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Failed, f.status("", waiting), "the free slot admits the next run")
+	assert.Equal(t, ir.Running, f.status("weather", running))
+}

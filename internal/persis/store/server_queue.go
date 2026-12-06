@@ -162,14 +162,17 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.col.Create(ctx, &persis.Record{ID: queueRecordID(name, itemID), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt})
-	if errors.Is(err, persis.ErrConflict) {
-		return false, nil
-	}
-	if err != nil {
+	created := err == nil
+	if err != nil && !errors.Is(err, persis.ErrConflict) {
 		return false, err
 	}
-	s.addQueueIndexItemLocked(ctx, name, from.priority, itemID)
-	return true, nil
+	// Index the item also when an earlier restore stopped after writing it.
+	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
+		return idx.append(from.priority, itemID)
+	}); err != nil {
+		return false, fmt.Errorf("queue store: index restored item: %w", err)
+	}
+	return created, nil
 }
 
 // ForProject returns the queues of the project with the given ID ("" for

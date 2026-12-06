@@ -132,8 +132,10 @@ func moveServerQueue(
 		return err
 	}
 	// The items an earlier, killed attempt moved count as given, so a
-	// resumed attempt gives a shared run's next item to the next project.
+	// resumed attempt gives a shared run's next item to the next project,
+	// and an item it copied but did not remove is only removed.
 	given := make(map[ir.DAGRunRef]map[string]bool)
+	copied := make(map[string]bool)
 	moved, err := server.List(ctx, name)
 	if err != nil {
 		return err
@@ -148,6 +150,7 @@ func moveServerQueue(
 			given[*ref] = make(map[string]bool)
 		}
 		given[*ref][p.ProjectID()] = true
+		copied[copyKey(item, *ref)] = true
 	}
 	for _, item := range items {
 		file := filepath.Join(from.queueDir, name, item.ID()+".json")
@@ -155,6 +158,12 @@ func moveServerQueue(
 		if err != nil {
 			logger.Warn(ctx, "Left an unreadable item of a queue defined in config.yaml in its project's own queue; it will not run. Remove the file, and queue the run again if it is still wanted",
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
+			continue
+		}
+		if copied[copyKey(item, *ref)] {
+			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
+				return fmt.Errorf("remove %s: %w", file, err)
+			}
 			continue
 		}
 		owner, err := ownerOf(ctx, *ref, candidates, given[*ref])
@@ -181,6 +190,18 @@ func moveServerQueue(
 		}
 	}
 	return nil
+}
+
+// copyKey identifies an item and the copy a move makes of it: by its ID,
+// or, for a resumed run's item, whose ID a move may change, by its
+// admission and run.
+func copyKey(item queue.QueuedItemData, ref ir.DAGRunRef) string {
+	if a, ok := item.(queue.RetryAdmissionItem); ok {
+		if identity := a.RetryAdmission(); identity != nil {
+			return "admission\x00" + identity.ID + "\x00" + ref.Name + "\x00" + ref.ID
+		}
+	}
+	return "item\x00" + item.ID()
 }
 
 // ownerOf returns the project whose run ref is: the first, by owners'
