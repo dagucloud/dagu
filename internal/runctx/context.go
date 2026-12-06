@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,7 @@ type Context struct {
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
+	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
@@ -574,6 +576,30 @@ type Connections interface {
 func WithConnections(conns Connections) ContextOption {
 	return func(o *contextOptions) {
 		o.Connections = conns
+	}
+}
+
+// ModelGateway sends the model requests of a run's steps to their model
+// connections and adds each connection's key, so no step holds a key (Spec
+// 094).
+type ModelGateway interface {
+	// Transport returns the transport of the requests that step sends to
+	// conn in protocol. A line for each refused request goes to stepLog.
+	Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) ModelTransport
+}
+
+// ModelTransport carries a step's model requests to the gateway.
+type ModelTransport interface {
+	http.RoundTripper
+	// Failure returns the reason that the gateway gave the latest request,
+	// or nil when it gave none.
+	Failure() error
+}
+
+// WithModelGateway sets the gateway of the run's model requests.
+func WithModelGateway(gateway ModelGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.ModelGateway = gateway
 	}
 }
 

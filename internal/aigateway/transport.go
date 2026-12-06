@@ -1,0 +1,212 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package aigateway
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync/atomic"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+// localWorkerID is the worker ID of the audit line of a local run.
+const localWorkerID = "local"
+
+// errStreamEnded ends the body of an answer whose call the gateway ended. The
+// transport's Failure gives the reason.
+var errStreamEnded = errors.New("the model gateway ended the answer")
+
+// answerText is the message of each reason that a provider's answer gives.
+var answerText = map[Reason]string{
+	ReasonKeyRejected:  "the provider rejected the key (401); a manager can rotate it on the Connections page",
+	ReasonModelUnknown: "the provider does not know the model (404)",
+	ReasonRateLimited:  "the provider limited the rate of requests (429)",
+}
+
+// Local is the gateway of a local run (Spec 094, "Local Mode"): the process
+// of the run is the gateway, and its steps send their requests to it with no
+// relay.
+type Local struct {
+	gateway *Gateway
+	runID   string
+	dagName string
+}
+
+// NewLocal returns the gateway of the run runID of the DAG dagName.
+func NewLocal(gateway *Gateway, runID, dagName string) *Local {
+	return &Local{gateway: gateway, runID: runID, dagName: dagName}
+}
+
+// Transport returns the transport of the requests that step sends to conn
+// in protocol. The host of a request's URL is ignored: the gateway sends it
+// to the base URL of the protocol. Each refused request, and each answer that
+// gives the attempt a reason, writes one line to stepLog.
+func (l *Local) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) *Transport {
+	return &Transport{
+		gateway: l.gateway,
+		subject: Subject{
+			RunID: l.runID, DAGName: l.dagName, StepName: step,
+			WorkerID: localWorkerID, AttemptKey: l.runID,
+		},
+		conn:     conn,
+		protocol: protocol,
+		stepLog:  stepLog,
+	}
+}
+
+// Transport is an http.RoundTripper that hands each request of a step to the
+// gateway in the process. The step's requests carry no key, and its answers
+// hold none.
+type Transport struct {
+	gateway  *Gateway
+	subject  Subject
+	conn     *connection.Connection
+	protocol connection.Protocol
+	stepLog  io.Writer
+	// last is the reason of the latest request, or nil.
+	last atomic.Pointer[Failure]
+}
+
+var _ http.RoundTripper = (*Transport)(nil)
+
+// Failure returns the refusal or the failure of the latest request, or the
+// reason that its answer gave the attempt, or nil.
+func (t *Transport) Failure() error {
+	if f := t.last.Load(); f != nil {
+		return f
+	}
+	return nil
+}
+
+// RoundTrip returns the answer once its head arrives, and streams its body.
+// A refusal before the head is an answer in the error format of the
+// protocol. Closing the body ends the call to the provider.
+func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	var body io.Reader
+	contentLength := req.ContentLength
+	if req.Body != nil {
+		body = req.Body
+		// A body of length 0 is one of unknown length.
+		if contentLength == 0 {
+			contentLength = -1
+		}
+	}
+	reader, writer := io.Pipe()
+	sink := &pipeSink{writer: writer, head: make(chan responseHead, 1)}
+	done := make(chan *Failure, 1)
+	go func() {
+		if req.Body != nil {
+			defer func() { _ = req.Body.Close() }()
+		}
+		answer, failure := t.gateway.Do(ctx, Request{
+			Subject: t.subject, Connection: t.conn, Protocol: t.protocol,
+			Method: req.Method, Path: req.URL.Path, RawQuery: req.URL.RawQuery,
+			Header: req.Header, ContentLength: contentLength, Body: body,
+		}, sink)
+		t.record(req, answer, failure)
+		if failure != nil {
+			_ = writer.CloseWithError(errStreamEnded)
+		} else {
+			_ = writer.Close()
+		}
+		done <- failure
+	}()
+
+	select {
+	case head := <-sink.head:
+		return t.response(req, head, &cancelBody{ReadCloser: reader, cancel: cancel}), nil
+	case failure := <-done:
+		// The head goes to its channel before Do returns.
+		select {
+		case head := <-sink.head:
+			return t.response(req, head, &cancelBody{ReadCloser: reader, cancel: cancel}), nil
+		default:
+		}
+		cancel()
+		if failure == nil || failure.Reason == ReasonCanceled {
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
+			return nil, errStreamEnded
+		}
+		status, header, data := refusal(t.protocol, failure)
+		resp := t.response(req, responseHead{status: status, header: header}, io.NopCloser(bytes.NewReader(data)))
+		resp.ContentLength = int64(len(data))
+		return resp, nil
+	}
+}
+
+func (t *Transport) response(req *http.Request, head responseHead, body io.ReadCloser) *http.Response {
+	return &http.Response{
+		Status:        fmt.Sprintf("%d %s", head.status, http.StatusText(head.status)),
+		StatusCode:    head.status,
+		Proto:         "HTTP/1.1",
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        head.header,
+		Body:          body,
+		ContentLength: -1,
+		Request:       req,
+	}
+}
+
+// record keeps the reason of a request, and writes it to the step log.
+func (t *Transport) record(req *http.Request, answer Reason, failure *Failure) {
+	if failure == nil && answer != "" {
+		failure = &Failure{Reason: answer, Message: answerText[answer]}
+	}
+	if failure == nil || failure.Reason == ReasonCanceled {
+		t.last.Store(nil)
+		return
+	}
+	t.last.Store(failure)
+	if t.stepLog != nil {
+		_, _ = fmt.Fprintf(t.stepLog, "model request %s %s: %s [kind: %s]\n", req.Method, req.URL.Path, failure, failure.Reason.Kind())
+	}
+}
+
+// responseHead is the status and the headers of an answer.
+type responseHead struct {
+	status int
+	header http.Header
+}
+
+// pipeSink passes an answer to the reader of a pipe. A write waits for the
+// reader, so a client that reads slowly makes the gateway read the provider
+// slowly.
+type pipeSink struct {
+	writer *io.PipeWriter
+	head   chan responseHead
+}
+
+func (s *pipeSink) Head(_ context.Context, status int, header http.Header) error {
+	s.head <- responseHead{status: status, header: header}
+	return nil
+}
+
+func (s *pipeSink) Write(ctx context.Context, chunk []byte) error {
+	stop := context.AfterFunc(ctx, func() { _ = s.writer.CloseWithError(errStreamEnded) })
+	_, err := s.writer.Write(chunk)
+	if !stop() {
+		return ctx.Err()
+	}
+	return err
+}
+
+// cancelBody ends the call to the provider when the client closes the body.
+type cancelBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelBody) Close() error {
+	b.cancel()
+	return b.ReadCloser.Close()
+}

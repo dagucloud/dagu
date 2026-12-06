@@ -24,6 +24,10 @@ type (
 	TrustedHostKeys = runctx.TrustedHostKeys
 	// Connections hands out the connections that a run's DAG declares.
 	Connections = runctx.Connections
+	// ModelGateway sends the model requests of a run's steps.
+	ModelGateway = runctx.ModelGateway
+	// ModelTransport carries a step's model requests to the gateway.
+	ModelTransport = runctx.ModelTransport
 	// RedirectRoot is an alias for runctx.RedirectRoot.
 	RedirectRoot = runctx.RedirectRoot
 	// Dispatcher is an alias for execution.Dispatcher
@@ -112,6 +116,8 @@ var (
 	WithHostKeys = runctx.WithHostKeys
 	// WithConnections sets where the run's steps get their connections.
 	WithConnections = runctx.WithConnections
+	// WithModelGateway sets the gateway of the run's model requests.
+	WithModelGateway = runctx.WithModelGateway
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.
