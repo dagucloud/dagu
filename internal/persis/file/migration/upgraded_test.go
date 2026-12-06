@@ -52,6 +52,9 @@ func TestUpgradedFromV2(t *testing.T) {
 		// A run copied out of the run store's layout, as a backup, is not
 		// a run the store finds.
 		{name: "ArchivedRun", records: addArchivedRun, want: false},
+		// A backup that keeps the run store's layout one level deeper is
+		// not where the store finds runs either.
+		{name: "NestedArchive", records: addNestedArchive, want: false},
 		{name: "UsersOnly", records: addUser, want: true},
 		{name: "APIKeysOnly", records: addAPIKey, want: true},
 		// A file that is no record, such as a backup that does not decode
@@ -165,4 +168,11 @@ func addArchivedRun(t *testing.T, cfg *config.Config) {
 	archive := filepath.Join(cfg.Paths.DAGRunsDir, "archive", "snapshot")
 	require.NoError(t, os.MkdirAll(archive, 0o750))
 	require.NoError(t, os.Rename(runs[0], filepath.Join(archive, filepath.Base(runs[0]))))
+}
+
+// addNestedArchive places a whole run directory tree, layout and all, one
+// level below the run directory.
+func addNestedArchive(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	writeV2Run(t, filepath.Join(cfg.Paths.DAGRunsDir, "archive"))
 }

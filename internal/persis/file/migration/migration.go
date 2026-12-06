@@ -18,9 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -34,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -740,21 +739,55 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error)
 	if m.hasV2Records(ctx) {
 		return true, nil
 	}
-	// Of the state that moves, a run record in v2's run directory is v2's
-	// mark: a log or another file a deployment placed is not.
+	// Of the state that moves, a run that the run store finds in v2's run
+	// directory is v2's mark: a log, a backup, or another file a deployment
+	// placed is not.
 	for _, mv := range plan.Moves {
-		if !slices.ContainsFunc(m.runsDirs, func(dir string) bool {
-			return planKey(mv.From) == planKey(dir) || inside(mv.From, dir)
-		}) {
-			continue
-		}
-		for _, path := range []string{mv.From, mv.To} {
-			if found, err := holdsFile(path); err != nil || found {
-				return found, err
+		for _, dir := range m.runsDirs {
+			var layout []string
+			switch {
+			case planKey(mv.From) == planKey(dir):
+				layout = runLayout
+			case planKey(filepath.Dir(mv.From)) == planKey(dir):
+				layout = runLayout[1:]
+			default:
+				continue
+			}
+			for _, root := range []string{mv.From, mv.To} {
+				if hasRun(ctx, root, layout) {
+					return true, nil
+				}
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
 			}
 		}
 	}
 	return false, nil
+}
+
+// runLayout is where the run store finds runs below its directory:
+// <DAG>/dag-runs/YYYY/MM/DD/dag-run_....
+var runLayout = []string{"*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix + "*"}
+
+// hasRun reports whether root holds, at layout below it, a run with an
+// attempt whose status reads. A directory that cannot be read holds none,
+// so the check never stops a migration.
+func hasRun(ctx context.Context, root string, layout []string) bool {
+	runs, err := matchDirs(root, layout)
+	if err != nil {
+		return false
+	}
+	for _, run := range runs {
+		if ctx.Err() != nil {
+			return false
+		}
+		statuses, err := attemptStatuses(ctx, run)
+		if err == nil && slices.ContainsFunc(statuses, func(st *ir.DAGRunStatus) bool { return st.DAGRunID != "" }) {
+			return true
+		}
+	}
+	return false
 }
 
 // v2RecordsReader returns a check for a user, API key, or v2 workspace in
@@ -791,77 +824,6 @@ func v2RunsDirs(cfg *config.Config) []string {
 		return nil
 	}
 	return []string{cfg.Paths.DAGRunsDir, persisfile.EphemeralDAGRunsDir(cfg.Paths.DAGRunsDir)}
-}
-
-// isRunStatus reports whether the status file at path holds a run's
-// status, read as a run record reads it, in the layout the run store
-// finds runs in: <DAG>/dag-runs/YYYY/MM/DD/dag-run_.../<attempt>/.
-func isRunStatus(path string) bool {
-	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
-	n := len(parts)
-	if n < 8 || parts[n-7] != "dag-runs" || !strings.HasPrefix(parts[n-3], filedagrun.DAGRunDirPrefix) ||
-		!filedagrun.IsAttemptDirName(parts[n-2]) {
-		return false
-	}
-	attempt := filepath.Dir(path)
-	run, err := filedagrun.NewDAGRun(filepath.Dir(attempt))
-	if err != nil {
-		return false
-	}
-	a, err := run.AttemptByDir(filepath.Base(attempt), nil)
-	if err != nil {
-		return false
-	}
-	status, err := a.ReadStatus(context.Background())
-	return err == nil && status != nil && status.DAGRunID != ""
-}
-
-// errFileFound stops a walk at the first file.
-var errFileFound = errors.New("file found")
-
-// holdsFile reports whether path is a run record's status file, or a
-// directory with one somewhere under it. A link counts as what it leads
-// to. A directory that cannot be read, or a dangling link, counts as
-// holding nothing, so the check never stops a migration that would move
-// them.
-func holdsFile(path string) (bool, error) {
-	return holdsFileIn(path, make(map[string]bool))
-}
-
-func holdsFileIn(path string, visited map[string]bool) (bool, error) {
-	// realPath follows links, and on Windows junctions too.
-	real, err := realPath(path)
-	if err != nil || visited[real] {
-		return false, nil
-	}
-	visited[real] = true
-	found := false
-	_ = filepath.WalkDir(real, func(current string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") && entry.Type().IsRegular() {
-			return nil
-		}
-		// A link or junction counts as what it leads to.
-		info, err := os.Stat(current)
-		switch {
-		case err != nil:
-			return nil
-		case info.IsDir():
-			found, _ = holdsFileIn(current, visited)
-		case info.Mode().IsRegular() && entry.Name() == filedagrun.JSONLStatusFile:
-			found = isRunStatus(current)
-		}
-		if found {
-			return errFileFound
-		}
-		return nil
-	})
-	return found, nil
 }
 
 // UpgradedFromV2 reports whether the data directory of cfg was migrated
