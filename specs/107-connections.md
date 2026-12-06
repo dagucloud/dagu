@@ -167,7 +167,8 @@ Implemented so far:
   `GET /connection-providers` and the gallery drawn from it.
 - The provider `model` with the grants `api_key` and `none`, in the API
   and the CLI's `add model` and `rotate`, as the Status of
-  [Spec 093](093-model-connections.md#status) states. `GET /connection-providers` does not list it yet.
+  [Spec 093](093-model-connections.md#status) states.
+  `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -1670,7 +1671,8 @@ dagu connection apps remove APP
   flag takes the key as a value. `reconnect` on a model connection names
   `rotate`.
 - `list` and `show` print a model connection's preset, each protocol's
-  origin and auth form, its allowed models, and when its key was set.
+  origin, its allowed models, and when its key was set. `show` also
+  prints each protocol's auth form.
 - The group works against a remote server through a context. With the
   local context it calls the REST API of the server that the host's
   configuration describes, at `localhost` when that server binds every
