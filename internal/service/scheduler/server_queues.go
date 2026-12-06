@@ -197,6 +197,11 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	}
 	status, err := attempt.ReadStatusUncached(ctx)
 	if errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, dagrun.ErrCorruptedStatusData) {
+		// A worker may run the attempt though its status cannot be read;
+		// its fresh lease, found by the attempt's key, keeps the slot.
+		if leased, leaseErr := attemptLeased(ctx, processor, run.DAGRun, attempt); leaseErr != nil || leased {
+			return false
+		}
 		logger.Warn(ctx, "Freeing the queue slot of an admitted run whose status cannot be decoded",
 			append(admittedRunAttrs(queueName, run), tag.Error(err))...)
 		return true
@@ -272,6 +277,23 @@ func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectI
 		l[projectID] = runs
 	}
 	return runs[ref], nil
+}
+
+// attemptLeased reports whether a worker holds a fresh lease of attempt,
+// by the attempt's key.
+func attemptLeased(ctx context.Context, processor *QueueProcessor, ref ir.DAGRunRef, attempt dagrun.Attempt) (bool, error) {
+	if processor.dagRunLeaseStore == nil {
+		return false, nil
+	}
+	key := ir.GenerateAttemptKey(ref.Name, ref.ID, ref.Name, ref.ID, attempt.ID())
+	lease, err := processor.dagRunLeaseStore.Get(ctx, key)
+	if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return lease != nil && lease.IsFresh(time.Now().UTC(), processor.leaseStaleThresholdOrDefault()), nil
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither
