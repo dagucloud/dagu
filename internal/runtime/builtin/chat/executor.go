@@ -462,6 +462,9 @@ func maskSecretText(ctx context.Context) func(string) string {
 
 // Run executes the chat request.
 func (e *Executor) Run(ctx context.Context) error {
+	if err := refuseWithoutGateway(ctx, e.step); err != nil {
+		return err
+	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
 		return err

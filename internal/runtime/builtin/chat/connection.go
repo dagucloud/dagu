@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -17,6 +18,22 @@ import (
 // gateway, such as a run on a worker, so the step never falls back to
 // another credential.
 var errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
+
+// refuseWithoutGateway fails a step whose models name a model connection in
+// a run without a model gateway, such as a run on a worker, before any
+// request. No model of the step then runs, so no entry of the list sends a
+// request with another credential in place of the connection.
+func refuseWithoutGateway(ctx context.Context, step ir.Step) error {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.ModelGateway != nil {
+		return nil
+	}
+	for _, model := range step.LLM.GetModels() {
+		if model.Connection != "" {
+			return fmt.Errorf("step %q: connection %q: %w", step.Name, model.Connection, errNoModelGateway)
+		}
+	}
+	return nil
+}
 
 // connectionProvider returns a provider client of the model connection
 // named name, and the transport of its requests. The requests go through the

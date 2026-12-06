@@ -8,8 +8,10 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,18 +100,7 @@ func TestModelConnection(t *testing.T) {
 				},
 			}
 			baseURL := provider.Start(t)
-			gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: baseURL}})
-			require.NoError(t, err)
-			recorder := &recordingGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}
-			conn := &connection.Connection{
-				Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-				Model: &connection.ModelSettings{Preset: "custom", Protocols: map[connection.Protocol]connection.ModelProtocol{
-					connection.ProtocolAnthropicMessages: {Origin: baseURL, Auth: connection.AuthXAPIKey},
-				}},
-			}
-			ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log",
-				runctx.WithConnections(modelConnections{conn: conn}), runctx.WithModelGateway(recorder))
-			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "summarize"}))
+			ctx, recorder := gatewayContext(t, baseURL)
 
 			exec, err := newChatExecutor(ctx, ir.Step{
 				Name:     "summarize",
@@ -137,20 +128,98 @@ func TestModelConnection(t *testing.T) {
 	}
 }
 
-// A step on a model connection in a run without a gateway, such as a run on
-// a worker, fails before any model request and names the connection: it
-// never falls back to a provider or a key of the environment.
+// gatewayContext returns the context of a run with a model gateway, whose
+// connection anthropic-main is served at baseURL with allowedModels.
+func gatewayContext(t *testing.T, baseURL string, allowedModels ...string) (context.Context, *recordingGateway) {
+	t.Helper()
+	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: baseURL}})
+	require.NoError(t, err)
+	recorder := &recordingGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}
+	conn := &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: baseURL, Auth: connection.AuthXAPIKey},
+		}},
+	}
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log",
+		runctx.WithConnections(modelConnections{conn: conn}), runctx.WithModelGateway(recorder))
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "summarize"})), recorder
+}
+
+// otherProvider is an OpenAI-compatible provider that answers "fallback"
+// and counts its requests.
+func otherProvider(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"fallback"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, &requests
+}
+
+// A step whose models name a model connection, in a run without a gateway
+// such as a run on a worker, fails before any model request and names the
+// connection. No entry of its list runs, so it never falls back to a
+// provider or a key of the environment.
 func TestModelConnectionNoGateway(t *testing.T) {
 	t.Parallel()
-	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log")
-	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "summarize"}))
+	otherURL, requests := otherProvider(t)
+	tests := map[string]*ir.LLMConfig{
+		"WithProvider": {Provider: "openai", Model: "gpt-4o", Connection: "anthropic-main"},
+		"MixedList": {Models: []ir.ModelEntry{
+			{Connection: "anthropic-main", Name: "claude-sonnet-4-6"},
+			{Provider: "local", Name: "test-model", BaseURL: otherURL},
+		}},
+		"ConnectionSecond": {Models: []ir.ModelEntry{
+			{Provider: "local", Name: "test-model", BaseURL: otherURL},
+			{Connection: "anthropic-main", Name: "claude-sonnet-4-6"},
+		}},
+	}
+	for name, cfg := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "summarize"}))
+			exec, err := newChatExecutor(ctx, ir.Step{
+				Name:     "summarize",
+				LLM:      cfg,
+				Messages: []ir.PromptMessage{{Role: ir.LLMRoleUser, Content: "Summarize."}},
+			})
+			require.NoError(t, err)
+			err = exec.Run(ctx)
+			require.ErrorIs(t, err, errNoModelGateway)
+			assert.ErrorContains(t, err, `step "summarize": connection "anthropic-main": this run has no model gateway`)
+		})
+	}
+	assert.Zero(t, requests.Load(), "no entry sent a request")
+}
+
+// A model list may mix a connection with provider entries, each with its own
+// credential (Spec 093 "Keys"), so a connection entry that the gateway
+// refuses falls back to the next entry, as any failed entry does, and the
+// step log names the refusal.
+func TestModelConnectionFallback(t *testing.T) {
+	t.Parallel()
+	provider := &llmtest.Server{Path: "/v1/messages"}
+	ctx, _ := gatewayContext(t, provider.Start(t), "claude-opus-4-6")
+	otherURL, requests := otherProvider(t)
 	exec, err := newChatExecutor(ctx, ir.Step{
-		Name:     "summarize",
-		LLM:      &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Connection: "anthropic-main"},
+		Name: "summarize",
+		LLM: &ir.LLMConfig{Models: []ir.ModelEntry{
+			{Connection: "anthropic-main", Name: "claude-sonnet-4-6"},
+			{Provider: "local", Name: "test-model", BaseURL: otherURL},
+		}},
 		Messages: []ir.PromptMessage{{Role: ir.LLMRoleUser, Content: "Summarize."}},
 	})
 	require.NoError(t, err)
-	err = exec.Run(ctx)
-	require.ErrorIs(t, err, errNoModelGateway)
-	assert.ErrorContains(t, err, `connection "anthropic-main": this run has no model gateway`)
+	var stdout, stderr bytes.Buffer
+	exec.SetStdout(&stdout)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx))
+
+	assert.Equal(t, "fallback\n", stdout.String())
+	assert.Empty(t, provider.Requests(), "the refused request never reached the connection's provider")
+	assert.Equal(t, int32(1), requests.Load())
+	assert.Contains(t, stderr.String(), "model request POST /v1/messages: model_not_allowed")
 }

@@ -69,10 +69,14 @@ const (
 
 // NewGatewayLLMProvider builds an LLM provider of providerType whose requests
 // go through transport, a model gateway that adds the key of a model
-// connection. The provider holds neither the key nor the base URL.
+// connection. The provider holds neither the key nor the base URL, and the
+// gateway's limits bound each request.
 func NewGatewayLLMProvider(providerType llmpkg.ProviderType, transport http.RoundTripper) (llmpkg.Provider, error) {
 	clientCfg := llmClientConfig(gatewayKey, gatewayBaseURL)
 	clientCfg.Transport = transport
+	// The gateway's timeouts bound the request, not a shorter one of the
+	// client.
+	clientCfg.DisableRequestTimeout = true
 	provider, err := llmpkg.NewProvider(providerType, clientCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
