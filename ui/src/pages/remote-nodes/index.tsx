@@ -15,7 +15,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -63,16 +63,13 @@ export default function RemoteNodesSection() {
 
   const fetchRemoteNodes = useCallback(async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
       const response = await fetch(
         `${config.apiURL}/remote-nodes?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -97,16 +94,13 @@ export default function RemoteNodesSection() {
 
   const refreshRemoteNodeNames = useCallback(async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
       const response = await fetch(
         `${config.apiURL}/remote-nodes?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
       if (response.ok) {
@@ -125,7 +119,6 @@ export default function RemoteNodesSection() {
     if (!deletingNode) return;
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -133,9 +126,7 @@ export default function RemoteNodesSection() {
         `${config.apiURL}/remote-nodes/${deletingNode.id}?remoteNode=${remoteNode}`,
         {
           method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -164,7 +155,6 @@ export default function RemoteNodesSection() {
     });
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -172,9 +162,7 @@ export default function RemoteNodesSection() {
         `${config.apiURL}/remote-nodes/${node.id}/test-connection?remoteNode=${remoteNode}`,
         {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 

@@ -20,10 +20,10 @@ import (
 // when the copy cannot be made or leased. It comes before the services that
 // launch runs are built, which read the executable.
 func launchRunsInDesktopMode(ctx *Context) (bool, error) {
-	if !desktop.IsDesktopBinary() {
+	cfg := ctx.Config
+	if cfg.Desktop == nil {
 		return false, nil
 	}
-	cfg := ctx.Config
 	self, err := os.Executable()
 	if err != nil {
 		return true, fmt.Errorf("find the running binary: %w", err)

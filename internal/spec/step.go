@@ -2205,6 +2205,17 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.ExecutorConfig.Type = strings.TrimSpace(s.Type)
 	}
 	stepConfig := s.executorConfig()
+	if result.ExecutorConfig.Type == "harness" {
+		if raw, ok := stepConfig["prompt_files"]; ok {
+			files, err := parseHarnessPromptFiles(raw)
+			if err != nil {
+				return err
+			}
+			result.HarnessPromptFiles = files
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, "prompt_files")
+		}
+	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 
 	// Infer type from container field
@@ -2283,6 +2294,37 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 
 	return nil
+}
+
+// parseHarnessPromptFiles consumes the action input before provider defaults
+// and CLI flag aliases are merged.
+func parseHarnessPromptFiles(raw any) ([]string, error) {
+	var values []any
+	switch v := raw.(type) {
+	case []any:
+		values = v
+	case []string:
+		for _, path := range v {
+			values = append(values, path)
+		}
+	}
+	if len(values) == 0 {
+		return nil, ir.NewValidationError("with.prompt_files", raw, fmt.Errorf("must be a non-empty array of file paths"))
+	}
+	files := make([]string, 0, len(values))
+	for i, value := range values {
+		field := fmt.Sprintf("with.prompt_files[%d]", i)
+		path, ok := value.(string)
+		if !ok {
+			return nil, ir.NewValidationError(field, value, fmt.Errorf("must be a string"))
+		}
+		normalized, err := ir.NormalizeHarnessPromptFilePath(path)
+		if err != nil {
+			return nil, ir.NewValidationError(field, value, err)
+		}
+		files = append(files, normalized)
+	}
+	return files, nil
 }
 
 func shouldInferNoopStep(s *step, result *ir.Step) bool {

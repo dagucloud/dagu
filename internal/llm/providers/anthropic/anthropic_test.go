@@ -6,6 +6,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -573,6 +574,50 @@ func TestBuildRequestBody_Sampling(t *testing.T) {
 				assert.NotContains(t, parsed, "temperature")
 				assert.NotContains(t, parsed, "top_p")
 			}
+		})
+	}
+}
+
+// An error event sent after the 200 status keeps the API's error type, so an
+// overloaded or rate-limited stream is retried and a bad request is not.
+func TestStreamResponse_ErrorEventType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		errType       string
+		wantStatus    int
+		wantRetryable bool
+	}{
+		{errType: "overloaded_error", wantStatus: 529, wantRetryable: true},
+		{errType: "rate_limit_error", wantStatus: 429, wantRetryable: true},
+		{errType: "api_error", wantStatus: 500, wantRetryable: true},
+		{errType: "timeout_error", wantStatus: 504, wantRetryable: true},
+		{errType: "invalid_request_error", wantStatus: 400},
+		{errType: "unknown_error"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.errType, func(t *testing.T) {
+			t.Parallel()
+
+			stream := "data: {\"type\":\"error\",\"error\":{\"type\":\"" + tt.errType + "\",\"message\":\"Overloaded\"}}\n\n"
+
+			provider := &Provider{}
+			events := make(chan llm.StreamEvent)
+			go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+			var streamErr error
+			for event := range events {
+				if event.Error != nil {
+					streamErr = event.Error
+				}
+			}
+			require.Error(t, streamErr)
+			apiErr, ok := errors.AsType[*llm.APIError](streamErr)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantStatus, apiErr.StatusCode)
+			assert.Contains(t, apiErr.Message, "Overloaded")
+			assert.Equal(t, tt.wantRetryable, llm.IsRetryable(streamErr))
 		})
 	}
 }

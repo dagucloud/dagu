@@ -194,7 +194,7 @@ func TestServerOutsideDesktopMode(t *testing.T) {
 // serves the local socket.
 func TestSocketServerRecord(t *testing.T) {
 	t.Parallel()
-	install := newSocketInstall(t)
+	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
 

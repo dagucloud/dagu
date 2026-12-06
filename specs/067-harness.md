@@ -15,8 +15,9 @@ command step.
 
 This spec covers:
 
-- the `action: harness.run` step shape: `with.prompt` (required, becomes
-  the step's command/prompt text), `with.stdin` (optional, piped to the
+- the `action: harness.run` step shape: exactly one of `with.prompt`
+  (inline command/prompt text) or `with.prompt_files` (an ordered array of
+  external prompt files), `with.stdin` (optional, piped to the
   process's stdin), `with.provider` (required, selects a built-in CLI
   provider or a custom `harnesses:` entry), and `with.fallback` (an
   ordered list of alternative provider configs tried after the primary
@@ -75,12 +76,34 @@ names or an arbitrary custom CLI wired in through `harnesses:`.
 
 ### Step shape and invocation building
 
-A harness step is written `action: harness.run` with `with.prompt`
-required; `with.prompt` becomes the step's command text (equivalent to a
-`run:` step's command), and `with.stdin`, when set, is piped to the
+A harness step is written `action: harness.run` with exactly one of
+`with.prompt` or `with.prompt_files`. The resulting prompt becomes the step's
+command text (equivalent to a `run:` step's command), and `with.stdin`, when set, is piped to the
 process's stdin as a separate script body. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+
+The file form accepts one or more literal paths relative to the authored DAG
+directory (not the agent's working directory). Files are read as UTF-8 text
+and concatenated in declaration order with exactly two newline characters
+between their original contents. The combined text follows normal command
+value substitution, without shell command substitution. Empty arrays,
+non-string entries, path traversal, absolute paths, and glob patterns are
+invalid. A missing, unreadable, non-regular or blank file fails setup before
+any provider is invoked. The combined raw file text, including separators,
+is limited to 4 MiB; this does not change provider-specific argument limits.
+Because files are loaded at runtime, their step-output references do not
+infer graph edges. Declare `depends` on referenced producers (or ensure they
+are already upstream); a reference to an unavailable predecessor fails setup.
+Attempt-only outputs of reusable build steps are rejected, just as for inline
+prompts. File reads are confined to the authored directory or materialized
+workspace; symlinks cannot redirect a read outside that root.
+Local runs always use the authored DAG directory, even when dependencies
+are packed from a different working directory. Legacy dotted references
+retain their normal JSON environment fallback when no step value is available.
+For distributed runs, declare the files under
+step-level `dependencies`; the dependency workspace must contain the authored DAG
+directory. The worker resolves paths inside the materialized workspace.
 
 For a custom (`harnesses:`-defined) provider, the invocation is built as:
 
@@ -98,7 +121,7 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    to the process's stdin as a separate stream from the argument-delivered
    prompt.
 
-The input keys `prompt` and `stdin`, and executor options `provider`,
+The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
 `fallback`, and `managed`, do not become CLI flags. Other keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
@@ -203,7 +226,9 @@ A harness step captures the provider process's stdout and stderr. A declared
 `harnesses:` definitions fully -- both are local to the DAG file and this
 binary, unlike a remote action's schema. It checks:
 
-- `with.prompt` missing: `with.prompt is required`.
+- Neither `with.prompt` nor `with.prompt_files` supplied:
+  `with.prompt is required when with.prompt_files is not supplied`.
+  Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
   provider "<name>"`.

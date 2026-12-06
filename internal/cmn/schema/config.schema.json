@@ -318,6 +318,10 @@
           "type": "boolean",
           "description": "Also serve the web UI, API, and MCP endpoint on the local socket of this profile in the Dagu Desktop runtime folder, which only this OS account can use. Takes the profile lock, so one server serves each profile.",
           "default": false
+        },
+        "local_socket_user": {
+          "type": "string",
+          "description": "Username of the user that a request on the local socket without a credential acts as, under builtin authentication. Such a request gets 401 when no enabled user has that name. Has no effect without local_socket: true."
         }
       }
     },

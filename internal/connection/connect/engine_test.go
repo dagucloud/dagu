@@ -1127,7 +1127,7 @@ func (p *fakeProvider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 	return oauth2.Endpoint{AuthURL: authURL, TokenURL: p.server.URL, AuthStyle: oauth2.AuthStyleInParams}, nil
 }
 
-func (p *fakeProvider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (p *fakeProvider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "consent")}
 }
 

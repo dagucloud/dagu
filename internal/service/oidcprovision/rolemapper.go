@@ -54,6 +54,10 @@ type RoleMapper struct {
 	groupMapper             *authmapping.Mapper
 	groupMappingsConfigured bool
 	projectMapping          bool
+	// workspaceNames reports that the project mappings were read from
+	// workspace_mappings. v2 applied a role from RoleAttributePath in
+	// every workspace in place of their grants.
+	workspaceNames bool
 }
 
 // ErrNoRoleFound is returned when strict mode finds no global or workspace mapping.
@@ -110,6 +114,7 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		groupMapper:             groupMapper,
 		groupMappingsConfigured: len(config.GroupMappings) > 0,
 		projectMapping:          config.Projects != nil,
+		workspaceNames:          config.Projects != nil && len(workspaceMappings) > 0,
 	}
 
 	if config.RoleAttributePath != "" {
@@ -152,7 +157,7 @@ func (rm *RoleMapper) MapAccess(ctx context.Context, rawClaims map[string]any) (
 	if rm.jqQuery != nil {
 		if role, found := rm.evaluateJqExpression(rawClaims); found {
 			access := authmapping.Result{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
-			if !rm.projectMapping {
+			if !rm.projectMapping || rm.workspaceNames {
 				return access, nil
 			}
 			mapped, err := rm.groupMapper.Map(ctx, rm.extractGroups(rawClaims))

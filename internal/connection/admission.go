@@ -58,15 +58,17 @@ func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []
 			return fmt.Errorf("connection %q: %w", name, err)
 		}
 	}
-	if c.Provider == ProviderMCP && len(servers) > 0 {
-		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, ProviderMCP, strings.Join(servers, ", "))
+	if c.Provider.ResourceBound() && len(servers) > 0 {
+		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, c.Provider, strings.Join(servers, ", "))
 	}
 	var agentServer string
 	for _, server := range servers {
 		if !slices.ContainsFunc(c.Services, func(svc Service) bool { return svc.Name == server }) {
 			return fmt.Errorf("connection %q: server %q is not one of its services (%s)", name, server, serviceNames(c.Services))
 		}
-		if c.usesPresets() {
+		// A service of a provider with presets is called through mcp.call
+		// only when its preset names an MCP server.
+		if c.Provider.usesPresets() {
 			if p, ok := LookupPreset(c.Provider, server); !ok || p.MCPURL == "" {
 				return fmt.Errorf("connection %q: service %q has no MCP server", name, server)
 			}
@@ -104,18 +106,12 @@ func (c *Connection) admitURL(raw string) error {
 	return nil
 }
 
-// usesPresets reports whether c's services are presets compiled into the
-// binary, so a service without one, or without an MCP server, cannot be
-// called through mcp.call.
-func (c *Connection) usesPresets() bool {
-	return c.Provider == ProviderGoogle || c.Provider == ProviderMicrosoft
-}
-
 // needsAgent reports whether calling service as an MCP server through c
-// needs an app with Agent set: a Google preset with an MCP server, on a
-// connection that signs in a user. A service account needs no agent flag.
+// needs an app with Agent set: a preset with an MCP server, of a provider
+// that needs the agent flag, on a connection that signs in a user. A
+// service account needs no agent flag.
 func (c *Connection) needsAgent(service string) bool {
-	if c.Provider != ProviderGoogle || !c.Grant.signsInUser() {
+	if !c.Provider.needsAgentFlag() || !c.Grant.signsInUser() {
 		return false
 	}
 	p, ok := LookupPreset(c.Provider, service)

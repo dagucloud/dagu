@@ -72,3 +72,34 @@ describe('execute permission hooks', () => {
     }
   );
 });
+
+describe('AuthProvider in a desktop session', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('loads the desktop user without a token and stores none', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { id: 'user-1', username: 'alice', role: UserRole.admin },
+        }),
+        { status: 200, headers: { 'Dagu-Desktop-Generation': 'g1' } }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderExecuteChecks(true);
+
+    await waitFor(() => expect(result.current.user?.username).toBe('alice'));
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('/api/v1/auth/me');
+    expect(new Headers(init.headers).has('Authorization')).toBe(false);
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+});

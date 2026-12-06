@@ -25,6 +25,11 @@ const (
 	gateRetryAfter  = "10"
 	gateReadTimeout = 10 * time.Second
 	gateStopTimeout = 5 * time.Second
+	// gateRefusal is the message of a request the gate refuses.
+	gateRefusal = "Dagu is migrating state to projects; retry later"
+	// admissionClosed is the admission that the health body reports with
+	// WithAdmission.
+	admissionClosed = "closed"
 )
 
 // MigrationGate answers HTTP requests while a process waits for, or runs,
@@ -32,11 +37,19 @@ const (
 // migration's progress, so an orchestrator neither restarts the process nor
 // holds a rolling update; every other request gets 503.
 type MigrationGate struct {
-	report  func() any
-	servers []*http.Server
-	// listeners are the bound addresses, in the order of the endpoints.
-	listeners []net.Listener
-	serving   sync.WaitGroup
+	report func() any
+	// instanceID and profileID identify the process in the health body
+	// when set.
+	instanceID string
+	profileID  string
+	// admission is set when the health body reports admission.
+	admission bool
+	servers   []*http.Server
+	// listeners are the bound addresses, in the order of the endpoints, nil
+	// for an optional endpoint that failed with the error in listenErrs.
+	listeners  []net.Listener
+	listenErrs []error
+	serving    sync.WaitGroup
 }
 
 // GateEndpoint is an address the gate listens on, and the path of the
@@ -46,23 +59,70 @@ type GateEndpoint struct {
 	HealthPath string
 	// TLS, when set, serves HTTPS.
 	TLS *tls.Config
+	// Listen, when set, opens the listener in place of listening on Addr.
+	// The gate closes it.
+	Listen func() (net.Listener, error)
+	// Optional lets the gate start without the endpoint when it cannot
+	// listen; Listening then reports why.
+	Optional bool
+}
+
+func (e GateEndpoint) listen() (net.Listener, error) {
+	if e.Listen != nil {
+		return e.Listen()
+	}
+	return net.Listen("tcp", e.Addr)
+}
+
+// GateOption configures a MigrationGate.
+type GateOption func(*MigrationGate)
+
+// WithInstance makes the health body name the instance ID of the process
+// and the ID of the profile it serves, as the health endpoint of a server
+// does. An empty ID is not reported.
+func WithInstance(instanceID, profileID string) GateOption {
+	return func(g *MigrationGate) {
+		g.instanceID = instanceID
+		g.profileID = profileID
+	}
+}
+
+// WithAdmission makes the health body report admission closed, with the
+// message that the gate gives every request it refuses as the reason, as
+// the health endpoint of the desktop service does.
+func WithAdmission() GateOption {
+	return func(g *MigrationGate) {
+		g.admission = true
+	}
 }
 
 // gateResponse is the body of a health request the gate answers.
 type gateResponse struct {
-	Status    string `json:"status"`
-	Migration any    `json:"migration"`
+	Status          string `json:"status"`
+	InstanceID      string `json:"instanceId,omitempty"`
+	ProfileID       string `json:"profileId,omitempty"`
+	Admission       string `json:"admission,omitempty"`
+	AdmissionReason string `json:"admissionReason,omitempty"`
+	Migration       any    `json:"migration"`
 }
 
 // StartMigrationGate listens on every endpoint and answers until Stop. The
 // health body carries what report returns, called once per request.
-func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report func() any) (*MigrationGate, error) {
+func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report func() any, opts ...GateOption) (*MigrationGate, error) {
 	g := &MigrationGate{report: report}
+	for _, opt := range opts {
+		opt(g)
+	}
 	for _, endpoint := range endpoints {
-		listener, err := net.Listen("tcp", endpoint.Addr)
+		listener, err := endpoint.listen()
 		if err != nil {
-			_ = g.Stop(ctx)
-			return nil, fmt.Errorf("listen on %s while migrating state: %w", endpoint.Addr, err)
+			if !endpoint.Optional {
+				_ = g.Stop(ctx)
+				return nil, fmt.Errorf("listen on %s while migrating state: %w", endpoint.Addr, err)
+			}
+			g.listeners = append(g.listeners, nil)
+			g.listenErrs = append(g.listenErrs, err)
+			continue
 		}
 		server := &http.Server{
 			Handler:           g.handler(endpoint.HealthPath),
@@ -73,10 +133,21 @@ func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report fu
 		}
 		g.servers = append(g.servers, server)
 		g.listeners = append(g.listeners, listener)
+		g.listenErrs = append(g.listenErrs, nil)
 		g.serving.Add(1)
 		go g.serve(ctx, server, listener)
 	}
 	return g, nil
+}
+
+// Listening returns the address that endpoint i, in the order given to
+// StartMigrationGate, listens on, or nil and why an optional endpoint does
+// not listen.
+func (g *MigrationGate) Listening(i int) (net.Addr, error) {
+	if g.listeners[i] == nil {
+		return nil, g.listenErrs[i]
+	}
+	return g.listeners[i].Addr(), nil
 }
 
 func (g *MigrationGate) serve(ctx context.Context, server *http.Server, listener net.Listener) {
@@ -96,12 +167,21 @@ func (g *MigrationGate) handler(healthPath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != healthPath || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 			w.Header().Set("Retry-After", gateRetryAfter)
-			http.Error(w, "Dagu is migrating state to projects; retry later", http.StatusServiceUnavailable)
+			http.Error(w, gateRefusal, http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		if err := json.NewEncoder(w).Encode(gateResponse{Status: statusMigrating, Migration: g.report()}); err != nil {
+		body := gateResponse{
+			Status:     statusMigrating,
+			InstanceID: g.instanceID,
+			ProfileID:  g.profileID,
+			Migration:  g.report(),
+		}
+		if g.admission {
+			body.Admission, body.AdmissionReason = admissionClosed, gateRefusal
+		}
+		if err := json.NewEncoder(w).Encode(body); err != nil {
 			logger.Error(r.Context(), "Failed to encode migration health response", tag.Error(err))
 		}
 	})

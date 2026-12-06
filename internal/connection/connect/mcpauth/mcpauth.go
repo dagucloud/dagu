@@ -100,7 +100,7 @@ func (p *Provider) ParseClientFile([]byte, connect.RedirectOptions) (*connection
 }
 
 // AuthorizationParams adds the connection's MCP server as the resource.
-func (p *Provider) AuthorizationParams(conn *connection.Connection) []oauth2.AuthCodeOption {
+func (p *Provider) AuthorizationParams(_ *connection.App, conn *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam(resourceParam, conn.Resource)}
 }
 

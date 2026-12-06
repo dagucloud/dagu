@@ -16,19 +16,28 @@ The checks are:
   `connection` that is not a literal, a `connection` with no `model`, `adapter_missing` and
   `effort_unsupported`. `llm.connection` does not exist yet, so a step takes no connection from the
   `llm` block.
+- the keys `dags`, `tools` with the category `builtin`, and `skills` of the provider `claude`, as
+  [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
+  list form of `tools`, the category `builtin`, and the skills with their files and limits
 - a secret reference in `prompt` or `system`, through the step scope of
-  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step.
-- a reference to agent data in `prompt` or `system` ([Spec 104](104-agent-output.md))
+  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step. A
+  secret reference in a fixed input of a DAG tool, as for `chat.completion`.
+- a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
+  104](104-agent-output.md))
+- the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
+- `untrusted: false` on the step, and the [default](103-untrusted-steps.md#default-of-the-key) of
+  the key `untrusted` for the other steps of the DAG, with the interim refusal of Spec 103 for a
+  step that runs its process in a container or on another host
 
-The keys `dags`, `tools`, `skills` and `mcp_servers`, and the step key `output_schema`, give an
-error that names the key and says that this version does not support it yet. A step with
-`container` is refused. `dagu validate` prints every error of a step, and then one more error for
-each `agent.run` step: `agent.run is not supported by this version of Dagu yet`.
+The key `mcp_servers` gives an error that names the key and says that this version does not support
+it yet. A step with `container` is refused. An agent node in the body of a `foreach` step or in a
+DAG of `type: agent` gets an error that names the place. `dagu validate` prints every error of a
+step, and then one more error for each `agent.run` step:
+`agent.run is not supported by this version of Dagu yet`.
 
 Not implemented: the runtime of the action, with the flags, the tool bridge, the mount of the
 skills, the typed result, `tool_calls` and the failure kinds; the admission errors of Spec 093; the
-default of the key `untrusted` for the other steps of an agent DAG; the UI contract; and the
-conformance tests.
+UI contract; and the conformance tests.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -112,7 +121,7 @@ These step keys apply to an agent node:
 | `retry_policy` | Optional. As for any step, with the rules of [Failure kinds](#failure-kinds). |
 | `repeat_policy` | Optional. [Spec 075](075-repeat-policy.md). Each repetition is a new execution of the step. |
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
-| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. Its DAG is an agent DAG: [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of its other steps. |
+| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of the other steps of its DAG. |
 
 An unknown key gives the unknown-field error of [Spec 002](002-yaml-schema.md#command), which does
 not include the value, so a mistyped key that holds a secret does not leak it.
@@ -697,5 +706,5 @@ Each item has a default. The default applies until the owner decides.
 | A human checkpoint after `auth_required`. A step needs a way to enter `waiting` before it ends. | The step fails. The idea is a new executor result `waiting`. |
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
-| A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object` or `properties`. |
+| A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 | The server name of the MCP gateway and the names of its tools. Spec 095 does not state them. | `dagu_gateway`, with the tool names of [Flags of the claude provider](#flags-of-the-claude-provider). |

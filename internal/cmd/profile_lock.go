@@ -32,6 +32,9 @@ type profileHold struct {
 	// socket is set for a socket server, which serves the local socket of
 	// the profile.
 	socket bool
+	// launchRecord is the path of the launch record of the desktop
+	// service, or empty.
+	launchRecord string
 	// stopOnce makes the first stop take the start lock again, and the
 	// others wait for it.
 	stopOnce sync.Once
@@ -48,7 +51,7 @@ type profileHold struct {
 // profile lock: a start-all in desktop mode, and a socket server, a
 // start-all or server with server.local_socket.
 func locksProfile(command string, cfg *config.Config) bool {
-	return command == "start-all" && desktop.IsDesktopBinary() || cfg.Server.LocalSocket
+	return command == "start-all" && cfg.Desktop != nil || cfg.Server.LocalSocket
 }
 
 // holdProfile takes the start lock of the profile id of cfg and, with
@@ -56,8 +59,9 @@ func locksProfile(command string, cfg *config.Config) bool {
 // that locks its profile fails when a private discovery record of the
 // profile names another process that runs. A server that takes no profile
 // lock uses the runtime folder only when it exists and follows its rules,
-// and gets a nil hold otherwise.
-func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, lockProfile bool) (*profileHold, error) {
+// and gets a nil hold otherwise. With launchID, the desktop service writes
+// its launch record before it takes the profile lock.
+func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, lockProfile bool, launchID string) (*profileHold, error) {
 	if !lockProfile {
 		return holdStart(ctx, id)
 	}
@@ -65,9 +69,18 @@ func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, 
 	if err != nil {
 		return nil, err
 	}
+	logger.Debug(ctx, "Taking the start lock of the profile", tag.ID(string(id)))
 	start, err := folder.LockStart(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	var launchRecord string
+	if launchID != "" {
+		launchRecord, err = folder.WriteLaunchRecord(id, desktop.LaunchRecord{LaunchID: launchID, PID: os.Getpid()})
+		if err != nil {
+			_ = start.Unlock()
+			return nil, err
+		}
 	}
 	profile, err := folder.LockProfile(ctx, id)
 	if err == nil {
@@ -77,22 +90,32 @@ func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, 
 		}
 	}
 	if err != nil {
+		removeLaunchRecord(ctx, launchRecord)
 		_ = start.Unlock()
 		return nil, err
 	}
 	logger.Debug(ctx, "Holding the profile lock", tag.ID(string(id)), tag.Dir(folder.Path()))
-	return &profileHold{folder: folder, id: id, profile: profile, socket: cfg.Server.LocalSocket, start: start}, nil
+	return &profileHold{folder: folder, id: id, profile: profile, socket: cfg.Server.LocalSocket, launchRecord: launchRecord, start: start}, nil
 }
 
 // serverOptions returns the options that make the web server serve the
 // local socket of the profile, for a socket server.
 func (h *profileHold) serverOptions() []frontend.ServerOption {
-	if h == nil || !h.socket {
+	if !h.servesSocket() {
 		return nil
 	}
-	return []frontend.ServerOption{frontend.WithLocalSocket(func(ctx context.Context) (net.Listener, error) {
-		return h.folder.ListenSocket(ctx, h.id)
-	})}
+	return []frontend.ServerOption{frontend.WithLocalSocket(h.listenSocket)}
+}
+
+// servesSocket reports whether the hold is of a socket server, which serves
+// the local socket of the profile.
+func (h *profileHold) servesSocket() bool {
+	return h != nil && h.socket
+}
+
+// listenSocket opens the local socket of the profile, for a socket server.
+func (h *profileHold) listenSocket(ctx context.Context) (net.Listener, error) {
+	return h.folder.ListenSocket(ctx, h.id)
 }
 
 // holdStart takes the start lock of the profile id when the runtime folder
@@ -241,10 +264,22 @@ func (h *profileHold) release() {
 	h.stopOnce.Do(func() {})
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	removeLaunchRecord(context.Background(), h.launchRecord)
+	h.launchRecord = ""
 	if h.profile != nil {
 		_ = h.profile.Unlock()
 	}
 	h.releaseStart()
+}
+
+// removeLaunchRecord removes the launch record at path, if any.
+func removeLaunchRecord(ctx context.Context, path string) {
+	if path == "" {
+		return
+	}
+	if err := desktop.RemoveLaunchRecord(path); err != nil {
+		logger.Warn(ctx, "Failed to remove the launch record", tag.Error(err))
+	}
 }
 
 // releaseStart releases the start lock if the hold has it. The caller holds

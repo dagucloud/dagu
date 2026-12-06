@@ -107,6 +107,20 @@ var restProbes = map[string]restProbe{
 	"people":   {url: "https://people.googleapis.com/v1/people/me?personFields=names", api: "people.googleapis.com"},
 }
 
+// serviceAPIs are the API IDs that each of Google's presets needs enabled
+// in the client's project: its REST API and its MCP server.
+var serviceAPIs = map[string][]string{
+	"gmail":    {"gmail.googleapis.com", "gmailmcp.googleapis.com"},
+	"calendar": {"calendar-json.googleapis.com", "calendarmcp.googleapis.com"},
+	"drive":    {"drive.googleapis.com", "drivemcp.googleapis.com"},
+	"docs":     {"docs.googleapis.com", "docsmcp.googleapis.com"},
+	"sheets":   {"sheets.googleapis.com", "sheetsmcp.googleapis.com"},
+	"slides":   {"slides.googleapis.com", "slidesmcp.googleapis.com"},
+	"chat":     {"chat.googleapis.com", "chatmcp.googleapis.com"},
+	"people":   {"people.googleapis.com"},
+	"search":   {"workspacemcp.googleapis.com"},
+}
+
 var (
 	_ connect.Provider    = (*Provider)(nil)
 	_ connect.Advisor     = (*Provider)(nil)
@@ -213,7 +227,7 @@ func (p *Provider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 
 // AuthorizationParams asks for offline access and a consent screen, so
 // Google returns a refresh token on every connect.
-func (p *Provider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (p *Provider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.ApprovalForce}
 }
 
@@ -328,7 +342,7 @@ func (p *Provider) probeMCP(ctx context.Context, app *connection.App, conn *conn
 		return err.Error()
 	}
 	if e := parseAPIError([]byte(rejected.Body)); e.reason == reasonServiceDisabled {
-		return e.disabled(preset.APIs)
+		return e.disabled(serviceAPIs[preset.Name])
 	}
 	return fmt.Sprintf("Google rejected the client, which may lack the agent flag: select \"Use this client for an AI-powered agent\" on %s. %v", clientPage(app), err)
 }
@@ -388,6 +402,12 @@ func (p *Provider) RefreshTokenFix(remaining time.Duration) string {
 // their audience, and the Admin console's API controls.
 func (p *Provider) SetupLinks() connect.SetupLinks {
 	return connect.SetupLinks{Clients: clientsPage, ConsentScreen: audiencePage, AdminTrust: apiControlsPage}
+}
+
+// ServiceAPIs returns the Google API IDs that service, one of Google's
+// presets, needs enabled in the client's project.
+func (p *Provider) ServiceAPIs(service string) []string {
+	return slices.Clone(serviceAPIs[service])
 }
 
 // EnableAPIsLink returns the Google Cloud console's page that enables apis

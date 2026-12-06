@@ -4,6 +4,7 @@
 import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
   defaultWorkspaceAccess,
@@ -152,10 +153,6 @@ export function UserFormModal({
     setIsLoading(true);
 
     try {
-      const token = localStorage.getItem('dagu_auth_token');
-      if (!token) {
-        throw new Error('Not authenticated');
-      }
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -171,7 +168,7 @@ export function UserFormModal({
         method: user ? 'PATCH' : 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...getSessionHeaders(),
         },
         body: JSON.stringify(user ? payload : { ...payload, password }),
       });

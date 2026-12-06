@@ -45,6 +45,10 @@ type Env struct {
 	// Step references are resolved separately from environment variables.
 	StepMap map[string]cmnvalue.StepInfo
 
+	// promptProducerSteps holds declarations in the visible plan scopes,
+	// including producers that have not yet become upstream of this step.
+	promptProducerSteps map[string]ir.Step
+
 	// Foreach contains the current item scope for foreach body evaluation.
 	Foreach cmnvalue.Values
 	// ForeachItem identifies, within the DAG run, the foreach item whose

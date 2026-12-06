@@ -13,20 +13,20 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
 | [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
-| [Lifeline](#lifeline) | D7 | Not implemented |
+| [Lifeline](#lifeline), with its [Launch Record](#launch-record) and [Report Pipe](#report-pipe), and `admission` of [Health](#health) | D7 | Implemented |
 | [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
-| [Desktop User](#desktop-user) | D9 | Not implemented |
+| [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Implemented |
 | [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in), the runtime folder row of [Eligibility](#eligibility) | D11 | Not implemented |
-| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented, except `admission`, which comes with the [Lifeline](#lifeline) |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) except its stream checks and generation, the runtime folder row of [Eligibility](#eligibility) | D11 | Implemented |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented |
 | [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
-| [Migration Wait](#migration-wait) | D16 | Not implemented |
-| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
-| [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
+| [Migration Wait](#migration-wait) | D16 | Implemented |
+| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Implemented |
+| [MCP Bridge](#mcp-bridge) | D18 | Implemented |
 | [Coordinator](#coordinator) | D20 | Implemented |
-| [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
+| [Windows Run Isolation](#windows-run-isolation) | D21 | Implemented |
 
 Until a part lands, its flags, keys, files, routes, and fields have no
 effect, and Dagu behaves as it does without this spec.
@@ -879,6 +879,8 @@ before this spec:
   "status": "migrating",
   "instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10",
   "profileId": "3c9e...a41f",
+  "admission": "closed",
+  "admissionReason": "Dagu is migrating state to projects; retry later",
   "migration": {
     "phase": "waiting-for-runs",
     "waitingFor": ["nightly-backup:0193f1c2", "etl:0193f1c9", "report:0193f1d0"],
@@ -892,10 +894,13 @@ Rules:
 
 - `waitingFor` names each running run as `<DAG name>:<run ID>`. Dagu
   Desktop shows `Update waiting for <n> runs`, where `<n>` is its length.
+- A running run is one whose process, or a sub-run's, renews its heartbeat
+  in the profile's folders, from any host. A run on a worker holds back no
+  migration.
 - The desktop CLI and runs in desktop mode never migrate. A command that
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
-  It changes nothing.
+  It migrates nothing.
 - Other processes migrate as before this spec.
 
 ### Web UI in a Desktop Session
@@ -994,7 +999,7 @@ On Windows:
   object. If it does, it keeps every admission path closed, as
   [Lifeline](#lifeline) states, with the message
   `Run isolation unavailable`, and logs
-  `Run isolation unavailable: Dagu runs inside a job object, so ending its task would end its runs`.
+  `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
   Health reports `admission: closed`. The web UI and the API keep working.
 
 Other operating systems run no such check.
@@ -1056,6 +1061,7 @@ Other operating systems run no such check.
 | `dagu mcp` finds no server | `Dagu is not running` |
 | `dagu mcp` finds a server of another account | `The local socket <path> belongs to another account` |
 | `dagu mcp` finds a server of another profile | `The local socket <path> belongs to another profile` |
+| The server refuses a request of `dagu mcp` without a JSON-RPC reply, as for an invalid key | `Dagu answered <status>`, then `: <reason>` when the server gives one |
 | A coordinator with own certificates in the desktop service | `Dagu Desktop runs the coordinator with built-in TLS only: remove peer.cert_file and peer.key_file` |
 | Windows, inside a job object | `Run isolation unavailable` |
 | `dagu upgrade`, `desktop` | `Installed with Dagu Desktop. Update from Dagu Desktop.` |
@@ -1089,7 +1095,7 @@ Other operating systems run no such check.
 | `POST <api>/auth/setup` in the desktop service | `403` |
 | A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
-| State that needs a migration, in the desktop CLI | Exits with code 1, changing nothing |
+| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |

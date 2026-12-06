@@ -1,0 +1,70 @@
+/*
+Copyright (C) 2026 Yota Hamada
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Colors follow the web UI's theme tokens (ui/src/styles/global.css).
+*/
+:root {
+  color-scheme: light dark;
+  --background: #f9f9fa;
+  --foreground: #111114;
+  --muted-foreground: #6b6b76;
+  --border: #e2e2e6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0e0e11;
+    --foreground: #ededf0;
+    --muted-foreground: #9a9aa5;
+    --border: #2a2a30;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 8px 24px 16px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  cursor: default;
+}
+
+section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.hint,
+dt {
+  color: var(--muted-foreground);
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.row,
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

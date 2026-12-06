@@ -16,8 +16,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +42,14 @@ const (
 // errInvalidClient is the token endpoint's answer for a client it does not
 // accept.
 const errInvalidClient = "invalid_client"
+
+// hostAuthorizationParams are the authorization parameters that an app
+// sends by default, keyed by the host of its authorization URL. Google
+// issues a refresh token only with access_type=offline, and on every
+// consent only with prompt=consent.
+var hostAuthorizationParams = map[string]map[string]string{
+	"accounts.google.com": {"access_type": "offline", "prompt": "consent"},
+}
 
 var (
 	_ connect.Provider = (*Provider)(nil)
@@ -175,11 +185,29 @@ func transportMayPass(err error) bool {
 	return !invalid
 }
 
-// AuthorizationParams adds nothing: what a server needs beyond RFC 6749,
-// such as a scope that grants a refresh token, is among the connection's
-// scopes.
-func (p *Provider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
-	return nil
+// AuthorizationParams returns the app's authorization parameters over the
+// defaults of the host of its authorization URL, so a value the app sets
+// wins. A name that the authorization URL's own query has keeps that
+// value, since a request sends each parameter once (RFC 6749, section
+// 3.1).
+func (p *Provider) AuthorizationParams(app *connection.App, _ *connection.Connection) []oauth2.AuthCodeOption {
+	var host string
+	var query url.Values
+	if app.Endpoints != nil {
+		if u, err := url.Parse(app.Endpoints.Authorize); err == nil {
+			host, query = strings.ToLower(u.Hostname()), u.Query()
+		}
+	}
+	params := make(map[string]string)
+	maps.Copy(params, hostAuthorizationParams[host])
+	maps.Copy(params, app.AuthorizationParams)
+	opts := make([]oauth2.AuthCodeOption, 0, len(params))
+	for key, value := range params {
+		if !query.Has(key) {
+			opts = append(opts, oauth2.SetAuthURLParam(key, value))
+		}
+	}
+	return opts
 }
 
 // Exchange trades code for tokens.

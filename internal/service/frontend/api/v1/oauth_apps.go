@@ -78,6 +78,10 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.Endpoints = mergeEndpoints(nil, body.Endpoints)
 	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
 	app.TokenAuth = connection.TokenAuth(valueOf(body.TokenAuth))
+	app.AuthorizationParams = valueOf(body.AuthorizationParams)
+	if err := app.CheckAuthorizeQuery(); err != nil {
+		return nil, badConnectionRequest(err.Error())
+	}
 	created, err := a.connectionStore.CreateApp(ctx, app)
 	if err != nil {
 		return nil, connectionWriteError("create OAuth app", err)
@@ -146,12 +150,21 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		if body.Tenant != nil {
 			app.Tenant = *body.Tenant
 		}
+		before := app.Endpoints
 		app.Endpoints = mergeEndpoints(app.Endpoints, body.Endpoints)
+		if authorizeURL(before) != authorizeURL(app.Endpoints) {
+			if err := app.CheckAuthorizeQuery(); err != nil {
+				return err
+			}
+		}
 		if body.Pkce != nil {
 			app.DisablePKCE = !*body.Pkce
 		}
 		if body.TokenAuth != nil {
 			app.TokenAuth = connection.TokenAuth(*body.TokenAuth)
+		}
+		if body.AuthorizationParams != nil {
+			app.AuthorizationParams = *body.AuthorizationParams
 		}
 		return nil
 	})
@@ -262,6 +275,7 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		Endpoints:              toAppEndpoints(app.Endpoints),
 		Pkce:                   !app.DisablePKCE,
 		TokenAuth:              toTokenAuth(app),
+		AuthorizationParams:    toAuthorizationParams(app.AuthorizationParams),
 		Status:                 api.OAuthAppStatus(app.Status),
 		StatusReason:           ptrOf(app.StatusReason),
 		ClientSecretConfigured: app.ClientSecret != "",
@@ -304,6 +318,22 @@ func toTokenAuth(app *connection.App) *api.OAuthTokenAuth {
 	return &auth
 }
 
+// authorizeURL returns the authorize URL of e, or "".
+func authorizeURL(e *connection.Endpoints) string {
+	if e == nil {
+		return ""
+	}
+	return e.Authorize
+}
+
+func toAuthorizationParams(params map[string]string) *api.OAuthAuthorizationParams {
+	if len(params) == 0 {
+		return nil
+	}
+	out := api.OAuthAuthorizationParams(params)
+	return &out
+}
+
 func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 	if e == nil {
 		return nil
@@ -336,6 +366,9 @@ func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]an
 		"pkce":                  !app.DisablePKCE,
 		"token_auth":            string(app.TokenAuth),
 		"client_secret_changed": secretChanged,
+	}
+	if len(app.AuthorizationParams) > 0 {
+		details["authorization_params"] = app.AuthorizationParams
 	}
 	if e := app.Endpoints; e != nil {
 		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device, "issuer": e.Issuer}

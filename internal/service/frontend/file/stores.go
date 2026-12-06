@@ -128,6 +128,7 @@ func initStores(
 		stores.UserStore = builtinAuth.userStore
 		apiKeyStore = builtinAuth.apiKeyStore
 		stores.AuthSetupRequired = builtinAuth.setupRequired
+		stores.BoundUser = builtinAuth.boundUser
 		stores.PublicWebhooks = server.PublicWebhookStore()
 	}
 
@@ -451,6 +452,7 @@ type builtinAuth struct {
 	userStore     authmodel.UserStore
 	apiKeyStore   authmodel.APIKeyStore
 	setupRequired bool
+	boundUser     *authservice.BoundUser
 }
 
 func newBuiltinAuth(
@@ -527,8 +529,26 @@ func newBuiltinAuth(
 		setupRequired = false
 	}
 
+	boundUser, err := newBoundUser(cfg, server, userStore)
+	if err != nil {
+		return builtinAuth{}, fmt.Errorf("failed to read the desktop user: %w", err)
+	}
+
 	logger.Info(ctx, "Builtin auth initialized", slog.Bool("setupRequired", setupRequired))
-	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired}, nil
+	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
+}
+
+// newBoundUser returns the desktop user of the desktop service, bound as
+// the Dagu Desktop settings record, and nil for any other server.
+func newBoundUser(cfg *config.Config, server *persisfile.ServerStores, users authmodel.UserStore) (*authservice.BoundUser, error) {
+	if cfg.Desktop == nil || !cfg.Desktop.Service {
+		return nil, nil
+	}
+	var binding *authservice.Binding
+	if recorded := cfg.Desktop.User; recorded != nil {
+		binding = &authservice.Binding{StoreID: recorded.StoreID, UserID: recorded.UserID}
+	}
+	return authservice.NewBoundUser(users, server.UserStoreIdentity(), binding)
 }
 
 func resolveTokenSecret(ctx context.Context, cfg *config.Config) (authmodel.TokenSecret, error) {

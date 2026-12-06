@@ -53,8 +53,8 @@ func TestCoordinatorOffByDefault(t *testing.T) {
 	writeFile(t, filepath.Join(p.dagsDir, remoteDAG+".yaml"), remoteDAGSpec)
 	port := harness.FreePort(t)
 
-	server := install.dagu.StartWithEnv(append([]string{"DAGU_COORDINATOR_PORT=" + strconv.Itoa(port)}, install.env...),
-		startAllArgs(harness.FreePort(t))...)
+	server, _ := install.startDesktopService(t, []string{"DAGU_COORDINATOR_PORT=" + strconv.Itoa(port)},
+		portArg(harness.FreePort(t)))
 
 	waitForOutput(t, server, serverListening, coordinatorDisabled)
 	_, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
@@ -73,10 +73,10 @@ func TestCoordinatorBuiltinTLSOnly(t *testing.T) {
 	p := install.writeServerProfile(t)
 	port, webPort := harness.FreePort(t), harness.FreePort(t)
 
-	server := install.dagu.StartWithEnv(append([]string{
+	server, _ := install.startDesktopService(t, []string{
 		"DAGU_COORDINATOR_ENABLED=true",
 		"DAGU_COORDINATOR_PORT=" + strconv.Itoa(port),
-	}, install.env...), startAllArgs(webPort)...)
+	}, portArg(webPort))
 
 	waitForOutput(t, server, serverListening, servingBuiltinTLSOnly)
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -104,7 +104,7 @@ func TestCoordinatorBuiltinTLSOnly(t *testing.T) {
 		Errors []string `json:"errors"`
 	}
 	api := fmt.Sprintf("http://127.0.0.1:%d/api/v1", webPort)
-	require.Equal(t, http.StatusOK, call(t, http.MethodGet, api+"/workers", nil, &workers))
+	require.Equal(t, http.StatusOK, send(t, serviceClient, http.MethodGet, api+"/workers", "", nil, &workers))
 	assert.Empty(t, workers.Errors, "the server did not reach the coordinator")
 }
 
@@ -118,12 +118,12 @@ func TestCoordinatorDesktopCLI(t *testing.T) {
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	writeFile(t, filepath.Join(p.dagsDir, remoteDAG+".yaml"), remoteDAGSpec)
-	server := install.dagu.StartWithEnv(append([]string{
+	server, _ := install.startDesktopService(t, []string{
 		"DAGU_COORDINATOR_ENABLED=true",
 		"DAGU_COORDINATOR_PORT=" + strconv.Itoa(harness.FreePort(t)),
 		// A dispatch that no worker can take fails at once.
 		"DAGU_COORDINATOR_WORKER_WAIT_TIMEOUT=0s",
-	}, install.env...), startAllArgs(harness.FreePort(t))...)
+	}, portArg(harness.FreePort(t)))
 	waitForOutput(t, server, serverListening, servingBuiltinTLSOnly)
 	records := filepath.Join(install.folder, runtimeFolder, "web-servers")
 	require.Eventually(t, func() bool {
@@ -165,7 +165,7 @@ func TestCoordinatorRefused(t *testing.T) {
 			install := newDesktopInstall(t)
 			install.writeServerProfile(t)
 
-			result := install.run(t, append([]string{"DAGU_COORDINATOR_ENABLED=true"}, tc.env...), startAllArgs(harness.FreePort(t))...)
+			result := install.runDesktopService(t, append([]string{"DAGU_COORDINATOR_ENABLED=true"}, tc.env...), portArg(harness.FreePort(t)))
 
 			result.ExpectExitCode(1)
 			result.ExpectStderrContains(tc.message)

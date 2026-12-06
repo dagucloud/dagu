@@ -4,8 +4,17 @@
 // Release builds run without a console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod service;
+mod startup;
+#[cfg(unix)]
+mod tools;
+mod tray;
+mod window;
+
 fn main() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("Dagu Desktop failed to start");
+    let arg = std::env::args_os().nth(1);
+    if arg.as_deref().is_some_and(|arg| arg == service::FLAG) {
+        std::process::exit(service::run());
+    }
+    window::run(arg.as_deref().is_some_and(|arg| arg == tray::HIDDEN));
 }

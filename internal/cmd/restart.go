@@ -481,8 +481,10 @@ func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
 		}
 
 		// A stop that finds no status for the attempt and no socket to reach
-		// did not reach it, and is sent again on the next check.
-		if err := s.cli.StopAttempt(ctx, s.dag, st.DAGRunID, st.AttemptID); err != nil && (!isLocalRun(st) || !errors.Is(err, dagrun.ErrNoStatusData)) {
+		// did not reach it, and is sent again on the next check. One that
+		// finds the attempt's directory gone met a removed run, which the
+		// next check sees.
+		if err := s.cli.StopAttempt(ctx, s.dag, st.DAGRunID, st.AttemptID); err != nil && !errors.Is(err, os.ErrNotExist) && (!isLocalRun(st) || !errors.Is(err, dagrun.ErrNoStatusData)) {
 			return err
 		}
 

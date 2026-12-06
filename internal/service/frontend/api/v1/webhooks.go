@@ -697,6 +697,9 @@ func (a *API) triggerWebhook(
 	target *WebhookProject,
 	request api.TriggerWebhookRequestObject,
 ) (api.TriggerWebhookResponseObject, error) {
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 	token := extractWebhookToken(valueOf(request.Params.Authorization))
 	signature := valueOf(request.Params.XDaguSignature)
 	requestedProfile, profileErr := requestedWebhookProfile(ctx, request.Params.XDaguProfile)

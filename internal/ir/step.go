@@ -55,6 +55,9 @@ type Step struct {
 	// Each entry represents a command to be executed sequentially.
 	// For single commands, this will contain exactly one entry.
 	Commands []CommandEntry `json:"commands,omitempty"`
+	// HarnessPromptFiles contains ordered, literal paths relative to the authored DAG.
+	// The runtime resolves them to a single prompt before creating the harness executor.
+	HarnessPromptFiles []string `json:"harnessPromptFiles,omitempty"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.
@@ -145,6 +148,10 @@ type Step struct {
 	// is the effective value of the key untrusted (Spec 103, "Default of the
 	// key").
 	Untrusted bool `json:"untrusted,omitempty"`
+	// UntrustedKey is the value of the key untrusted that the author wrote, or nil
+	// when the key is absent. The loader reads it to set Untrusted for the whole
+	// DAG. It is not stored.
+	UntrustedKey *bool `json:"-"`
 }
 
 const (

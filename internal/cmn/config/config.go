@@ -432,6 +432,10 @@ type Server struct {
 	// LocalSocket makes a start-all or server also serve on the local socket
 	// of its profile, private to the user who runs it (Spec 110).
 	LocalSocket bool
+	// LocalSocketUser names the user that a request on the local socket
+	// without a credential acts as, under builtin authentication. Empty
+	// binds no user.
+	LocalSocketUser string
 }
 
 // IPAccessConfig restricts HTTP access by client network address.

@@ -286,37 +286,68 @@ func TestRunKeepsLinksInMovedDir(t *testing.T) {
 	}
 }
 
-// Migration cancels the live runs and waits for their processes to exit
-// before it plans or moves anything, and reports the runs it waits for.
-func TestRunWaitsForCancelledRuns(t *testing.T) {
+// Migration waits until no run's process is live before it plans or moves
+// anything, and reports the runs it waits for: runs it cancelled with
+// StopRuns, and runs that finish on their own with AwaitRuns.
+func TestRunWaitsForRuns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		runs  func(func(context.Context) ([]string, error)) Runs
+		phase Phase
+	}{
+		{name: "StopRuns", runs: StopRuns, phase: phaseStoppingRuns},
+		{name: "AwaitRuns", runs: AwaitRuns, phase: phaseWaitingForRuns},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			cfg := v2Install(root)
+			writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+			m := newStateMigrator(t, cfg)
+			ticks := make(chan time.Time)
+			m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+			var exited atomic.Bool
+			m.runs = tc.runs(func(context.Context) ([]string, error) {
+				if exited.Load() {
+					return nil, nil
+				}
+				return []string{"etl:run_1"}, nil
+			})
+			planned := m.planMoves
+			m.planMoves = func(ctx context.Context, version int) ([]move, error) {
+				assert.True(t, exited.Load(), "planned while a run was live")
+				return planned(ctx, version)
+			}
+
+			done := runAsync(m)
+			tickWaiting(t, ticks, done)
+			assert.Equal(t, Progress{Phase: tc.phase, WaitingFor: []string{"etl:run_1"}}, m.Progress())
+			assert.DirExists(t, filepath.Join(root, "data", "dag-runs"))
+
+			exited.Store(true)
+			require.NoError(t, tickUntilDone(ticks, done))
+			assert.FileExists(t, filepath.Join(root, "data", "projects", "default", "runs", "etl", "status.jsonl"))
+		})
+	}
+}
+
+// A stop that arrives while migration waits for runs moves nothing, even
+// when the last run exits at that moment.
+func TestRunStopsWhileWaitingForRuns(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cfg := v2Install(root)
 	writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
 	m := newStateMigrator(t, cfg)
-	ticks := make(chan time.Time)
-	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
-	var exited atomic.Bool
-	m.stopRuns = func(context.Context) ([]string, error) {
-		if exited.Load() {
-			return nil, nil
-		}
-		return []string{"etl:run_1"}, nil
-	}
-	planned := m.planMoves
-	m.planMoves = func(ctx context.Context, version int) ([]move, error) {
-		assert.True(t, exited.Load(), "planned while a run was live")
-		return planned(ctx, version)
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.runs = AwaitRuns(func(context.Context) ([]string, error) {
+		cancel()
+		return nil, nil
+	})
 
-	done := runAsync(m)
-	tickWaiting(t, ticks, done)
-	assert.Equal(t, Progress{Phase: phaseStoppingRuns, WaitingFor: []string{"etl:run_1"}}, m.Progress())
-	assert.DirExists(t, filepath.Join(root, "data", "dag-runs"))
-
-	exited.Store(true)
-	require.NoError(t, tickUntilDone(ticks, done))
-	assert.FileExists(t, filepath.Join(root, "data", "projects", "default", "runs", "etl", "status.jsonl"))
+	require.ErrorIs(t, m.Run(ctx), context.Canceled)
+	assert.FileExists(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
 }
 
 func newStateMigrator(t *testing.T, cfg *config.Config) *Migrator {

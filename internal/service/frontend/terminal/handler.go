@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
@@ -24,7 +25,9 @@ type Handler struct {
 	shell          string
 }
 
-// NewHandler creates a new terminal handler.
+// NewHandler creates a new terminal handler. A connection that acts as the
+// socket user acts as the user that frontendauth.SocketUserMiddleware puts in
+// its context.
 func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string) *Handler {
 	return &Handler{
 		authService:    authSvc,
@@ -39,18 +42,21 @@ func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseCh
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	// Extract token from query parameter (WebSocket doesn't support custom headers during handshake)
-	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Error(w, "Missing token", http.StatusUnauthorized)
-		return
-	}
+	user, socketUser := auth.UserFromContext(ctx)
+	var err error
+	if !socketUser {
+		// Extract token from query parameter (WebSocket doesn't support custom headers during handshake)
+		token := r.URL.Query().Get("token")
+		if token == "" {
+			http.Error(w, "Missing token", http.StatusUnauthorized)
+			return
+		}
 
-	// Validate token and get user
-	user, err := h.authService.GetUserFromToken(ctx, token)
-	if err != nil {
-		http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
-		return
+		// Validate token and get user
+		if user, err = h.authService.GetUserFromToken(ctx, token); err != nil {
+			http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
+			return
+		}
 	}
 
 	// Check admin role

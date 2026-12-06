@@ -54,6 +54,29 @@ func TestListenSocket(t *testing.T) {
 	assert.NoFileExists(t, path)
 }
 
+// A client connects to the socket of a server of its own account.
+func TestDialSocket(t *testing.T) {
+	folder := openShortRuntimeFolder(t)
+	id := testProfileID("a")
+	listener, err := folder.ListenSocket(t.Context(), id)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			_, _ = conn.Write([]byte("ok"))
+			_ = conn.Close()
+		}
+	}()
+
+	conn, err := DialSocket(t.Context(), folder.SocketPath(id))
+
+	require.NoError(t, err)
+	reply, err := io.ReadAll(conn)
+	_ = conn.Close()
+	require.NoError(t, err)
+	assert.Equal(t, "ok", string(reply))
+}
+
 func TestListenSocketPathTooLong(t *testing.T) {
 	folder := &RuntimeFolder{path: filepath.Join(t.TempDir(), strings.Repeat("d", socketPathLimit))}
 

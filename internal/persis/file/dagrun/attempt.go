@@ -722,13 +722,11 @@ func isTransientStatusReadError(err error) bool {
 }
 
 // Abort implements models.Attempt.
-// It creates a flag to indicate that the attempt should be canceled.
+// It creates a flag to indicate that the attempt should be canceled. An
+// attempt whose directory was removed stays removed: Abort then returns an
+// error satisfying fs.ErrNotExist.
 func (att *Attempt) Abort(ctx context.Context) error {
-	dir := filepath.Dir(att.file)
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return fmt.Errorf("failed to create directory %s: %w", dir, err)
-	}
-	cancelFile := filepath.Join(dir, CancelRequestedFlag)
+	cancelFile := filepath.Join(filepath.Dir(att.file), CancelRequestedFlag)
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}

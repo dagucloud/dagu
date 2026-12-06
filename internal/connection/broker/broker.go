@@ -34,9 +34,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 )
 
-//nolint:gosec // A fixed provider endpoint, not a credential.
-const googleTokenURL = "https://oauth2.googleapis.com/token"
-
 // ExportMinTTL is the minTTL that a token exported to a step's environment
 // asks for, since the step cannot ask again when the token runs low.
 const ExportMinTTL = 50 * time.Minute
@@ -478,15 +475,14 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 // refreshToken of conn, whose grant holds scopes.
 func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string, scopes []string) oauthrefresh.Grant {
 	grant.RefreshToken = refreshToken
-	// Microsoft requires scopes on a refresh. Other providers grant the
-	// scopes of the original grant when none are sent (RFC 6749, section
-	// 6).
-	if app.Provider == connection.ProviderMicrosoft {
+	// Without scopes, a provider grants those of the original grant (RFC
+	// 6749, section 6); some require them anyway.
+	if app.Provider.RefreshSendsScopes() {
 		grant.Scopes = oauthrefresh.MicrosoftScopes(scopes)
 	}
 	// The MCP authorization spec asks for the resource in every token
 	// request, so the server keeps issuing tokens for the MCP server alone.
-	if app.Provider == connection.ProviderMCP {
+	if app.Provider.ResourceBound() {
 		grant.Resource = conn.Resource
 	}
 	return grant
@@ -536,21 +532,14 @@ func ClientCredentials(ctx context.Context, app *connection.App, conn *connectio
 // tokenGrant returns the requests of app's client to its provider's token
 // endpoint.
 func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
-	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret}
-	switch app.Provider {
-	case connection.ProviderGoogle:
-		grant.TokenURL = googleTokenURL
-	case connection.ProviderMicrosoft:
-		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
-	case connection.ProviderOAuth2, connection.ProviderMCP:
-		if app.Endpoints == nil || app.Endpoints.Token == "" {
-			return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
-		}
-		grant.TokenURL = app.Endpoints.Token
-		// The exchange sends the secret the same way (generic.Provider).
+	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret, TokenURL: app.TokenEndpoint()}
+	if grant.TokenURL == "" {
+		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
+	}
+	// An app that names its token endpoint says how its client sends the
+	// secret, which the exchange also follows (generic.Provider).
+	if app.TokenURL() != "" {
 		grant.BasicAuth = app.UsesBasicAuth()
-	default:
-		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
 	}
 	return grant, nil
 }
@@ -790,17 +779,11 @@ func (r request) usableCached(token *oauth2.Token) bool {
 // resourceKey returns the key under which conn keeps the token of
 // resource.
 func resourceKey(conn *connection.Connection, resource string) (string, error) {
-	switch conn.Provider {
-	case connection.ProviderGoogle, connection.ProviderOAuth2:
-		if resource == "" {
-			return "", nil
-		}
-	case connection.ProviderMCP:
-		if resource == "" || resource == conn.Resource {
-			return "", nil
-		}
-	case connection.ProviderMicrosoft:
-		// Microsoft resources come with its service presets.
+	switch {
+	case conn.Provider.TokenPerResource():
+		// Such resources come with the provider's service presets.
+	case resource == "", conn.Provider.ResourceBound() && resource == conn.Resource:
+		return "", nil
 	}
 	return "", fmt.Errorf("connection %q does not serve resource %q", conn.Name, resource)
 }

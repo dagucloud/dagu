@@ -242,6 +242,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ChangePassword":        remoteNodeAccessDenied,
 	"Login":                 remoteNodeAccessDenied,
 	"Setup":                 remoteNodeAccessDenied,
+	"DesktopSetup":          remoteNodeAccessDenied,
+	"DesktopBind":           remoteNodeAccessDenied,
 	"GetMetrics":            remoteNodeAccessDenied,
 	"TriggerWebhook":        remoteNodeAccessDenied,
 	"TriggerProjectWebhook": remoteNodeAccessDenied,

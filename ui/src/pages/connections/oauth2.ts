@@ -105,6 +105,26 @@ export function invalidScopes(scopes: string[]): string[] {
 }
 
 /**
+ * The authorization parameters typed one key=value per line, split at the
+ * first '=' and not decoded, as the CLI's --auth-param takes them, so a
+ * value may hold '=' and '&'. It is null when a line has no key or no
+ * '=', or a key comes twice. The server checks the names and values.
+ */
+export function parseAuthorizationParams(
+  raw: string
+): Record<string, string> | null {
+  const params = new Map<string, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.trim() === '') continue;
+    const at = line.indexOf('=');
+    const key = line.slice(0, at).trim();
+    if (at < 0 || key === '' || params.has(key)) return null;
+    params.set(key, line.slice(at + 1));
+  }
+  return Object.fromEntries(params);
+}
+
+/**
  * The items of hosts that are not a hostname or host:port, with no scheme,
  * user, path, or wildcard.
  */

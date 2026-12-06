@@ -54,11 +54,10 @@ func (e desktopServiceError) Error() string {
 	return string(e)
 }
 
-// isDesktopService reports whether a start-all of cfg runs as the desktop
-// service of Spec 110. A start-all in desktop mode stands for it until
-// start-all takes --lifeline.
+// isDesktopService reports whether cfg is that of the desktop service of
+// Spec 110, start-all with --lifeline=stdin.
 func isDesktopService(cfg *config.Config) bool {
-	return cfg.Desktop != nil
+	return cfg.Desktop != nil && cfg.Desktop.Service
 }
 
 // prepareDesktopCoordinator sets the coordinator of a start-all that runs as

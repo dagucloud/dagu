@@ -16,3 +16,9 @@ const socketPathLimit = 108
 func privateSocket(_ context.Context, l net.Listener, _ string) (net.Listener, error) {
 	return l, nil
 }
+
+// checkServerAccount accepts the server of every connection: the protected
+// access list of the runtime folder lets only the user create the socket.
+func checkServerAccount(net.Conn, string) error {
+	return nil
+}

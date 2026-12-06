@@ -44,6 +44,7 @@ import { fetchWithTimeout, shouldRetryQueryError } from './lib/requestTimeout';
 import { useClient } from './hooks/api';
 import { LicenseProvider } from './components/LicenseProvider';
 import { addAuthSessionListener, getAuthToken } from './lib/authSession';
+import { isDesktopSession } from './lib/desktopSession';
 import {
   getStoredWorkspaceSelection,
   persistWorkspaceSelection,
@@ -135,6 +136,8 @@ type Props = {
 };
 
 const REMOTE_NODE_STORAGE_KEY = 'dagu-selected-remote-node';
+// A desktop session offers no remote node; the browser does (Spec 110).
+const DESKTOP_REMOTE_NODES = ['local'];
 const STATIC_PAGE_TITLES = new Set([
   'API Docs',
   'API Keys',
@@ -667,12 +670,16 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   const [title, setTitle] = React.useState<string>('');
   const theme = useResolvedTheme();
 
+  const desktopSession = isDesktopSession();
   const [remoteNodes, setRemoteNodes] = React.useState<string[]>(() =>
     parseRemoteNodes(config.remoteNodes)
   );
+  const selectableRemoteNodes = desktopSession
+    ? DESKTOP_REMOTE_NODES
+    : remoteNodes;
 
   const [selectedRemoteNode, setSelectedRemoteNode] = React.useState<string>(
-    () => getStoredRemoteNode(remoteNodes)
+    () => getStoredRemoteNode(selectableRemoteNodes)
   );
   const [workspaces, setWorkspaces] = React.useState(
     () => config.initialWorkspaces ?? []
@@ -688,7 +695,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   );
   const selectedWorkspaceName = workspaceNameForSelection(workspaceSelection);
   const canFetchAuthenticatedResources =
-    config.authMode !== 'builtin' || authToken !== null;
+    config.authMode !== 'builtin' || desktopSession || authToken !== null;
   const handleSelectWorkspace = React.useCallback(
     (selection: WorkspaceSelection) => {
       const sanitized = sanitizeWorkspaceSelection(selection);
@@ -714,7 +721,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
 
   const handleSelectRemoteNode = React.useCallback(
     (node: string) => {
-      const validNode = remoteNodes.includes(node) ? node : 'local';
+      const validNode = selectableRemoteNodes.includes(node) ? node : 'local';
       setSelectedRemoteNode(validNode);
       localStorage.setItem(REMOTE_NODE_STORAGE_KEY, validNode);
 
@@ -726,7 +733,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
       );
       setWorkspacesLoaded(false);
     },
-    [remoteNodes]
+    [selectableRemoteNodes]
   );
 
   const fetchWorkspaces = React.useCallback(async () => {
@@ -845,7 +852,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   // Fetch remote node names from the API on mount so the dropdown
   // includes store-sourced nodes (not just config-sourced ones from the template).
   React.useEffect(() => {
-    if (!canFetchAuthenticatedResources) {
+    if (!canFetchAuthenticatedResources || desktopSession) {
       return;
     }
 
@@ -875,7 +882,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
       }
     };
     fetchRemoteNodeNames();
-  }, [canFetchAuthenticatedResources, config.apiURL]);
+  }, [canFetchAuthenticatedResources, config.apiURL, desktopSession]);
 
   React.useEffect(() => {
     return addAuthSessionListener((change) => {
@@ -884,10 +891,10 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   }, []);
 
   React.useEffect(() => {
-    if (!remoteNodes.includes(selectedRemoteNode)) {
+    if (!selectableRemoteNodes.includes(selectedRemoteNode)) {
       handleSelectRemoteNode('local');
     }
-  }, [remoteNodes, selectedRemoteNode, handleSelectRemoteNode]);
+  }, [selectableRemoteNodes, selectedRemoteNode, handleSelectRemoteNode]);
 
   React.useEffect(() => {
     void fetchWorkspaces();
@@ -942,7 +949,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
         value={{
           title,
           setTitle,
-          remoteNodes,
+          remoteNodes: selectableRemoteNodes,
           setRemoteNodes,
           selectedRemoteNode,
           selectRemoteNode: handleSelectRemoteNode,

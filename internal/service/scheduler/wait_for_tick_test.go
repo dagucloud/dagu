@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,9 @@ func TestCronLoopWakeGap(t *testing.T) {
 			var now atomic.Int64
 			now.Store(base.UnixNano())
 			clock := func() time.Time { return time.Unix(0, now.Load()).UTC() }
-			store := &mockStateStore{state: newMockState(base)}
+			// Saved a minute before base, so the first tick changes the state
+			// and saves it, which moves the clock below.
+			store := &mockStateStore{state: newMockState(base.Add(-time.Minute))}
 			planner, _ := newTestTickPlanner(store)
 			planner.cfg.Clock = clock
 			planner.cfg.Location = time.UTC
@@ -239,4 +242,32 @@ func requireCronLoopRunning(t *testing.T, sc *Scheduler, done <-chan struct{}, p
 			}
 		}
 	}
+}
+
+// A scheduler runs no tick, on time or held after a wake, while its service
+// admits no run.
+func TestTicksWaitWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	var planned atomic.Int32
+	planner := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(context.Context, string) (bool, error) {
+			planned.Add(1)
+			return false, nil
+		},
+	})
+	require.NoError(t, planner.Init(t.Context(), testDAGEntries(&ir.DAG{Name: "held-dag"})))
+	sc := &Scheduler{planner: planner, clock: time.Now, queueProcessor: &QueueProcessor{}}
+	gate := new(intake.Gate)
+	sc.SetAdmission(gate)
+	now := time.Now().Truncate(time.Minute)
+	sc.runTickSafely(t.Context(), now)
+	require.NotZero(t, planned.Load(), "a tick plans while admission is open")
+
+	gate.Close("Dagu is stopping and admits no new runs")
+	before := planned.Load()
+	sc.runTickSafely(t.Context(), now.Add(time.Minute))
+	sc.runHeldTicks(t.Context(), now)
+
+	require.Equal(t, before, planned.Load())
 }
