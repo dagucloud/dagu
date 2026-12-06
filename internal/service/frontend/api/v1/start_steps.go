@@ -27,6 +27,7 @@ type selectedStepsStart struct {
 	labels      string
 	profileName string
 	noReuse     bool
+	singleton   bool
 	// inline marks a DAG loaded from a submitted spec rather than a DAG file.
 	inline bool
 	// workerSelector is the request's per-run selector; the seeded run is
@@ -171,7 +172,16 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 	if err != nil {
 		return nil, badSelectedStepsRequest(err.Error())
 	}
+	if req.singleton {
+		if err := a.checkSingletonRunning(ctx, planned.dag); err != nil {
+			return nil, err
+		}
+	}
 
+	launchParams, err := freezeEvaluatedParams(planned.dag, req.params)
+	if err != nil {
+		return nil, err
+	}
 	_, err = a.launchSeededDAGRun(ctx, seededRun{
 		dag:          planned.dag,
 		dagRunID:     req.dagRunID,
@@ -179,7 +189,7 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 		reused:       planned.plan.Reused,
 		skipHandlers: skipHandlers,
 		source:       planned.source,
-		params:       req.params,
+		params:       launchParams,
 		profileName:  req.profileName,
 		labels:       req.labels,
 		noReuse:      req.noReuse,

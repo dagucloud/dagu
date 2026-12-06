@@ -3141,6 +3141,68 @@ steps:
 	require.NotNil(t, dispatchedTask)
 }
 
+func TestExecuteDAGRun_LoadsRemoteSubDAGWithDynamicQueue(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+
+	rootDAG := th.DAG(t, `name: worker-dynq-parent
+steps:
+  - name: run-child
+    action: dag.run
+    with:
+      dag: worker-dynq-child
+      params:
+        ID: unit-01
+`)
+	childDAG := `name: worker-dynq-child
+params:
+  - name: ID
+    type: string
+    required: true
+queue: "bench-${params.ID}"
+steps:
+  - name: child-step
+    run: echo ${params.ID}
+`
+
+	root := ir.NewDAGRunRef(rootDAG.Name, "run-remote-dynq-subdag")
+	getDAGCalled := false
+	childSucceeded := false
+	client := newMockRemoteCoordinatorClient()
+	client.GetDAGFunc = func(_ context.Context, name string) (string, error) {
+		require.Equal(t, "worker-dynq-child", name)
+		getDAGCalled = true
+		return childDAG, nil
+	}
+	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+		status, err := convert.ProtoToDAGRunStatus(req.Status)
+		require.NoError(t, err)
+		if status.Name == "worker-dynq-child" && status.Status == ir.Succeeded {
+			childSucceeded = true
+		}
+		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	}
+
+	handler := &remoteTaskHandler{
+		workerID:          "integration-test-worker",
+		coordinatorClient: client,
+		dagRunMgr:         th.DAGRunMgr,
+		config:            th.Config,
+	}
+
+	run := remoteRun{
+		task: &coordinatorv1.Task{DagRunId: root.ID},
+		root: root,
+	}
+	run.handlers = handler.createRemoteHandlers(run, rootDAG.Name)
+
+	err := handler.executeDAGRun(th.Context, rootDAG.DAG, run)
+	require.NoError(t, err)
+	require.True(t, getDAGCalled)
+	require.True(t, childSucceeded)
+}
+
 // A worker has no control-plane queue, so a dag.enqueue step must fail with
 // an error that names the restriction.
 func TestExecuteDAGRun_RefusesDAGEnqueue(t *testing.T) {

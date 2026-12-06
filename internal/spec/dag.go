@@ -922,13 +922,7 @@ func BindScheduleCalendars(schedules []ir.Schedule, source *CalendarSource) {
 	}
 }
 
-func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
-		return
-	}
-
+func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Context) {
 	scope := cmnvalue.NewEnvScope(nil, true)
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
@@ -962,6 +956,17 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if evalCtx == nil {
 		evalCtx = context.Background()
 	}
+	return resolver, evalCtx
+}
+
+func (s *dagBuildState) resolveWorkerSelector() {
+	if s.ctx.opts.Has(buildFlagNoEval) ||
+		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
+		len(s.result.WorkerSelector) == 0 {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
 	field := cmnvalue.WorkflowField("worker_selector")
 	resolved := make(map[string]string, len(s.result.WorkerSelector))
 	for k, v := range s.result.WorkerSelector {
@@ -989,6 +994,46 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolved[key] = strings.TrimSpace(resolvedVal)
 	}
 	s.result.WorkerSelector = resolved
+}
+
+func (s *dagBuildState) resolveQueue() {
+	if override := s.ctx.opts.QueueOverride; override != "" && !s.ctx.opts.Has(buildFlagBaseDefinition) {
+		if err := ir.ValidateQueueName(override); err != nil {
+			s.errs = append(s.errs, ir.NewValidationError("queue", override, err))
+			return
+		}
+		s.result.Queue = override
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferQueue) {
+		return
+	}
+	if s.result.Queue == "" ||
+		(!cmnvalue.HasAnyReference(s.result.Queue) && !strings.Contains(s.result.Queue, "${")) {
+		return
+	}
+
+	raw := s.result.Queue
+	resolver, evalCtx := s.newPlacementResolver()
+	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
+	if err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	resolved = strings.TrimSpace(resolved)
+	if resolved == "" {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
+		return
+	}
+	if cmnvalue.HasAnyReference(resolved) {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, ir.ErrQueueNameUnresolved))
+		return
+	}
+	if err := ir.ValidateQueueName(resolved); err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	s.result.Queue = resolved
 }
 
 // collectWarnings sets the DAG's build warnings: deprecated settings,
@@ -1325,6 +1370,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateScheduleParams()
 	state.validateDates()
 	state.resolveWorkerSelector()
+	state.resolveQueue()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()

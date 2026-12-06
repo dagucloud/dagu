@@ -798,3 +798,219 @@ params:
 	assert.Equal(t, []string{"region"}, dag.DeferredParams)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
+
+func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-queue
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(""), DeferAllParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region"}, dag.DeferredParams)
+	assert.Equal(t, "bench-${params.region}", dag.Queue)
+}
+
+func TestInlineParamDefs_BaseDynamicQueueDeferral(t *testing.T) {
+	t.Parallel()
+
+	writeBase := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "base.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	t.Run("StaticChildQueueSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-static
+queue: static-q
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "static-q", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+
+	t.Run("InheritedBaseDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-inherited
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("ChildDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: base-static
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-dynamic
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("WithQueueOverrideSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-override
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals(), WithQueue("manual"))
+		require.NoError(t, err)
+		assert.Equal(t, "manual", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+
+	t.Run("CallerOverrideSkipsBaseFailingEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-caller-override
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams("region=eu"), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-eu", dag.Queue)
+	})
+
+	t.Run("ChildParamOverrideSkipsBaseFailingEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-param-override
+params:
+  - name: region
+    default: eu
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-eu", dag.Queue)
+	})
+
+	t.Run("UnusedBaseFailingEvalSkippedForChildDynamicQueue", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: unused
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-own-param
+params:
+  - name: device
+    default: dev-1
+queue: "bench-${params.device}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-dev-1", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "unused")
+	})
+
+	t.Run("MixedBaseParamsSkipsOverriddenAndEvaluatesNeeded", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+  - name: tier
+    eval: "gold"
+`)
+		callerChild := []byte(`
+name: child-mixed-caller
+queue: "${params.region}-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), callerChild, WithBaseConfig(basePath), WithParams("region=eu"), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "eu-gold", dag.Queue)
+
+		declaredChild := []byte(`
+name: child-mixed-declared
+params:
+  - name: region
+    default: eu
+queue: "${params.region}-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err = LoadYAML(context.Background(), declaredChild, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "eu-gold", dag.Queue)
+	})
+}

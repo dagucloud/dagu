@@ -230,7 +230,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		singleton = *request.Body.Singleton
 	}
 
-	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId)
+	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId, spec.WithoutEval())
 	if err != nil {
 		return nil, err
 	}
@@ -257,12 +257,6 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -285,6 +279,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			inline:         true,
 			workerSelector: workerSelector,
 		}); err != nil {
@@ -298,6 +293,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			targetNodes:    targetNodes,
 		})
@@ -311,6 +307,9 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		}()
 	}
 	if err != nil {
+		if apiErr, ok := errors.AsType[*Error](err); ok {
+			return nil, apiErr
+		}
 		return nil, &Error{
 			HTTPStatus: http.StatusInternalServerError,
 			Code:       api.ErrorCodeInternalError,
@@ -411,7 +410,11 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 	if request.Body.Singleton != nil {
 		singleton = *request.Body.Singleton
 	}
-	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId)
+	queueOverride, err := validateQueueOverride(request.Body.Queue)
+	if err != nil {
+		return nil, err
+	}
+	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId, spec.WithoutEval())
 	if err != nil {
 		return nil, err
 	}
@@ -421,9 +424,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		return nil, err
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
-	}
 	workerSelector, err := applyWorkerSelectorOverride(dag, request.Body.WorkerSelector)
 	if err != nil {
 		return nil, err
@@ -435,15 +435,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
-	}
-
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
 	}
 
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
@@ -467,6 +458,8 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		params:         params,
 		dagRunID:       dagRunId,
 		nameOverride:   valueOf(request.Body.Name),
+		queueOverride:  queueOverride,
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
@@ -4029,6 +4022,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 			return rescheduleDAGRunResult{}, fmt.Errorf("failed to enqueue dag-run: DAG snapshot YAML is missing")
 		}
 		snapshotLoadOpts := []spec.LoadOption{
+			spec.WithoutEval(),
 			spec.WithDAGsDir(a.config.Paths.DAGsDir),
 		}
 		if len(snapshotDAG.BaseConfigData) > 0 {
@@ -5977,6 +5971,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 	}
 
 	loadOpts := []spec.LoadOption{
+		spec.WithoutEval(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),

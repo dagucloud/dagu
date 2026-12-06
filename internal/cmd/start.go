@@ -497,11 +497,12 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 
 // loadDAGWithParams loads the DAG and its parameters from command arguments.
 // Parameters come from args after "--", else the --params flag, else stdin
-// when --params-stdin is enabled.
-func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, string, error) {
+// when --params-stdin is enabled. Extra LoadOptions are appended before loading.
+func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts ...spec.LoadOption) (*ir.DAG, string, error) {
 	dagPath := args[0]
 
 	loadOpts := ctx.projectLoadOptions()
+	loadOpts = append(loadOpts, extraOpts...)
 	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultName(
 			fileutil.TrimYAMLFileExtension(filepath.Base(definitionID)),

@@ -34,6 +34,9 @@ type buildContext struct {
 	// baseDefaults contains decoded step defaults inherited from base config.
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults
+	// baseSkippedEvalParams names base-config params overridden by the child
+	// DAG so base evals are skipped when deferring unused work.
+	baseSkippedEvalParams map[string]struct{}
 
 	// envScope is a shared state pointer for thread-safe environment variable handling.
 	// It holds accumulated env vars (OS + DAG env) and is used by transformers
@@ -91,6 +94,14 @@ func (c buildContext) WithCustomStepTypes(registry *customStepTypeRegistry) buil
 	return copy
 }
 
+func (c buildContext) isBaseSkippedEvalParam(name string) bool {
+	if name == "" || len(c.baseSkippedEvalParams) == 0 {
+		return false
+	}
+	_, ok := c.baseSkippedEvalParams[name]
+	return ok
+}
+
 // buildFlag represents a bitmask option that influences DAG building behaviour.
 type buildFlag uint32
 
@@ -102,11 +113,13 @@ const (
 	buildFlagSkipBaseHandlers // Skip merging handlerOn from base config (for sub-DAG runs)
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
-	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
-	buildFlagRunValues      // The run's dates and context are known
-	buildFlagDeferParamEval // Every params[].eval waits for the run
+	buildFlagDeferQueue
+	buildFlagBaseQueueReadsValues // Child inherits or overrides base queue dynamically
+	buildFlagBaseDefinition       // Building a base config, before it merges into a DAG
+	buildFlagRunValues            // The run's dates and context are known
+	buildFlagDeferParamEval       // Every params[].eval waits for the run
 	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector reads a value.
+	// run, also when the worker selector or queue reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
@@ -131,6 +144,8 @@ type buildOpts struct {
 	ParametersList []string
 	// Name overrides the entrypoint DAG name.
 	Name string
+	// QueueOverride overrides the DAG's queue before resolving dynamic queue expressions.
+	QueueOverride string
 	// DefaultName is used when the entrypoint manifest omits a name.
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.

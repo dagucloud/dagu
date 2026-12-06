@@ -33,6 +33,8 @@ type ResolveRuntimeParamsOptions struct {
 	Skills []ir.SkillEntry
 	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
 	DeferEvals bool
+	// QueueOverride sets the queue name before dynamic queue resolution runs.
+	QueueOverride string
 }
 
 // QuoteRuntimeParams quotes persisted params so values containing spaces survive
@@ -169,6 +171,9 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	if opts.DeferEvals {
 		loadOpts = append(loadOpts, DeferParamEvals())
 	}
+	if opts.QueueOverride != "" {
+		loadOpts = append(loadOpts, WithQueue(opts.QueueOverride))
+	}
 	if len(dag.BaseConfigData) > 0 {
 		loadOpts = append(loadOpts, WithBaseConfigContent(dag.BaseConfigData))
 	}
@@ -254,6 +259,10 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 	waiting := false
 	for i := range entries {
 		if i < len(plan.entries) {
+			if !overridden[i] && ctx.isBaseSkippedEvalParam(plan.entries[i].Name) {
+				entries[i].Value, entries[i].HasValue, entries[i].Deferred = "", false, true
+				continue
+			}
 			if !overridden[i] && waitsForRun(ctx, plan.entries[i].Eval, waiting) {
 				waiting = true
 				entries[i].Value, entries[i].HasValue, entries[i].Deferred = "", false, true
@@ -275,8 +284,8 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 	// A param that waits for the run is neither required nor defaulted now:
 	// its eval decides its value when the run starts.
 	schema := plan.schema
-	if waiting {
-		schema, err = withoutRequired(plan.schema, deferredParamNames(entries))
+	if deferred := deferredParamNames(entries); len(deferred) > 0 {
+		schema, err = withoutRequired(plan.schema, deferred)
 		if err != nil {
 			return nil, err
 		}
