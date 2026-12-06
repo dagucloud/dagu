@@ -1319,11 +1319,12 @@ Rules:
 - `default_workspace_access: none` gives a user no mapping matches `viewer`
   on the default project, as on v2. `default_project_access: none` gives
   that user no role.
-- When neither key is set, the built-in default of proxy authentication
-  depends on the install: on a data directory migrated from v2, or beside
-  `workspace_mappings`, it keeps v2's meaning, `viewer` on the default
-  project; on a data directory created with projects on, it gives no role.
-  OIDC authentication's built-in default is `all` either way.
+- When neither default access key is set, the built-in default of proxy
+  authentication keeps v2's meaning, `viewer` on the default project,
+  beside `workspace_mappings`, and, when no mappings are set, on a data
+  directory migrated from v2. Beside `project_mappings`, and on a data
+  directory created with projects on, it gives no role. OIDC
+  authentication's built-in default is `all` either way.
 - The server warns at startup for each workspace key it reads, and names
   the project key and value to use instead. It does not suggest renaming
   `default_workspace_access: none`, which has no project key equivalent.
