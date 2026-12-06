@@ -73,6 +73,9 @@ const (
 	ProviderMicrosoft Provider = "microsoft"
 	ProviderOAuth2    Provider = "oauth2"
 	ProviderMCP       Provider = "mcp"
+	// ProviderModel is a model API. Its connections hold their own key and
+	// have no app.
+	ProviderModel Provider = "model"
 )
 
 // TokenAuth is how a client sends its secret to a token endpoint, named as

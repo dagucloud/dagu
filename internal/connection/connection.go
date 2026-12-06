@@ -40,7 +40,8 @@ type Connection struct {
 	Workspace string
 	Name      string
 	Provider  Provider
-	// App is the ID of the App that holds the client.
+	// App is the ID of the App that holds the client. It is empty for a
+	// model connection.
 	App      string
 	Grant    Grant
 	Services []Service
@@ -54,9 +55,11 @@ type Connection struct {
 	// Resource is the canonical server URL of an MCP connection.
 	Resource         string
 	AllowTokenExport bool
-	Holder           Holder
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Model is set only for ProviderModel.
+	Model     *ModelSettings
+	Holder    Holder
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Service is a preset service a connection uses, such as gmail.
@@ -65,7 +68,8 @@ type Service struct {
 	Access Access
 }
 
-// Grant is the OAuth grant a connection obtains its tokens with.
+// Grant is the OAuth grant a connection obtains its tokens with, or how a
+// model connection holds its key.
 type Grant string
 
 const (
@@ -73,6 +77,10 @@ const (
 	GrantDeviceCode        Grant = "device_code"
 	GrantClientCredentials Grant = "client_credentials"
 	GrantServiceAccount    Grant = "service_account"
+	// GrantAPIKey is a model connection with its own key.
+	GrantAPIKey Grant = "api_key"
+	// GrantNone is a model connection of a local model, with no key.
+	GrantNone Grant = "none"
 )
 
 // Access is the level of access a connection asks of a service.
@@ -112,11 +120,21 @@ func (c *Connection) Validate() error {
 	if err := validateProvider(c.Provider); err != nil {
 		return err
 	}
-	if c.App == "" {
+	if c.Provider.HoldsModelKey() {
+		if err := c.validateModel(); err != nil {
+			return err
+		}
+	} else if c.App == "" {
 		return invalidf("app is required")
+	} else if c.Model != nil {
+		return invalidf("model settings are set only for %s", ProviderModel)
 	}
 	switch c.Grant {
 	case GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, GrantServiceAccount:
+	case GrantAPIKey, GrantNone:
+		if !c.Provider.HoldsModelKey() {
+			return invalidf("the %s grant is only for %s", c.Grant, ProviderModel)
+		}
 	default:
 		return invalidf("unknown grant %q", c.Grant)
 	}
