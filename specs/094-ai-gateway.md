@@ -13,7 +13,9 @@ Implemented so far:
   [Allowed Requests](#allowed-requests) of `anthropic-messages` and
   `openai-chat`, applies [Answers](#answers), the
   [Failure Reasons](#failure-reasons) with their kinds, the defaults of
-  [Configuration](#configuration) as fixed limits,
+  [Configuration](#configuration) as fixed limits: the stream limits
+  count every run of the process together, and each run, a child DAG run
+  in the process included, alone,
   [Stream, Cancel, and Backpressure](#stream-cancel-and-backpressure),
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's
@@ -267,9 +269,14 @@ adapter gives the CLI the relay address as its base URL.
   [Binding](093-model-connections.md#binding) treats as secret becomes as
   many `*` as it has bytes, in the headers and in the body. This covers
   each value as sent and in every JSON-escaped form of it, such as one with
-  `\/` or `\uXXXX` escapes. Masking holds back a
-  streamed answer by at most the length of the longest masked form less
-  one byte.
+  `\/` or `\uXXXX` escapes. The part of a base URL past its origin is
+  masked, bare and inside a URL, except a path that a preset of Spec 093
+  [Presets](093-model-connections.md#presets) publishes as the path of
+  its default base URL, such as `/v1`: such a path is public for every
+  connection, whichever preset it uses. Paths compare without a trailing
+  slash. Masking holds back a streamed answer by at most the length of the
+  longest masked form less one byte, and an answer that breaks drops the
+  bytes it holds back.
 - The gateway follows no redirect. An answer with a status 3xx fails the
   request with `upstream_error`.
 - The gateway passes the status of every other answer unchanged. It
@@ -530,7 +537,10 @@ Code repeats a 401 that lacks this header. See
   [Identity Checks](#identity-checks) against the run it holds. The checks
   1 to 3 do not apply.
 - The allowed requests, the answers, the limits, and the audit line are
-  the same as on the coordinator.
+  the same as on the coordinator. `max_streams` bounds the open streams of
+  every run of the process together.
+- The gateway reads `allowed_models` from the connection record that the
+  run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
 - The key is in the memory of the process of the run. An untrusted step is
@@ -721,7 +731,7 @@ Each item has a default. The default applies until the owner decides.
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
 | Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
-| Which part of a base URL past its origin masking treats as secret | The whole path, unless it is the path of the preset's own base URL, which is public |
+| Which part of a base URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
 
 ### Measured with Claude Code
 

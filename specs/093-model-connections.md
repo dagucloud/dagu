@@ -49,8 +49,10 @@ Implemented so far:
   step uses no other credential.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
-  `connected` and each base URL is on its bound hosts, and fails with
-  `reconnect_required` or `key_missing` otherwise. A 401 to the stored key
+  `connected` and each base URL is on its bound hosts. It fails with
+  `reconnect_required` while the connection is not `connected`, with
+  `key_missing` without a key, and with `connection_unavailable` for a
+  base URL off its bound hosts. A 401 to the stored key
   sets `needs_reconnect` as [Connection Status](#connection-status)
   states, and its one `connection.needs_attention` notification says
   "Key rejected" and points to Rotate. The gateway of a local run
