@@ -513,7 +513,7 @@ func (p *QueueProcessor) processServerQueue(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			p.admitServerQueueItem(ctx, queueName, q, pick, maxConcurrency)
+			p.admitServerQueueItem(ctx, queueName, q, pick)
 		})
 	}
 	wg.Wait()
@@ -569,7 +569,7 @@ func (p *QueueProcessor) pickServerQueueItems(
 
 // admitServerQueueItem admits the item's run and hands it to its project's
 // processor. The item leaves the queue once the run is handled.
-func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName string, q *queue, pick pickedItem, maxConcurrency int) {
+func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName string, q *queue, pick pickedItem) {
 	ref, err := pick.item.Data()
 	if err != nil {
 		logger.Error(ctx, "Failed to get item data", tag.Error(err))

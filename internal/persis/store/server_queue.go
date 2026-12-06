@@ -461,8 +461,11 @@ func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		// A move that fails leaves its items where they are, to move on a
+		// later listing, and keeps the project's other queues running.
 		if _, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.project); err != nil {
-			return nil, err
+			logger.Error(ctx, "Failed to move runs of a queue every project now shares to the shared store; they stay queued and move on a later pass",
+				tag.Queue(name), tag.Error(err))
 		}
 	}
 	return slices.DeleteFunc(names, v.isShared), nil
