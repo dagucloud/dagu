@@ -35,7 +35,7 @@ func TestUpgradedFromV2ThroughJunction(t *testing.T) {
 			disk := filepath.Join(root, "disk", "dag-runs")
 			require.NoError(t, os.MkdirAll(disk, 0o750))
 			if tc.runs {
-				writeFile(t, filepath.Join(disk, "etl", "status.jsonl"))
+				writeV2Run(t, disk)
 			}
 			require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0o750))
 			out, err := exec.Command("cmd", "/c", "mklink", "/J", cfg.Paths.DAGRunsDir, disk).CombinedOutput()

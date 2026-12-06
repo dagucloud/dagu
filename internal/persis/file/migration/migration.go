@@ -149,8 +149,8 @@ type Migrator struct {
 	// its store can read exists, which only an install that ran before
 	// holds when migration starts.
 	hasV2Records func(context.Context) bool
-	// runsDir is v2's directory of run records.
-	runsDir string
+	// runsDirs are v2's directories of run records, ephemeral ones too.
+	runsDirs []string
 
 	mu       sync.Mutex
 	progress Progress
@@ -214,7 +214,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		progress:  Progress{Phase: phaseStarting},
 
 		hasV2Records: v2RecordsReader(cfg),
-		runsDir:      cfg.Paths.DAGRunsDir,
+		runsDirs:     v2RunsDirs(cfg),
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -743,7 +743,9 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error)
 	// Of the state that moves, a run record in v2's run directory is v2's
 	// mark: a log or another file a deployment placed is not.
 	for _, mv := range plan.Moves {
-		if m.runsDir == "" || (planKey(mv.From) != planKey(m.runsDir) && !inside(mv.From, m.runsDir)) {
+		if !slices.ContainsFunc(m.runsDirs, func(dir string) bool {
+			return planKey(mv.From) == planKey(dir) || inside(mv.From, dir)
+		}) {
 			continue
 		}
 		for _, path := range []string{mv.From, mv.To} {
@@ -781,6 +783,30 @@ func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
 		workspaces, err := v2Workspaces(ctx, cfg)
 		return err == nil && len(workspaces) > 0
 	}
+}
+
+// v2RunsDirs returns v2's directories of run records of cfg.
+func v2RunsDirs(cfg *config.Config) []string {
+	if cfg.Paths.DAGRunsDir == "" {
+		return nil
+	}
+	return []string{cfg.Paths.DAGRunsDir, persisfile.EphemeralDAGRunsDir(cfg.Paths.DAGRunsDir)}
+}
+
+// isRunStatus reports whether the status file at path holds a run's
+// status, read as a run record reads it.
+func isRunStatus(path string) bool {
+	attempt := filepath.Dir(path)
+	run, err := filedagrun.NewDAGRun(filepath.Dir(attempt))
+	if err != nil {
+		return false
+	}
+	a, err := run.AttemptByDir(filepath.Base(attempt), nil)
+	if err != nil {
+		return false
+	}
+	status, err := a.ReadStatus(context.Background())
+	return err == nil && status != nil && status.DAGRunID != ""
 }
 
 // errFileFound stops a walk at the first file.
@@ -821,7 +847,7 @@ func holdsFileIn(path string, visited map[string]bool) (bool, error) {
 		case info.IsDir():
 			found, _ = holdsFileIn(current, visited)
 		case info.Mode().IsRegular() && entry.Name() == filedagrun.JSONLStatusFile:
-			found = true
+			found = isRunStatus(current)
 		}
 		if found {
 			return errFileFound

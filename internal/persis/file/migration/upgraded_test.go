@@ -9,9 +9,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"time"
+
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,12 +43,12 @@ func TestUpgradedFromV2(t *testing.T) {
 		// A v2 workspace alone, which a later delete of its project
 		// leaves no trace of, marks the upgrade.
 		{name: "WorkspaceOnly", records: addWorkspace, want: true},
-		{name: "V2State", files: []string{"data/dag-runs/etl/2026/01/02/run_1/status.jsonl"}, want: true},
-		{name: "Resumed", files: []string{
-			"data/dag-runs/etl/2026/01/02/run_1/status.jsonl",
-			"data/dag-runs/etl/2026/01/02/run_2/status.jsonl",
-			"logs/etl/run_1.log",
-		}, kill: true, want: true},
+		{name: "V2State", records: addRun, want: true},
+		{name: "EphemeralRunsOnly", records: addEphemeralRun, want: true},
+		{name: "Resumed", files: []string{"logs/etl/run_1.log"}, records: addRun, kill: true, want: true},
+		// A file named as a status file that holds no run's status is no
+		// run record.
+		{name: "StrayStatusFile", files: []string{"data/dag-runs/archive/status.jsonl"}, want: false},
 		{name: "UsersOnly", records: addUser, want: true},
 		{name: "APIKeysOnly", records: addAPIKey, want: true},
 		// A file that is no record, such as a backup that does not decode
@@ -85,6 +90,31 @@ func TestUpgradedFromV2(t *testing.T) {
 			assert.Equal(t, tc.want, upgraded)
 		})
 	}
+}
+
+func addRun(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	writeV2Run(t, cfg.Paths.DAGRunsDir)
+}
+
+func addEphemeralRun(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	writeV2Run(t, persisfile.EphemeralDAGRunsDir(cfg.Paths.DAGRunsDir))
+}
+
+// writeV2Run records a finished run of the DAG etl in the run directory
+// runs, as v2 kept it.
+func writeV2Run(t *testing.T, runs string) {
+	t.Helper()
+	ctx := context.Background()
+	dataRoot := filedagrun.NewDataRoot(runs, "etl")
+	run, err := dataRoot.CreateDAGRun(persis.NewUTC(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)), "run_1")
+	require.NoError(t, err)
+	attempt, err := run.CreateAttempt(ctx, persis.NewUTC(time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC)), nil, "a1")
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: "etl", DAGRunID: "run_1", Status: ir.Succeeded}))
+	require.NoError(t, attempt.Close(ctx))
 }
 
 func addUser(t *testing.T, cfg *config.Config) {
