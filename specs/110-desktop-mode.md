@@ -336,6 +336,10 @@ The start lock orders the starts, stops, and discovery of one profile.
 
 `--launch-id` and `--report-pipe` need `--lifeline=stdin`.
 
+The host passes `--host=127.0.0.1` and `--port` with the port it chose.
+Flags win over the config file and the environment, so the web server
+listens on loopback whatever the profile's `host` says.
+
 Rules:
 
 - With `--lifeline=stdin`, `start-all` is the desktop service. It reads
