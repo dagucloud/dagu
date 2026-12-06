@@ -66,7 +66,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider` and `fallback` are harness control keys. They are not passed as CLI flags.
+- `provider`, `fallback`, and `skills` are harness control keys. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -259,6 +259,33 @@ Merge rules:
 - New DAGs should use `action: harness.run`. Legacy step-level `type: harness` remains loadable for backward compatibility.
 - A top-level `harness:` config only supplies defaults. It does not set the type of a step that does not name one, so shell `run:` steps can sit alongside harness steps in the same DAG.
 - A step that named its prompt with a bare `command:`, relying on the removed inference, is rejected while loading. Port it to `action: harness.run` with `with.prompt`, and `with.stdin` where it used `script:`.
+
+## Agent Skills
+
+`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery.
+
+```yaml
+working_dir: /srv/repo
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      fallback:
+        - provider: codex
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+      prompt: Implement the approved plan.
+```
+
+- `source` is a GitHub `owner/repo`, optionally `@<tag>` or `@<full commit SHA>`. Without a revision the default branch is used; pin a full commit SHA for repeatable runs. Abbreviated commits are rejected.
+- `name` is the skill's lowercase name. Names are unique within a step, and each name has one source across the DAG.
+- Supported providers: `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode` (not `managed: true`), `pi`, and `qwen`, on the host. Containers, node targets, and custom `harnesses:` providers are rejected.
+- Declare skills on the step. They are rejected on fallback entries and in DAG-level `harness:` defaults. An explicit empty list clears skills a handler would inherit.
+- Dagu adds Node.js to the DAG tools for the installer unless the DAG already declares `nodejs/node`, and only steps with skills see it.
+- Skills land where the installer puts them for the provider, such as `.claude/skills/<name>` or `.agents/skills/<name>`. An identical copy is reused, and a copy Dagu installed is replaced when the source changes. A different copy Dagu did not install, or one edited since, fails the step. Caches a skill writes while it runs, such as `__pycache__`, do not count as edits. A copy Dagu installed from a full commit SHA, unedited since, is reused without the network. Add these directories to `.gitignore` if the agent should not commit them.
+- With skills, `with.cd` (codex), `with.dir` (opencode), and `with.workspace` (cursor) must name the step's working directory. Use step `working_dir` to choose another directory.
 
 ## Containerized Harness Steps
 

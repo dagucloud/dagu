@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -53,11 +54,14 @@ type Context struct {
 	// ScheduleWindow is the same window, as child runs inherit it.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, as ${dates.NAME} inserts them.
-	Dates                cmnvalue.Values
-	DAG                  *ir.DAG
-	DAGLoader            DAGLoader
-	BaseEnv              *config.BaseEnv
-	EnvScope             *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	Dates     cmnvalue.Values
+	DAG       *ir.DAG
+	DAGLoader DAGLoader
+	BaseEnv   *config.BaseEnv
+	EnvScope  *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	// HarnessSkillToolEnvs is worker-local tooling, intentionally excluded
+	// from the shared DAG scope and inherited/remote run environments.
+	HarnessSkillToolEnvs map[string]string
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
@@ -657,6 +661,26 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	// Mixed toolsets carry a separate complete environment for skill steps.
+	// Consume its transport keys here; they must never reach subprocesses.
+	for key, value := range selectedEnvs {
+		if name, ok := strings.CutPrefix(key, tools.HarnessSkillEnvPrefix); ok && tools.IsManagedEnvKey(name) {
+			if options.HarnessSkillToolEnvs == nil {
+				options.HarnessSkillToolEnvs = make(map[string]string)
+			}
+			options.HarnessSkillToolEnvs[name] = value
+			delete(selectedEnvs, key)
+		}
+	}
+	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
+		options.HarnessSkillToolEnvs = make(map[string]string)
+		for key, value := range selectedEnvs {
+			if tools.IsManagedEnvKey(key) {
+				options.HarnessSkillToolEnvs[key] = value
+				delete(selectedEnvs, key)
+			}
+		}
+	}
 	profileDefaults := stringutil.KeyValuesToMap(options.profileDefaults)
 	profileDefaultSecrets := stringutil.KeyValuesToMap(options.profileDefaultSec)
 	profileSelected := stringutil.KeyValuesToMap(options.profileSelected)

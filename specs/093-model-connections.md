@@ -2,11 +2,36 @@
 
 ## Status
 
-Not implemented.
+Partly implemented, behind the `experimental_connections` switch of
+Spec 107.
 
-This spec describes planned behavior. No version of Dagu accepts a
-connection of the provider `model`, or a model connection in the step key
-`connection`, yet.
+Implemented so far:
+
+- The provider `model` with the grants `api_key` and `none`: the
+  [Fields](#fields) `preset`, `protocols`, and `allowed_models`, and an
+  own key ([Credentials](#credentials)), kept encrypted with its base URLs
+  in the connection's token state. A create is `connected` at once, and a
+  rotation sets `connected`.
+- The [Presets](#presets) as data of the server, for validation and
+  defaults. `GET /connection-providers` does not list them yet.
+- `POST /connections` with `provider: model`, and `PATCH
+  /connections/{name}` with `key`, `protocols`, and `allowed_models`
+  ([REST API](#rest-api)): a write-only key, a blank key that keeps the
+  stored one, a base URL change that needs the key again
+  ([Binding](#binding)), closed bodies of at most 1 MiB, and responses
+  and [Audit](#audit) entries that show origins, `keySet`, and
+  `keyUpdatedAt`.
+- Every consumer of Spec 107 refuses a model connection: admission of
+  `http.request`, `mcp.call`, and `secrets` entries, mail, the token
+  broker, and the coordinator's answers to workers.
+
+Not implemented yet: shared keys, `models_url` and the
+[Models List](#models-list), the step keys of [Steps](#steps),
+[Adapters](#adapters), [Policy](#policy), `protocol_mismatch`, the
+loopback check of [Binding](#binding), the transition to
+`needs_reconnect` on a 401, `GET /model-choices`, the `ai`
+[Configuration](#configuration), the CLI, and the
+[User Interface](#user-interface).
 
 **Open items.** These points are not decided:
 
@@ -164,7 +189,7 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 | `preset` | A preset ID, or `custom`. Fixed at creation |
 | `protocols` | A map from a protocol to its `base_url` and `auth`. At least one entry. A preset fills it, and a person may remove an entry. `custom` sets each entry |
 | `models_url` | `custom` only. A URL and the one protocol of the connection whose auth and response form a read uses. See [Models List](#models-list) |
-| `allowed_models` | Optional. Model IDs as the provider receives them, matched exactly. Empty means every model |
+| `allowed_models` | Optional. Model IDs as the provider receives them, matched exactly. Empty means every model. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character |
 
 - `base_url` is an `https` URL with no user information, query, or
   fragment. A local-model preset and `custom` also accept `http`, and the
@@ -737,7 +762,7 @@ A read of it:
   "provider": "model",
   "preset": "anthropic",
   "protocols": {
-    "anthropic-messages": { "baseUrl": "https://api.anthropic.com", "auth": "x-api-key" }
+    "anthropic-messages": { "origin": "https://api.anthropic.com", "auth": "x-api-key" }
   },
   "grant": "api_key",
   "keySet": true,
@@ -799,5 +824,8 @@ steps:
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+`conformance/spec093_model_connections` runs the real binary. It asserts
+that an `http.request` step and a `secrets` entry that name a model
+connection fail admission before the first step, with an error that
+names the connection and holds no key. Each change that implements a
+part of this spec adds its tests here and updates [Status](#status).

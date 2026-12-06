@@ -228,6 +228,40 @@ func TestUnknownResource(t *testing.T) {
 	assert.Len(t, f.state(t).AccessTokens, 1)
 }
 
+// A model connection has no token: neither a token nor a rejection of one
+// reads its key, whatever its credential holds.
+func TestModelConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	ctx := context.Background()
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	b := f.process(t, func(cfg *broker.Config) { cfg.CacheTokens = true })
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "sk-ant-key", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
 func TestInvalidGrantNeedsReconnect(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, func(w http.ResponseWriter, r tokenRequest) {

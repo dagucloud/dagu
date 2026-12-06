@@ -5917,6 +5917,9 @@
         "model": {
           "type": "string",
           "description": "Provider model passed through as a CLI flag."
+        },
+        "skills": {
+          "$ref": "#/definitions/harnessSkills"
         }
       },
       "additionalProperties": {
@@ -5924,12 +5927,35 @@
       },
       "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
     },
+    "harnessSkills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "name"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*(@[A-Za-z0-9][A-Za-z0-9_.+/-]*)?$",
+            "description": "GitHub owner/repo, optionally followed by @<tag> or @<full 40-character commit SHA>. Without a revision the default branch is used."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "Name of the skill in the repository."
+          }
+        }
+      },
+      "description": "Agent Skills installed into the step's working directory before each attempt of a supported built-in CLI provider. Declare them on the step, not in harness defaults or fallback providers."
+    },
     "harnessDefaultsConfig": {
       "allOf": [
         {
           "$ref": "#/definitions/harnessExecutorConfig"
         },
-        { "required": ["provider"] }
+        { "required": ["provider"] },
+        { "not": { "required": ["skills"] } }
       ],
       "description": "DAG-level harness defaults. Specify provider plus optional CLI flags and fallback providers."
     },

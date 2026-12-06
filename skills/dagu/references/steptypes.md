@@ -1753,7 +1753,7 @@ steps:
     output: RESULT
 ```
 
-Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (an ordered array of external prompt files). The resulting prompt is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in provider adapter (`aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, `qwen`) or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table.
+Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (an ordered array of external prompt files). The resulting prompt is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in provider adapter (`aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, `qwen`) or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table. `with.skills` installs Agent Skills into the step's working directory before each attempt of a supported host-local provider; see `references/harnesses.md`.
 
 Harness behavior:
 

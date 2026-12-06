@@ -235,6 +235,39 @@ func TestResolveConnectionTokenCheckFails(t *testing.T) {
 	assert.ErrorContains(t, err, `server "calendar" is not one of its services`)
 }
 
+// A model connection's key stays with the coordinator: a worker gets
+// neither a token nor a binding of one, on a token or a check-only request.
+func TestResolveConnectionTokenModel(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	ctx := context.Background()
+	key := connection.Key{Workspace: "ops", Name: "work"}
+	require.NoError(t, run.conns.Delete(ctx, key))
+	conn, err := run.conns.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = run.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, `connection "work": a model connection serves only model steps`)
+	assert.Nil(t, resp)
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", CheckOnly: true})
+	assert.ErrorContains(t, err, "a model connection serves only model steps")
+	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
 // A connection that needs reconnecting fails with a detail that a pending
 // one lacks, so the worker records only the first as a run's cause.
 func TestResolveConnectionTokenNeedsAttention(t *testing.T) {

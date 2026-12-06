@@ -12,7 +12,9 @@ import (
 //nolint:gosec // A fixed provider endpoint, not a credential.
 const googleTokenURL = "https://oauth2.googleapis.com/token"
 
-// providerOrder lists every provider in the order people are offered them.
+// providerOrder lists the providers people are offered, in order.
+// ProviderModel is not offered yet, since the list does not describe its
+// presets.
 var providerOrder = []Provider{ProviderGoogle, ProviderMicrosoft, ProviderMCP, ProviderOAuth2}
 
 // traits are what sets one provider's connections apart, so that callers
@@ -39,6 +41,9 @@ type traits struct {
 	// agentFlag: calling a preset's MCP server for a signed-in account
 	// needs an app with Agent set.
 	agentFlag bool
+	// modelKey: a connection holds a model API key, which only model steps
+	// use, and no token.
+	modelKey bool
 }
 
 var providerTraits = map[Provider]traits{
@@ -62,9 +67,13 @@ var providerTraits = map[Provider]traits{
 	ProviderOAuth2: {
 		label: "OAuth2",
 	},
+	ProviderModel: {
+		label:    "Model API",
+		modelKey: true,
+	},
 }
 
-// Providers returns every provider, in the order people are offered them.
+// Providers returns the providers people are offered, in order.
 func Providers() []Provider {
 	return slices.Clone(providerOrder)
 }
@@ -96,6 +105,12 @@ func (p Provider) ResourceBound() bool {
 // scopes, with offline_access.
 func (p Provider) RefreshSendsScopes() bool {
 	return providerTraits[p].refreshScopes
+}
+
+// HoldsModelKey reports whether p's connections hold a model API key,
+// which only model steps use, and no token.
+func (p Provider) HoldsModelKey() bool {
+	return providerTraits[p].modelKey
 }
 
 // needsAgentFlag reports whether calling a preset's MCP server of p for a

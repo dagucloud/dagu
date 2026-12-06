@@ -50,9 +50,14 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers, or
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
-// invalid app passes, and fails when a step asks for its token.
+// invalid app passes, and fails when a step asks for its token. A model
+// connection fails with ErrModelConnection, since none of these consumers
+// may use it.
 func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []string) error {
 	name := c.Name
+	if c.Provider.HoldsModelKey() {
+		return fmt.Errorf("connection %q: %w", name, ErrModelConnection)
+	}
 	for _, raw := range origins {
 		if err := c.admitURL(raw); err != nil {
 			return fmt.Errorf("connection %q: %w", name, err)

@@ -82,7 +82,8 @@ var (
 
 // Source hands out the access tokens of connections. The local Broker
 // refreshes them; a process without the connection store asks one that
-// has it.
+// has it. A model connection has no token: both methods fail for it with
+// connection.ErrModelConnection.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -204,6 +205,9 @@ func (b *Broker) Rejected(ctx context.Context, conn *connection.Connection, reso
 func (b *Broker) token(ctx context.Context, conn *connection.Connection, resource string, req request) (string, time.Duration, error) {
 	if conn == nil {
 		return "", 0, connection.ErrNotFound
+	}
+	if conn.Provider.HoldsModelKey() {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
 	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
@@ -553,6 +557,9 @@ func fetchesTokens(grant connection.Grant) bool {
 	case connection.GrantServiceAccount:
 		// A service account's token comes from a signed assertion, which
 		// the broker does not make yet.
+		return false
+	case connection.GrantAPIKey, connection.GrantNone:
+		// A model connection has no token.
 		return false
 	}
 	return false
