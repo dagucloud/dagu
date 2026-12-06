@@ -103,6 +103,9 @@ type storeConnectionChecker struct {
 	store          connection.Store
 	tokens         *broker.Broker
 	err            error
+	// gatewayOnce makes gateway, which the runs of the checker share.
+	gatewayOnce sync.Once
+	gateway     *aigateway.Gateway
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -219,17 +222,27 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 	return s.checker.tokens, nil
 }
 
-// modelKeySource is the part of a ConnectionChecker that hands the keys of
-// model connections to the gateway of a local run (Spec 094 "Local Mode").
-// A checker without it, such as a worker's, gives its runs no gateway.
-type modelKeySource interface {
-	modelKeys() aigateway.KeySource
+// modelGatewaySource is the part of a ConnectionChecker that gives a local
+// run the model gateway of its process (Spec 094 "Local Mode"). Only a
+// checker over the connection store hands out model keys, so a checker
+// without it, such as a worker's, gives its runs no gateway.
+type modelGatewaySource interface {
+	modelGateway() *aigateway.Gateway
 }
 
-var _ modelKeySource = (*storeConnectionChecker)(nil)
+var _ modelGatewaySource = (*storeConnectionChecker)(nil)
 
-func (c *storeConnectionChecker) modelKeys() aigateway.KeySource {
-	return storeModelKeys{checker: c}
+// processStreams counts the open model streams of the process, so the limits
+// of Spec 094 hold across every gateway of the process and for each run.
+var processStreams = aigateway.NewStreams(aigateway.Limits{})
+
+// modelGateway returns the gateway that the checker's runs share.
+func (c *storeConnectionChecker) modelGateway() *aigateway.Gateway {
+	c.gatewayOnce.Do(func() {
+		// New fails only without a key source.
+		c.gateway, _ = aigateway.New(aigateway.Config{Keys: storeModelKeys{checker: c}, Streams: processStreams})
+	})
+	return c.gateway
 }
 
 // storeModelKeys reads the keys of model connections through the checker's
@@ -279,15 +292,11 @@ func (g localModelGateway) Transport(step string, conn *connection.Connection, p
 // newModelGateway returns the gateway of the run's model requests, or nil
 // when its checker hands out no model key.
 func (a *Agent) newModelGateway() runtime.ModelGateway {
-	source, ok := a.connectionChecker.(modelKeySource)
+	source, ok := a.connectionChecker.(modelGatewaySource)
 	if !ok {
 		return nil
 	}
-	gateway, err := aigateway.New(aigateway.Config{Keys: source.modelKeys()})
-	if err != nil {
-		return nil
-	}
-	return localModelGateway{local: aigateway.NewLocal(gateway, a.dagRunID, a.dag.Name)}
+	return localModelGateway{local: aigateway.NewLocal(source.modelGateway(), a.dagRunID, a.dag.Name)}
 }
 
 // runConnections returns where the run gets its connections, or nil when
