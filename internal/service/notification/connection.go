@@ -235,6 +235,8 @@ func connectionText(event chatbridge.NotificationEvent, publicURL string) string
 		fmt.Fprintf(&b, "OAuth app %q was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: %s.", change.AppName, connectionNames(change.Connections))
 	case restored:
 		fmt.Fprintf(&b, "Connection %s is connected again.", connectionNames(change.Connections))
+	case change.KeyRejected:
+		fmt.Fprintf(&b, "Connection %s: Key rejected. Its model steps fail until a manager rotates the key.", connectionNames(change.Connections))
 	default:
 		fmt.Fprintf(&b, "Connection %s needs to be reconnected.", connectionNames(change.Connections))
 	}
@@ -251,7 +253,8 @@ func connectionText(event chatbridge.NotificationEvent, publicURL string) string
 
 // connectionAction says where to fix a connection or app that needs
 // attention: its page under a usable public URL, or else the Connections
-// page and the CLI command.
+// page and the CLI command. A rejected model key is rotated, not
+// reconnected.
 func connectionAction(change *eventstore.ConnectionChange, publicURL string) string {
 	base := normalizeNotificationPublicURL(publicURL)
 	if change.AppID != "" || len(change.Connections) != 1 {
@@ -261,6 +264,12 @@ func connectionAction(change *eventstore.ConnectionChange, publicURL string) str
 		return "Fix it: " + base + connectionsPagePath
 	}
 	conn := change.Connections[0]
+	if change.KeyRejected {
+		if base == "" {
+			return "Rotate the key on the Connections page."
+		}
+		return "Rotate the key: " + connectionURL(base, conn)
+	}
 	if conn.Notification && base == "" {
 		return "Reconnect it on the notification settings page."
 	}

@@ -398,6 +398,20 @@ Reconnect it on the Connections page, or run: dagu connection reconnect work-goo
 		want: `Connection shared needs to be reconnected.
 Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
 	}, {
+		name:      "KeyRejected",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "key_rejected", KeyRejected: true},
+		publicURL: "https://dagu.example.com",
+		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
+Reason: key_rejected
+Rotate the key: https://dagu.example.com/connections/work-google?workspace=ops`,
+	}, {
+		name:      "KeyRejectedNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", KeyRejected: true},
+		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
+Rotate the key on the Connections page.`,
+	}, {
 		name:      "Restored",
 		eventType: eventstore.TypeConnectionRestored,
 		change:    eventstore.ConnectionChange{Connections: ops, Status: "connected"},
