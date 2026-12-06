@@ -143,9 +143,9 @@ func (f *Failure) Is(target error) bool {
 	return ok && other.Reason == f.Reason
 }
 
-// FailureOf returns the failure that err holds. An error of the key source
+// failureOf returns the failure that err holds. An error of the key source
 // becomes the reason of its cause, and any other error connection_unavailable.
-func FailureOf(err error) *Failure {
+func failureOf(err error) *Failure {
 	if err == nil {
 		return nil
 	}

@@ -236,7 +236,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 
 	key, err := g.keys.ModelKey(callCtx, req.Connection)
 	if err != nil {
-		return "", FailureOf(err)
+		return "", failureOf(err)
 	}
 	endpoint, ok := key.Credential.Endpoints[req.Protocol]
 	if !ok {

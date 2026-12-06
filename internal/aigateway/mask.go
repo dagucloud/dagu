@@ -24,10 +24,9 @@ type masker struct {
 }
 
 // atom is one character of a secret: its UTF-8 bytes, and the UTF-16 code
-// units of its \u escape. low is 0 for a character of one code unit.
+// units of its \u escape. low is empty for a character of one code unit.
 type atom struct {
-	raw       []byte
-	unit, low string
+	raw, unit, low []byte
 }
 
 // newMasker returns a masker of the non-empty secrets.
@@ -53,7 +52,7 @@ func newMasker(secrets []string) *masker {
 	return m
 }
 
-func unitHex(r rune) string { return fmt.Sprintf("u%04x", r) }
+func unitHex(r rune) []byte { return fmt.Appendf(nil, "u%04x", r) }
 
 // empty reports whether the masker has no secret.
 func (m *masker) empty() bool { return len(m.secrets) == 0 }
@@ -126,8 +125,8 @@ func atomForms(buf []byte, p int, a atom, partial *bool) []int {
 		if k == 0 {
 			continue
 		}
-		end := matchText(buf, q, []byte(a.unit), true, partial)
-		if end >= 0 && a.low != "" {
+		end := matchText(buf, q, a.unit, true, partial)
+		if end >= 0 && len(a.low) > 0 {
 			end = matchLow(buf, end, a.low, partial)
 		}
 		if end >= 0 {
@@ -139,7 +138,7 @@ func atomForms(buf []byte, p int, a atom, partial *bool) []int {
 
 // matchLow returns the end of the escaped low half of a surrogate pair at p,
 // after its own run of backslashes, or -1.
-func matchLow(buf []byte, p int, low string, partial *bool) int {
+func matchLow(buf []byte, p int, low []byte, partial *bool) int {
 	for k := 1; k <= maxEscapes; k++ {
 		q := p + k
 		if q > len(buf) {
@@ -149,7 +148,7 @@ func matchLow(buf []byte, p int, low string, partial *bool) int {
 		if buf[q-1] != '\\' {
 			return -1
 		}
-		if end := matchText(buf, q, []byte(low), true, partial); end >= 0 {
+		if end := matchText(buf, q, low, true, partial); end >= 0 {
 			return end
 		}
 	}
