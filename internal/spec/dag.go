@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -578,6 +579,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_defs", buildParamDefs, func(out *ir.DAG, v []ir.ParamDef) { out.ParamDefs = v }),
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
+	dagField("webhook_payload_withheld", buildWebhookPayloadWithheld, func(out *ir.DAG, v bool) { out.WebhookPayloadWithheld = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
@@ -869,7 +871,7 @@ func (s *dagBuildState) validateScheduleParams() {
 			if plan.schema == nil {
 				_, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, input, nil)
 			} else {
-				_, err = resolveLegacyEntries(ctx, plan, input, nil, true)
+				_, _, err = resolveLegacyEntries(ctx, plan, input, nil, true)
 			}
 		case dagParamKindExternalSchema:
 			_, err = resolveExternalSchemaEntries(plan, input, nil)
@@ -933,7 +935,7 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
 	}
-	for _, p := range s.result.Params {
+	for _, p := range ir.ReferencedParams(s.result.Params, s.result.WebhookPayloadWithheld) {
 		if k, v, ok := strings.Cut(p, "="); ok {
 			scope = scope.WithEntry(k, v, cmnvalue.EnvSourceParam)
 		}
@@ -2376,6 +2378,9 @@ type paramsResult struct {
 	ParamDefs     []ir.ParamDef
 	ParamSchema   json.RawMessage
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
+	// WebhookPayloadWithheld reports that the webhook body is withheld from
+	// the params: ParamsJSON leaves it out, and references see it empty.
+	WebhookPayloadWithheld bool
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
 }
@@ -2392,7 +2397,7 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.paramsJSON = result.ParamsJSON
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
-			for _, p := range result.Params {
+			for _, p := range ir.ReferencedParams(result.Params, result.WebhookPayloadWithheld) {
 				if k, v, ok := strings.Cut(p, "="); ok {
 					paramVars[k] = v
 				}
@@ -2424,7 +2429,7 @@ func paramValuesFromResult(result *paramsResult) cmnvalue.Values {
 		return nil
 	}
 	params := make(cmnvalue.Values)
-	for _, param := range result.Params {
+	for _, param := range ir.ReferencedParams(result.Params, result.WebhookPayloadWithheld) {
 		name, value, ok := strings.Cut(param, "=")
 		if ok && isParamReferenceName(name) {
 			params[name] = value
@@ -2458,6 +2463,14 @@ func buildParamsJSON(ctx buildContext, d *dag) (string, error) {
 		return "", err
 	}
 	return result.ParamsJSON, nil
+}
+
+func buildWebhookPayloadWithheld(ctx buildContext, d *dag) (bool, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return false, err
+	}
+	return result.WebhookPayloadWithheld, nil
 }
 
 func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
@@ -2497,6 +2510,69 @@ func buildResolvedParamsJSON(paramPairs []paramPair, rawInput string) (string, e
 		return rawJSON, nil
 	}
 	return marshalParamPairs(paramPairs)
+}
+
+// withoutParam returns params JSON without the member name, in each shape
+// that params JSON takes: an object, or an array of objects and positional
+// values. Every other value keeps its JSON, and so its type, and whitespace
+// is dropped.
+func withoutParam(paramsJSON, name string) (string, error) {
+	kept, err := withoutMembers(paramsJSON, name)
+	if err != nil {
+		return "", fmt.Errorf("failed to remove %s from params JSON: %w", name, err)
+	}
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, []byte(kept)); err != nil {
+		return "", fmt.Errorf("failed to remove %s from params JSON: %w", name, err)
+	}
+	return compacted.String(), nil
+}
+
+// withoutMembers returns the JSON object without the member name, or the JSON
+// array with each object in it without that member.
+func withoutMembers(value, name string) (string, error) {
+	if strings.HasPrefix(value, "[") {
+		var items []json.RawMessage
+		if err := json.Unmarshal([]byte(value), &items); err != nil {
+			return "", err
+		}
+		kept := make([]string, len(items))
+		for i, item := range items {
+			kept[i] = string(item)
+			if strings.HasPrefix(kept[i], "{") {
+				object, err := withoutMembers(kept[i], name)
+				if err != nil {
+					return "", err
+				}
+				kept[i] = object
+			}
+		}
+		return "[" + strings.Join(kept, ",") + "]", nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(value))
+	if _, err := decoder.Token(); err != nil {
+		return "", err
+	}
+	var members []string
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		var member json.RawMessage
+		if err := decoder.Decode(&member); err != nil {
+			return "", err
+		}
+		if key == name {
+			continue
+		}
+		quotedKey, err := json.Marshal(key)
+		if err != nil {
+			return "", err
+		}
+		members = append(members, string(quotedKey)+":"+string(member))
+	}
+	return "{" + strings.Join(members, ",") + "}", nil
 }
 
 func parseDAGRetryInterval(v any) (time.Duration, string, error) {

@@ -3,12 +3,71 @@
 
 package ir
 
-import "strings"
+import (
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+)
 
 const (
 	webhookAuthorizationHeader = "authorization"
 	webhookProfileHeader       = "x-dagu-profile"
 )
+
+// WebhookPayloadParam is the param that holds a webhook run's request body.
+const WebhookPayloadParam = "WEBHOOK_PAYLOAD"
+
+// WithholdsWebhookPayload reports whether a run's webhook body is withheld
+// from its params, given paramsJSON, the params JSON built with the body in
+// it. The body is withheld when it holds a NUL byte, which no environment
+// value can, or when an environment entry that carries it would not fit in
+// one entry where the run executes: its own, or either params JSON entry.
+// A withheld body reaches the run's steps only as a file.
+func WithholdsWebhookPayload(payload, paramsJSON string) bool {
+	if strings.ContainsRune(payload, '\x00') {
+		return true
+	}
+	entries := [...]struct{ key, value string }{
+		{WebhookPayloadParam, payload},
+		{runenv.EnvKeyDAGParamsJSON, paramsJSON},
+		{runenv.EnvKeyDAGParamsJSONCompat, paramsJSON},
+	}
+	for _, entry := range entries {
+		if len(entry.key)+len("=")+len(entry.value) >= maxEnvEntry() {
+			return true
+		}
+	}
+	return false
+}
+
+// ReferencedParams returns the NAME=value params as references to them see
+// them: with the webhook body empty when it is withheld.
+func ReferencedParams(params []string, payloadWithheld bool) []string {
+	if !payloadWithheld {
+		return params
+	}
+	prefix := WebhookPayloadParam + "="
+	referenced := slices.Clone(params)
+	for i, param := range referenced {
+		if strings.HasPrefix(param, prefix) {
+			referenced[i] = prefix
+		}
+	}
+	return referenced
+}
+
+// maxEnvEntry bounds one NAME=VALUE environment entry: Linux refuses to start
+// a process with an entry of 128 KiB or more, and Windows caps a variable at
+// 32,767 characters. macOS is held to the Linux bound, well inside its limit
+// on the whole environment.
+func maxEnvEntry() int {
+	if runtime.GOOS == "windows" {
+		return 32_767
+	}
+	return 128 << 10
+}
 
 // NormalizeWebhookForwardHeader canonicalizes a webhook header name for
 // config validation and runtime matching.
