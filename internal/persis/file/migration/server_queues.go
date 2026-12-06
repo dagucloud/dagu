@@ -200,6 +200,12 @@ func moveServerQueue(
 	// The items already moved count as given, so a shared run's next item
 	// goes to the next project.
 	given := make(map[ir.DAGRunRef]map[string]bool)
+	give := func(ref ir.DAGRunRef, project string) {
+		if given[ref] == nil {
+			given[ref] = make(map[string]bool)
+		}
+		given[ref][project] = true
+	}
 	if dest.shared {
 		moved, err := dest.server.List(ctx, name)
 		if err != nil {
@@ -207,14 +213,25 @@ func moveServerQueue(
 		}
 		for _, item := range moved {
 			ref, err := item.Data()
-			p, ok := item.(queue.ProjectItem)
-			if err != nil || !ok {
+			if p, ok := item.(queue.ProjectItem); err == nil && ok {
+				give(*ref, p.ProjectID())
+			}
+		}
+	} else {
+		// Unshared, a project's item sits in its own queue.
+		for _, c := range candidates {
+			if c.id == from.id {
 				continue
 			}
-			if given[*ref] == nil {
-				given[*ref] = make(map[string]bool)
+			own, err := c.queues.List(ctx, name)
+			if err != nil {
+				return err
 			}
-			given[*ref][p.ProjectID()] = true
+			for _, item := range own {
+				if ref, err := item.Data(); err == nil {
+					give(*ref, c.id)
+				}
+			}
 		}
 	}
 	for _, item := range items {
@@ -248,10 +265,7 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.DAG(ref.Name), tag.RunID(ref.ID))
 			continue
 		}
-		if given[*ref] == nil {
-			given[*ref] = make(map[string]bool)
-		}
-		given[*ref][owner.id] = true
+		give(*ref, owner.id)
 		to, project, move := dest.to(&from, owner)
 		if !move {
 			continue

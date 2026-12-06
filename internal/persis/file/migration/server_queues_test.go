@@ -230,9 +230,18 @@ func TestServerQueuesPlannerMatchesQueue(t *testing.T) {
 // the other's item is in the default project's queue. Each gets one.
 func TestServerQueuesPlannerSharedRunAcrossMigrated(t *testing.T) {
 	t.Parallel()
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("queues=%v", enabled), func(t *testing.T) {
+			t.Parallel()
+			sharedRunAcrossMigrated(t, enabled)
+		})
+	}
+}
+
+func sharedRunAcrossMigrated(t *testing.T, enabled bool) {
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
-	cfg.Queues.Enabled = true
+	cfg.Queues.Enabled = enabled
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)
 	require.NoError(t, err)
@@ -265,6 +274,16 @@ func TestServerQueuesPlannerSharedRunAcrossMigrated(t *testing.T) {
 
 	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
 	require.NoError(t, err)
+	if !enabled {
+		// Unshared, each project's item is in its own queue.
+		assert.Len(t, mustItems(t, alphaQueues), 1)
+		betaPaths, err := persisfile.ProjectStorePaths(cfg, "beta")
+		require.NoError(t, err)
+		betaQueues := store.NewQueueStore(persisfile.NewProjectBackend(betaPaths).Collection(persis.CollectionQueue))
+		assert.Len(t, mustItems(t, betaQueues), 1)
+		assert.Empty(t, mustItems(t, defQueues))
+		return
+	}
 	moved, err := server.QueueStore.List(ctx, "shared")
 	require.NoError(t, err)
 	var projects []string

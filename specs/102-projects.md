@@ -903,7 +903,9 @@ Rules:
 - When the scheduler starts, each run already in progress in a queue
   defined in `config.yaml` holds one of its slots until it ends, so a run
   that an earlier scheduler started, or that started before its queue was
-  added to `config.yaml`, counts against the limit.
+  added to `config.yaml`, counts against the limit. When the scheduler
+  cannot read them, it logs that the queue may run more than its limit
+  until they end.
 - A run admitted while its project is not scheduled, because the project
   is missing or its scheduler unit is not running, keeps its slot until it
   ends; its project's runs that wait are admitted once the project is

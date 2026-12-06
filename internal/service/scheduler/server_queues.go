@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -183,7 +184,9 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		// live process and no fresh worker lease, it holds no slot.
 		return !a.runLive(ctx, processor, queueName, run, attempt, status)
 	}
-	if status.Status != ir.Queued {
+	// A run a worker claimed reads as not started until the worker starts
+	// it; it waits for a worker as a queued run does.
+	if status.Status != ir.Queued && status.Status != ir.NotStarted {
 		return true
 	}
 	// A run handed to a worker stays queued until a worker starts it,
@@ -521,7 +524,10 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		}
 	}()
 	dispatcher := pick.processor.newQueueDispatcher()
-	batch := queueDispatchBatch{maxConcurrency: maxConcurrency}
+	// The supervisor holds the queue's one limit. The project's own
+	// reservation for a worker guards the hand-off alone, so it counts
+	// against no limit of its own.
+	batch := queueDispatchBatch{maxConcurrency: math.MaxInt32}
 	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {
 		return
 	}
@@ -738,16 +744,19 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 	if s.sharedQueues == nil || !ok || !s.config.Queues.Enabled {
 		return
 	}
-	// The supervisor admits nothing before every unit has counted its runs,
-	// so a read that fails is retried rather than leaving runs uncounted.
+	// The supervisor admits nothing before every unit has counted its runs.
+	// A read that keeps failing must not hold the scheduler's start, so the
+	// count is tried a few times, and then the failure is logged with what
+	// it risks.
 	wait := adoptRetryInitial
-	for {
-		err := s.adopt(ctx, procs)
-		if err == nil {
+	var err error
+	for attempt := range adoptAttempts {
+		if err = s.adopt(ctx, procs); err == nil {
 			return
 		}
-		logger.Warn(ctx, "Failed to count the runs in progress in the queues defined in config.yaml; the queues admit no run until they are counted, retrying",
-			tag.Error(err), slog.Duration("retry_in", wait))
+		if attempt == adoptAttempts-1 {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -757,13 +766,15 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 			return
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, adoptRetryMax)
+		wait *= 2
 	}
+	logger.Error(ctx, "Failed to count the runs in progress in the queues defined in config.yaml; until they end, their queues may run more than max_active_runs at once. Check that the scheduler can read the project's process directory",
+		tag.Error(err))
 }
 
 const (
+	adoptAttempts     = 3
 	adoptRetryInitial = time.Second
-	adoptRetryMax     = 30 * time.Second
 )
 
 // adopt records the runs in progress of each queue defined in config.yaml
