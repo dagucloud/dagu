@@ -7152,9 +7152,24 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["provider", "name"],
+                "required": ["name"],
+                "if": { "required": ["connection"] },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      { "required": ["provider"] },
+                      { "required": ["base_url"] },
+                      { "required": ["api_key_name"] }
+                    ]
+                  }
+                },
+                "else": { "required": ["provider"] },
                 "properties": {
                   "provider": { "$ref": "#/definitions/llmProvider" },
+                  "connection": {
+                    "$ref": "#/definitions/connectionName",
+                    "description": "Experimental: needs experimental_connections: true in the Dagu configuration. Name of the model connection that serves this model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only."
+                  },
                   "name": { "type": "string" },
                   "temperature": { "type": "number" },
                   "max_tokens": { "type": "integer" },
@@ -7167,6 +7182,10 @@
             }
           ],
           "description": "Model name (string) or array of model objects for fallback."
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -7464,9 +7483,10 @@
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
-        { "not": { "required": ["skills"] } }
+        { "not": { "required": ["skills"] } },
+        { "not": { "required": ["connection"] } }
       ],
-      "description": "LLM configuration of an action other than chat.completion, which offers no skills."
+      "description": "LLM configuration of an action other than chat.completion, which offers no skills and takes no connection."
     },
     "toolParams": {
       "type": "object",
@@ -8732,8 +8752,25 @@
         },
         "model": {
           "$ref": "#/definitions/llmConfig/properties/model"
+        },
+        "connection": {
+          "$ref": "#/definitions/llmConfig/properties/connection"
         }
       },
+      "allOf": [
+        {
+          "if": { "required": ["connection"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["provider"] },
+                { "required": ["base_url"] },
+                { "required": ["api_key_name"] }
+              ]
+            }
+          }
+        }
+      ],
       "description": "Configuration for action: chat.completion."
     },
     "modelFiles": {
