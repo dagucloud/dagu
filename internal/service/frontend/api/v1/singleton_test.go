@@ -4,6 +4,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -478,5 +479,55 @@ steps:
 		require.NoError(t, err)
 		require.Equal(t, "1", string(countBytes))
 		require.Contains(t, status.ParamsList, "ID=dev-1")
+	})
+
+	t.Run("EvaluatedJSONParamsPreserveTypes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses a POSIX shell snippet")
+		}
+		tmpDir := t.TempDir()
+		countFile := filepath.Join(tmpDir, "eval-count")
+		outFile := filepath.Join(tmpDir, "params.json")
+		evalCmd := fmt.Sprintf("`sh -c 'f=%q; n=0; [ -f \"$f\" ] && n=$(cat \"$f\"); n=$((n+1)); printf %%s $n > \"$f\"; printf dev-%%s $n'`", countFile)
+		evalSpec := fmt.Sprintf(`queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: %q
+  - name: count
+    type: integer
+  - name: debug
+    type: boolean
+steps:
+  - name: dump
+    run: printf '%%s' "$DAG_PARAMS_JSON" > %q
+`, evalCmd, outFile)
+		const jsonDag = "dyn_q_json_types"
+		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: jsonDag, Spec: &evalSpec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+
+		jsonParams := `{"count":3,"debug":true}`
+		startSingleton := true
+		resp := server.Client().Post("/api/v1/dags/"+jsonDag+"/start", api.ExecuteDAGJSONRequestBody{
+			Params:    &jsonParams,
+			Singleton: &startSingleton,
+		}).ExpectStatus(http.StatusOK).Send(t)
+		var execResp api.ExecuteDAG200JSONResponse
+		resp.Unmarshal(t, &execResp)
+
+		waitForDAGRunStatus(t, server, jsonDag, execResp.DagRunId, 10*time.Second, func(s *ir.DAGRunStatus) bool {
+			return s.Status == ir.Succeeded
+		})
+
+		countBytes, err := os.ReadFile(countFile)
+		require.NoError(t, err)
+		require.Equal(t, "1", string(countBytes))
+
+		rawCaptured, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		var captured map[string]any
+		require.NoError(t, json.Unmarshal(rawCaptured, &captured))
+		require.Equal(t, "dev-1", captured["region"])
+		require.Equal(t, float64(3), captured["count"])
+		require.Equal(t, true, captured["debug"])
 	})
 }

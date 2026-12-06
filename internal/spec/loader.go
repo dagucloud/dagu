@@ -135,6 +135,14 @@ func DeferAllParamEvals() LoadOption {
 	}
 }
 
+// DeferQueue leaves the top-level queue template unresolved while still
+// evaluating other DAG fields.
+func DeferQueue() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagDeferQueue
+	}
+}
+
 // KeepActionWith makes each step written with action keep its with object
 // as written in ir.Step.ActionWith.
 func KeepActionWith() LoadOption {

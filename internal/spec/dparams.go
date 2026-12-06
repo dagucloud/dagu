@@ -6,6 +6,7 @@ package spec
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -201,6 +202,18 @@ func effectiveQueueTemplate(ctx buildContext, baseDef, childSpec *dag) string {
 	return ""
 }
 
+func baseParamReferencedByLaterEval(entries []dagParamEntry, name string) bool {
+	for _, later := range entries {
+		if strings.TrimSpace(later.Eval) == "" {
+			continue
+		}
+		if cmnvalue.HasReferenceToPath(later.Eval, "params."+name) || slices.Contains(cmnvalue.EnvReferenceNames(later.Eval), name) {
+			return true
+		}
+	}
+	return false
+}
+
 func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buildOpts *buildOpts) map[string]struct{} {
 	if !ctx.opts.Has(buildFlagDeferParamEval) || ctx.opts.Has(buildFlagDeferAllParamEvals) || ctx.opts.Has(buildFlagNoEval) {
 		return nil
@@ -222,12 +235,16 @@ func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buil
 	}
 
 	childDeclared := make(map[string]struct{})
+	childStaticValues := make(map[string]string)
 	childEvalTexts := []string{effectiveQueue}
 	if childSpec != nil {
 		if childPlan, childErr := buildDAGParamPlan(ctx, childSpec); childErr == nil {
 			for _, entry := range childPlan.entries {
 				if entry.Name != "" && !isPositionalName(entry.Name) {
 					childDeclared[entry.Name] = struct{}{}
+					if entry.HasValue && strings.TrimSpace(entry.Eval) == "" {
+						childStaticValues[entry.Name] = entry.Value
+					}
 				}
 				if trimmed := strings.TrimSpace(entry.Eval); trimmed != "" {
 					childEvalTexts = append(childEvalTexts, trimmed)
@@ -247,8 +264,7 @@ func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buil
 	}
 
 	callerPairs, _ := parseOverridePairs(ctx.opts.Parameters, ctx.opts.ParametersList)
-	callerOverridden := make(map[string]struct{}, len(callerPairs))
-	var matchingCallerParams []string
+	callerOverridden := make(map[string]string, len(callerPairs))
 	for _, pair := range callerPairs {
 		if pair.Name == "" || isPositionalName(pair.Name) {
 			continue
@@ -256,21 +272,23 @@ func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buil
 		if _, inBase := baseDeclared[pair.Name]; !inBase {
 			continue
 		}
-		if _, inChild := childDeclared[pair.Name]; inChild {
-			continue
-		}
-		callerOverridden[pair.Name] = struct{}{}
-		matchingCallerParams = append(matchingCallerParams, pair.String())
+		callerOverridden[pair.Name] = pair.Value
 	}
 
-	skipped := make(map[string]struct{})
+	effectiveBaseOverrides := make(map[string]string, len(childStaticValues)+len(callerOverridden))
+	for name, val := range childStaticValues {
+		if _, inBase := baseDeclared[name]; inBase {
+			effectiveBaseOverrides[name] = val
+		}
+	}
+	maps.Copy(effectiveBaseOverrides, callerOverridden)
+
 	var unoverriddenEvalNames []string
 	for _, entry := range basePlan.entries {
 		if strings.TrimSpace(entry.Eval) == "" || entry.Name == "" || isPositionalName(entry.Name) {
 			continue
 		}
 		if _, inChild := childDeclared[entry.Name]; inChild {
-			skipped[entry.Name] = struct{}{}
 			continue
 		}
 		if _, inCaller := callerOverridden[entry.Name]; !inCaller {
@@ -301,9 +319,31 @@ func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buil
 		return nil
 	}
 
+	skipped := make(map[string]struct{})
+	seenOverride := make(map[string]struct{}, len(effectiveBaseOverrides))
+	var overrideParams []string
+	for i, entry := range basePlan.entries {
+		if entry.Name == "" || isPositionalName(entry.Name) {
+			continue
+		}
+		if val, overridden := effectiveBaseOverrides[entry.Name]; overridden {
+			if _, seen := seenOverride[entry.Name]; !seen {
+				seenOverride[entry.Name] = struct{}{}
+				overrideParams = append(overrideParams, entry.Name+"="+val)
+			}
+			continue
+		}
+		if strings.TrimSpace(entry.Eval) == "" {
+			continue
+		}
+		if _, inChild := childDeclared[entry.Name]; inChild && !baseParamReferencedByLaterEval(basePlan.entries[i+1:], entry.Name) {
+			skipped[entry.Name] = struct{}{}
+		}
+	}
+
 	buildOpts.Flags |= buildFlagBaseQueueReadsValues
-	if len(matchingCallerParams) > 0 {
-		buildOpts.ParametersList = QuoteRuntimeParams(matchingCallerParams, nil)
+	if len(overrideParams) > 0 {
+		buildOpts.ParametersList = QuoteRuntimeParams(overrideParams, nil)
 	}
 	return skipped
 }
@@ -314,6 +354,9 @@ func queueReadsValues(ctx buildContext, d *dag) bool {
 	}
 	if ctx.opts.Has(buildFlagBaseDefinition) {
 		return ctx.opts.Has(buildFlagBaseQueueReadsValues)
+	}
+	if ctx.opts.Has(buildFlagDeferQueue) {
+		return false
 	}
 	if d != nil && d.Queue != nil {
 		own, err := buildQueue(ctx, d)

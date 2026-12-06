@@ -4188,4 +4188,13 @@ func TestResolveQueue(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "sz-car9", dag.Queue)
 	})
+
+	t.Run("DeferQueueEvaluatesOtherFields", func(t *testing.T) {
+		t.Parallel()
+		yaml := "env:\n  - WORKLOAD: intraday\nparams:\n  - DEVICE_ID\nworker_selector:\n  workload: \"${WORKLOAD}\"\nqueue: \"bench-${params.DEVICE_ID}\"\n"
+		dag, err := LoadYAML(context.Background(), []byte(yaml), DeferQueue())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-${params.DEVICE_ID}", dag.Queue)
+		assert.Equal(t, map[string]string{"workload": "intraday"}, dag.WorkerSelector)
+	})
 }

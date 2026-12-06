@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -2290,11 +2291,125 @@ func hasEvaluatedParam(dag *ir.DAG) bool {
 	return false
 }
 
+type evaluatedParam struct {
+	def   ir.ParamDef
+	value string
+}
+
+func encodeEvaluatedJSONValue(def ir.ParamDef, raw string) (json.RawMessage, bool) {
+	var val any = raw
+	switch def.Type {
+	case ir.ParamDefTypeInteger:
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			val = n
+		}
+	case ir.ParamDefTypeNumber:
+		if f, err := strconv.ParseFloat(raw, 64); err == nil {
+			val = f
+		}
+	case ir.ParamDefTypeBoolean:
+		if b, err := strconv.ParseBool(raw); err == nil {
+			val = b
+		}
+	}
+	data, err := json.Marshal(val)
+	if err != nil {
+		return nil, false
+	}
+	return json.RawMessage(data), true
+}
+
+func freezeEvaluatedJSONParams(dag *ir.DAG, rawParams string) (string, bool) {
+	trimmed := strings.TrimSpace(rawParams)
+	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+		return "", false
+	}
+
+	paramMap := make(map[string]string, len(dag.Params))
+	for _, p := range dag.Params {
+		if k, v, ok := strings.Cut(p, "="); ok {
+			paramMap[k] = v
+		}
+	}
+
+	var evaluated []evaluatedParam
+	for _, def := range dag.ParamDefs {
+		if def.Name == "" || strings.TrimSpace(def.Eval) == "" || slices.Contains(dag.DeferredParams, def.Name) {
+			continue
+		}
+		if val, ok := paramMap[def.Name]; ok {
+			evaluated = append(evaluated, evaluatedParam{def: def, value: val})
+		}
+	}
+	if len(evaluated) == 0 {
+		return rawParams, true
+	}
+
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
+			return "", false
+		}
+		for _, item := range evaluated {
+			if _, exists := obj[item.def.Name]; exists {
+				continue
+			}
+			encoded, ok := encodeEvaluatedJSONValue(item.def, item.value)
+			if !ok {
+				return "", false
+			}
+			obj[item.def.Name] = encoded
+		}
+		data, err := json.Marshal(obj)
+		if err != nil {
+			return "", false
+		}
+		return string(data), true
+	}
+
+	var arr []json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &arr); err != nil {
+		return "", false
+	}
+	existing := make(map[string]struct{}, len(arr))
+	for _, elem := range arr {
+		var entry map[string]json.RawMessage
+		if json.Unmarshal(elem, &entry) == nil {
+			for k := range entry {
+				existing[k] = struct{}{}
+			}
+		}
+	}
+	for _, item := range evaluated {
+		if _, exists := existing[item.def.Name]; exists {
+			continue
+		}
+		encoded, ok := encodeEvaluatedJSONValue(item.def, item.value)
+		if !ok {
+			return "", false
+		}
+		pairData, err := json.Marshal(map[string]json.RawMessage{item.def.Name: encoded})
+		if err != nil {
+			return "", false
+		}
+		arr = append(arr, json.RawMessage(pairData))
+		existing[item.def.Name] = struct{}{}
+	}
+	data, err := json.Marshal(arr)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
 func freezeEvaluatedParams(dag *ir.DAG, rawParams string) (string, error) {
 	if !hasEvaluatedParam(dag) {
 		return rawParams, nil
 	}
-	frozen := strings.Join(spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+	frozen, ok := freezeEvaluatedJSONParams(dag, rawParams)
+	if !ok {
+		frozen = strings.Join(spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+	}
 	if err := launchParamsError(frozen); err != nil {
 		return "", err
 	}

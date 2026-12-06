@@ -1013,4 +1013,51 @@ steps:
 		require.NoError(t, err)
 		assert.Equal(t, "eu-gold", dag.Queue)
 	})
+
+	t.Run("DependentBaseEvalUsesChildReplacement", func(t *testing.T) {
+		t.Parallel()
+
+		baseFailing := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+  - name: tier
+    eval: "${params.region}"
+`)
+		staticChild := []byte(`
+name: child-static-replacement
+params:
+  - region: eu
+queue: "bench-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), staticChild, WithBaseConfig(baseFailing), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-eu", dag.Queue)
+
+		evalChild := []byte(`
+name: child-eval-replacement
+params:
+  - name: region
+    eval: eu
+queue: "bench-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err = LoadYAML(context.Background(), evalChild, WithBaseConfig(baseFailing), WithParams("region=ap"), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-ap", dag.Queue)
+
+		baseWorking := writeBase(t, `
+params:
+  - name: region
+    eval: us
+  - name: tier
+    eval: "${params.region}"
+`)
+		dag, err = LoadYAML(context.Background(), evalChild, WithBaseConfig(baseWorking), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us", dag.Queue)
+	})
 }
