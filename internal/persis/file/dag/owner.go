@@ -94,13 +94,15 @@ const (
 // paths.projects_dir is a project's only while the registry holds that
 // project.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
-	owner, _, err := o.of(ctx, path)
+	owner, _, err := o.of(ctx, path, false)
 	return owner, err
 }
 
 // of is Of. It also reports whether a record or a DAG root placed the file,
-// as opposed to a file outside every root.
-func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
+// as opposed to a file outside every root. labelled reports that the caller
+// read a workspace label in the file's first document, which then is not
+// read again.
+func (o *Owners) of(ctx context.Context, path string, labelled bool) (Owner, bool, error) {
 	real, err := resolveExisting(path)
 	if err != nil {
 		return Owner{}, false, err
@@ -137,7 +139,7 @@ func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
 	case inner.kind == ownedByLibrary:
 		return Owner{Library: true}, true, nil
 	case inner.kind == ownedByDefault:
-		owner, err := o.unsettledOwner(ctx, real)
+		owner, err := o.unsettledOwner(ctx, real, labelled)
 		return owner, true, err
 	default:
 		owner, err := o.projectIn(ctx, inner.dir, rel)
@@ -150,7 +152,7 @@ func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
 func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
-	owner, placed, err := o.of(ctx, path)
+	owner, placed, err := o.of(ctx, path, false)
 	if err != nil || placed {
 		return owner, err
 	}

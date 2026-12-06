@@ -194,7 +194,8 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 					"to a matched %s; when renaming it to %s, add {project: default, role: viewer} "+
 					"to each group, write each workspace as the name of the project migration made of it "+
 					"(dagu project list shows it), and first check each user in a mapped group who also gets a "+
-					"%s, since that user then gets the higher of the two",
+					"%s, since that user then gets the higher of the two, and settle each DAG file that migration "+
+					"logged as hidden for its workspace label, since that viewer grant then shows it",
 				workspaceKey, projectKey, roles, projectKey, roles))
 		}
 		return true, nil

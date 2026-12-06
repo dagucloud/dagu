@@ -159,7 +159,11 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	}
 	names := make([]string, 0, len(list))
 	for _, ws := range list {
-		names = append(names, ws.Name)
+		// A record without an ID is no workspace, as the check of the
+		// data directory's origin also reads it.
+		if ws.ID != "" {
+			names = append(names, ws.Name)
+		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil

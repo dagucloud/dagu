@@ -154,7 +154,8 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 			"when renaming it to "+prefix+"project_mappings, add {project: default, role: viewer} to each group, "+
 			"write each workspace as the name of the project migration made of it (dagu project list shows it), "+
 			"and first check each user in a mapped group who also gets a "+roles+", "+
-			"since that user then gets the higher of the two")
+			"since that user then gets the higher of the two, and settle each DAG file that migration "+
+			"logged as hidden for its workspace label, since that viewer grant then shows it")
 	}
 	// none keeps a meaning default_project_access: none lacks, so the
 	// warning says to keep it; another value is renamed as it is.

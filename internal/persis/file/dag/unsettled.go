@@ -30,9 +30,10 @@ const (
 	unsettledBlocked
 )
 
-// unsettledAccess returns how the caller of ctx reaches the file that owner
-// places in the store's project.
-func (scope *projectScope) unsettledAccess(ctx context.Context, owner Owner) (unsettledAccess, error) {
+// unsettledAccess returns how a caller reaches the file that owner places
+// in the store's project. fallbackOnly reports whether the caller's role in
+// the default project is a Fallback grant alone.
+func (scope *projectScope) unsettledAccess(owner Owner, fallbackOnly func() (bool, error)) (unsettledAccess, error) {
 	switch {
 	case !owner.Is(scope.name):
 		return unsettledReadable, nil
@@ -41,7 +42,7 @@ func (scope *projectScope) unsettledAccess(ctx context.Context, owner Owner) (un
 	case owner.hiddenLabel == "":
 		return unsettledReadable, nil
 	}
-	hidden, err := scope.owners.fallbackOnly(ctx)
+	hidden, err := fallbackOnly()
 	if err != nil || !hidden {
 		return unsettledReadable, err
 	}
@@ -51,8 +52,9 @@ func (scope *projectScope) unsettledAccess(ctx context.Context, owner Owner) (un
 // unsettledOwner returns the owner of the default project's file at path,
 // with the record migration made of it for an unsettled workspace label. A
 // record applies while the file's first document has a workspace label,
-// and also while the file is absent or does not parse.
-func (o *Owners) unsettledOwner(ctx context.Context, path string) (Owner, error) {
+// and also while the file is absent or does not parse. labelled reports
+// that the caller read such a label, so the file is not read again.
+func (o *Owners) unsettledOwner(ctx context.Context, path string, labelled bool) (Owner, error) {
 	owner := Owner{Project: project.DefaultName}
 	if o.inPlace == nil {
 		return owner, nil
@@ -61,10 +63,12 @@ func (o *Owners) unsettledOwner(ctx context.Context, path string) (Owner, error)
 	if err != nil || label == "" {
 		return owner, err
 	}
-	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
-	if err == nil {
-		if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
-			return owner, nil
+	if !labelled {
+		dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+		if err == nil {
+			if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
+				return owner, nil
+			}
 		}
 	}
 	if hideOnly {
@@ -97,7 +101,7 @@ func (o *Owners) fallbackOnly(ctx context.Context) (bool, error) {
 // load error of a blocking record, or not found for a hidden file. It
 // returns nil otherwise.
 func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, owner Owner) error {
-	access, err := scope.unsettledAccess(ctx, owner)
+	access, err := scope.unsettledAccess(owner, func() (bool, error) { return scope.owners.fallbackOnly(ctx) })
 	switch {
 	case err != nil:
 		return err
@@ -122,12 +126,15 @@ func unsettledLoadError(target, label string) error {
 // unsettledFilter leaves out of one listing of a store the files that the
 // caller may not read. Migration records no file whose label names exactly
 // the workspace a project was made from, so the filter reads the registry
-// once and looks up the records of the other labelled files alone.
+// once and looks up the records of the other labelled files alone. It
+// decides once per listing whether the caller is fallback-only.
 type unsettledFilter struct {
 	store *Store
 	// placed holds the workspace names the registered projects were made
 	// from, once read.
 	placed map[string]bool
+	// fallback holds the answer of Owners.fallbackOnly, once asked.
+	fallback *bool
 }
 
 // check returns whether the listing for ctx leaves out dag, and the issue
@@ -150,11 +157,20 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 			return false, "", nil
 		}
 	}
-	owner, err := scope.owners.Of(ctx, dag.Location)
+	owner, _, err := scope.owners.of(ctx, dag.Location, true)
 	if err != nil {
 		return false, "", err
 	}
-	access, err := scope.unsettledAccess(ctx, owner)
+	access, err := scope.unsettledAccess(owner, func() (bool, error) {
+		if f.fallback == nil {
+			hidden, err := scope.owners.fallbackOnly(ctx)
+			if err != nil {
+				return false, err
+			}
+			f.fallback = &hidden
+		}
+		return *f.fallback, nil
+	})
 	switch {
 	case err != nil:
 		return false, "", err
