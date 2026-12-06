@@ -242,7 +242,9 @@ fetched as `refs/tags/<tag>`, never as a branch of the same name, and a commit
 must match the fetched commit exactly. A source without a revision uses the
 repository's default branch.
 
-An existing skill directory with identical contents is reused. A directory
+An existing skill directory with identical contents is reused. The comparison
+ignores entries the installer never copies: files named `metadata.json` and
+directories named `.git`, `__pycache__` or `__pypackages__`. A directory
 that Dagu published earlier, and that has not changed since, is replaced with
 the new contents. Any other existing directory is left in place and the step
 fails. The prompt ends with a line asking the agent to load the named skills

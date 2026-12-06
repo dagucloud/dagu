@@ -454,7 +454,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 			return nil
 		}
 		if err != nil || !publishedSkill(record, existing) {
-			return fmt.Errorf("existing project skill %q differs from requested source and was not installed by Dagu; refusing to overwrite", name)
+			return fmt.Errorf("existing project skill %q differs from requested source and Dagu did not install it or it was edited since; refusing to overwrite", name)
 		}
 		replace = true
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -603,6 +603,9 @@ func skillTree(root string) (map[string]skillFile, error) {
 			return err
 		}
 		for _, entry := range entries {
+			if installerSkipsEntry(entry) {
+				continue
+			}
 			path := filepath.Join(rel, entry.Name())
 			if entry.IsDir() {
 				if err := walk(path); err != nil {
@@ -633,4 +636,18 @@ func skillTree(root string) (map[string]skillFile, error) {
 		return nil
 	}
 	return tree, walk(".")
+}
+
+// installerSkipsEntry reports whether the pinned installer leaves an entry out
+// of a skill it copies. Running a skill can create such entries, such as a
+// Python bytecode cache, and they must not make a published copy look edited.
+func installerSkipsEntry(entry fs.DirEntry) bool {
+	switch entry.Name() {
+	case "metadata.json":
+		return true
+	case ".git", "__pycache__", "__pypackages__":
+		return entry.IsDir()
+	default:
+		return false
+	}
 }

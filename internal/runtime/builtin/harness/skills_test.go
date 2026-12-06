@@ -70,6 +70,29 @@ func TestPublishSkillKeepsProjectSkill(t *testing.T) {
 	require.Equal(t, "project", string(data))
 }
 
+// Running a skill can leave entries the installer never copies, such as a
+// Python bytecode cache. They must not block reuse or a later replacement.
+func TestPublishSkillIgnoresRuntimeCache(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(source, "scripts"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "scripts", "helper.py"), []byte("pass"), 0o600))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+
+	dest := filepath.Join(workDir, ".agents", "skills", "implement")
+	cache := filepath.Join(dest, "scripts", "__pycache__")
+	require.NoError(t, os.Mkdir(cache, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(cache, "helper.cpython-312.pyc"), []byte("bytecode"), 0o600))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 2"), 0o600))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	data, err := fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "revision 2", string(data))
+}
+
 func TestSkillPrompt(t *testing.T) {
 	t.Parallel()
 	prompt := skillPrompt("Implement", []ir.HarnessSkill{{Name: "test-driven-development"}})
