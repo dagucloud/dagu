@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -77,24 +77,24 @@ type relayFixture struct {
 
 type auditSink struct {
 	mu      sync.Mutex
-	records []aigateway.AuditRecord
+	records []aigatewayold.AuditRecord
 }
 
-func (a *auditSink) add(_ context.Context, r aigateway.AuditRecord) {
+func (a *auditSink) add(_ context.Context, r aigatewayold.AuditRecord) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.records = append(a.records, r)
 }
 
-func (a *auditSink) all() []aigateway.AuditRecord {
+func (a *auditSink) all() []aigatewayold.AuditRecord {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return append([]aigateway.AuditRecord(nil), a.records...)
+	return append([]aigatewayold.AuditRecord(nil), a.records...)
 }
 
 // wait returns the records once there are n. The coordinator writes the line
 // when its handler returns, which can be after the client has the response.
-func (a *auditSink) wait(t *testing.T, n int) []aigateway.AuditRecord {
+func (a *auditSink) wait(t *testing.T, n int) []aigatewayold.AuditRecord {
 	t.Helper()
 	require.Eventually(t, func() bool { return len(a.all()) >= n }, 5*time.Second, 10*time.Millisecond)
 	return a.all()
@@ -102,7 +102,7 @@ func (a *auditSink) wait(t *testing.T, n int) []aigateway.AuditRecord {
 
 type relayOptions struct {
 	handler      http.HandlerFunc
-	limits       func(*aigateway.Limits)
+	limits       func(*aigatewayold.Limits)
 	allowDAGs    []string
 	stepStatus   ir.NodeStatus
 	runStatus    ir.Status
@@ -265,7 +265,7 @@ func startRelayFixture(t *testing.T, opts relayOptions) *relayFixture {
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
 
-	limits := aigateway.Limits{
+	limits := aigatewayold.Limits{
 		MaxRequestBytes: 4 << 20, MaxResponseBytes: 256 << 20, MaxHeaderBytes: 32768,
 		MaxStreamsPerRun: 4, MaxStreams: 16, ConnectTimeout: 2 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, TotalTimeout: 60 * time.Second,
@@ -273,13 +273,13 @@ func startRelayFixture(t *testing.T, opts relayOptions) *relayFixture {
 	if opts.limits != nil {
 		opts.limits(&limits)
 	}
-	var gateway *aigateway.Gateway
+	var gateway *aigatewayold.Gateway
 	if !opts.noGateway {
-		cfg := aigateway.Config{Endpoints: f.service, Limits: limits, Audit: f.audit.add}
+		cfg := aigatewayold.Config{Endpoints: f.service, Limits: limits, Audit: f.audit.add}
 		if f.mcp != nil {
 			cfg.MCPServers = f.mcp
 		}
-		gateway, err = aigateway.New(cfg)
+		gateway, err = aigatewayold.New(cfg)
 		require.NoError(t, err)
 	}
 
@@ -355,12 +355,12 @@ func (a rpcAdapter) RelayAIRequestTo(ctx context.Context, _ serviceregistry.Host
 	return a.client.RelayAIRequest(ctx)
 }
 
-func (f *relayFixture) relayClient(identity, worker, attemptKey, attemptID string) aigateway.Client {
+func (f *relayFixture) relayClient(identity, worker, attemptKey, attemptID string) aigatewayold.Client {
 	return coordinator.NewAIRelayClientOver(rpcAdapter{client: f.conn(identity)}, serviceregistry.HostInfo{},
 		coordinator.AIRelayRun{WorkerID: worker, AttemptKey: attemptKey, AttemptID: attemptID})
 }
 
-func (f *relayFixture) good() aigateway.Client {
+func (f *relayFixture) good() aigatewayold.Client {
 	return f.relayClient("worker-cert", "worker-1", f.attemptK, f.attemptI)
 }
 
@@ -370,7 +370,7 @@ func (f *relayFixture) upstreamHeaders() []http.Header {
 	return append([]http.Header(nil), f.headers...)
 }
 
-var relayStep = aigateway.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"}
+var relayStep = aigatewayold.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"}
 
 type memSink struct {
 	mu     sync.Mutex
@@ -414,18 +414,18 @@ func (s *memSink) text() string {
 	return s.buf.String()
 }
 
-func postMessages(body string) aigateway.HTTPRequest {
-	return aigateway.HTTPRequest{
+func postMessages(body string) aigatewayold.HTTPRequest {
+	return aigatewayold.HTTPRequest{
 		Method: http.MethodPost, Path: "/v1/messages",
 		Header:        http.Header{"Content-Type": {"application/json"}, "X-Api-Key": {"placeholder"}},
 		ContentLength: int64(len(body)),
 	}
 }
 
-func asFailure(t *testing.T, err error) *aigateway.Failure {
+func asFailure(t *testing.T, err error) *aigatewayold.Failure {
 	t.Helper()
 	require.Error(t, err)
-	failure, ok := err.(*aigateway.Failure)
+	failure, ok := err.(*aigatewayold.Failure)
 	require.True(t, ok, "expected a failure of the gateway, got %T: %v", err, err)
 	return failure
 }
@@ -435,14 +435,14 @@ func TestAIRelay_CheckAndRelayWithTheRealKey(t *testing.T) {
 	f := startRelayFixture(t, relayOptions{})
 	client := f.good()
 
-	result, err := client.Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
+	result, err := client.Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
 	require.NoError(t, err)
 	assert.Equal(t, aiendpoint.ProtocolAnthropic, result.Protocol)
 	assert.Equal(t, "anthropic", result.ChatType)
 
 	body := `{"model":"m","messages":[]}`
 	sink := newMemSink()
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), sink))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), sink))
 	assert.Equal(t, http.StatusOK, sink.status)
 	assert.Equal(t, `{"ok":true}`, sink.text())
 
@@ -468,44 +468,44 @@ func TestAIRelay_ChecksRefuseBeforeAnyRequest(t *testing.T) {
 
 	t.Run("a worker that does not hold the lease", func(t *testing.T) {
 		other := f.relayClient("worker-cert", "worker-2", f.attemptK, f.attemptI)
-		_, err := other.Check(ctx, relayStep, aigateway.EndpointTarget("cle1"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
-		failure := asFailure(t, other.Relay(ctx, relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+		_, err := other.Check(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
+		failure := asFailure(t, other.Relay(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 	})
 	t.Run("another attempt id", func(t *testing.T) {
 		other := f.relayClient("worker-cert", "worker-1", f.attemptK, "attempt-other")
-		_, err := other.Check(ctx, relayStep, aigateway.EndpointTarget("cle1"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+		_, err := other.Check(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	})
 	t.Run("an unknown attempt key", func(t *testing.T) {
 		other := f.relayClient("worker-cert", "worker-1", "no-such-key", f.attemptI)
-		_, err := other.Check(ctx, relayStep, aigateway.EndpointTarget("cle1"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+		_, err := other.Check(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	})
 	t.Run("a step that does not name the endpoint", func(t *testing.T) {
-		_, err := f.good().Check(ctx, aigateway.StepRef{DAGName: "fix-bug", StepName: "plain"}, aigateway.EndpointTarget("cle1"), "claude")
+		_, err := f.good().Check(ctx, aigatewayold.StepRef{DAGName: "fix-bug", StepName: "plain"}, aigatewayold.EndpointTarget("cle1"), "claude")
 		failure := asFailure(t, err)
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 		assert.Contains(t, failure.Message, "does not name")
 	})
 	t.Run("a step that does not exist", func(t *testing.T) {
-		_, err := f.good().Check(ctx, aigateway.StepRef{DAGName: "fix-bug", StepName: "ghost"}, aigateway.EndpointTarget("cle1"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+		_, err := f.good().Check(ctx, aigatewayold.StepRef{DAGName: "fix-bug", StepName: "ghost"}, aigatewayold.EndpointTarget("cle1"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	})
 	t.Run("another endpoint name", func(t *testing.T) {
-		_, err := f.good().Check(ctx, relayStep, aigateway.EndpointTarget("cle2"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason, "the request cannot name another target")
-		failure := asFailure(t, f.good().Relay(ctx, relayStep, aigateway.EndpointTarget("cle2"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+		_, err := f.good().Check(ctx, relayStep, aigatewayold.EndpointTarget("cle2"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason, "the request cannot name another target")
+		failure := asFailure(t, f.good().Relay(ctx, relayStep, aigatewayold.EndpointTarget("cle2"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 	})
 	t.Run("a DAG that is not reachable", func(t *testing.T) {
-		_, err := f.good().Check(ctx, aigateway.StepRef{DAGName: "unrelated", StepName: "code"}, aigateway.EndpointTarget("cle1"), "claude")
-		assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+		_, err := f.good().Check(ctx, aigatewayold.StepRef{DAGName: "unrelated", StepName: "code"}, aigatewayold.EndpointTarget("cle1"), "claude")
+		assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	})
 	t.Run("a provider that needs another protocol", func(t *testing.T) {
-		_, err := f.good().Check(ctx, relayStep, aigateway.EndpointTarget("cle1"), "codex")
-		assert.Equal(t, aigateway.ReasonEndpointProtocolMismatch, asFailure(t, err).Reason)
+		_, err := f.good().Check(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), "codex")
+		assert.Equal(t, aigatewayold.ReasonEndpointProtocolMismatch, asFailure(t, err).Reason)
 	})
 	assert.Empty(t, f.upstreamHeaders(), "no refused call reaches the provider")
 }
@@ -539,24 +539,24 @@ func TestAIRelay_NeedsAVerifiedCertificate(t *testing.T) {
 func TestAIRelay_ForbiddenDAGAndDeletedEndpoint(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{allowDAGs: []string{"other-dag"}})
-	_, err := f.good().Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
+	_, err := f.good().Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
 	failure := asFailure(t, err)
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 	assert.Contains(t, failure.Message, "allow list")
 	assert.NotContains(t, failure.Error(), relayRealKey)
 
 	g := startRelayFixture(t, relayOptions{})
 	client := g.good()
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
 	require.NoError(t, g.service.Delete(context.Background(), aiendpoint.GlobalScope(), "cle1"))
-	failure = asFailure(t, client.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-	assert.Equal(t, aigateway.ReasonEndpointUnknown, failure.Reason, "the next request of a deleted endpoint fails")
+	failure = asFailure(t, client.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	assert.Equal(t, aigatewayold.ReasonEndpointUnknown, failure.Reason, "the next request of a deleted endpoint fails")
 
 	// The refused request has an audit line, as a request that went to the provider has.
 	records := g.audit.all()
 	require.NotEmpty(t, records)
 	last := records[len(records)-1]
-	assert.Equal(t, aigateway.ReasonEndpointUnknown, last.Reason)
+	assert.Equal(t, aigatewayold.ReasonEndpointUnknown, last.Reason)
 	assert.Equal(t, http.StatusNotFound, last.Status)
 	assert.Equal(t, "cle1", last.Name)
 	assert.Equal(t, "fix-bug", last.DAGName)
@@ -567,10 +567,10 @@ func TestAIRelay_RotationAppliesToTheNextRequest(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{})
 	client := f.good()
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
 	_, err := f.service.RotateKey(context.Background(), aiendpoint.GlobalScope(), "cle1", "sk-ant-the-new-key-987654321", "test")
 	require.NoError(t, err)
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
 	headers := f.upstreamHeaders()
 	require.Len(t, headers, 2)
 	assert.Equal(t, relayRealKey, headers[0].Get("X-Api-Key"))
@@ -586,9 +586,9 @@ func TestAIRelay_FinalStatusRefusesTheCall(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := startRelayFixture(t, opts)
-			_, err := f.good().Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
+			_, err := f.good().Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
 			failure := asFailure(t, err)
-			assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+			assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 			assert.Contains(t, failure.Message, "final status")
 		})
 	}
@@ -597,27 +597,27 @@ func TestAIRelay_FinalStatusRefusesTheCall(t *testing.T) {
 func TestAIRelay_WorkerPools(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{withPools: true, leasePool: "agent"})
-	_, err := f.relayClient("agent-1", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
+	_, err := f.relayClient("agent-1", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
 	require.NoError(t, err)
 	// A certificate of another pool cannot use the lease of the agent pool.
-	_, err = f.relayClient("general-1", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+	_, err = f.relayClient("general-1", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	// An identity in no pool is refused.
-	_, err = f.relayClient("stranger", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+	_, err = f.relayClient("stranger", "worker-1", f.attemptK, f.attemptI).Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	failure := asFailure(t, f.relayClient("general-1", "worker-1", f.attemptK, f.attemptI).
-		Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+		Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 	assert.Empty(t, f.upstreamHeaders())
 }
 
 func TestAIRelay_NoGatewayGivesEndpointUnavailable(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{noGateway: true})
-	_, err := f.good().Check(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), "claude")
-	assert.Equal(t, aigateway.ReasonEndpointUnavailable, asFailure(t, err).Reason)
-	failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-	assert.Equal(t, aigateway.ReasonEndpointUnavailable, failure.Reason)
+	_, err := f.good().Check(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+	assert.Equal(t, aigatewayold.ReasonEndpointUnavailable, asFailure(t, err).Reason)
+	failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	assert.Equal(t, aigatewayold.ReasonEndpointUnavailable, failure.Reason)
 }
 
 func TestAIRelay_UpstreamStatusAndHeadersPass(t *testing.T) {
@@ -629,7 +629,7 @@ func TestAIRelay_UpstreamStatusAndHeadersPass(t *testing.T) {
 		_, _ = w.Write([]byte(`{"type":"error"}`))
 	}})
 	sink := newMemSink()
-	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
+	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
 	assert.Equal(t, http.StatusTooManyRequests, sink.status)
 	assert.Equal(t, "17", sink.header.Get("Retry-After"))
 	assert.Empty(t, sink.header.Get("Set-Cookie"))
@@ -653,7 +653,7 @@ func TestAIRelay_StreamsChunkByChunk(t *testing.T) {
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		done <- f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
+		done <- f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
 	}()
 	select {
 	case <-sink.first:
@@ -692,7 +692,7 @@ func TestAIRelay_LargeResponseKeepsEveryByte(t *testing.T) {
 	var n int64
 	sink := &hashSink{hash: hash, n: &n}
 	start := time.Now()
-	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
+	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
 	t.Logf("%d bytes in %s", n, time.Since(start))
 	assert.Equal(t, int64(total), n)
 	assert.Equal(t, want.Sum(nil), hash.Sum(nil))
@@ -719,7 +719,7 @@ func TestAIRelay_ManySmallChunks(t *testing.T) {
 		}
 	}})
 	sink := newMemSink()
-	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
+	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
 	var want strings.Builder
 	for i := range 5000 {
 		want.WriteString("data: " + strings.Repeat("x", i%50) + "\n\n")
@@ -738,7 +738,7 @@ func TestAIRelay_LargeRequestBodyInChunks(t *testing.T) {
 		got.Store(n)
 	}})
 	body := strings.Repeat("a", 3<<20+17)
-	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), newMemSink()))
+	require.NoError(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), newMemSink()))
 	assert.Equal(t, int64(len(body)), got.Load())
 }
 
@@ -746,25 +746,25 @@ func TestAIRelay_RequestAndResponseLimits(t *testing.T) {
 	t.Parallel()
 	t.Run("request too large by content length", func(t *testing.T) {
 		t.Parallel()
-		f := startRelayFixture(t, relayOptions{limits: func(l *aigateway.Limits) { l.MaxRequestBytes = 1024 }})
+		f := startRelayFixture(t, relayOptions{limits: func(l *aigatewayold.Limits) { l.MaxRequestBytes = 1024 }})
 		body := strings.Repeat("a", 2048)
-		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), newMemSink()))
-		assert.Equal(t, aigateway.ReasonRequestTooLarge, failure.Reason)
+		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages(body), strings.NewReader(body), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonRequestTooLarge, failure.Reason)
 		assert.Empty(t, f.upstreamHeaders())
 	})
 	t.Run("request too large with an unknown length", func(t *testing.T) {
 		t.Parallel()
-		f := startRelayFixture(t, relayOptions{limits: func(l *aigateway.Limits) { l.MaxRequestBytes = 1024 }})
+		f := startRelayFixture(t, relayOptions{limits: func(l *aigatewayold.Limits) { l.MaxRequestBytes = 1024 }})
 		req := postMessages("")
 		req.ContentLength = -1
-		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), req, strings.NewReader(strings.Repeat("a", 4096)), newMemSink()))
-		assert.Equal(t, aigateway.ReasonRequestTooLarge, failure.Reason)
+		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), req, strings.NewReader(strings.Repeat("a", 4096)), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonRequestTooLarge, failure.Reason)
 		assert.Empty(t, f.upstreamHeaders())
 	})
 	t.Run("response too large", func(t *testing.T) {
 		t.Parallel()
 		f := startRelayFixture(t, relayOptions{
-			limits: func(l *aigateway.Limits) { l.MaxResponseBytes = 4096 },
+			limits: func(l *aigatewayold.Limits) { l.MaxResponseBytes = 4096 },
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				for range 100 {
 					_, _ = w.Write(bytes.Repeat([]byte("z"), 1024))
@@ -772,15 +772,15 @@ func TestAIRelay_RequestAndResponseLimits(t *testing.T) {
 			},
 		})
 		sink := newMemSink()
-		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
-		assert.Equal(t, aigateway.ReasonResponseTooLarge, failure.Reason)
+		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
+		assert.Equal(t, aigatewayold.ReasonResponseTooLarge, failure.Reason)
 		assert.LessOrEqual(t, len(sink.text()), 4096)
 	})
 	t.Run("too many streams", func(t *testing.T) {
 		t.Parallel()
 		hold := make(chan struct{})
 		f := startRelayFixture(t, relayOptions{
-			limits: func(l *aigateway.Limits) { l.MaxStreamsPerRun = 1 },
+			limits: func(l *aigatewayold.Limits) { l.MaxStreamsPerRun = 1 },
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "x")
 				w.(http.Flusher).Flush()
@@ -793,18 +793,18 @@ func TestAIRelay_RequestAndResponseLimits(t *testing.T) {
 		sink := newMemSink()
 		done := make(chan error, 1)
 		go func() {
-			done <- f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
+			done <- f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
 		}()
 		<-sink.first
-		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-		assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason)
+		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonTooManyStreams, failure.Reason)
 		close(hold)
 		require.NoError(t, <-done)
 	})
 	t.Run("timeout", func(t *testing.T) {
 		t.Parallel()
 		f := startRelayFixture(t, relayOptions{
-			limits: func(l *aigateway.Limits) { l.ResponseHeaderTimeout = 200 * time.Millisecond },
+			limits: func(l *aigatewayold.Limits) { l.ResponseHeaderTimeout = 200 * time.Millisecond },
 			handler: func(_ http.ResponseWriter, r *http.Request) {
 				select {
 				case <-r.Context().Done():
@@ -812,8 +812,8 @@ func TestAIRelay_RequestAndResponseLimits(t *testing.T) {
 				}
 			},
 		})
-		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+		failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+		assert.Equal(t, aigatewayold.ReasonUpstreamTimeout, failure.Reason)
 	})
 }
 
@@ -831,12 +831,12 @@ func TestAIRelay_ClientCancelEndsTheUpstreamCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- f.good().Relay(ctx, relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
+		done <- f.good().Relay(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
 	}()
 	<-started
 	cancel()
 	failure := asFailure(t, <-done)
-	assert.Equal(t, aigateway.ReasonCanceled, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonCanceled, failure.Reason)
 	select {
 	case <-upstreamDone:
 	case <-time.After(5 * time.Second):
@@ -857,14 +857,14 @@ func TestAIRelay_LostLeaseCancelsTheOpenStream(t *testing.T) {
 	}})
 	done := make(chan error, 1)
 	go func() {
-		done <- f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
+		done <- f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
 	}()
 	<-started
 	require.NoError(t, f.leases.Delete(context.Background(), f.attemptK))
 	select {
 	case err := <-done:
 		failure := asFailure(t, err)
-		assert.Equal(t, aigateway.ReasonRelayUnavailable, failure.Reason)
+		assert.Equal(t, aigatewayold.ReasonRelayUnavailable, failure.Reason)
 		assert.Contains(t, failure.Message, "lease")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream stayed open after the lease ended")
@@ -896,7 +896,7 @@ func TestAIRelay_LeaseCheckToleratesStorageErrors(t *testing.T) {
 		sink := newMemSink()
 		done := make(chan error, 1)
 		go func() {
-			done <- f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
+			done <- f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink)
 		}()
 		<-sink.first
 		flaky.failures.Store(failures)
@@ -925,7 +925,7 @@ func TestAIRelay_LeaseCheckToleratesStorageErrors(t *testing.T) {
 		t.Parallel()
 		_, err := streamWith(t, 1000)
 		failure := asFailure(t, err)
-		assert.Equal(t, aigateway.ReasonRelayUnavailable, failure.Reason)
+		assert.Equal(t, aigatewayold.ReasonRelayUnavailable, failure.Reason)
 		assert.Contains(t, failure.Message, "lease")
 	})
 }
@@ -974,12 +974,12 @@ func TestAIRelayClient_CancelEndsABlockedUpload(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- client.Relay(ctx, relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
+		done <- client.Relay(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink())
 	}()
 	time.AfterFunc(100*time.Millisecond, cancel)
 	select {
 	case err := <-done:
-		assert.Equal(t, aigateway.ReasonCanceled, asFailure(t, err).Reason)
+		assert.Equal(t, aigatewayold.ReasonCanceled, asFailure(t, err).Reason)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request stayed open after the client went away")
 	}
@@ -992,28 +992,28 @@ func TestAIRelay_StepsOfAForeachBody(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{foreachBody: true})
 	ctx := context.Background()
-	inner := aigateway.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "inner"}
-	_, err := f.good().Check(ctx, inner, aigateway.EndpointTarget("cle1"), "claude")
+	inner := aigatewayold.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "inner"}
+	_, err := f.good().Check(ctx, inner, aigatewayold.EndpointTarget("cle1"), "claude")
 	require.NoError(t, err)
-	require.NoError(t, f.good().Relay(ctx, inner, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	require.NoError(t, f.good().Relay(ctx, inner, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
 
 	// The name code is the top-level step that names cle1, and a body step that names
 	// no endpoint.
-	_, err = f.good().Check(ctx, relayStep, aigateway.EndpointTarget("cle1"), "claude")
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+	_, err = f.good().Check(ctx, relayStep, aigatewayold.EndpointTarget("cle1"), "claude")
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 }
 
 func TestAIRelay_IdentityRefusalHasAnAuditLine(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{})
 	other := f.relayClient("worker-cert", "worker-2", f.attemptK, f.attemptI)
-	failure := asFailure(t, other.Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
-	require.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
+	failure := asFailure(t, other.Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), newMemSink()))
+	require.Equal(t, aigatewayold.ReasonEndpointForbidden, failure.Reason)
 	records := f.audit.wait(t, 1)
 	require.Len(t, records, 1)
 	assert.Empty(t, records[0].RunID, "a refusal of the identity has no run ID")
 	assert.Equal(t, "worker-2", records[0].WorkerID)
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, records[0].Reason)
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, records[0].Reason)
 	assert.Equal(t, http.StatusForbidden, records[0].Status)
 }
 
@@ -1022,7 +1022,7 @@ func TestAIRelay_SlowReaderSlowsTheProvider(t *testing.T) {
 	var written atomic.Int64
 	chunk := bytes.Repeat([]byte("q"), 64*1024)
 	f := startRelayFixture(t, relayOptions{
-		limits: func(l *aigateway.Limits) { l.IdleTimeout = 1 * time.Second },
+		limits: func(l *aigatewayold.Limits) { l.IdleTimeout = 1 * time.Second },
 		handler: func(w http.ResponseWriter, _ *http.Request) {
 			for {
 				n, err := w.Write(chunk)
@@ -1036,8 +1036,8 @@ func TestAIRelay_SlowReaderSlowsTheProvider(t *testing.T) {
 	// The sink holds the first chunk for 3 seconds, then fails: the client is gone.
 	sink := &gateSink{release: make(chan struct{})}
 	time.AfterFunc(3*time.Second, func() { close(sink.release) })
-	failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigateway.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
-	assert.Contains(t, []aigateway.Reason{aigateway.ReasonUpstreamTimeout, aigateway.ReasonCanceled, aigateway.ReasonRelayUnavailable}, failure.Reason)
+	failure := asFailure(t, f.good().Relay(context.Background(), relayStep, aigatewayold.EndpointTarget("cle1"), postMessages("{}"), strings.NewReader("{}"), sink))
+	assert.Contains(t, []aigatewayold.Reason{aigatewayold.ReasonUpstreamTimeout, aigatewayold.ReasonCanceled, aigatewayold.ReasonRelayUnavailable}, failure.Reason)
 	assert.Less(t, written.Load(), int64(200<<20), "the coordinator does not buffer without bound")
 }
 

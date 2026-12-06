@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package aigateway_test
+package aigatewayold_test
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 )
 
 const mcpToken = "mcp-token-SECRET-0123456789"
@@ -51,9 +51,9 @@ func (f *fakeMCPSource) ReadCredentials(context.Context, aiendpoint.MCPServer) (
 	return f.creds, f.readErr
 }
 
-func newMCPGateway(t *testing.T, src *fakeMCPSource, limits aigateway.Limits, audit aigateway.AuditFunc) *aigateway.Gateway {
+func newMCPGateway(t *testing.T, src *fakeMCPSource, limits aigatewayold.Limits, audit aigatewayold.AuditFunc) *aigatewayold.Gateway {
 	t.Helper()
-	g, err := aigateway.New(aigateway.Config{
+	g, err := aigatewayold.New(aigatewayold.Config{
 		Endpoints:  &fakeSource{},
 		MCPServers: src,
 		Limits:     limits,
@@ -73,10 +73,10 @@ func mcpSourceFor(url string) *fakeMCPSource {
 	}
 }
 
-func mcpRequest(method, body string) aigateway.Request {
-	return aigateway.Request{
-		Subject:       aigateway.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code", WorkerID: "w1", AttemptKey: "key-1"},
-		Target:        aigateway.MCPTarget("docs"),
+func mcpRequest(method, body string) aigatewayold.Request {
+	return aigatewayold.Request{
+		Subject:       aigatewayold.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code", WorkerID: "w1", AttemptKey: "key-1"},
+		Target:        aigatewayold.MCPTarget("docs"),
 		MCPAllow:      []string{"search"},
 		Method:        method,
 		Path:          "/mcp/docs",
@@ -105,9 +105,9 @@ func TestDoMCP_AddsTheCredentialsAndKeepsTheAllowedHeaders(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	var records []aigateway.AuditRecord
+	var records []aigatewayold.AuditRecord
 	g := newMCPGateway(t, mcpSourceFor(upstream.URL+"/server/mcp?workspace=main"), testLimits(),
-		func(_ context.Context, r aigateway.AuditRecord) { records = append(records, r) })
+		func(_ context.Context, r aigatewayold.AuditRecord) { records = append(records, r) })
 
 	body := rpcCall(1, "search")
 	req := mcpRequest(http.MethodPost, body)
@@ -161,8 +161,8 @@ func TestDoMCP_HeaderCredentials(t *testing.T) {
 	src.server.Token = nil
 	src.server.Headers = []aiendpoint.Credential{{Header: "x-api-key", Fingerprint: "aaaaaaaaaaaa"}, {Header: "x-team", Fingerprint: "bbbbbbbbbbbb"}}
 	src.creds = aiendpoint.MCPCredentials{Headers: map[string]string{"x-api-key": "value-one", "x-team": "value-two"}}
-	var records []aigateway.AuditRecord
-	g := newMCPGateway(t, src, testLimits(), func(_ context.Context, r aigateway.AuditRecord) { records = append(records, r) })
+	var records []aigatewayold.AuditRecord
+	g := newMCPGateway(t, src, testLimits(), func(_ context.Context, r aigatewayold.AuditRecord) { records = append(records, r) })
 
 	req := mcpRequest(http.MethodPost, rpcCall(1, "search"))
 	req.Header.Set("X-Api-Key", "placeholder")
@@ -206,9 +206,9 @@ func TestDoMCP_ToolOutsideAllowIsRefused(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer upstream.Close()
-	var records []aigateway.AuditRecord
+	var records []aigatewayold.AuditRecord
 	g := newMCPGateway(t, mcpSourceFor(upstream.URL), testLimits(),
-		func(_ context.Context, r aigateway.AuditRecord) { records = append(records, r) })
+		func(_ context.Context, r aigatewayold.AuditRecord) { records = append(records, r) })
 
 	sink := &recSink{}
 	require.Nil(t, g.Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(7, "delete_all")), sink))
@@ -229,7 +229,7 @@ func TestDoMCP_ToolOutsideAllowIsRefused(t *testing.T) {
 	assert.NotContains(t, sink.body(), mcpToken)
 
 	require.Len(t, records, 1)
-	assert.Equal(t, aigateway.ReasonMCPToolNotAllowed, records[0].Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPToolNotAllowed, records[0].Reason)
 	assert.Equal(t, "delete_all", records[0].Tool)
 	assert.Equal(t, http.StatusOK, records[0].Status)
 
@@ -249,7 +249,7 @@ func TestDoMCP_ToolOutsideAllowIsRefused(t *testing.T) {
 		failure := g.Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(1, tool)), sink)
 		if tool == "" {
 			require.NotNil(t, failure, "a call with no name is invalid")
-			assert.Equal(t, aigateway.ReasonMCPRequestInvalid, failure.Reason)
+			assert.Equal(t, aigatewayold.ReasonMCPRequestInvalid, failure.Reason)
 			continue
 		}
 		require.Nil(t, failure)
@@ -267,14 +267,14 @@ func TestDoMCP_RefusalEndsWithTheTotalTimeout(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
 
-	done := make(chan *aigateway.Failure, 1)
+	done := make(chan *aigatewayold.Failure, 1)
 	go func() {
 		done <- g.Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(7, "delete_all")), &blockingSink{block: block})
 	}()
 	select {
 	case failure := <-done:
 		require.NotNil(t, failure)
-		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+		assert.Equal(t, aigatewayold.ReasonUpstreamTimeout, failure.Reason)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the refusal kept its stream after the total timeout")
 	}
@@ -353,7 +353,7 @@ func TestDoMCP_RefusalIsBounded(t *testing.T) {
 	sink = &recSink{}
 	failure := g.Do(context.Background(), mcpRequest(http.MethodPost, batch), sink)
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonResponseTooLarge, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonResponseTooLarge, failure.Reason)
 	assert.Empty(t, sink.body())
 }
 
@@ -382,7 +382,7 @@ func TestDoMCP_InvalidBodiesAreRefused(t *testing.T) {
 	} {
 		failure := g.Do(context.Background(), mcpRequest(http.MethodPost, body), &recSink{})
 		require.NotNil(t, failure, name)
-		assert.Equal(t, aigateway.ReasonMCPRequestInvalid, failure.Reason, name)
+		assert.Equal(t, aigatewayold.ReasonMCPRequestInvalid, failure.Reason, name)
 	}
 	assert.Equal(t, int32(0), calls.Load(), "an invalid body never reaches the server")
 
@@ -453,7 +453,7 @@ func TestDoMCP_AmbiguousBodiesAreRefused(t *testing.T) {
 	for name, body := range tests {
 		failure := g.Do(context.Background(), mcpRequest(http.MethodPost, body), &recSink{})
 		require.NotNil(t, failure, name)
-		assert.Equal(t, aigateway.ReasonMCPRequestInvalid, failure.Reason, name)
+		assert.Equal(t, aigatewayold.ReasonMCPRequestInvalid, failure.Reason, name)
 	}
 	assert.Equal(t, int32(0), calls.Load(), "an ambiguous body never reaches the server")
 }
@@ -516,25 +516,25 @@ func TestDoMCP_RefusalsNeverCallTheServer(t *testing.T) {
 	tests := []struct {
 		name   string
 		src    *fakeMCPSource
-		mutate func(*aigateway.Request)
-		want   aigateway.Reason
+		mutate func(*aigatewayold.Request)
+		want   aigatewayold.Reason
 	}{
-		{"unknown", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonMCPUnknown, Name: "docs", Kind: "MCP server"}}, nil, aigateway.ReasonMCPServerUnknown},
-		{"forbidden", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonMCPForbidden, Name: "docs", Kind: "MCP server"}}, nil, aigateway.ReasonMCPServerForbidden},
-		{"store failed", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonUnavailable, Name: "docs"}}, nil, aigateway.ReasonEndpointUnavailable},
+		{"unknown", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonMCPUnknown, Name: "docs", Kind: "MCP server"}}, nil, aigatewayold.ReasonMCPServerUnknown},
+		{"forbidden", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonMCPForbidden, Name: "docs", Kind: "MCP server"}}, nil, aigatewayold.ReasonMCPServerForbidden},
+		{"store failed", &fakeMCPSource{resolve: &aiendpoint.Error{Reason: aiendpoint.ReasonUnavailable, Name: "docs"}}, nil, aigatewayold.ReasonEndpointUnavailable},
 		{"credentials unreadable", func() *fakeMCPSource {
 			src := mcpSourceFor(upstream.URL)
 			src.readErr = &aiendpoint.Error{Reason: aiendpoint.ReasonUnavailable, Name: "docs"}
 			return src
-		}(), nil, aigateway.ReasonEndpointUnavailable},
-		{"other path", good, func(r *aigateway.Request) { r.Path = "/mcp/docs/extra" }, aigateway.ReasonPathNotAllowed},
-		{"model path", good, func(r *aigateway.Request) { r.Path = "/v1/messages" }, aigateway.ReasonPathNotAllowed},
-		{"another server in the path", good, func(r *aigateway.Request) { r.Path = "/mcp/other" }, aigateway.ReasonMCPServerForbidden},
-		{"the bridge name", good, func(r *aigateway.Request) { r.Path = "/mcp/dagu" }, aigateway.ReasonPathNotAllowed},
-		{"query", good, func(r *aigateway.Request) { r.RawQuery = "a=b" }, aigateway.ReasonPathNotAllowed},
-		{"method", good, func(r *aigateway.Request) { r.Method = http.MethodPut }, aigateway.ReasonMethodNotAllowed},
-		{"content encoding", good, func(r *aigateway.Request) { r.Header.Set("Content-Encoding", "gzip") }, aigateway.ReasonHostNotAllowed},
-		{"declared length", good, func(r *aigateway.Request) { r.ContentLength = 1 << 30 }, aigateway.ReasonRequestTooLarge},
+		}(), nil, aigatewayold.ReasonEndpointUnavailable},
+		{"other path", good, func(r *aigatewayold.Request) { r.Path = "/mcp/docs/extra" }, aigatewayold.ReasonPathNotAllowed},
+		{"model path", good, func(r *aigatewayold.Request) { r.Path = "/v1/messages" }, aigatewayold.ReasonPathNotAllowed},
+		{"another server in the path", good, func(r *aigatewayold.Request) { r.Path = "/mcp/other" }, aigatewayold.ReasonMCPServerForbidden},
+		{"the bridge name", good, func(r *aigatewayold.Request) { r.Path = "/mcp/dagu" }, aigatewayold.ReasonPathNotAllowed},
+		{"query", good, func(r *aigatewayold.Request) { r.RawQuery = "a=b" }, aigatewayold.ReasonPathNotAllowed},
+		{"method", good, func(r *aigatewayold.Request) { r.Method = http.MethodPut }, aigatewayold.ReasonMethodNotAllowed},
+		{"content encoding", good, func(r *aigatewayold.Request) { r.Header.Set("Content-Encoding", "gzip") }, aigatewayold.ReasonHostNotAllowed},
+		{"declared length", good, func(r *aigatewayold.Request) { r.ContentLength = 1 << 30 }, aigatewayold.ReasonRequestTooLarge},
 	}
 	for _, tc := range tests {
 		req := mcpRequest(http.MethodPost, rpcCall(1, "search"))
@@ -549,14 +549,14 @@ func TestDoMCP_RefusalsNeverCallTheServer(t *testing.T) {
 	assert.Equal(t, int32(0), calls.Load())
 
 	// A process with no MCP store has no MCP gateway.
-	g, err := aigateway.New(aigateway.Config{Endpoints: &fakeSource{}, Limits: testLimits()})
+	g, err := aigatewayold.New(aigatewayold.Config{Endpoints: &fakeSource{}, Limits: testLimits()})
 	require.NoError(t, err)
 	failure := g.Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(1, "search")), &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonEndpointUnavailable, failure.Reason)
-	_, failure = g.Check(context.Background(), aigateway.Subject{DAGName: "fix-bug"}, aigateway.MCPTarget("docs"), "")
+	assert.Equal(t, aigatewayold.ReasonEndpointUnavailable, failure.Reason)
+	_, failure = g.Check(context.Background(), aigatewayold.Subject{DAGName: "fix-bug"}, aigatewayold.MCPTarget("docs"), "")
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonEndpointUnavailable, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonEndpointUnavailable, failure.Reason)
 }
 
 func TestDoMCP_BodyLimitsAndRedirect(t *testing.T) {
@@ -568,7 +568,7 @@ func TestDoMCP_BodyLimitsAndRedirect(t *testing.T) {
 	g := newMCPGateway(t, mcpSourceFor(redirects.URL), testLimits(), nil)
 	failure := g.Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(1, "search")), &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason, "a redirect is an upstream_error")
+	assert.Equal(t, aigatewayold.ReasonUpstreamError, failure.Reason, "a redirect is an upstream_error")
 
 	limits := testLimits()
 	limits.MaxRequestBytes = 64
@@ -577,7 +577,7 @@ func TestDoMCP_BodyLimitsAndRedirect(t *testing.T) {
 	req.ContentLength = -1
 	failure = newMCPGateway(t, mcpSourceFor(redirects.URL), limits, nil).Do(context.Background(), req, &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonRequestTooLarge, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonRequestTooLarge, failure.Reason)
 
 	big20 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
@@ -587,7 +587,7 @@ func TestDoMCP_BodyLimitsAndRedirect(t *testing.T) {
 	limits.MaxResponseBytes = 1024
 	failure = newMCPGateway(t, mcpSourceFor(big20.URL), limits, nil).Do(context.Background(), mcpRequest(http.MethodPost, rpcCall(1, "search")), &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonResponseTooLarge, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonResponseTooLarge, failure.Reason)
 }
 
 func TestDoMCP_SSEIsRelayedChunkByChunk(t *testing.T) {
@@ -612,7 +612,7 @@ func TestDoMCP_SSEIsRelayedChunkByChunk(t *testing.T) {
 	sink := &recSink{}
 	var once sync.Once
 	sink.onChnk = func(int) { once.Do(func() { close(first) }) }
-	done := make(chan *aigateway.Failure, 1)
+	done := make(chan *aigatewayold.Failure, 1)
 	go func() { done <- g.Do(context.Background(), mcpRequest(http.MethodGet, ""), sink) }()
 
 	select {
@@ -648,7 +648,7 @@ func TestDoMCP_CancelStopsTheServerCall(t *testing.T) {
 	g := newMCPGateway(t, mcpSourceFor(upstream.URL), testLimits(), nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan *aigateway.Failure, 1)
+	done := make(chan *aigatewayold.Failure, 1)
 	go func() { done <- g.Do(ctx, mcpRequest(http.MethodGet, ""), &recSink{}) }()
 	<-started
 	cancel()
@@ -659,7 +659,7 @@ func TestDoMCP_CancelStopsTheServerCall(t *testing.T) {
 	}
 	failure := <-done
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonCanceled, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonCanceled, failure.Reason)
 	assert.Equal(t, 0, g.OpenStreams())
 }
 
@@ -677,7 +677,7 @@ func TestDoMCP_IdleStreamEnds(t *testing.T) {
 	g := newMCPGateway(t, mcpSourceFor(upstream.URL), limits, nil)
 	failure := g.Do(context.Background(), mcpRequest(http.MethodGet, ""), &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonUpstreamTimeout, failure.Reason)
 }
 
 func TestDoMCP_StreamLimitsAreShared(t *testing.T) {
@@ -699,12 +699,12 @@ func TestDoMCP_StreamLimitsAreShared(t *testing.T) {
 	limits.MaxStreamsPerRun = 1
 	g := newMCPGateway(t, mcpSourceFor(upstream.URL), limits, nil)
 
-	done := make(chan *aigateway.Failure, 1)
+	done := make(chan *aigatewayold.Failure, 1)
 	go func() { done <- g.Do(context.Background(), mcpRequest(http.MethodGet, ""), &recSink{}) }()
 	<-started
 	failure := g.Do(context.Background(), mcpRequest(http.MethodGet, ""), &recSink{})
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonTooManyStreams, failure.Reason)
 	unblock()
 	require.Nil(t, <-done)
 }
@@ -713,37 +713,37 @@ func TestCheckMCP(t *testing.T) {
 	t.Parallel()
 	good := mcpSourceFor("https://docs.example.com/mcp")
 	g := newMCPGateway(t, good, testLimits(), nil)
-	subject := aigateway.Subject{DAGName: "fix-bug"}
+	subject := aigatewayold.Subject{DAGName: "fix-bug"}
 
-	result, failure := g.Check(context.Background(), subject, aigateway.MCPTarget("docs"), "")
+	result, failure := g.Check(context.Background(), subject, aigatewayold.MCPTarget("docs"), "")
 	require.Nil(t, failure)
 	assert.Empty(t, result.Protocol)
 
-	_, failure = g.Check(context.Background(), subject, aigateway.MCPTarget("other"), "")
+	_, failure = g.Check(context.Background(), subject, aigatewayold.MCPTarget("other"), "")
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonMCPServerUnknown, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPServerUnknown, failure.Reason)
 
 	forbidden := mcpSourceFor("https://docs.example.com/mcp")
 	forbidden.resolve = &aiendpoint.Error{Reason: aiendpoint.ReasonMCPForbidden, Name: "docs", Kind: "MCP server", Detail: "the DAG is not in the allow list"}
-	_, failure = newMCPGateway(t, forbidden, testLimits(), nil).Check(context.Background(), subject, aigateway.MCPTarget("docs"), "")
+	_, failure = newMCPGateway(t, forbidden, testLimits(), nil).Check(context.Background(), subject, aigatewayold.MCPTarget("docs"), "")
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, failure.Reason)
 }
 
 // The status of a reason of the MCP relay is the status of the table of Spec 094.
 func TestMCPReasonStatuses(t *testing.T) {
 	t.Parallel()
-	for reason, want := range map[aigateway.Reason]int{
-		aigateway.ReasonMCPServerUnknown:   http.StatusNotFound,
-		aigateway.ReasonMCPServerForbidden: http.StatusForbidden,
-		aigateway.ReasonMCPToolNotAllowed:  http.StatusOK,
-		aigateway.ReasonMCPRequestInvalid:  http.StatusBadRequest,
+	for reason, want := range map[aigatewayold.Reason]int{
+		aigatewayold.ReasonMCPServerUnknown:   http.StatusNotFound,
+		aigatewayold.ReasonMCPServerForbidden: http.StatusForbidden,
+		aigatewayold.ReasonMCPToolNotAllowed:  http.StatusOK,
+		aigatewayold.ReasonMCPRequestInvalid:  http.StatusBadRequest,
 	} {
 		assert.True(t, reason.Known(), reason)
 		assert.Equal(t, want, reason.Status(), reason)
 	}
 	// The failure of the gRPC message keeps the reason.
-	failure, ok := aigateway.ParseFailure("mcp_server_forbidden: the DAG is not in the allow list")
+	failure, ok := aigatewayold.ParseFailure("mcp_server_forbidden: the DAG is not in the allow list")
 	require.True(t, ok)
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, failure.Reason)
 }

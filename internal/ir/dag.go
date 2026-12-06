@@ -316,9 +316,10 @@ type DAG struct {
 }
 
 // DeclaresConnections reports whether d or one of its local DAGs declares
-// a connection.
+// a connection, or has llm.connection, which a harness step whose provider
+// is a reference takes only once the reference resolves.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 {
+	if len(d.Connections) > 0 || (d.LLM != nil && d.LLM.Connection != "") {
 		return true
 	}
 	for _, child := range d.LocalDAGs {

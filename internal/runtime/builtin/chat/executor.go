@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -94,7 +94,7 @@ type Executor struct {
 
 	// mcpRelay is the relay of the named MCP servers of the step. It lives for the
 	// step, and Close ends it.
-	mcpRelay *aigateway.Relay
+	mcpRelay *aigatewayold.Relay
 
 	// Tool calling support
 	toolRegistry *agenttools.ToolRegistry
@@ -141,9 +141,6 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	if err := validateStep(step); err != nil {
 		return nil, err
 	}
-	if err := refuseModelConnection(step); err != nil {
-		return nil, err
-	}
 
 	cfg := step.LLM
 
@@ -156,9 +153,10 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Parse provider type. A provider carrying a value reference only has a final
 	// value once the step runs, so leave it unparsed here and let
-	// createProviderForModel reject an unsupported value after resolution.
+	// createProviderForModel reject an unsupported value after resolution. A
+	// model on a connection takes no provider.
 	var providerType llmpkg.ProviderType
-	if !cmnvalue.HasValueReference(primaryProvider) {
+	if models[0].Connection == "" && !cmnvalue.HasValueReference(primaryProvider) {
 		var err error
 		providerType, err = llmpkg.ParseProviderType(primaryProvider)
 		if err != nil {
@@ -251,22 +249,6 @@ func (e *Executor) Close() error {
 		return nil
 	}
 	return e.mcpRelay.Close()
-}
-
-// errNoModelGateway refuses a model connection: its requests go only
-// through the model gateway of Spec 094, which this version does not run.
-var errNoModelGateway = errors.New("the model gateway is not available in this version of Dagu, so a chat.completion step cannot use a model connection yet")
-
-// refuseModelConnection fails a step that uses a model connection for any of
-// its models, before any model request, so that it never falls back to
-// another credential.
-func refuseModelConnection(step ir.Step) error {
-	for _, model := range step.LLM.GetModels() {
-		if model.Connection != "" {
-			return fmt.Errorf("step %q: connection %q: %w", step.Name, model.Connection, errNoModelGateway)
-		}
-	}
-	return nil
 }
 
 // SetStdout sets the stdout writer.
@@ -509,6 +491,9 @@ func maskSecretText(ctx context.Context) func(string) string {
 
 // Run executes the chat request.
 func (e *Executor) Run(ctx context.Context) error {
+	if err := refuseWithoutGateway(ctx, e.step); err != nil {
+		return err
+	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
 		return err
@@ -576,12 +561,24 @@ func (e *Executor) runWithModel(ctx context.Context, model ir.ModelEntry, allMes
 		effectiveCfg.Stream = new(false)
 	}
 
+	if model.Connection != "" {
+		provider, transport, err := e.connectionProvider(ctx, model.Connection)
+		if err != nil {
+			return err
+		}
+		return connectionError(model.Connection, transport, e.runProvider(ctx, provider, allMessages, effectiveCfg))
+	}
+
 	// Create provider for this model
 	provider, err := e.createProviderForModel(ctx, model, effectiveCfg)
 	if err != nil {
 		return err
 	}
+	return e.runProvider(ctx, provider, allMessages, effectiveCfg)
+}
 
+// runProvider sends the chat request of the step to provider.
+func (e *Executor) runProvider(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, effectiveCfg *ir.LLMConfig) error {
 	// A structured answer is never streamed.
 	if e.answer != nil {
 		return e.runStructuredForModel(ctx, provider, allMessages, effectiveCfg)

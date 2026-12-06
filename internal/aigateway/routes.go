@@ -9,36 +9,37 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
-// Spec 094, "Allowed requests". The relay and the coordinator refuse each request
-// that is not in the list of the protocol.
+// Spec 094, "Allowed requests". The gateway refuses each request that is not in
+// the list of the protocol.
 
 const (
-	// MaxQueryBytes is the longest query of a request.
-	MaxQueryBytes = 2048
+	// maxQueryBytes is the longest query of a request.
+	maxQueryBytes = 2048
 	// maxModelIDChars is the longest {id} of a path.
 	maxModelIDChars = 200
 )
 
 // Route names, as the audit line writes them.
 const (
-	RouteMessages        = "messages"
-	RouteCountTokens     = "count_tokens"
-	RouteChatCompletions = "chat_completions"
-	RouteResponses       = "responses"
-	RouteModels          = "models"
+	routeMessages        = "messages"
+	routeCountTokens     = "count_tokens"
+	routeChatCompletions = "chat_completions"
+	routeModels          = "models"
 )
 
-// Route is an allowed request.
-type Route struct {
+// allowedRoute is an allowed request.
+type allowedRoute struct {
 	// Name is the name of the route, for the audit line.
 	Name string
 	// Path is the path of the request, after the check.
 	Path string
 	// Query is the query after the check, with the allowed keys only.
 	Query string
+	// OneModel marks a GET of one model, whose path names it.
+	OneModel bool
 }
 
 type routeRule struct {
@@ -48,82 +49,57 @@ type routeRule struct {
 	queryKeys []string
 }
 
-// anthropicRoutes and openaiRoutes list the exact paths. The path of a model
-// has its own check.
-var (
-	anthropicRoutes = map[string]routeRule{
-		"/v1/messages":              {http.MethodPost, RouteMessages, []string{"beta"}},
-		"/v1/messages/count_tokens": {http.MethodPost, RouteCountTokens, []string{"beta"}},
-		"/v1/models":                {http.MethodGet, RouteModels, []string{"limit", "after_id", "before_id"}},
-	}
-	openaiRoutes = map[string]routeRule{
-		"/v1/chat/completions": {http.MethodPost, RouteChatCompletions, nil},
-		"/v1/responses":        {http.MethodPost, RouteResponses, nil},
-		"/v1/models":           {http.MethodGet, RouteModels, nil},
-	}
-)
-
-// MCPPathPrefix starts the path of a MCP server entry on the relay.
-const MCPPathPrefix = "/mcp/"
-
-// RouteMCP is the name of the route of the MCP relay, for the audit line.
-const RouteMCP = "mcp"
-
-// IsMCPPath reports whether the path belongs to the MCP relay.
-func IsMCPPath(path string) bool {
-	return path == "/mcp" || strings.HasPrefix(path, MCPPathPrefix)
+// routeTable is the list of one protocol: its exact paths, and the path of
+// its models list, under which the path of one model has its own check.
+type routeTable struct {
+	models string
+	rules  map[string]routeRule
 }
 
-// AllowMCP checks a request for the MCP relay against the list of Spec 095, "The
-// MCP relay": POST, GET and DELETE on /mcp/<name>, with no query and no other path.
-// It returns the name of the server entry, or a failure with the reason
-// path_not_allowed or method_not_allowed.
-func AllowMCP(method, path, rawQuery string) (string, *Failure) {
-	name, ok := strings.CutPrefix(path, MCPPathPrefix)
-	if !ok || strings.Contains(name, "/") || aiendpoint.ValidateMCPName(name) != nil {
-		return "", Fail(ReasonPathNotAllowed, "the path is not /mcp/<name>")
-	}
-	switch method {
-	case http.MethodPost, http.MethodGet, http.MethodDelete:
-	default:
-		return "", Fail(ReasonMethodNotAllowed, "the method %s is not allowed for the MCP relay", method)
-	}
-	if rawQuery != "" {
-		return "", Fail(ReasonPathNotAllowed, "the MCP relay allows no query")
-	}
-	return name, nil
+// protocolRoutes are the allowed requests of each protocol that the gateway
+// serves. The path is the path of the operation in Spec 093, "Terms", which
+// the gateway appends to the protocol's base URL.
+var protocolRoutes = map[connection.Protocol]routeTable{
+	connection.ProtocolAnthropicMessages: {models: "/v1/models", rules: map[string]routeRule{
+		"/v1/messages":              {http.MethodPost, routeMessages, []string{"beta"}},
+		"/v1/messages/count_tokens": {http.MethodPost, routeCountTokens, []string{"beta"}},
+		"/v1/models":                {http.MethodGet, routeModels, []string{"limit", "after_id", "before_id"}},
+	}},
+	connection.ProtocolOpenAIChat: {models: "/models", rules: map[string]routeRule{
+		"/chat/completions": {http.MethodPost, routeChatCompletions, nil},
+		"/models":           {http.MethodGet, routeModels, nil},
+	}},
 }
 
-// modelsPrefix starts the path of one model.
-const modelsPrefix = "/v1/models/"
-
-// Allow checks a request of a client against the list of the protocol. It
+// allow checks a request of a client against the list of the protocol. It
 // returns the route, or a failure with the reason path_not_allowed (the path or
 // the query is not in the list) or method_not_allowed (the method is not in the
-// list of the path). The path is the path that the client sent to the relay.
-func Allow(protocol aiendpoint.Protocol, method, path, rawQuery string) (Route, *Failure) {
-	routes := anthropicRoutes
-	if protocol == aiendpoint.ProtocolOpenAI {
-		routes = openaiRoutes
+// list of the path). A protocol that the gateway does not serve yet gives
+// protocol_mismatch.
+func allow(protocol connection.Protocol, method, path, rawQuery string) (allowedRoute, *Failure) {
+	table, ok := protocolRoutes[protocol]
+	if !ok {
+		return allowedRoute{}, Fail(ReasonProtocolMismatch, "the gateway serves no operation of %s yet", protocol)
 	}
-	rule, ok := routes[path]
-	if !ok && strings.HasPrefix(path, modelsPrefix) {
-		if !validModelID(strings.TrimPrefix(path, modelsPrefix)) {
-			return Route{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
+	rule, ok := table.rules[path]
+	oneModel := false
+	if id, isModel := strings.CutPrefix(path, table.models+"/"); !ok && isModel {
+		if !validModelID(id) {
+			return allowedRoute{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
 		}
-		rule, ok = routes["/v1/models"], true
+		rule, ok, oneModel = table.rules[table.models], true, true
 	}
 	if !ok {
-		return Route{}, Fail(ReasonPathNotAllowed, "the path is not in the list of the protocol %s", protocol)
+		return allowedRoute{}, Fail(ReasonPathNotAllowed, "%s %s is not an operation of %s", method, path, protocol)
 	}
 	if method != rule.method {
-		return Route{}, Fail(ReasonMethodNotAllowed, "the method %s is not allowed for this path", method)
+		return allowedRoute{}, Fail(ReasonMethodNotAllowed, "the method %s is not allowed for %s", method, path)
 	}
 	query, failure := checkQuery(rawQuery, rule.queryKeys)
 	if failure != nil {
-		return Route{}, failure
+		return allowedRoute{}, failure
 	}
-	return Route{Name: rule.name, Path: path, Query: query}, nil
+	return allowedRoute{Name: rule.name, Path: path, Query: query, OneModel: oneModel}, nil
 }
 
 // validModelID checks the {id} of the path of a model: at most 200 characters
@@ -151,8 +127,8 @@ func checkQuery(raw string, allowed []string) (string, *Failure) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) > MaxQueryBytes {
-		return "", Fail(ReasonPathNotAllowed, "the query has more than %d bytes", MaxQueryBytes)
+	if len(raw) > maxQueryBytes {
+		return "", Fail(ReasonPathNotAllowed, "the query has more than %d bytes", maxQueryBytes)
 	}
 	values, err := url.ParseQuery(raw)
 	if err != nil {
@@ -166,56 +142,28 @@ func checkQuery(raw string, allowed []string) (string, *Failure) {
 	return values.Encode(), nil
 }
 
-// UpstreamPath returns the path of the call to the provider. For the protocol
-// anthropic, the path of the request goes to the base URL as it is. For the
-// protocol openai, the first segment /v1 is removed. basePath is the path of the
-// base URL.
-func UpstreamPath(protocol aiendpoint.Protocol, basePath, requestPath string) string {
-	rest := requestPath
-	if protocol == aiendpoint.ProtocolOpenAI {
-		rest = strings.TrimPrefix(requestPath, "/v1")
-	}
-	return strings.TrimSuffix(basePath, "/") + rest
+// upstreamPath returns the path of the call to the provider: the path of the
+// request appended to basePath, the path of the base URL.
+func upstreamPath(basePath, requestPath string) string {
+	return strings.TrimSuffix(basePath, "/") + requestPath
 }
 
-// allowedRequestHeaders are the request headers that the coordinator sends to
-// the provider. The names are in canonical form.
+// allowedRequestHeaders are the request headers that the gateway sends to the
+// provider. The names are in canonical form.
 var allowedRequestHeaders = []string{
 	"Content-Type", "Accept", "User-Agent", "Anthropic-Version", "Anthropic-Beta", "Openai-Beta",
 }
 
-// allowedMCPRequestHeaders are the request headers that the coordinator sends to a
-// MCP server (Spec 095, "The MCP relay"). The names are in canonical form.
-var allowedMCPRequestHeaders = []string{
-	"Content-Type", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-Id", "User-Agent",
-}
-
-// AllowedRequestHeaders returns the request headers that reach the provider.
-func AllowedRequestHeaders() []string { return slices.Clone(allowedRequestHeaders) }
-
-// AllowedMCPRequestHeaders returns the request headers that reach a MCP server.
-func AllowedMCPRequestHeaders() []string { return slices.Clone(allowedMCPRequestHeaders) }
-
-// FilterRequestHeaders returns the headers of the allowed list. A request with
-// content-encoding gives a failure with the reason host_not_allowed: the form of
-// the request is not allowed. It returns the size of the kept headers, names and
-// values, for the limit.
-func FilterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
-	return filterHeaders(in, allowedRequestHeaders)
-}
-
-// FilterMCPRequestHeaders is FilterRequestHeaders for a request to a MCP server.
-func FilterMCPRequestHeaders(in http.Header) (http.Header, int, *Failure) {
-	return filterHeaders(in, allowedMCPRequestHeaders)
-}
-
-func filterHeaders(in http.Header, allowed []string) (http.Header, int, *Failure) {
+// filterRequestHeaders returns the headers of the allowed list. A request with
+// content-encoding gives a failure. It returns the size of the kept headers,
+// names and values, for the limit.
+func filterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
 	if in.Get("Content-Encoding") != "" {
-		return nil, 0, Fail(ReasonHostNotAllowed, "a request with content-encoding is not allowed")
+		return nil, 0, Fail(ReasonRequestNotAllowed, "a request with content-encoding is not allowed")
 	}
 	out := http.Header{}
 	size := 0
-	for _, name := range allowed {
+	for _, name := range allowedRequestHeaders {
 		for _, value := range in.Values(name) {
 			out.Add(name, value)
 			size += len(name) + len(value)
@@ -230,10 +178,10 @@ var hopByHop = []string{
 	"Transfer-Encoding", "Upgrade", "Set-Cookie",
 }
 
-// FilterResponseHeaders returns the response headers that reach the client: all
+// filterResponseHeaders returns the response headers that reach the client: all
 // but the hop-by-hop headers, the headers that connection names, set-cookie and
 // the headers that start with proxy-.
-func FilterResponseHeaders(in http.Header) http.Header {
+func filterResponseHeaders(in http.Header) http.Header {
 	named := map[string]bool{}
 	for _, value := range in.Values("Connection") {
 		for token := range strings.SplitSeq(value, ",") {

@@ -9,7 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"log/slog"
 	"maps"
 	"os"
@@ -232,7 +232,7 @@ type Handler struct {
 	connectionsEnabled        bool                               // Whether experimental_connections is on
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	workerPools               *WorkerPools                       // Labels bound to certificate identities (Spec 092)
-	aiGateway                 *aigateway.Gateway                 // Model gateway for the relay of the workers (Spec 094)
+	aiGateway                 *aigatewayold.Gateway              // Model gateway for the relay of the workers (Spec 094)
 	relayRecheckInterval      time.Duration                      // How often an open relay stream checks its lease
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
@@ -382,7 +382,7 @@ type HandlerConfig struct {
 	// AIGateway serves the calls CheckAIEndpoint and RelayAIRequest (Spec 094).
 	// Nil means that the coordinator has no gateway: a call gets the reason
 	// endpoint_unavailable.
-	AIGateway *aigateway.Gateway
+	AIGateway *aigatewayold.Gateway
 
 	// RelayRecheckInterval is how often an open relay stream checks its lease
 	// again. Zero selects 10 seconds.

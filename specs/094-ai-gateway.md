@@ -2,19 +2,42 @@
 
 ## Status
 
-Not implemented, except the dispatch rule of
-[Version Check](#version-check): a DAG that uses a model connection, in
-its steps or its local DAGs, needs the consumer `model`, which no worker
-reports yet, so no such run is dispatched to a worker. A child DAG of
-another file that a worker runs in its own process, such as one with
-`worker_selector: local`, is outside that rule: it is admitted as any
-child, and its step that uses a model connection fails at set-up. A
-local run fails that step the same way, as the Status of
-[Spec 093](093-model-connections.md#status) states.
+Partly implemented, behind the `experimental_connections` switch of
+[Spec 107](107-connections.md#status).
 
-This spec describes planned behavior. No version of Dagu runs the gateway
-yet, as [Spec 093](093-model-connections.md#status) states for model
-connections. The points that are not decided are in
+Implemented so far:
+
+- [Local Mode](#local-mode) for `chat.completion`. The process of a local
+  run is the gateway, and a chat step sends its requests to it in the
+  process, with no relay. The gateway serves the
+  [Allowed Requests](#allowed-requests) of `anthropic-messages` and
+  `openai-chat`, applies [Answers](#answers), the
+  [Failure Reasons](#failure-reasons) with their kinds, the defaults of
+  [Configuration](#configuration) as fixed limits: the stream limits
+  count every run of the process together, and each run, a child DAG run
+  in the process included, alone. The gateway's timeouts bound a chat
+  request, with no shorter timeout of the chat client,
+  [Stream, Cancel, and Backpressure](#stream-cancel-and-backpressure),
+  and writes the [Audit](#audit) line. A refusal, and an answer that
+  gives a reason, write one line to the step's stderr, and the step's
+  error names the connection and the reason.
+- The dispatch rule of [Version Check](#version-check): a DAG that uses a
+  model connection needs the consumer `model`, which no worker reports
+  yet, so no worker gets such a run. A child DAG of another file that a
+  worker runs in its own process, such as one with
+  `worker_selector: local`, is outside that rule: it is admitted as any
+  child, and its step that uses a model connection fails at set-up,
+  since a worker has no gateway.
+- For the [Open Items](#open-items) entry of a `harness.run` step whose
+  `provider` is a reference: the DAG needs the consumer `model` when the
+  step would take `llm.connection`, and the step finds its connection at
+  set-up, after the reference resolves, and fails there.
+
+Not implemented yet: the operations of `openai-responses`, the relay and
+its secret, [The RPC](#the-rpc) and the
+[Identity Checks](#identity-checks) of a step on a worker, the `ai.relay`
+keys of [Configuration](#configuration), and the gateway's use by
+`agent.run` and `harness.run`. The points that are not decided are in
 [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
@@ -251,9 +274,14 @@ adapter gives the CLI the relay address as its base URL.
   [Binding](093-model-connections.md#binding) treats as secret becomes as
   many `*` as it has bytes, in the headers and in the body. This covers
   each value as sent and in every JSON-escaped form of it, such as one with
-  `\/` or `\uXXXX` escapes. Masking holds back a
-  streamed answer by at most the length of the longest masked form less
-  one byte.
+  `\/` or `\uXXXX` escapes. The part of a base URL past its origin is
+  masked, bare and inside a URL, except a path that a preset of Spec 093
+  [Presets](093-model-connections.md#presets) publishes as the path of
+  its default base URL, such as `/v1`: such a path is public for every
+  connection, whichever preset it uses. Paths compare without a trailing
+  slash. Masking holds back a streamed answer by at most the length of the
+  longest masked form less one byte, and an answer that breaks drops the
+  bytes it holds back.
 - The gateway follows no redirect. An answer with a status 3xx fails the
   request with `upstream_error`.
 - The gateway passes the status of every other answer unchanged. It
@@ -514,7 +542,10 @@ Code repeats a 401 that lacks this header. See
   [Identity Checks](#identity-checks) against the run it holds. The checks
   1 to 3 do not apply.
 - The allowed requests, the answers, the limits, and the audit line are
-  the same as on the coordinator.
+  the same as on the coordinator. `max_streams` bounds the open streams of
+  every run of the process together.
+- The gateway reads `allowed_models` from the connection record that the
+  run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
 - The key is in the memory of the process of the run. An untrusted step is
@@ -667,8 +698,14 @@ The provider gets no request.
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+`conformance/spec094_ai_gateway` runs a `chat.completion` step that names
+a model connection in a local run against a fake provider. It asserts that
+the provider gets the key and that no answer, output, log, or file of the
+run holds it, that a model outside `allowed_models` fails the step with
+`model_not_allowed` and sends no request, and that a 401 fails the step
+with `key_rejected` and makes the connection `needs_reconnect`. Each change
+that implements a part of this spec adds its tests here and updates
+[Status](#status).
 
 The tests run the Dagu binary against a fake provider, a local HTTP server
 that records each request and serves server-sent events, and a fake CLI
@@ -698,6 +735,8 @@ Each item has a default. The default applies until the owner decides.
 | Whether Claude Code needs `count_tokens` and `GET /v1/models` through the gateway | Both served |
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
+| Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
+| Which part of a base URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
 
 ### Measured with Claude Code
 

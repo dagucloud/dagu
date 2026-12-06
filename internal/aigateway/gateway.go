@@ -13,71 +13,47 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 )
 
-// EndpointSource gives the gateway the endpoints and their keys. The type
-// *aiendpoint.Service implements it.
-type EndpointSource interface {
-	ResolveEndpoint(ctx context.Context, name, dagName, workspace string) (aiendpoint.Endpoint, error)
-	ReadKey(ctx context.Context, ep aiendpoint.Endpoint) (string, error)
+// KeySource gives the gateway the key of a model connection, with the base
+// URLs and auth forms saved with it. *broker.Broker implements it.
+type KeySource interface {
+	ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error)
+	// ModelKeyRejected reports that the provider answered 401 to the key of
+	// generation.
+	ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error
 }
 
-var _ EndpointSource = (*aiendpoint.Service)(nil)
+var _ KeySource = (*broker.Broker)(nil)
 
-// ModelChecker is the optional part of an EndpointSource that checks the model of
-// a step against the models list of its endpoint. The type *aiendpoint.Service
-// implements it. A source without it makes no model check.
-type ModelChecker interface {
-	CheckModel(ctx context.Context, ep aiendpoint.Endpoint, provider, model string) error
-}
-
-var _ ModelChecker = (*aiendpoint.Service)(nil)
-
-// MCPSource gives the gateway the MCP server entries and their credentials. The
-// type *aiendpoint.MCPService implements it.
-type MCPSource interface {
-	ResolveMCPServer(ctx context.Context, name, dagName, workspace string) (aiendpoint.MCPServer, error)
-	ReadCredentials(ctx context.Context, server aiendpoint.MCPServer) (aiendpoint.MCPCredentials, error)
-}
-
-var _ MCPSource = (*aiendpoint.MCPService)(nil)
-
-// Subject is the run and the step that make a request. The coordinator takes the
-// values from the DAG that it holds, never from the request. The local mode
-// takes them from the step that runs in the process.
+// Subject is the run and the step that make a request. The local mode takes
+// them from the step that runs in the process.
 type Subject struct {
 	RunID      string
 	DAGName    string
-	Workspace  string
 	StepName   string
 	WorkerID   string
 	AttemptKey string
 }
 
-// CheckResult is what the start check gives to the worker.
-type CheckResult struct {
-	Protocol aiendpoint.Protocol
-	// ChatType is the provider type of chat.completion for the endpoint.
-	ChatType string
-}
-
 // Request is one HTTP request of a client, after the identity checks.
 type Request struct {
 	Subject
-	// Target is the endpoint or the MCP server entry that the step names.
-	Target Target
-	// MCPAllow is the key allow of the step for a MCP target: the tools that a
-	// tools/call can name. The coordinator takes it from the DAG that it holds.
-	MCPAllow []string
+	// Connection is the model connection that the step names.
+	Connection *connection.Connection
+	// Protocol is the protocol that the step chose for the connection.
+	Protocol connection.Protocol
 	Method   string
-	// Path and RawQuery are the path and the query that the client sent to the relay.
+	// Path and RawQuery are the path and the query that the client sent.
 	Path          string
 	RawQuery      string
 	Header        http.Header
@@ -93,16 +69,15 @@ type ResponseSink interface {
 	Write(ctx context.Context, chunk []byte) error
 }
 
-// AuditRecord is the content of the audit line of one request. It never holds a
-// key, a prefix, a header value, a body or a model name.
-type AuditRecord struct {
+// auditRecord is the content of the audit line of one request. It never holds a
+// key, a header value, a body or a model name.
+type auditRecord struct {
 	RunID         string
 	DAGName       string
 	StepName      string
 	WorkerID      string
-	TargetKind    string
-	Name          string
-	Scope         string
+	Connection    string
+	Project       string
 	Method        string
 	Route         string
 	Status        int
@@ -117,68 +92,51 @@ type AuditRecord struct {
 	FirstByteMs int64
 	// started is the time of the start of the request.
 	started time.Time
-	// Fingerprint is the fingerprint of the key that the request used.
-	Fingerprint string
-	// RPCMethod and Tool are the JSON-RPC methods and the tool names of a MCP
-	// request, joined with a comma. They are empty for a model request.
-	RPCMethod string
-	Tool      string
 }
 
-// AuditFunc receives each audit record. The log line of the gateway is always
+// auditFunc receives each audit record. The log line of the gateway is always
 // written, whatever the function does.
-type AuditFunc func(ctx context.Context, record AuditRecord)
+type auditFunc func(ctx context.Context, record auditRecord)
 
 // Config configures a Gateway.
 type Config struct {
-	Endpoints EndpointSource
-	// MCPServers gives the MCP server entries. It can be nil: a request for a MCP
-	// target then fails with the reason endpoint_unavailable.
-	MCPServers MCPSource
-	Limits     Limits
-	// ProxyURL is the value of ai.upstream.proxy_url. It is empty for a direct
-	// call. The gateway never reads the variables HTTP_PROXY, HTTPS_PROXY or
-	// NO_PROXY.
-	ProxyURL string
-	Audit    AuditFunc
-	// Transport replaces the transport of the calls to the provider. A test uses
-	// it. The redirect rule and the headers do not depend on it.
-	Transport http.RoundTripper
+	Keys KeySource
+	// Limits are the limits of the gateway. The zero value takes the defaults
+	// of Spec 094.
+	Limits Limits
+	// Streams counts the open streams that Limits bound. Gateways that share
+	// one share its limits; nil gives the gateway a count of its own.
+	Streams *Streams
 }
 
-// Gateway is the code of the coordinator that checks a request, adds the key,
-// calls the provider and streams the response. The local mode runs it in the
-// process of the run.
+// Gateway checks a request, adds the key, calls the provider and streams the
+// response.
 type Gateway struct {
-	endpoints EndpointSource
-	mcp       MCPSource
-	limits    Limits
-	client    *http.Client
-	audit     AuditFunc
-	streams   *streamCounter
-	requests  atomic.Int64
+	keys    KeySource
+	limits  Limits
+	client  *http.Client
+	audit   auditFunc
+	streams *streamCounter
 }
 
-// New creates a Gateway. It checks the proxy URL.
+// New creates a Gateway.
 func New(cfg Config) (*Gateway, error) {
-	if cfg.Endpoints == nil {
-		return nil, errors.New("AI gateway: the endpoint source cannot be nil")
+	if cfg.Keys == nil {
+		return nil, errors.New("model gateway: the key source cannot be nil")
 	}
-	transport := cfg.Transport
-	if transport == nil {
-		var err error
-		transport, err = newTransport(cfg.Limits, cfg.ProxyURL)
-		if err != nil {
-			return nil, err
-		}
+	limits := cfg.Limits
+	if limits == (Limits{}) {
+		limits = defaultLimits()
+	}
+	streams := cfg.Streams
+	if streams == nil {
+		streams = NewStreams(limits)
 	}
 	return &Gateway{
-		endpoints: cfg.Endpoints,
-		mcp:       cfg.MCPServers,
-		limits:    cfg.Limits,
-		client:    newUpstreamClient(transport),
-		audit:     cfg.Audit,
-		streams:   newStreamCounter(cfg.Limits.MaxStreams, cfg.Limits.MaxStreamsPerRun),
+		keys:    cfg.Keys,
+		limits:  limits,
+		client:  newUpstreamClient(newTransport(limits)),
+		streams: streams.counter,
 	}, nil
 }
 
@@ -192,23 +150,11 @@ func newUpstreamClient(transport http.RoundTripper) *http.Client {
 	}
 }
 
-// NewUpstreamClient returns the HTTP client that the gateway uses for the calls
-// to a provider: the proxy of ai.upstream.proxy_url only, TLS verification on, no
-// compression and no redirect. The models list uses it too, so both reach the
-// provider in the same way.
-func NewUpstreamClient(limits Limits, proxyURL string) (*http.Client, error) {
-	transport, err := newTransport(limits, proxyURL)
-	if err != nil {
-		return nil, err
-	}
-	return newUpstreamClient(transport), nil
-}
-
 // newTransport builds the transport of the calls to the provider: TLS
-// verification on, no compression, the proxy of the configuration only.
-func newTransport(limits Limits, proxyURL string) (*http.Transport, error) {
+// verification on, no compression, and no proxy.
+func newTransport(limits Limits) *http.Transport {
 	dialer := &net.Dialer{Timeout: limits.ConnectTimeout, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
+	return &http.Transport{
 		// An explicit nil: the transport never reads HTTP_PROXY or NO_PROXY.
 		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
@@ -220,88 +166,19 @@ func newTransport(limits Limits, proxyURL string) (*http.Transport, error) {
 		MaxIdleConnsPerHost:   8,
 		IdleConnTimeout:       90 * time.Second,
 	}
-	if proxyURL != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return nil, errors.New("AI gateway: ai.upstream.proxy_url is not an http or https URL")
-		}
-		transport.Proxy = http.ProxyURL(parsed)
-	}
-	return transport, nil
-}
-
-// Limits returns the limits of the gateway.
-func (g *Gateway) Limits() Limits { return g.limits }
-
-// OpenStreams returns the number of streams that are open now.
-func (g *Gateway) OpenStreams() int { return g.streams.open() }
-
-// Check applies the checks 5 to 9 of Spec 094, "Identity checks", that do not
-// depend on the transport: the target exists in a scope that the DAG sees, the
-// DAG may use it and, for an endpoint, the protocol matches the client and the
-// endpoint has a key. It reads no key value.
-func (g *Gateway) Check(ctx context.Context, sub Subject, target Target, provider string) (CheckResult, *Failure) {
-	return g.CheckModel(ctx, sub, target, provider, "")
-}
-
-// CheckModel is Check with the model rule of Spec 093, "Use in a step". When model
-// is not empty, it must pass the models list of the endpoint of an endpoint target.
-func (g *Gateway) CheckModel(ctx context.Context, sub Subject, target Target, provider, model string) (CheckResult, *Failure) {
-	if target.Kind == TargetMCP {
-		return CheckResult{}, g.checkMCP(ctx, sub, target.Name)
-	}
-	ep, err := g.endpoints.ResolveEndpoint(ctx, target.Name, sub.DAGName, sub.Workspace)
-	if err != nil {
-		return CheckResult{}, FailureOf(err)
-	}
-	if provider != "" {
-		if err := ep.CheckProtocol(provider); err != nil {
-			return CheckResult{}, FailureOf(err)
-		}
-	}
-	if err := ep.CheckKey(); err != nil {
-		return CheckResult{}, FailureOf(err)
-	}
-	if checker, ok := g.endpoints.(ModelChecker); ok && model != "" {
-		if err := checker.CheckModel(ctx, ep, provider, model); err != nil {
-			return CheckResult{}, FailureOf(err)
-		}
-	}
-	result := CheckResult{Protocol: ep.Protocol}
-	if row, ok := aiendpoint.LookupPreset(ep.Preset, ep.Protocol); ok {
-		result.ChatType = row.ChatType
-	}
-	return result, nil
-}
-
-// AuditRefusal writes the audit line of a relay request that the checks before Do
-// refused, so that a refusal leaves a line as a call does. The subject can lack the
-// run ID when the refusal came from a check of the identity.
-func (g *Gateway) AuditRefusal(ctx context.Context, sub Subject, target Target, method string, failure *Failure) {
-	record := AuditRecord{
-		RunID: sub.RunID, DAGName: sub.DAGName, StepName: sub.StepName, WorkerID: sub.WorkerID,
-		TargetKind: "endpoint", Name: target.Name, Method: method,
-		Status: failure.Reason.Status(), Reason: failure.Reason,
-	}
-	if target.Kind == TargetMCP {
-		record.TargetKind, record.Route = "mcp", RouteMCP
-	}
-	g.writeAudit(ctx, record)
 }
 
 // Do carries one request to the provider. The caller made the identity checks.
-// Do resolves the endpoint again for each request, so a deleted endpoint, a new
-// allow list or a new key apply to the next request. It returns nil when the
-// whole response went to the sink. It returns a failure otherwise. A failure
-// after the call of Head means that the response is cut.
-func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failure *Failure) {
-	if req.Target.Kind == TargetMCP {
-		return g.doMCP(ctx, req, sink)
-	}
+// Do reads the key again for each request, so a new key applies to the next
+// request. It returns the reason that the provider's answer gives the attempt,
+// or "" for an answer that gives none, and nil when the whole answer went to
+// the sink. It returns a failure otherwise. A failure after the call of Head
+// means that the answer is cut.
+func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answer Reason, failure *Failure) {
 	start := time.Now()
-	record := AuditRecord{
+	record := auditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
-		TargetKind: "endpoint", Name: req.Target.Name, Method: req.Method, started: start,
+		Connection: req.Connection.Name, Project: req.Connection.Workspace, Method: req.Method, started: start,
 	}
 	defer func() {
 		record.DurationMs = time.Since(start).Milliseconds()
@@ -314,32 +191,25 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failu
 		g.writeAudit(ctx, record)
 	}()
 
-	ep, err := g.endpoints.ResolveEndpoint(ctx, req.Target.Name, req.DAGName, req.Workspace)
-	if err != nil {
-		return FailureOf(err)
-	}
-	record.Scope = ep.Scope.String()
-	record.Fingerprint = ep.KeyFingerprint
-
-	route, failure := Allow(ep.Protocol, req.Method, req.Path, req.RawQuery)
+	route, failure := allow(req.Protocol, req.Method, req.Path, req.RawQuery)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	record.Route = route.Name
-	header, headerBytes, failure := FilterRequestHeaders(req.Header)
+	header, headerBytes, failure := filterRequestHeaders(req.Header)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	if headerBytes > int(g.limits.MaxHeaderBytes) {
-		return Fail(ReasonRequestTooLarge, "the request headers have more than %d bytes", g.limits.MaxHeaderBytes)
+		return "", Fail(ReasonRequestTooLarge, "the request headers have more than %d bytes", g.limits.MaxHeaderBytes)
 	}
 	if req.ContentLength > g.limits.MaxRequestBytes {
-		return Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", g.limits.MaxRequestBytes)
+		return "", Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", g.limits.MaxRequestBytes)
 	}
 
 	release, failure := g.streams.acquire(req.AttemptKey)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	defer release()
 
@@ -350,56 +220,112 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failu
 	// The whole body is read before the call, so the call has a content-length.
 	body, failure := g.readBody(ctx, callCtx, req.Body)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	record.RequestBytes = int64(len(body))
+	if req.Method == http.MethodPost && req.Connection.Model != nil {
+		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
+			return "", failure
+		}
+	}
 
-	key, err := g.endpoints.ReadKey(callCtx, ep)
+	key, err := g.keys.ModelKey(callCtx, req.Connection)
 	if err != nil {
-		return FailureOf(err)
+		return "", failureOf(err)
 	}
-	httpReq, failure := buildUpstreamRequest(callCtx, ep, route, req.Method, header, body, key)
+	endpoint, ok := key.Credential.Endpoints[req.Protocol]
+	if !ok {
+		return "", Fail(ReasonProtocolMismatch, "connection %q does not serve %s", req.Connection.Name, req.Protocol)
+	}
+	httpReq, failure := buildUpstreamRequest(callCtx, endpoint, route, req.Method, header, body, key.Credential.Key)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 
-	return g.roundTrip(ctx, callCtx, cancel, httpReq, []string{key}, sink, &record)
+	masker := newMasker(secretParts(key.Credential))
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, masker, sink, &record)
+	switch {
+	case record.Status == http.StatusUnauthorized:
+		// A late 401 to a rotated key changes nothing: the broker compares the
+		// generation that the request read.
+		if err := g.keys.ModelKeyRejected(context.WithoutCancel(ctx), req.Connection, key.Generation); err != nil {
+			logger.Warn(ctx, "Model gateway: the rejected key was not recorded", tag.Error(err))
+		}
+		answer = ReasonKeyRejected
+	case record.Status == http.StatusNotFound && namesModel(route, body):
+		answer = ReasonModelUnknown
+	case record.Status == http.StatusTooManyRequests:
+		answer = ReasonRateLimited
+	}
+	return answer, failure
 }
 
-// roundTrip sends the call to the upstream and streams its response to the sink.
-// It does not follow a redirect: a status 3xx is an upstream_error. In an error
-// response, each copy of one of the secrets that the call carries is masked. It
-// sets the status and the number of response bytes in the audit record.
-func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, secrets []string, sink ResponseSink, record *AuditRecord) *Failure {
+// secretParts returns what masking hides in an answer: the key, and the path
+// of each base URL past its origin, which can hold a secret (Spec 093,
+// "Binding"). A path that a preset publishes as its default is public, so
+// it stays.
+func secretParts(cred connection.ModelCredential) []string {
+	parts := []string{cred.Key}
+	for _, endpoint := range cred.Endpoints {
+		u, err := url.Parse(endpoint.BaseURL)
+		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
+			continue
+		}
+		parts = append(parts, strings.TrimSuffix(u.Path, "/"), strings.TrimSuffix(u.EscapedPath(), "/"))
+	}
+	return parts
+}
+
+// roundTrip sends the call to the upstream and streams its response to the
+// sink, with each secret of masker masked in its headers and body. It does not
+// follow a redirect, and it takes no encoded answer, since masking reads the
+// bytes as sent: either is an upstream_error. It sets the status and the
+// number of response bytes in the audit record.
+func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord) *Failure {
+	origin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
 	resp, err := g.client.Do(httpReq)
 	if err != nil {
-		return g.classify(ctx, callCtx, err)
+		return g.classify(ctx, callCtx, origin, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	record.Status = resp.StatusCode
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		record.Status = 0
 		return Fail(ReasonUpstreamError, "the provider answered with the redirect status %d, which the gateway does not follow", resp.StatusCode)
 	}
-	if err := sink.Head(callCtx, resp.StatusCode, FilterResponseHeaders(resp.Header)); err != nil {
-		return g.classify(ctx, callCtx, err)
+	// A refused body still gives the attempt the reason of its status, such
+	// as the key_rejected of a compressed 401.
+	record.Status = resp.StatusCode
+	if encoded(resp.Header) {
+		return Fail(ReasonUpstreamError, "the provider answered with a content encoding other than identity, which the gateway does not take")
+	}
+	header := filterResponseHeaders(resp.Header)
+	masker.maskHeader(header)
+	if err := sink.Head(callCtx, resp.StatusCode, header); err != nil {
+		return g.classify(ctx, callCtx, origin, err)
 	}
 
-	var body io.Reader = resp.Body
-	if resp.StatusCode >= http.StatusBadRequest {
-		// Some providers quote the credential in the text of an error.
-		body = maskSecrets(resp.Body, secrets)
-	}
-	total, failure := g.copyResponse(ctx, callCtx, cancel, body, &firstByteSink{ResponseSink: sink, record: record})
+	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, maskBody(resp.Body, masker), &firstByteSink{ResponseSink: sink, record: record})
 	record.ResponseBytes = total
 	return failure
+}
+
+// encoded reports whether any content-encoding of header, on any of its
+// lines, is not identity.
+func encoded(header http.Header) bool {
+	for _, value := range header.Values("Content-Encoding") {
+		for coding := range strings.SplitSeq(value, ",") {
+			if coding = strings.TrimSpace(coding); coding != "" && !strings.EqualFold(coding, "identity") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // firstByteSink notes in the audit record the time of the first chunk that the
 // wrapped sink took.
 type firstByteSink struct {
 	ResponseSink
-	record *AuditRecord
+	record *auditRecord
 	seen   bool
 }
 
@@ -415,7 +341,7 @@ func (s *firstByteSink) Write(ctx context.Context, chunk []byte) error {
 // copyResponse reads the body of the provider in chunks and gives each chunk to
 // the sink at once. A watchdog ends the call when no byte moves for the idle
 // timeout. It returns the number of bytes that the sink took.
-func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.CancelFunc, body io.Reader, sink ResponseSink) (int64, *Failure) {
+func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.CancelFunc, origin string, body io.Reader, sink ResponseSink) (int64, *Failure) {
 	var idle atomic.Bool
 	watchdog := time.AfterFunc(g.limits.IdleTimeout, func() {
 		idle.Store(true)
@@ -423,7 +349,7 @@ func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.Canc
 	})
 	defer watchdog.Stop()
 
-	buf := make([]byte, ChunkBytes)
+	buf := make([]byte, chunkBytes)
 	var total int64
 	for {
 		n, readErr := body.Read(buf)
@@ -436,7 +362,7 @@ func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.Canc
 				if idle.Load() {
 					return total, Fail(ReasonUpstreamTimeout, "no byte moved for %s", g.limits.IdleTimeout)
 				}
-				return total, g.classify(ctx, callCtx, err)
+				return total, g.classify(ctx, callCtx, origin, err)
 			}
 			total += int64(n)
 			watchdog.Reset(g.limits.IdleTimeout)
@@ -448,14 +374,14 @@ func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.Canc
 			if idle.Load() {
 				return total, Fail(ReasonUpstreamTimeout, "no byte moved for %s", g.limits.IdleTimeout)
 			}
-			return total, g.classify(ctx, callCtx, readErr)
+			return total, g.classify(ctx, callCtx, origin, readErr)
 		}
 	}
 }
 
-// classify maps an error of the call to a failure. A parent context that ended
-// means that the client, the attempt or the lease ended the call.
-func (g *Gateway) classify(parent, call context.Context, err error) *Failure {
+// classify maps an error of the call to origin to a failure. A parent context
+// that ended means that the client or the attempt ended the call.
+func (g *Gateway) classify(parent, call context.Context, origin string, err error) *Failure {
 	switch {
 	case parent.Err() != nil:
 		return Fail(ReasonCanceled, "the request was canceled")
@@ -466,10 +392,12 @@ func (g *Gateway) classify(parent, call context.Context, err error) *Failure {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return Fail(ReasonUpstreamTimeout, "the call to the provider timed out")
 	}
-	// The client gets a fixed text: the error can name addresses of the network
-	// of the coordinator. The log of the coordinator keeps the error.
-	logger.Warn(parent, "AI gateway: the call to the upstream failed", tag.Error(err))
-	return Fail(ReasonUpstreamError, "%s", upstreamCause(err))
+	// The error names the request URL, whose path can hold a secret, so the
+	// log and the client get only the origin and a fixed cause.
+	cause := upstreamCause(err)
+	logger.Warn(parent, "Model gateway: the call to the upstream failed",
+		slog.String("reason", string(ReasonUpstreamError)), slog.String("origin", origin), slog.String("cause", cause))
+	return Fail(ReasonUpstreamError, "%s", cause)
 }
 
 // upstreamCause returns the fixed text of an error of the call to the upstream.
@@ -496,25 +424,24 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 	if r == nil {
 		return nil, nil
 	}
-	max := g.limits.MaxRequestBytes
+	limit := g.limits.MaxRequestBytes
 	type result struct {
 		data []byte
 		err  error
 	}
-	moved := make(chan struct{}, 1)
+	// lastMove is when the body last moved a byte, in Unix nanoseconds.
+	var lastMove atomic.Int64
+	lastMove.Store(time.Now().UnixNano())
 	done := make(chan result, 1)
 	go func() {
 		var buf bytes.Buffer
-		limited := io.LimitReader(r, max+1)
-		chunk := make([]byte, ChunkBytes)
+		limited := io.LimitReader(r, limit+1)
+		chunk := make([]byte, chunkBytes)
 		for {
 			n, err := limited.Read(chunk)
 			if n > 0 {
 				buf.Write(chunk[:n])
-				select {
-				case moved <- struct{}{}:
-				default:
-				}
+				lastMove.Store(time.Now().UnixNano())
 			}
 			if errors.Is(err, io.EOF) {
 				done <- result{data: buf.Bytes()}
@@ -533,34 +460,39 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 		case res := <-done:
 			if res.err != nil {
 				if call.Err() != nil {
-					return nil, g.classify(parent, call, call.Err())
+					return nil, g.classify(parent, call, "", call.Err())
 				}
 				return nil, Fail(ReasonRelayUnavailable, "the request body could not be read: %s", res.err.Error())
 			}
-			if int64(len(res.data)) > max {
-				return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", max)
+			if int64(len(res.data)) > limit {
+				return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", limit)
 			}
 			return res.data, nil
-		case <-moved:
-			idle.Reset(g.limits.IdleTimeout)
 		case <-idle.C:
+			// The timer measures from the last byte that moved, so a byte just
+			// before the deadline extends it.
+			if left := g.limits.IdleTimeout - time.Since(time.Unix(0, lastMove.Load())); left > 0 {
+				idle.Reset(left)
+				continue
+			}
 			return nil, Fail(ReasonUpstreamTimeout, "no byte of the request body came for %s", g.limits.IdleTimeout)
 		case <-call.Done():
-			return nil, g.classify(parent, call, call.Err())
+			return nil, g.classify(parent, call, "", call.Err())
 		}
 	}
 }
 
-// buildUpstreamRequest builds the call from the base URL of the endpoint, the
-// route and the headers of the allowed list. It sets the credential of the form
-// of the endpoint, and removes each credential of the client.
-func buildUpstreamRequest(ctx context.Context, ep aiendpoint.Endpoint, route Route, method string, header http.Header, body []byte, key string) (*http.Request, *Failure) {
-	target, err := url.Parse(ep.BaseURL)
+// buildUpstreamRequest builds the call from the base URL of the protocol, the
+// route and the headers of the allowed list. It sets the credential in the
+// form of the protocol's auth, and removes each credential of the client.
+func buildUpstreamRequest(ctx context.Context, endpoint connection.ModelEndpoint, route allowedRoute, method string, header http.Header, body []byte, key string) (*http.Request, *Failure) {
+	target, err := url.Parse(endpoint.BaseURL)
 	if err != nil || target.Host == "" {
-		return nil, Fail(ReasonEndpointUnavailable, "the base URL of the endpoint is not valid")
+		return nil, Fail(ReasonConnectionUnavailable, "the base URL of the connection is not valid")
 	}
-	target.Path = UpstreamPath(ep.Protocol, target.Path, route.Path)
-	target.RawPath = ""
+	// The escaped path keeps an escaped separator, such as %2F, as stored.
+	target.RawPath = upstreamPath(target.EscapedPath(), route.Path)
+	target.Path = upstreamPath(target.Path, route.Path)
 	target.RawQuery = route.Query
 	var reader io.Reader
 	if method != http.MethodGet && method != http.MethodHead {
@@ -572,15 +504,28 @@ func buildUpstreamRequest(ctx context.Context, ep aiendpoint.Endpoint, route Rou
 	}
 	httpReq.Header = header.Clone()
 	httpReq.Header.Set("Accept-Encoding", "identity")
-	aiendpoint.SetCredential(httpReq.Header, ep.Auth, key)
+	setCredential(httpReq.Header, endpoint.Auth, key)
 	return httpReq, nil
+}
+
+// setCredential sets key in the header of auth. A connection with no key
+// sends no credential.
+func setCredential(header http.Header, auth connection.Auth, key string) {
+	if key == "" {
+		return
+	}
+	switch auth {
+	case connection.AuthXAPIKey:
+		header.Set("X-Api-Key", key)
+	case connection.AuthBearer:
+		header.Set("Authorization", "Bearer "+key)
+	}
 }
 
 // writeAudit writes the audit line of a request. The line has the fields of Spec
 // 094, "Audit", and never a key.
-func (g *Gateway) writeAudit(ctx context.Context, r AuditRecord) {
-	g.requests.Add(1)
-	attrs := []slog.Attr{slog.String("action", "ai_relay_request")}
+func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
+	attrs := []slog.Attr{slog.String("action", "model_relay_request")}
 	// Spec 094, "Audit": a text field with no value is absent. The numbers
 	// are always present.
 	for _, field := range [...]struct{ key, value string }{
@@ -588,15 +533,11 @@ func (g *Gateway) writeAudit(ctx context.Context, r AuditRecord) {
 		{"dag", r.DAGName},
 		{"step", r.StepName},
 		{"worker_id", r.WorkerID},
-		{"target_kind", r.TargetKind},
-		{"target", r.Name},
-		{"scope", r.Scope},
+		{"connection", r.Connection},
+		{"project", r.Project},
 		{"method", r.Method},
 		{"route", r.Route},
 		{"reason", string(r.Reason)},
-		{"key_fingerprint", r.Fingerprint},
-		{"rpc_method", r.RPCMethod},
-		{"tool", r.Tool},
 	} {
 		if field.value != "" {
 			attrs = append(attrs, slog.String(field.key, field.value))
@@ -609,7 +550,7 @@ func (g *Gateway) writeAudit(ctx context.Context, r AuditRecord) {
 		slog.Int64("first_byte_ms", r.FirstByteMs),
 		slog.Int64("duration_ms", r.DurationMs),
 	)
-	logger.Info(ctx, "AI relay request", attrs...)
+	logger.Info(ctx, "model relay request", attrs...)
 	if g.audit != nil {
 		g.audit(ctx, r)
 	}

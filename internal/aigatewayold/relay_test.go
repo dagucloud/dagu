@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package aigateway_test
+package aigatewayold_test
 
 import (
 	"bufio"
@@ -21,24 +21,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 )
 
 // fakeClient is the Client behind a relay. It records the requests.
 type fakeClient struct {
 	mu       sync.Mutex
-	requests []aigateway.HTTPRequest
+	requests []aigatewayold.HTTPRequest
 	bodies   []string
-	steps    []aigateway.StepRef
-	targets  []aigateway.Target
-	handler  func(ctx context.Context, body io.Reader, sink aigateway.ResponseSink) error
+	steps    []aigatewayold.StepRef
+	targets  []aigatewayold.Target
+	handler  func(ctx context.Context, body io.Reader, sink aigatewayold.ResponseSink) error
 }
 
-func (f *fakeClient) Check(context.Context, aigateway.StepRef, aigateway.Target, string) (aigateway.CheckResult, error) {
-	return aigateway.CheckResult{Protocol: aiendpoint.ProtocolAnthropic}, nil
+func (f *fakeClient) Check(context.Context, aigatewayold.StepRef, aigatewayold.Target, string) (aigatewayold.CheckResult, error) {
+	return aigatewayold.CheckResult{Protocol: aiendpoint.ProtocolAnthropic}, nil
 }
 
-func (f *fakeClient) Relay(ctx context.Context, step aigateway.StepRef, target aigateway.Target, req aigateway.HTTPRequest, body io.Reader, sink aigateway.ResponseSink) error {
+func (f *fakeClient) Relay(ctx context.Context, step aigatewayold.StepRef, target aigatewayold.Target, req aigatewayold.HTTPRequest, body io.Reader, sink aigatewayold.ResponseSink) error {
 	data, _ := io.ReadAll(body)
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
@@ -59,10 +59,10 @@ func (f *fakeClient) count() int {
 	return len(f.requests)
 }
 
-func startRelay(t *testing.T, client aigateway.Client, log io.Writer) *aigateway.Relay {
+func startRelay(t *testing.T, client aigatewayold.Client, log io.Writer) *aigatewayold.Relay {
 	t.Helper()
-	relay, err := aigateway.StartRelay(context.Background(), aigateway.RelayOptions{
-		Client: client, Step: aigateway.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"},
+	relay, err := aigatewayold.StartRelay(context.Background(), aigatewayold.RelayOptions{
+		Client: client, Step: aigatewayold.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"},
 		Endpoint: "cle1", Protocol: aiendpoint.ProtocolAnthropic, Log: log,
 	})
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func startRelay(t *testing.T, client aigateway.Client, log io.Writer) *aigateway
 	return relay
 }
 
-func do(t *testing.T, relay *aigateway.Relay, method, path, body string, header http.Header) *http.Response {
+func do(t *testing.T, relay *aigatewayold.Relay, method, path, body string, header http.Header) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, relay.URL()+path, strings.NewReader(body))
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func do(t *testing.T, relay *aigateway.Relay, method, path, body string, header 
 	return resp
 }
 
-func withSecret(relay *aigateway.Relay) http.Header {
+func withSecret(relay *aigatewayold.Relay) http.Header {
 	return http.Header{"X-Api-Key": {relay.Secret()}, "Content-Type": {"application/json"}}
 }
 
@@ -196,7 +196,7 @@ func TestRelay_RefusesPathMethodAndQuery(t *testing.T) {
 }
 
 // raw sends the bytes to the relay on a TCP connection and reads the answer.
-func raw(t *testing.T, relay *aigateway.Relay, request string) (int, string) {
+func raw(t *testing.T, relay *aigatewayold.Relay, request string) (int, string) {
 	t.Helper()
 	conn, resp := send(t, relay, request)
 	defer func() { _ = conn.Close() }()
@@ -207,7 +207,7 @@ func raw(t *testing.T, relay *aigateway.Relay, request string) (int, string) {
 
 // send writes a raw request to the relay and reads the head of the response.
 // The connection stays open until the test ends.
-func send(t *testing.T, relay *aigateway.Relay, request string) (net.Conn, *http.Response) {
+func send(t *testing.T, relay *aigatewayold.Relay, request string) (net.Conn, *http.Response) {
 	t.Helper()
 	addr := strings.TrimPrefix(relay.URL(), "http://")
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
@@ -267,7 +267,7 @@ func TestRelay_EachAttemptHasItsOwnSecretAndPort(t *testing.T) {
 func TestRelay_StreamsEachChunkAtOnce(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigateway.ResponseSink) error {
+	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigatewayold.ResponseSink) error {
 		_ = sink.Head(ctx, 200, http.Header{"Content-Type": {"text/event-stream"}})
 		_ = sink.Write(ctx, []byte("event: a\n\n"))
 		select {
@@ -303,8 +303,8 @@ func TestRelay_StreamsEachChunkAtOnce(t *testing.T) {
 func TestRelay_FailureBecomesAnErrorResponse(t *testing.T) {
 	t.Parallel()
 	var log bytes.Buffer
-	client := &fakeClient{handler: func(context.Context, io.Reader, aigateway.ResponseSink) error {
-		return aigateway.Fail(aigateway.ReasonEndpointForbidden, "the DAG is not in the allow list")
+	client := &fakeClient{handler: func(context.Context, io.Reader, aigatewayold.ResponseSink) error {
+		return aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden, "the DAG is not in the allow list")
 	}}
 	relay := startRelay(t, client, &syncBuffer{b: &log})
 	resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
@@ -328,7 +328,7 @@ func newBodyTimeoutClient() *bodyTimeoutClient {
 	return &bodyTimeoutClient{released: make(chan struct{})}
 }
 
-func (c *bodyTimeoutClient) Relay(_ context.Context, _ aigateway.StepRef, _ aigateway.Target, _ aigateway.HTTPRequest, body io.Reader, _ aigateway.ResponseSink) error {
+func (c *bodyTimeoutClient) Relay(_ context.Context, _ aigatewayold.StepRef, _ aigatewayold.Target, _ aigatewayold.HTTPRequest, body io.Reader, _ aigatewayold.ResponseSink) error {
 	first := make(chan struct{})
 	go func() {
 		defer close(c.released)
@@ -337,11 +337,11 @@ func (c *bodyTimeoutClient) Relay(_ context.Context, _ aigateway.StepRef, _ aiga
 		_, _ = io.Copy(io.Discard, body)
 	}()
 	<-first
-	return aigateway.Fail(aigateway.ReasonUpstreamTimeout, "the request body moved no byte for 1m0s")
+	return aigatewayold.Fail(aigatewayold.ReasonUpstreamTimeout, "the request body moved no byte for 1m0s")
 }
 
 // stalledBody is a request that announces 10 bytes of body and sends 1.
-func stalledBody(relay *aigateway.Relay) string {
+func stalledBody(relay *aigatewayold.Relay) string {
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(relay.URL(), "http://"))
 	return "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nX-Api-Key: " + relay.Secret() +
 		"\r\nContent-Length: 10\r\n\r\n{"
@@ -354,7 +354,7 @@ func TestRelay_FailureReachesAClientThatStopsItsBody(t *testing.T) {
 	relay := startRelay(t, newBodyTimeoutClient(), nil)
 
 	status, body := raw(t, relay, stalledBody(relay))
-	assert.Equal(t, aigateway.ReasonUpstreamTimeout.Status(), status)
+	assert.Equal(t, aigatewayold.ReasonUpstreamTimeout.Status(), status)
 	assert.Contains(t, body, "upstream_timeout")
 }
 
@@ -368,7 +368,7 @@ func TestRelay_FailureEndsTheBodyRead(t *testing.T) {
 
 	conn, resp := send(t, relay, stalledBody(relay))
 	_ = resp.Body.Close()
-	assert.Equal(t, aigateway.ReasonUpstreamTimeout.Status(), resp.StatusCode)
+	assert.Equal(t, aigatewayold.ReasonUpstreamTimeout.Status(), resp.StatusCode)
 	select {
 	case <-client.released:
 	case <-time.After(3 * time.Second):
@@ -412,8 +412,8 @@ func TestRelay_RefusalReadsNoMoreOfTheBody(t *testing.T) {
 func TestRelay_RequestWithNoSecretKeepsTheReasonOfTheAttempt(t *testing.T) {
 	t.Parallel()
 	var log bytes.Buffer
-	client := &fakeClient{handler: func(context.Context, io.Reader, aigateway.ResponseSink) error {
-		return aigateway.Fail(aigateway.ReasonModelUnknown, "the models list lacks the model")
+	client := &fakeClient{handler: func(context.Context, io.Reader, aigatewayold.ResponseSink) error {
+		return aigatewayold.Fail(aigatewayold.ReasonModelUnknown, "the models list lacks the model")
 	}}
 	relay := startRelay(t, client, &syncBuffer{b: &log})
 	resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
@@ -422,7 +422,7 @@ func TestRelay_RequestWithNoSecretKeepsTheReasonOfTheAttempt(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	require.NotNil(t, relay.LastRefusal())
-	assert.Equal(t, aigateway.ReasonModelUnknown, relay.LastRefusal().Reason)
+	assert.Equal(t, aigatewayold.ReasonModelUnknown, relay.LastRefusal().Reason)
 
 	resp = do(t, relay, http.MethodPost, "/v1/x%0Aai relay: forged", `{}`, withSecret(relay))
 	_ = resp.Body.Close()
@@ -435,19 +435,19 @@ func TestRelay_RequestWithNoSecretKeepsTheReasonOfTheAttempt(t *testing.T) {
 // later does not.
 func TestRelay_RefusalHasTheRetryHeader(t *testing.T) {
 	t.Parallel()
-	for reason, retry := range map[aigateway.Reason]string{
-		aigateway.ReasonEndpointForbidden:   "false",
-		aigateway.ReasonEndpointUnknown:     "false",
-		aigateway.ReasonEndpointKeyMissing:  "false",
-		aigateway.ReasonRequestTooLarge:     "false",
-		aigateway.ReasonTooManyStreams:      "",
-		aigateway.ReasonRelayUnavailable:    "",
-		aigateway.ReasonUpstreamError:       "",
-		aigateway.ReasonUpstreamTimeout:     "",
-		aigateway.ReasonEndpointUnavailable: "",
+	for reason, retry := range map[aigatewayold.Reason]string{
+		aigatewayold.ReasonEndpointForbidden:   "false",
+		aigatewayold.ReasonEndpointUnknown:     "false",
+		aigatewayold.ReasonEndpointKeyMissing:  "false",
+		aigatewayold.ReasonRequestTooLarge:     "false",
+		aigatewayold.ReasonTooManyStreams:      "",
+		aigatewayold.ReasonRelayUnavailable:    "",
+		aigatewayold.ReasonUpstreamError:       "",
+		aigatewayold.ReasonUpstreamTimeout:     "",
+		aigatewayold.ReasonEndpointUnavailable: "",
 	} {
-		client := &fakeClient{handler: func(context.Context, io.Reader, aigateway.ResponseSink) error {
-			return aigateway.Fail(reason, "no")
+		client := &fakeClient{handler: func(context.Context, io.Reader, aigatewayold.ResponseSink) error {
+			return aigatewayold.Fail(reason, "no")
 		}}
 		relay := startRelay(t, client, nil)
 		resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
@@ -469,7 +469,7 @@ func TestRelay_RefusalHasTheRetryHeader(t *testing.T) {
 func TestRelay_WriteEndsWithTheContextOfTheCall(t *testing.T) {
 	t.Parallel()
 	ended := make(chan error, 1)
-	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigateway.ResponseSink) error {
+	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigatewayold.ResponseSink) error {
 		callCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
 		err := sink.Head(callCtx, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}})
@@ -499,10 +499,10 @@ func TestRelay_WriteEndsWithTheContextOfTheCall(t *testing.T) {
 
 func TestRelay_CutResponseBreaksTheConnection(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigateway.ResponseSink) error {
+	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigatewayold.ResponseSink) error {
 		_ = sink.Head(ctx, 200, http.Header{"Content-Type": {"text/event-stream"}})
 		_ = sink.Write(ctx, []byte("data: 1\n\n"))
-		return aigateway.Fail(aigateway.ReasonResponseTooLarge, "cut")
+		return aigatewayold.Fail(aigatewayold.ReasonResponseTooLarge, "cut")
 	}}
 	relay := startRelay(t, client, nil)
 	resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
@@ -515,13 +515,13 @@ func TestRelay_ClientDisconnectCancelsTheCall(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
 	canceled := make(chan struct{})
-	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigateway.ResponseSink) error {
+	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigatewayold.ResponseSink) error {
 		_ = sink.Head(ctx, 200, http.Header{"Content-Type": {"text/event-stream"}})
 		_ = sink.Write(ctx, []byte("data: 1\n\n"))
 		close(started)
 		<-ctx.Done()
 		close(canceled)
-		return aigateway.Fail(aigateway.ReasonCanceled, "gone")
+		return aigatewayold.Fail(aigatewayold.ReasonCanceled, "gone")
 	}}
 	relay := startRelay(t, client, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -543,15 +543,15 @@ func TestRelay_CloseEndsOpenRequestsAndTheListener(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
 	ended := make(chan struct{})
-	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigateway.ResponseSink) error {
+	client := &fakeClient{handler: func(ctx context.Context, _ io.Reader, sink aigatewayold.ResponseSink) error {
 		_ = sink.Head(ctx, 200, nil)
 		_ = sink.Write(ctx, []byte("x"))
 		close(started)
 		<-ctx.Done()
 		close(ended)
-		return aigateway.Fail(aigateway.ReasonCanceled, "closed")
+		return aigatewayold.Fail(aigatewayold.ReasonCanceled, "closed")
 	}}
-	relay, err := aigateway.StartRelay(context.Background(), aigateway.RelayOptions{
+	relay, err := aigatewayold.StartRelay(context.Background(), aigatewayold.RelayOptions{
 		Client: client, Endpoint: "cle1", Protocol: aiendpoint.ProtocolAnthropic,
 	})
 	require.NoError(t, err)
@@ -579,7 +579,7 @@ func TestRelay_CloseEndsOpenRequestsAndTheListener(t *testing.T) {
 func TestRelay_EndsWithTheContextOfTheStep(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	relay, err := aigateway.StartRelay(ctx, aigateway.RelayOptions{Client: &fakeClient{}, Protocol: aiendpoint.ProtocolAnthropic})
+	relay, err := aigatewayold.StartRelay(ctx, aigatewayold.RelayOptions{Client: &fakeClient{}, Protocol: aiendpoint.ProtocolAnthropic})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	cancel()
@@ -590,7 +590,7 @@ func TestRelay_EndsWithTheContextOfTheStep(t *testing.T) {
 
 // statusAfterStop returns the status that the relay gives after the end of its context,
 // or 0 when the connection fails.
-func statusAfterStop(relay *aigateway.Relay) int {
+func statusAfterStop(relay *aigatewayold.Relay) int {
 	time.Sleep(50 * time.Millisecond)
 	req, _ := http.NewRequest(http.MethodPost, relay.URL()+"/v1/messages", strings.NewReader("{}"))
 	req.Header.Set("X-Api-Key", relay.Secret())
@@ -604,7 +604,7 @@ func statusAfterStop(relay *aigateway.Relay) int {
 
 func TestRelay_NeedsAClient(t *testing.T) {
 	t.Parallel()
-	_, err := aigateway.StartRelay(context.Background(), aigateway.RelayOptions{})
+	_, err := aigatewayold.StartRelay(context.Background(), aigatewayold.RelayOptions{})
 	require.Error(t, err)
 	_ = fmt.Sprint
 }

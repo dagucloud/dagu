@@ -237,7 +237,7 @@ func TestDAGChangeInputValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			input, changeErr := parseChangeToolInput(json.RawMessage(test.input))
+			input, changeErr := parseChangeToolInput(json.RawMessage(test.input), false)
 			if test.wantField == "" {
 				require.Nil(t, changeErr)
 				require.Equal(t, changeModePreview, input.Mode)
@@ -433,14 +433,14 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 
 	_, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","includeDownstream":true}`,
-	))
+	), false)
 	require.NotNil(t, executeErr)
 	require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 	require.Equal(t, executeFieldStepName, executeErr.Field)
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","stepName":"build","includeDownstream":true}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.True(t, input.IncludeDownstream)
 
@@ -498,7 +498,7 @@ func TestExecuteInputValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input))
+			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input), false)
 			require.NotNil(t, executeErr)
 			require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 			require.Equal(t, test.wantField, executeErr.Field)
@@ -511,32 +511,32 @@ func TestExecuteInputDefaultsAndParams(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":{"TARGET":"orders","LIMIT":10}}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeDAG, input.TargetType)
 	require.JSONEq(t, `{"TARGET":"orders","LIMIT":10}`, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":"  KEY=value  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, "KEY=value", input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"etl","dagRunId":"run-1","params":"  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Empty(t, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"enqueue","name":"inline","spec":"steps: []"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeInlineSpec, input.TargetType)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"stop","name":"etl","dagRunId":"run-1"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeRun, input.TargetType)
 }
@@ -578,7 +578,7 @@ func TestExecuteToolSupportsProfile(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"enqueue","name":"etl","profile":"  parent-example  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, "parent-example", input.Profile)
 
@@ -781,7 +781,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 
 	const expectedURI = "dagu://runs/demo%20dag/run%2F1/steps/build%2Foutput/logs"
 	require.Equal(t, expectedURI, stepLogURI("demo dag", "run/1", "build/output"))
-	input, readErr := parseReadResourceURI(expectedURI)
+	input, readErr := parseReadResourceURI(expectedURI, false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetStepLog, input.Target)
 	require.Equal(t, "demo dag", input.Name)
@@ -793,7 +793,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 		"name":"demo dag",
 		"dagRunId":"run/1",
 		"stepName":"build/output"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, expectedURI, input.URI)
 }
@@ -803,7 +803,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 
 	valid := []string{"tail=10000", "head=10000", "offset=10001&limit=10000", "limit=10", "stream=stderr", "tail=5&stream=stdout"}
 	for _, query := range valid {
-		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.Nil(t, readErr, query)
 		require.Equal(t, readTargetStepLog, input.Target)
 		require.Equal(t, query, input.Query)
@@ -822,7 +822,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"unknown=1",
 	}
 	for _, query := range invalid {
-		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.NotNil(t, readErr, query)
 		require.Equal(t, readErrorInvalidResourceURI, readErr.Code, query)
 	}
@@ -833,7 +833,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"dagRunId":"run-1",
 		"stepName":"main",
 		"query":"tail=25&stream=stderr"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, "dagu://runs/demo/run-1/steps/main/logs?tail=25&stream=stderr", input.URI)
 
@@ -862,7 +862,7 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 			payload, err := json.Marshal(readInput{Target: readTargetDAGs, Query: test.query})
 			require.NoError(t, err)
 
-			input, readErr := parseReadToolInput(payload)
+			input, readErr := parseReadToolInput(payload, false)
 			if test.wantError {
 				require.NotNil(t, readErr)
 				require.Equal(t, readErrorInvalidToolInput, readErr.Code)
@@ -1421,23 +1421,23 @@ func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
 func TestDAGSearchInputValidation(t *testing.T) {
 	t.Parallel()
 
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetDAGSearch, input.Target)
 	require.Equal(t, "postgres", input.Search)
 	require.Equal(t, "all", input.Workspace)
 	require.Equal(t, 10, input.Limit)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readErrorInvalidToolInput, readErr.Code)
 	require.Equal(t, readFieldSearch, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldPrefix, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldQuery, readErr.Field)
 }
@@ -2050,7 +2050,7 @@ func TestForeachResourceURIs(t *testing.T) {
 		{uri: addr.subRunAddress("child").foreachItemsURI("each"), target: readTargetForeachItems, subRunID: "child", linkName: "sub_dag_run_foreach_items", queryAllow: true},
 		{uri: addr.subRunAddress("child").foreachStepLogURI("each", "0", "body"), target: readTargetStepLog, subRunID: "child", item: "0", bodyStep: "body", linkName: "sub_dag_run_foreach_step_log", queryAllow: true},
 	} {
-		input, readErr := parseReadResourceURI(tc.uri)
+		input, readErr := parseReadResourceURI(tc.uri, false)
 		require.Nil(t, readErr, tc.uri)
 		require.Equal(t, tc.target, input.Target, tc.uri)
 		require.Equal(t, "demo dag", input.Name)
@@ -2065,19 +2065,19 @@ func TestForeachResourceURIs(t *testing.T) {
 		require.Len(t, links, 1)
 		require.Equal(t, tc.linkName, links[0].name)
 
-		_, readErr = parseReadResourceURI(tc.uri + "?page=2")
+		_, readErr = parseReadResourceURI(tc.uri+"?page=2", false)
 		require.Equal(t, tc.queryAllow && tc.target == readTargetForeachItems, readErr == nil, tc.uri)
 	}
 
 	// Target mode builds the same URIs and insists on item and bodyStepName together.
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachItemsURI("each")+"?status=failed&perPage=10", input.URI)
 	query := foreachItemsQuery(input.Query)
 	require.Equal(t, "failed", query.Status)
 	require.Equal(t, 10, query.PerPage)
 
-	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`))
+	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachStepLogURI("each", "0", "body step"), input.URI)
 
@@ -2090,7 +2090,7 @@ func TestForeachResourceURIs(t *testing.T) {
 		`{"target":"foreach_items","name":"demo","dagRunId":"run-1","stepName":"each","query":"perPage=501"}`,
 		`{"target":"run","name":"demo","dagRunId":"run-1","item":"0"}`,
 	} {
-		_, readErr := parseReadToolInput(json.RawMessage(raw))
+		_, readErr := parseReadToolInput(json.RawMessage(raw), false)
 		require.NotNil(t, readErr, raw)
 		require.Equal(t, readErrorInvalidToolInput, readErr.Code, raw)
 	}

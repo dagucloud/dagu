@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -80,8 +80,8 @@ func (f *relayFixture) mcpSeen() []mcpSeen {
 	return append([]mcpSeen(nil), f.mcpRequests...)
 }
 
-func mcpPost(body string) aigateway.HTTPRequest {
-	return aigateway.HTTPRequest{
+func mcpPost(body string) aigatewayold.HTTPRequest {
+	return aigatewayold.HTTPRequest{
 		Method: http.MethodPost, Path: "/mcp/docs",
 		Header: http.Header{
 			"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
@@ -100,7 +100,7 @@ func TestAIRelayMCP_RelaysWithTheRealToken(t *testing.T) {
 	t.Parallel()
 	f := startRelayFixture(t, relayOptions{withMCP: true})
 	client := f.good()
-	docs := aigateway.MCPTarget("docs")
+	docs := aigatewayold.MCPTarget("docs")
 
 	_, err := client.Check(context.Background(), relayStep, docs, "")
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestAIRelayMCP_ToolOutsideAllowIsRefusedByTheCoordinator(t *testing.T) {
 
 	sink := newMemSink()
 	body := callBody(5, "drop_tables")
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), sink))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), sink))
 	assert.Equal(t, http.StatusOK, sink.status)
 	assert.Contains(t, sink.text(), "mcp_tool_not_allowed")
 	assert.Contains(t, sink.text(), `"id":5`)
@@ -149,14 +149,14 @@ func TestAIRelayMCP_ToolOutsideAllowIsRefusedByTheCoordinator(t *testing.T) {
 	// A batch with one refused item is refused as a whole.
 	batch := "[" + callBody(1, "search") + "," + callBody(2, "drop_tables") + "]"
 	sink = newMemSink()
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost(batch), strings.NewReader(batch), sink))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost(batch), strings.NewReader(batch), sink))
 	assert.Contains(t, sink.text(), "mcp_tool_not_allowed")
 	assert.Empty(t, f.mcpSeen())
 
 	// A body that is not JSON-RPC is refused.
 	sink = newMemSink()
-	err := client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost("hello"), strings.NewReader("hello"), sink)
-	assert.Equal(t, aigateway.ReasonMCPRequestInvalid, asFailure(t, err).Reason)
+	err := client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost("hello"), strings.NewReader("hello"), sink)
+	assert.Equal(t, aigatewayold.ReasonMCPRequestInvalid, asFailure(t, err).Reason)
 	assert.Empty(t, f.mcpSeen())
 }
 
@@ -169,22 +169,22 @@ func TestAIRelayMCP_TheWorkerCannotNameAnotherServerOrTarget(t *testing.T) {
 	body := callBody(1, "search")
 
 	// The step does not name wiki.
-	err := client.Relay(context.Background(), relayStep, aigateway.MCPTarget("wiki"), mcpPost(body), strings.NewReader(body), newMemSink())
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason)
-	_, err = client.Check(context.Background(), relayStep, aigateway.MCPTarget("wiki"), "")
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason)
+	err := client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("wiki"), mcpPost(body), strings.NewReader(body), newMemSink())
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason)
+	_, err = client.Check(context.Background(), relayStep, aigatewayold.MCPTarget("wiki"), "")
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason)
 	// The step names ghost, but no entry exists.
-	_, err = client.Check(context.Background(), relayStep, aigateway.MCPTarget("ghost"), "")
-	assert.Equal(t, aigateway.ReasonMCPServerUnknown, asFailure(t, err).Reason)
+	_, err = client.Check(context.Background(), relayStep, aigatewayold.MCPTarget("ghost"), "")
+	assert.Equal(t, aigatewayold.ReasonMCPServerUnknown, asFailure(t, err).Reason)
 	// The step "plain" names no MCP server, and an inline entry is no target.
-	_, err = client.Check(context.Background(), aigateway.StepRef{DAGName: "fix-bug", StepName: "plain"}, aigateway.MCPTarget("docs"), "")
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason)
-	_, err = client.Check(context.Background(), relayStep, aigateway.MCPTarget("inline"), "")
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason)
+	_, err = client.Check(context.Background(), aigatewayold.StepRef{DAGName: "fix-bug", StepName: "plain"}, aigatewayold.MCPTarget("docs"), "")
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason)
+	_, err = client.Check(context.Background(), relayStep, aigatewayold.MCPTarget("inline"), "")
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason)
 	// The worker of another attempt has no access.
 	other := f.relayClient("worker-cert", "worker-2", f.attemptK, f.attemptI)
-	_, err = other.Check(context.Background(), relayStep, aigateway.MCPTarget("docs"), "")
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, asFailure(t, err).Reason)
+	_, err = other.Check(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), "")
+	assert.Equal(t, aigatewayold.ReasonEndpointForbidden, asFailure(t, err).Reason)
 	assert.Empty(t, f.mcpSeen())
 }
 
@@ -194,22 +194,22 @@ func TestAIRelayMCP_ForbiddenDAGAndDeletedEntry(t *testing.T) {
 	client := f.good()
 	body := callBody(1, "search")
 
-	_, err := client.Check(context.Background(), relayStep, aigateway.MCPTarget("docs"), "")
+	_, err := client.Check(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), "")
 	failure := asFailure(t, err)
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, failure.Reason)
 	assert.Contains(t, failure.Message, "not in the allow list")
-	err = client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink())
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason)
+	err = client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink())
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason)
 	assert.Empty(t, f.mcpSeen())
 
 	// A new use rule applies to the next request, and so does a delete.
 	allow := aiendpoint.Allow{Workspaces: []string{"*"}, DAGs: []string{"fix-bug"}}
 	_, err = f.mcp.Update(context.Background(), aiendpoint.GlobalScope(), "docs", aiendpoint.MCPUpdateInput{Allow: &allow})
 	require.NoError(t, err)
-	require.NoError(t, client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink()))
+	require.NoError(t, client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink()))
 	require.NoError(t, f.mcp.Delete(context.Background(), aiendpoint.GlobalScope(), "docs"))
-	err = client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink())
-	assert.Equal(t, aigateway.ReasonMCPServerUnknown, asFailure(t, err).Reason)
+	err = client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), mcpPost(body), strings.NewReader(body), newMemSink())
+	assert.Equal(t, aigatewayold.ReasonMCPServerUnknown, asFailure(t, err).Reason)
 	assert.Len(t, f.mcpSeen(), 1)
 }
 
@@ -231,13 +231,13 @@ func TestAIRelayMCP_SSEArrivesChunkByChunkAndCancels(t *testing.T) {
 		}
 	}})
 	client := f.good()
-	req := aigateway.HTTPRequest{Method: http.MethodGet, Path: "/mcp/docs", Header: http.Header{"Accept": {"text/event-stream"}}}
+	req := aigatewayold.HTTPRequest{Method: http.MethodGet, Path: "/mcp/docs", Header: http.Header{"Accept": {"text/event-stream"}}}
 
 	// The first event arrives before the second leaves the server.
 	sink := newMemSink()
 	done := make(chan error, 1)
 	go func() {
-		done <- client.Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), req, strings.NewReader(""), sink)
+		done <- client.Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), req, strings.NewReader(""), sink)
 	}()
 	select {
 	case <-sink.first:
@@ -262,7 +262,7 @@ func TestAIRelayMCP_SSEArrivesChunkByChunkAndCancels(t *testing.T) {
 	sink = newMemSink()
 	done = make(chan error, 1)
 	go func() {
-		done <- f2.good().Relay(ctx, relayStep, aigateway.MCPTarget("docs"), req, strings.NewReader(""), sink)
+		done <- f2.good().Relay(ctx, relayStep, aigatewayold.MCPTarget("docs"), req, strings.NewReader(""), sink)
 	}()
 	<-sink.first
 	cancel()
@@ -285,11 +285,11 @@ func TestAIRelayMCP_LostLeaseCancelsTheStream(t *testing.T) {
 		<-r.Context().Done()
 		close(ended)
 	}})
-	req := aigateway.HTTPRequest{Method: http.MethodGet, Path: "/mcp/docs", Header: http.Header{"Accept": {"text/event-stream"}}}
+	req := aigatewayold.HTTPRequest{Method: http.MethodGet, Path: "/mcp/docs", Header: http.Header{"Accept": {"text/event-stream"}}}
 	sink := newMemSink()
 	done := make(chan error, 1)
 	go func() {
-		done <- f.good().Relay(context.Background(), relayStep, aigateway.MCPTarget("docs"), req, strings.NewReader(""), sink)
+		done <- f.good().Relay(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), req, strings.NewReader(""), sink)
 	}()
 	<-sink.first
 	require.NoError(t, f.leases.Delete(context.Background(), f.attemptK))
@@ -299,7 +299,7 @@ func TestAIRelayMCP_LostLeaseCancelsTheStream(t *testing.T) {
 		t.Fatal("the lost lease did not cancel the stream")
 	}
 	failure := asFailure(t, <-done)
-	assert.Equal(t, aigateway.ReasonRelayUnavailable, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonRelayUnavailable, failure.Reason)
 	assert.Contains(t, failure.Message, "lease")
 }
 
@@ -308,6 +308,6 @@ func TestAIRelayMCP_StepWithNoMCPEntryHasNoMCPTarget(t *testing.T) {
 	// The step code of this fixture has no named MCP entry.
 	f := startRelayFixture(t, relayOptions{})
 	client := f.good()
-	_, err := client.Check(context.Background(), relayStep, aigateway.MCPTarget("docs"), "")
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, asFailure(t, err).Reason, "the step names no MCP server")
+	_, err := client.Check(context.Background(), relayStep, aigatewayold.MCPTarget("docs"), "")
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, asFailure(t, err).Reason, "the step names no MCP server")
 }

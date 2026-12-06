@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
@@ -117,7 +117,7 @@ func TestAgentRunNamedMCPUsesTheRelay(t *testing.T) {
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.JSONEq(t, `{"ok":true}`, string(body))
 	require.Len(t, gateway.requests, 1)
-	assert.Equal(t, aigateway.MCPTarget("docs"), gateway.relayTargets[0])
+	assert.Equal(t, aigatewayold.MCPTarget("docs"), gateway.relayTargets[0])
 	assert.Empty(t, gateway.requests[0].Header.Get("Authorization"))
 
 	// The relay does not serve a server that the step does not name, and no model request.
@@ -135,7 +135,7 @@ func TestAgentRunNamedMCPUsesTheRelay(t *testing.T) {
 	require.NoError(t, <-done)
 
 	// The start check ran for the named entry only. The inline entry is no target.
-	assert.Equal(t, []aigateway.Target{aigateway.MCPTarget("docs")}, gateway.targets)
+	assert.Equal(t, []aigatewayold.Target{aigatewayold.MCPTarget("docs")}, gateway.targets)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), secret, "the relay secret is masked in the logs")
 	_, err = (&http.Client{Timeout: time.Second}).Post(docs.URL, "application/json", strings.NewReader("{}"))
 	assert.Error(t, err, "the relay stops at the end of the attempt")
@@ -163,7 +163,7 @@ func TestAgentRunEndpointAndNamedMCPShareTheRelay(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(run.dir, "go.1"), nil, 0o600))
 	require.NoError(t, <-done)
 
-	assert.Equal(t, []aigateway.Target{aigateway.EndpointTarget("cle1"), aigateway.MCPTarget("docs")}, gateway.targets,
+	assert.Equal(t, []aigatewayold.Target{aigatewayold.EndpointTarget("cle1"), aigatewayold.MCPTarget("docs")}, gateway.targets,
 		"the endpoint is checked first, then each MCP server")
 }
 
@@ -172,10 +172,10 @@ func TestAgentRunEndpointAndNamedMCPShareTheRelay(t *testing.T) {
 func TestAgentRunNamedMCPStartCheckFailures(t *testing.T) {
 	t.Parallel()
 
-	for _, reason := range []aigateway.Reason{aigateway.ReasonMCPServerUnknown, aigateway.ReasonMCPServerForbidden} {
+	for _, reason := range []aigatewayold.Reason{aigatewayold.ReasonMCPServerUnknown, aigatewayold.ReasonMCPServerForbidden} {
 		t.Run(string(reason), func(t *testing.T) {
 			t.Parallel()
-			gateway := &fakeGateway{checkErr: aigateway.Fail(reason, `the DAG "fix-bug" is not in the allow list`)}
+			gateway := &fakeGateway{checkErr: aigatewayold.Fail(reason, `the DAG "fix-bug" is not in the allow list`)}
 			run := newFakeClaudeRun(t, agentWithNamedMCP(), nil, streamSuccess)
 			run.wrap = withGateway(gateway)
 			err := run.run()
@@ -226,7 +226,7 @@ func TestAgentRunInlineMCPNeedsNoRelay(t *testing.T) {
 func TestAgentRunNamedMCPRefusalGivesTheReason(t *testing.T) {
 	t.Parallel()
 
-	gateway := &fakeGateway{relayErr: aigateway.Fail(aigateway.ReasonMCPServerForbidden, "the DAG is not in the allow list")}
+	gateway := &fakeGateway{relayErr: aigatewayold.Fail(aigatewayold.ReasonMCPServerForbidden, "the DAG is not in the allow list")}
 	run := newFakeClaudeRun(t, agentWithNamedMCP(), nil, `{"type":"result","subtype":"error_during_execution","is_error":true}`+"\n")
 	run.wrap = withGateway(gateway)
 	require.NoError(t, os.WriteFile(filepath.Join(run.dir, "exit.1"), []byte("1"), 0o600))

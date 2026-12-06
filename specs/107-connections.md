@@ -24,8 +24,9 @@ Implemented so far:
 - [Declared Connections](#declared-connections) for `mcp.call`'s
   `connection` and `server`, `http.request`'s `connection` with the
   origins of its literal URLs, `secrets` entries with
-  `provider: connection`, and the model connections of `chat.completion`,
-  as the Status of [Spec 093](093-model-connections.md#status) states.
+  `provider: connection`, and the model connections of `chat.completion`
+  and `harness.run`, as the Status of
+  [Spec 093](093-model-connections.md#status) states.
 - The `connection` secret provider
   ([Rules per Consumer](#rules-per-consumer)), on a local run and on a run
   on a worker. Its `options.service` must name one of the connection's
@@ -167,8 +168,8 @@ Implemented so far:
 - Provider traits ([Providers](#providers)), with every provider in
   `GET /connection-providers` and the gallery drawn from it.
 - The provider `model` with the grants `api_key` and `none`, in the API,
-  the CLI's `add model` and `rotate`, admission, and the broker, as the
-  Status of
+  the CLI's `add model` and `rotate`, admission, the broker, and the model
+  gateway of a local run, as the Status of
   [Spec 093](093-model-connections.md#status) states.
   `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`

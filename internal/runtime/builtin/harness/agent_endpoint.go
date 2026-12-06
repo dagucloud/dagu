@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -21,10 +21,10 @@ import (
 // and the relay secret. The CLI never sees the key of the provider.
 
 // reasonRelayUnavailable is the reason of a step that has no gateway to use.
-const reasonRelayUnavailable = string(aigateway.ReasonRelayUnavailable)
+const reasonRelayUnavailable = string(aigatewayold.ReasonRelayUnavailable)
 
 // stepRef returns the step as the gateway names it.
-func (a *agentHarness) stepRef(ctx context.Context) aigateway.StepRef {
+func (a *agentHarness) stepRef(ctx context.Context) aigatewayold.StepRef {
 	return agentstep.GatewayStep(ctx, a.step.Name)
 }
 
@@ -34,14 +34,14 @@ func (a *agentHarness) stepRef(ctx context.Context) aigateway.StepRef {
 // with the exit code 1, the kind error and the reason of the failure.
 func (a *agentHarness) checkTargets(ctx context.Context) error {
 	if endpoint := a.step.AgentRun.Connection; endpoint != "" {
-		result, err := a.checkTarget(ctx, aigateway.EndpointTarget(endpoint), a.step.AgentRun.Provider, a.resolvedModel())
+		result, err := a.checkTarget(ctx, aigatewayold.EndpointTarget(endpoint), a.step.AgentRun.Provider, a.resolvedModel())
 		if err != nil {
 			return err
 		}
 		a.relayProtocol = result.Protocol
 	}
 	for _, name := range a.step.AIMCPServers() {
-		if _, err := a.checkTarget(ctx, aigateway.MCPTarget(name), "", ""); err != nil {
+		if _, err := a.checkTarget(ctx, aigatewayold.MCPTarget(name), "", ""); err != nil {
 			return err
 		}
 	}
@@ -60,16 +60,16 @@ func (a *agentHarness) resolvedModel() string {
 
 // checkTarget calls the start check of the gateway for one target. A model that is
 // not empty also passes the model rule of Spec 093, "Use in a step".
-func (a *agentHarness) checkTarget(ctx context.Context, target aigateway.Target, provider, model string) (aigateway.CheckResult, error) {
-	client := aigateway.ClientFrom(ctx)
+func (a *agentHarness) checkTarget(ctx context.Context, target aigatewayold.Target, provider, model string) (aigatewayold.CheckResult, error) {
+	client := aigatewayold.ClientFrom(ctx)
 	if client == nil {
-		return aigateway.CheckResult{}, executor.NewAgentError(ir.AgentKindError, 1, reasonRelayUnavailable,
+		return aigatewayold.CheckResult{}, executor.NewAgentError(ir.AgentKindError, 1, reasonRelayUnavailable,
 			fmt.Errorf("step %q: %s: %s: this process has no AI gateway", a.step.Name, target, reasonRelayUnavailable))
 	}
-	result, err := aigateway.CheckStart(ctx, client, a.stepRef(ctx), target, provider, model)
+	result, err := aigatewayold.CheckStart(ctx, client, a.stepRef(ctx), target, provider, model)
 	if err != nil {
-		failure := aigateway.FailureOf(err)
-		return aigateway.CheckResult{}, executor.NewAgentError(ir.AgentKindError, 1, string(failure.Reason),
+		failure := aigatewayold.FailureOf(err)
+		return aigatewayold.CheckResult{}, executor.NewAgentError(ir.AgentKindError, 1, string(failure.Reason),
 			fmt.Errorf("step %q: %s: %s", a.step.Name, target, failure))
 	}
 	return result, nil
@@ -77,9 +77,9 @@ func (a *agentHarness) checkTarget(ctx context.Context, target aigateway.Target,
 
 // startRelay starts the relay of one attempt. It serves the endpoint of the step,
 // if any, and the named MCP servers of the step.
-func (a *agentHarness) startRelay(ctx context.Context) (*aigateway.Relay, error) {
-	return aigateway.StartRelay(ctx, aigateway.RelayOptions{
-		Client:     aigateway.ClientFrom(ctx),
+func (a *agentHarness) startRelay(ctx context.Context) (*aigatewayold.Relay, error) {
+	return aigatewayold.StartRelay(ctx, aigatewayold.RelayOptions{
+		Client:     aigatewayold.ClientFrom(ctx),
 		Step:       a.stepRef(ctx),
 		Endpoint:   a.step.AgentRun.Connection,
 		Protocol:   a.relayProtocol,
@@ -140,7 +140,7 @@ func loopbackNoProxy(env []string) []string {
 
 // relayRefusal returns the last refusal of the relay, or nil when the attempt has
 // no relay or the relay refused nothing.
-func relayRefusal(relay *aigateway.Relay) *aigateway.Failure {
+func relayRefusal(relay *aigatewayold.Relay) *aigatewayold.Failure {
 	if relay == nil {
 		return nil
 	}

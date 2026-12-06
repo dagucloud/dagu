@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
@@ -88,10 +88,10 @@ type AIRelayRun struct {
 	AttemptID  string
 }
 
-// NewAIRelayClient returns the aigateway.Client of a worker. It sends the calls
+// NewAIRelayClient returns the aigatewayold.Client of a worker. It sends the calls
 // to the coordinator that owns the task. It returns nil when the client has no
 // call of the relay.
-func NewAIRelayClient(client Client, owner serviceregistry.HostInfo, run AIRelayRun) aigateway.Client {
+func NewAIRelayClient(client Client, owner serviceregistry.HostInfo, run AIRelayRun) aigatewayold.Client {
 	capable, ok := client.(AIRelayCapableClient)
 	if !ok {
 		return nil
@@ -99,8 +99,8 @@ func NewAIRelayClient(client Client, owner serviceregistry.HostInfo, run AIRelay
 	return NewAIRelayClientOver(capable, owner, run)
 }
 
-// NewAIRelayClientOver returns the aigateway.Client over the calls of the relay.
-func NewAIRelayClientOver(client AIRelayCapableClient, owner serviceregistry.HostInfo, run AIRelayRun) aigateway.Client {
+// NewAIRelayClientOver returns the aigatewayold.Client over the calls of the relay.
+func NewAIRelayClientOver(client AIRelayCapableClient, owner serviceregistry.HostInfo, run AIRelayRun) aigatewayold.Client {
 	return &grpcRelayClient{client: client, owner: owner, run: run}
 }
 
@@ -110,13 +110,13 @@ type grpcRelayClient struct {
 	run    AIRelayRun
 }
 
-// Check implements aigateway.Client.
-func (c *grpcRelayClient) Check(ctx context.Context, step aigateway.StepRef, target aigateway.Target, provider string) (aigateway.CheckResult, error) {
+// Check implements aigatewayold.Client.
+func (c *grpcRelayClient) Check(ctx context.Context, step aigatewayold.StepRef, target aigatewayold.Target, provider string) (aigatewayold.CheckResult, error) {
 	return c.CheckModel(ctx, step, target, provider, "")
 }
 
-// CheckModel implements aigateway.ModelClient.
-func (c *grpcRelayClient) CheckModel(ctx context.Context, step aigateway.StepRef, target aigateway.Target, provider, model string) (aigateway.CheckResult, error) {
+// CheckModel implements aigatewayold.ModelClient.
+func (c *grpcRelayClient) CheckModel(ctx context.Context, step aigatewayold.StepRef, target aigatewayold.Target, provider, model string) (aigatewayold.CheckResult, error) {
 	resp, err := c.client.CheckAIEndpointTo(ctx, c.owner, &coordinatorv1.CheckAIEndpointRequest{
 		WorkerId:   c.run.WorkerID,
 		AttemptKey: c.run.AttemptKey,
@@ -128,36 +128,36 @@ func (c *grpcRelayClient) CheckModel(ctx context.Context, step aigateway.StepRef
 		Model:      model,
 	})
 	if err != nil {
-		return aigateway.CheckResult{}, statusFailure(err)
+		return aigatewayold.CheckResult{}, statusFailure(err)
 	}
-	return aigateway.CheckResult{Protocol: aiendpoint.Protocol(resp.GetProtocol()), ChatType: resp.GetChatType()}, nil
+	return aigatewayold.CheckResult{Protocol: aiendpoint.Protocol(resp.GetProtocol()), ChatType: resp.GetChatType()}, nil
 }
 
 // statusFailure turns the error of a call into a failure of the gateway. A message
 // that starts with a reason keeps it. A denial of the identity is
 // endpoint_forbidden. Another error means that the coordinator is out of reach.
-func statusFailure(err error) *aigateway.Failure {
+func statusFailure(err error) *aigatewayold.Failure {
 	st, ok := status.FromError(err)
 	if !ok {
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the coordinator is out of reach: %s", err.Error())
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the coordinator is out of reach: %s", err.Error())
 	}
-	if failure, ok := aigateway.ParseFailure(st.Message()); ok {
+	if failure, ok := aigatewayold.ParseFailure(st.Message()); ok {
 		return failure
 	}
 	switch st.Code() { //nolint:exhaustive // the other codes mean that the relay is not available
 	case codes.PermissionDenied:
-		return aigateway.Fail(aigateway.ReasonEndpointForbidden, "%s", st.Message())
+		return aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden, "%s", st.Message())
 	case codes.Unimplemented:
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the coordinator has no AI relay: update the coordinator")
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the coordinator has no AI relay: update the coordinator")
 	case codes.Canceled:
-		return aigateway.Fail(aigateway.ReasonCanceled, "the request was canceled")
+		return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the request was canceled")
 	}
-	return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the coordinator refused the call (%s): %s", st.Code(), st.Message())
+	return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the coordinator refused the call (%s): %s", st.Code(), st.Message())
 }
 
-// Relay implements aigateway.Client: it sends the request over one stream and
+// Relay implements aigatewayold.Client: it sends the request over one stream and
 // gives the response to the sink.
-func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, target aigateway.Target, req aigateway.HTTPRequest, body io.Reader, sink aigateway.ResponseSink) error {
+func (c *grpcRelayClient) Relay(ctx context.Context, step aigatewayold.StepRef, target aigatewayold.Target, req aigatewayold.HTTPRequest, body io.Reader, sink aigatewayold.ResponseSink) error {
 	// The stream outlives the context of the request by one message: the
 	// RelayCancel that tells the coordinator that the client went away.
 	streamCtx, cancelStream := context.WithCancel(context.WithoutCancel(ctx))
@@ -205,9 +205,9 @@ func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, tar
 	opening, err := c.client.RelayAIRequestTo(streamCtx, c.owner)
 	if err != nil {
 		if ctx.Err() != nil {
-			return aigateway.Fail(aigateway.ReasonCanceled, "the request was canceled")
+			return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the request was canceled")
 		}
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the relay cannot reach the coordinator: %s", err.Error())
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the relay cannot reach the coordinator: %s", err.Error())
 	}
 	stream = opening
 	close(opened)
@@ -231,7 +231,7 @@ func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, tar
 	// A coordinator with no relay ends the stream at once. The send then returns
 	// io.EOF, and the receive below reads the status that tells why.
 	if err := send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Open{Open: open}}); err != nil && !errors.Is(err, io.EOF) {
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the relay cannot send to the coordinator: %s", err.Error())
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the relay cannot send to the coordinator: %s", err.Error())
 	}
 
 	first, err := stream.Recv()
@@ -245,11 +245,11 @@ func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, tar
 	case first.GetAccepted() != nil:
 		maxRequest = first.GetAccepted().GetMaxRequestBytes()
 	default:
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the coordinator sent an unexpected first message")
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the coordinator sent an unexpected first message")
 	}
 	if maxRequest > 0 && req.ContentLength > maxRequest {
 		_ = send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Cancel{Cancel: &coordinatorv1.RelayCancel{}}})
-		return aigateway.Fail(aigateway.ReasonRequestTooLarge, "the request body has more than %d bytes", maxRequest)
+		return aigatewayold.Fail(aigatewayold.ReasonRequestTooLarge, "the request body has more than %d bytes", maxRequest)
 	}
 
 	// The body goes up while the loop below reads the answer. An error of the
@@ -275,14 +275,14 @@ func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, tar
 		switch kind := msg.GetKind().(type) {
 		case *coordinatorv1.RelayServerMessage_Head:
 			if err := sink.Head(ctx, int(kind.Head.GetStatus()), relayHeaders(kind.Head.GetHeaders())); err != nil {
-				return aigateway.Fail(aigateway.ReasonCanceled, "the client went away")
+				return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the client went away")
 			}
 		case *coordinatorv1.RelayServerMessage_Body:
-			if proto.Size(msg) > aigateway.MaxMessageBytes {
-				return aigateway.Fail(aigateway.ReasonResponseTooLarge, "a message of the response is too large")
+			if proto.Size(msg) > aigatewayold.MaxMessageBytes {
+				return aigatewayold.Fail(aigatewayold.ReasonResponseTooLarge, "a message of the response is too large")
 			}
 			if err := sink.Write(ctx, kind.Body.GetData()); err != nil {
-				return aigateway.Fail(aigateway.ReasonCanceled, "the client went away")
+				return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the client went away")
 			}
 		case *coordinatorv1.RelayServerMessage_Error:
 			return relayErrorFailure(kind.Error)
@@ -297,7 +297,7 @@ func (c *grpcRelayClient) Relay(ctx context.Context, step aigateway.StepRef, tar
 // stops with no error when the coordinator has ended the stream: the receive
 // loop reads the answer of the coordinator.
 func uploadBody(body io.Reader, max int64, send func(*coordinatorv1.RelayClientMessage) error) error {
-	buf := make([]byte, aigateway.ChunkBytes)
+	buf := make([]byte, aigatewayold.ChunkBytes)
 	var total int64
 	for {
 		n := 0
@@ -310,7 +310,7 @@ func uploadBody(body io.Reader, max int64, send func(*coordinatorv1.RelayClientM
 		if n > 0 {
 			total += int64(n)
 			if max > 0 && total > max {
-				return &aigateway.Failure{Reason: aigateway.ReasonRequestTooLarge, Message: fmt.Sprintf("the request body has more than %d bytes", max)}
+				return &aigatewayold.Failure{Reason: aigatewayold.ReasonRequestTooLarge, Message: fmt.Sprintf("the request body has more than %d bytes", max)}
 			}
 			data := append([]byte(nil), buf[:n]...)
 			if err := send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Body{Body: &coordinatorv1.RelayBody{Data: data}}}); err != nil {
@@ -335,31 +335,31 @@ func ignoreStreamEnd(err error) error {
 	return err
 }
 
-func uploadFailure(err error) *aigateway.Failure {
-	if failure, ok := errors.AsType[*aigateway.Failure](err); ok {
+func uploadFailure(err error) *aigatewayold.Failure {
+	if failure, ok := errors.AsType[*aigatewayold.Failure](err); ok {
 		return failure
 	}
-	return aigateway.Fail(aigateway.ReasonCanceled, "the request body could not be read: %s", err.Error())
+	return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the request body could not be read: %s", err.Error())
 }
 
 // recvFailure maps the error of the stream. A context that ended means that the
 // client went away.
-func (c *grpcRelayClient) recvFailure(ctx context.Context, err error) *aigateway.Failure {
+func (c *grpcRelayClient) recvFailure(ctx context.Context, err error) *aigatewayold.Failure {
 	if ctx.Err() != nil {
-		return aigateway.Fail(aigateway.ReasonCanceled, "the request was canceled")
+		return aigatewayold.Fail(aigatewayold.ReasonCanceled, "the request was canceled")
 	}
 	if errors.Is(err, io.EOF) {
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the coordinator closed the stream with no response")
+		return aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the coordinator closed the stream with no response")
 	}
 	return statusFailure(err)
 }
 
-func relayErrorFailure(e *coordinatorv1.RelayError) *aigateway.Failure {
-	reason := aigateway.Reason(e.GetReason())
+func relayErrorFailure(e *coordinatorv1.RelayError) *aigatewayold.Failure {
+	reason := aigatewayold.Reason(e.GetReason())
 	if !reason.Known() {
-		return aigateway.Fail(aigateway.ReasonUpstreamError, "the coordinator failed the request with an unknown reason: %s", e.GetMessage())
+		return aigatewayold.Fail(aigatewayold.ReasonUpstreamError, "the coordinator failed the request with an unknown reason: %s", e.GetMessage())
 	}
-	return &aigateway.Failure{Reason: reason, Message: e.GetMessage()}
+	return &aigatewayold.Failure{Reason: reason, Message: e.GetMessage()}
 }
 
 func relayHeaders(in []*coordinatorv1.RelayHeader) http.Header {

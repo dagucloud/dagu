@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
@@ -31,28 +31,28 @@ type fakeGateway struct {
 	mu       sync.Mutex
 	checkErr error
 	relayErr error
-	steps    []aigateway.StepRef
-	targets  []aigateway.Target
+	steps    []aigatewayold.StepRef
+	targets  []aigatewayold.Target
 	provider string
 	// model is the model of the last start check, and modelChecks counts the checks
 	// that carried a model.
 	model       string
 	modelChecks int
-	requests    []aigateway.HTTPRequest
+	requests    []aigatewayold.HTTPRequest
 	// relayTargets are the targets of the requests that the relay carried.
-	relayTargets []aigateway.Target
+	relayTargets []aigatewayold.Target
 }
 
-func (g *fakeGateway) Check(ctx context.Context, step aigateway.StepRef, target aigateway.Target, provider string) (aigateway.CheckResult, error) {
+func (g *fakeGateway) Check(ctx context.Context, step aigatewayold.StepRef, target aigatewayold.Target, provider string) (aigatewayold.CheckResult, error) {
 	return g.checkWith(step, target, provider, "")
 }
 
-// CheckModel makes the gateway a aigateway.ModelClient.
-func (g *fakeGateway) CheckModel(_ context.Context, step aigateway.StepRef, target aigateway.Target, provider, model string) (aigateway.CheckResult, error) {
+// CheckModel makes the gateway a aigatewayold.ModelClient.
+func (g *fakeGateway) CheckModel(_ context.Context, step aigatewayold.StepRef, target aigatewayold.Target, provider, model string) (aigatewayold.CheckResult, error) {
 	return g.checkWith(step, target, provider, model)
 }
 
-func (g *fakeGateway) checkWith(step aigateway.StepRef, target aigateway.Target, provider, model string) (aigateway.CheckResult, error) {
+func (g *fakeGateway) checkWith(step aigatewayold.StepRef, target aigatewayold.Target, provider, model string) (aigatewayold.CheckResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.model = model
@@ -63,12 +63,12 @@ func (g *fakeGateway) checkWith(step aigateway.StepRef, target aigateway.Target,
 	g.targets = append(g.targets, target)
 	g.provider = provider
 	if g.checkErr != nil {
-		return aigateway.CheckResult{}, g.checkErr
+		return aigatewayold.CheckResult{}, g.checkErr
 	}
-	return aigateway.CheckResult{Protocol: aiendpoint.ProtocolAnthropic}, nil
+	return aigatewayold.CheckResult{Protocol: aiendpoint.ProtocolAnthropic}, nil
 }
 
-func (g *fakeGateway) Relay(ctx context.Context, _ aigateway.StepRef, target aigateway.Target, req aigateway.HTTPRequest, body io.Reader, sink aigateway.ResponseSink) error {
+func (g *fakeGateway) Relay(ctx context.Context, _ aigatewayold.StepRef, target aigatewayold.Target, req aigatewayold.HTTPRequest, body io.Reader, sink aigatewayold.ResponseSink) error {
 	_, _ = io.Copy(io.Discard, body)
 	g.mu.Lock()
 	g.requests = append(g.requests, req)
@@ -84,8 +84,8 @@ func (g *fakeGateway) Relay(ctx context.Context, _ aigateway.StepRef, target aig
 	return sink.Write(ctx, []byte(`{"ok":true}`))
 }
 
-func withGateway(g aigateway.Client) func(context.Context) context.Context {
-	return func(ctx context.Context) context.Context { return aigateway.WithClient(ctx, g) }
+func withGateway(g aigatewayold.Client) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context { return aigatewayold.WithClient(ctx, g) }
 }
 
 func agentWithEndpoint() ir.AgentRun {
@@ -138,13 +138,13 @@ func TestAgentRunEndpointNeedsAGateway(t *testing.T) {
 func TestAgentRunEndpointStartCheckFailures(t *testing.T) {
 	t.Parallel()
 
-	for _, reason := range []aigateway.Reason{
-		aigateway.ReasonEndpointUnknown, aigateway.ReasonEndpointForbidden,
-		aigateway.ReasonEndpointProtocolMismatch, aigateway.ReasonEndpointKeyMissing,
+	for _, reason := range []aigatewayold.Reason{
+		aigatewayold.ReasonEndpointUnknown, aigatewayold.ReasonEndpointForbidden,
+		aigatewayold.ReasonEndpointProtocolMismatch, aigatewayold.ReasonEndpointKeyMissing,
 	} {
 		t.Run(string(reason), func(t *testing.T) {
 			t.Parallel()
-			gateway := &fakeGateway{checkErr: aigateway.Fail(reason, `the DAG "fix-bug" is not in the allow list`)}
+			gateway := &fakeGateway{checkErr: aigatewayold.Fail(reason, `the DAG "fix-bug" is not in the allow list`)}
 			run := newFakeClaudeRun(t, agentWithEndpoint(), nil, streamSuccess)
 			run.wrap = withGateway(gateway)
 			err := run.run()
@@ -174,7 +174,7 @@ func TestAgentRunEndpointCLIEnvironment(t *testing.T) {
 
 	gateway := &fakeGateway{}
 	run := newFakeClaudeRun(t, agentWithEndpoint(), nil, streamSuccess)
-	run.wrap = func(ctx context.Context) context.Context { return aigateway.WithClient(ctx, gateway) }
+	run.wrap = func(ctx context.Context) context.Context { return aigatewayold.WithClient(ctx, gateway) }
 	require.NoError(t, os.WriteFile(filepath.Join(run.dir, "wait.1"), nil, 0o600))
 
 	done := make(chan error, 1)
@@ -276,7 +276,7 @@ func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
 func TestAgentRunEndpointRefusalGivesTheReason(t *testing.T) {
 	t.Parallel()
 
-	gateway := &fakeGateway{relayErr: aigateway.Fail(aigateway.ReasonEndpointForbidden, "the DAG is not in the allow list")}
+	gateway := &fakeGateway{relayErr: aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden, "the DAG is not in the allow list")}
 	run := newFakeClaudeRun(t, agentWithEndpoint(), nil,
 		`{"type":"assistant","error":"authentication_failed","message":{"content":[]}}`+"\n"+`{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}`+"\n")
 	run.wrap = withGateway(gateway)
@@ -344,7 +344,7 @@ func TestAgentRunEndpointStartCheckCarriesTheModel(t *testing.T) {
 
 	t.Run("model_unknown fails before the CLI", func(t *testing.T) {
 		t.Parallel()
-		gateway := &fakeGateway{checkErr: aigateway.Fail(aigateway.ReasonModelUnknown,
+		gateway := &fakeGateway{checkErr: aigatewayold.Fail(aigatewayold.ReasonModelUnknown,
 			`the model "claude-ghost" is not in the models list of the endpoint (read at 2026-11-04T08:00:00Z); reload the list on the AI page, or fix the model`)}
 		run := newFakeClaudeRun(t, agentWithEndpoint(), nil, streamSuccess)
 		run.agent.configs[0].flags["model"] = "claude-ghost"

@@ -124,7 +124,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			if len(ChatConnections(step)) > 0 {
+			if len(ChatConnections(step)) > 0 || len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)) > 0 {
 				add(ConnectionConsumerModel)
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
@@ -162,7 +162,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that
-// chat.completion steps use as model connections, that secrets of
+// chat.completion steps and the attempts of harness.run steps use as model
+// connections, each with its step's consumer, that secrets of
 // the connection provider name in key, and that mail accounts and smtp
 // name. Each connection is listed once, with the consumers that name it,
 // the servers that steps name beside it, and the origins of the literal
@@ -190,6 +191,13 @@ func (s *dagBuildState) collectConnections() {
 		// The llm parser has checked the names.
 		for _, use := range ChatConnections(step) {
 			indexOf(use.Name, connection.ConsumerChatCompletion)
+		}
+		// The CLI of an attempt whose provider is a reference is known only
+		// at run time, which checks it before the CLI starts.
+		for _, use := range ir.HarnessModelConnections(step, s.result.Harnesses, s.result.LLM) {
+			if use.Provider != "" {
+				indexOf(use.Name, use.Provider)
+			}
 		}
 		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 		if !ok {
@@ -403,4 +411,104 @@ func connectionBesideList(name string) error {
 
 func missingConnectionModel(name string) error {
 	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
+}
+
+// checkHarnessConnections checks the model connections of a harness.run
+// step (Spec 093 "Keys", "Errors"): a connection is a literal name on a
+// provider with an adapter, never beside a provider that is a reference,
+// and has a model; the effort is a level that the CLI accepts; and no option
+// or container of the step changes what the connection decides. A custom
+// harness passes connection to its CLI as a flag.
+func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
+	if step.ExecutorConfig.Type != "harness" || step.AgentRun != nil {
+		return nil
+	}
+	var defs ir.HarnessDefinitions
+	var dagLLM *ir.LLMConfig
+	inContainer := step.Container != nil
+	if ctx.dag != nil {
+		defs, dagLLM = ctx.dag.Harnesses, ctx.dag.LLM
+		inContainer = inContainer || ctx.dag.Container != nil
+	}
+	var errs ir.ErrorList
+	add := func(field string, err error) {
+		errs = append(errs, ir.NewValidationError(field, nil, err))
+	}
+	attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
+	for i, attempt := range attempts {
+		raw, ok := attempt[ir.HarnessConnectionKey]
+		if !ok {
+			continue
+		}
+		field := harnessAttemptField(i) + ir.HarnessConnectionKey
+		provider := harnessProviderName(attempt)
+		switch {
+		case strings.Contains(provider, "${"):
+			add(field, errReferenceProviderConnection)
+		case ir.HasHarnessAdapter(provider, defs):
+			name, ok := raw.(string)
+			if !ok {
+				add(field, errors.New("connection must be a literal name"))
+			} else if err := validateLiteralName(name); err != nil {
+				add(field, err)
+			}
+		case ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs):
+			add(field, adapterMissing(provider))
+		}
+	}
+	containerConflict := false
+	for _, use := range ir.HarnessModelConnections(*step, defs, dagLLM) {
+		if use.Provider == "" {
+			continue
+		}
+		attempt, prefix := attempts[use.Attempt], harnessAttemptField(use.Attempt)
+		_, ownModel := attempt["model"]
+		switch {
+		case use.Model != "":
+		case ownModel:
+			add(prefix+"model", errors.New("model must be a non-empty string beside connection"))
+		case dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) > 0:
+			add("llm.model", connectionBesideList(use.Name))
+		default:
+			add(prefix+"model", missingConnectionModel(use.Name))
+		}
+		if raw, ok := attempt["effort"]; ok {
+			effort, _ := raw.(string)
+			levels, limited := cliEffortLevels[use.Provider]
+			switch {
+			case !slices.Contains(effortLevels, effort):
+				add(prefix+"effort", fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", ")))
+			case limited && !slices.Contains(levels, effort):
+				add(prefix+"effort", effortUnsupported(use.Provider, levels))
+			}
+		}
+		for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
+			add(prefix+key, ir.HarnessOptionConflict(use, key))
+		}
+		if inContainer && !containerConflict {
+			containerConflict = true
+			add("container", ir.HarnessContainerConflict(use))
+		}
+	}
+	return errs
+}
+
+// harnessAttemptField returns the prefix of the keys of the attempt at
+// index: with. for the step's own provider, and with.fallback[i]. for
+// fallback entry i, which is attempt i+1.
+func harnessAttemptField(index int) string {
+	if index == 0 {
+		return "with."
+	}
+	return fmt.Sprintf("with.fallback[%d].", index-1)
+}
+
+var errReferenceProviderConnection = errors.New("a step whose provider is a reference cannot have connection, since its meaning depends on the provider")
+
+func adapterMissing(provider string) error {
+	return fmt.Errorf("adapter_missing: the provider %q has no adapter, so it cannot use a model connection", provider)
+}
+
+func effortUnsupported(provider string, levels []string) error {
+	return fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", provider, strings.Join(levels, ", "))
 }

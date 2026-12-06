@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -40,9 +40,9 @@ func TestRemoteTaskHandlerGivesTheRunTheRelayClient(t *testing.T) {
 	h := &remoteTaskHandler{workerID: "worker-1", coordinatorClient: client}
 	ctx := h.withAIRelay(context.Background(), &coordinatorv1.Task{AttemptKey: "key-1", AttemptId: "attempt-1"}, serviceregistry.HostInfo{})
 
-	relay := aigateway.ClientFrom(ctx)
+	relay := aigatewayold.ClientFrom(ctx)
 	require.NotNil(t, relay)
-	_, err := relay.Check(ctx, aigateway.StepRef{DAGName: "fix-bug", StepName: "code"}, aigateway.EndpointTarget("cle1"), "claude")
+	_, err := relay.Check(ctx, aigatewayold.StepRef{DAGName: "fix-bug", StepName: "code"}, aigatewayold.EndpointTarget("cle1"), "claude")
 	require.NoError(t, err)
 	require.NotNil(t, client.check)
 	assert.Equal(t, "worker-1", client.check.GetWorkerId())
@@ -55,14 +55,14 @@ func TestRemoteTaskHandlerGivesTheRunTheRelayClient(t *testing.T) {
 	assert.Equal(t, "claude", client.check.GetProvider())
 
 	// A MCP server entry is a target of the kind mcp.
-	_, err = relay.Check(ctx, aigateway.StepRef{DAGName: "fix-bug", StepName: "code"}, aigateway.MCPTarget("docs"), "")
+	_, err = relay.Check(ctx, aigatewayold.StepRef{DAGName: "fix-bug", StepName: "code"}, aigatewayold.MCPTarget("docs"), "")
 	require.NoError(t, err)
 	assert.Equal(t, "mcp", client.check.GetTarget().GetKind())
 	assert.Equal(t, "docs", client.check.GetTarget().GetName())
 
 	// A client with no call of the relay gives no gateway: the step fails with a clear reason.
 	plain := &remoteTaskHandler{workerID: "worker-1", coordinatorClient: &captureCoordinatorClientForTest{}}
-	assert.Nil(t, aigateway.ClientFrom(plain.withAIRelay(context.Background(), &coordinatorv1.Task{}, serviceregistry.HostInfo{})))
+	assert.Nil(t, aigatewayold.ClientFrom(plain.withAIRelay(context.Background(), &coordinatorv1.Task{}, serviceregistry.HostInfo{})))
 }
 
 // Spec 094, "Version check": a worker announces the capability when its self-test

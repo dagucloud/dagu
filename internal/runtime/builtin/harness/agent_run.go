@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"io"
 	"net/url"
 	"os"
@@ -408,7 +408,7 @@ func (a *agentHarness) runClaude(ctx context.Context, cfg providerConfig, input 
 	// The relay of the gateway lives for this attempt only (Spec 094). It serves the
 	// endpoint of the step and its named MCP servers. Its secret is the placeholder
 	// key of the CLI and the bearer token of the MCP config. It never enters a log.
-	var relay *aigateway.Relay
+	var relay *aigatewayold.Relay
 	if run.Connection != "" || len(a.step.AIMCPServers()) > 0 {
 		started, err := a.startRelay(ctx)
 		if err != nil {
@@ -704,7 +704,7 @@ func attemptMCPConfig(ctx context.Context, servers []claudeMCPServer) (string, f
 
 // runClaudeProcess starts claude on the host and waits for it. The stdout of the
 // process goes to out. It returns the exit code of the process.
-func (a *agentHarness) runClaudeProcess(ctx context.Context, cfg providerConfig, args []string, out io.Writer, masker *masking.Masker, relay *aigateway.Relay) (int, error) {
+func (a *agentHarness) runClaudeProcess(ctx context.Context, cfg providerConfig, args []string, out io.Writer, masker *masking.Masker, relay *aigatewayold.Relay) (int, error) {
 	a.mu.Lock()
 	env := runtime.GetEnv(ctx)
 	tw := executor.NewTailWriterWithEncoding(a.stderrWriter(), 0, env.LogEncodingCharset)

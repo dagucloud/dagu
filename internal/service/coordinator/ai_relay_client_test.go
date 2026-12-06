@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -27,7 +27,7 @@ import (
 
 var (
 	testRelayRun  = coordinator.AIRelayRun{WorkerID: "worker-1", AttemptKey: "attempt-key-1", AttemptID: "attempt-1"}
-	testRelayStep = aigateway.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "agent"}
+	testRelayStep = aigatewayold.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "agent"}
 )
 
 // The start check names the attempt, the step, the target, the provider and the
@@ -44,7 +44,7 @@ func TestAIRelayClientCheck(t *testing.T) {
 		},
 	})
 	for route, client := range clients {
-		result, err := aigateway.CheckStart(t.Context(), client, testRelayStep, aigateway.EndpointTarget("team"), "codex", "gpt-5")
+		result, err := aigatewayold.CheckStart(t.Context(), client, testRelayStep, aigatewayold.EndpointTarget("team"), "codex", "gpt-5")
 		require.NoError(t, err, route)
 		assert.Equal(t, aiendpoint.ProtocolOpenAI, result.Protocol, route)
 		assert.Equal(t, "openai", result.ChatType, route)
@@ -55,7 +55,7 @@ func TestAIRelayClientCheck(t *testing.T) {
 		assert.Equal(t, testRelayRun.AttemptID, req.GetAttemptId(), route)
 		assert.Equal(t, testRelayStep.DAGName, req.GetDagName(), route)
 		assert.Equal(t, testRelayStep.StepName, req.GetStepName(), route)
-		assert.Equal(t, string(aigateway.TargetEndpoint), req.GetTarget().GetKind(), route)
+		assert.Equal(t, string(aigatewayold.TargetEndpoint), req.GetTarget().GetKind(), route)
 		assert.Equal(t, "team", req.GetTarget().GetName(), route)
 		assert.Equal(t, "codex", req.GetProvider(), route)
 		assert.Equal(t, "gpt-5", req.GetModel(), route)
@@ -70,26 +70,26 @@ func TestAIRelayClientCheckFailures(t *testing.T) {
 
 	tests := map[string]struct {
 		err     error // nil leaves the call unimplemented
-		reason  aigateway.Reason
+		reason  aigatewayold.Reason
 		message string
 	}{
 		"reason of the coordinator": {
-			err:     status.Error(codes.NotFound, string(aigateway.ReasonEndpointUnknown)+`: no endpoint "team"`),
-			reason:  aigateway.ReasonEndpointUnknown,
+			err:     status.Error(codes.NotFound, string(aigatewayold.ReasonEndpointUnknown)+`: no endpoint "team"`),
+			reason:  aigatewayold.ReasonEndpointUnknown,
 			message: `no endpoint "team"`,
 		},
 		"denied identity": {
 			err:     status.Error(codes.PermissionDenied, "the attempt is not active"),
-			reason:  aigateway.ReasonEndpointForbidden,
+			reason:  aigatewayold.ReasonEndpointForbidden,
 			message: "the attempt is not active",
 		},
 		"coordinator with no relay": {
-			reason:  aigateway.ReasonRelayUnavailable,
+			reason:  aigatewayold.ReasonRelayUnavailable,
 			message: "update the coordinator",
 		},
 		"other error": {
 			err:     status.Error(codes.Internal, "store failed"),
-			reason:  aigateway.ReasonRelayUnavailable,
+			reason:  aigatewayold.ReasonRelayUnavailable,
 			message: "store failed",
 		},
 	}
@@ -104,7 +104,7 @@ func TestAIRelayClientCheckFailures(t *testing.T) {
 				}
 			}
 			client := newRelayClients(t, service)["any coordinator"]
-			_, err := client.Check(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), "claude")
+			_, err := client.Check(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), "claude")
 			requireRelayFailure(t, err, tt.reason, tt.message)
 		})
 	}
@@ -116,7 +116,7 @@ func TestAIRelayClientCheckFailures(t *testing.T) {
 func TestAIRelayClientRelay(t *testing.T) {
 	t.Parallel()
 
-	body := bytes.Repeat([]byte("x"), 2*aigateway.ChunkBytes+10)
+	body := bytes.Repeat([]byte("x"), 2*aigatewayold.ChunkBytes+10)
 	type received struct {
 		open    *coordinatorv1.RelayOpen
 		body    []byte
@@ -149,7 +149,7 @@ func TestAIRelayClientRelay(t *testing.T) {
 		header := http.Header{}
 		header.Set("Content-Type", "application/json")
 		header.Set("Anthropic-Version", "2023-06-01")
-		req := aigateway.HTTPRequest{
+		req := aigatewayold.HTTPRequest{
 			Method:        http.MethodPost,
 			Path:          "/v1/messages",
 			RawQuery:      "beta=true",
@@ -157,7 +157,7 @@ func TestAIRelayClientRelay(t *testing.T) {
 			ContentLength: int64(len(body)),
 		}
 		sink := &responseRecorder{}
-		err := client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), req, bytes.NewReader(body), sink)
+		err := client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), req, bytes.NewReader(body), sink)
 		require.NoError(t, err, route)
 		assert.Equal(t, http.StatusOK, sink.status, route)
 		assert.Equal(t, "text/event-stream", sink.header.Get("Content-Type"), route)
@@ -165,14 +165,14 @@ func TestAIRelayClientRelay(t *testing.T) {
 
 		seen := <-got
 		assert.Equal(t, body, seen.body, route)
-		assert.Equal(t, aigateway.ChunkBytes, seen.largest, route)
+		assert.Equal(t, aigatewayold.ChunkBytes, seen.largest, route)
 		open := seen.open
 		assert.Equal(t, testRelayRun.WorkerID, open.GetWorkerId(), route)
 		assert.Equal(t, testRelayRun.AttemptKey, open.GetAttemptKey(), route)
 		assert.Equal(t, testRelayRun.AttemptID, open.GetAttemptId(), route)
 		assert.Equal(t, testRelayStep.DAGName, open.GetDagName(), route)
 		assert.Equal(t, testRelayStep.StepName, open.GetStepName(), route)
-		assert.Equal(t, string(aigateway.TargetEndpoint), open.GetTarget().GetKind(), route)
+		assert.Equal(t, string(aigatewayold.TargetEndpoint), open.GetTarget().GetKind(), route)
 		assert.Equal(t, "team", open.GetTarget().GetName(), route)
 		assert.Equal(t, http.MethodPost, open.GetMethod(), route)
 		assert.Equal(t, "/v1/messages", open.GetPath(), route)
@@ -202,17 +202,17 @@ func TestAIRelayClientRelayFailures(t *testing.T) {
 	}
 	tests := map[string]struct {
 		relay   func(coordinatorv1.CoordinatorService_RelayAIRequestServer) error // nil leaves the call unimplemented
-		reason  aigateway.Reason
+		reason  aigatewayold.Reason
 		message string
 	}{
 		"refusal": {
-			relay:   refuse(errorMessage(aigateway.ReasonEndpointForbidden, `the step may not use "team"`)),
-			reason:  aigateway.ReasonEndpointForbidden,
+			relay:   refuse(errorMessage(aigatewayold.ReasonEndpointForbidden, `the step may not use "team"`)),
+			reason:  aigatewayold.ReasonEndpointForbidden,
 			message: `the step may not use "team"`,
 		},
 		"unknown reason": {
 			relay:   refuse(errorMessage("teapot", "short and stout")),
-			reason:  aigateway.ReasonUpstreamError,
+			reason:  aigatewayold.ReasonUpstreamError,
 			message: "short and stout",
 		},
 		"status with a reason": {
@@ -220,9 +220,9 @@ func TestAIRelayClientRelayFailures(t *testing.T) {
 				if _, err := stream.Recv(); err != nil {
 					return err
 				}
-				return status.Error(codes.FailedPrecondition, string(aigateway.ReasonEndpointKeyMissing)+": the endpoint has no key")
+				return status.Error(codes.FailedPrecondition, string(aigatewayold.ReasonEndpointKeyMissing)+": the endpoint has no key")
 			},
-			reason:  aigateway.ReasonEndpointKeyMissing,
+			reason:  aigatewayold.ReasonEndpointKeyMissing,
 			message: "the endpoint has no key",
 		},
 		"no response": {
@@ -230,11 +230,11 @@ func TestAIRelayClientRelayFailures(t *testing.T) {
 				_, err := stream.Recv()
 				return err
 			},
-			reason:  aigateway.ReasonRelayUnavailable,
+			reason:  aigatewayold.ReasonRelayUnavailable,
 			message: "no response",
 		},
 		"coordinator with no relay": {
-			reason:  aigateway.ReasonRelayUnavailable,
+			reason:  aigatewayold.ReasonRelayUnavailable,
 			message: "update the coordinator",
 		},
 		"failure after the head": {
@@ -251,10 +251,10 @@ func TestAIRelayClientRelayFailures(t *testing.T) {
 				return sendAll(stream,
 					headMessage(http.StatusOK),
 					bodyMessage("data: {}\n"),
-					errorMessage(aigateway.ReasonUpstreamTimeout, "no byte came for 1m0s"),
+					errorMessage(aigatewayold.ReasonUpstreamTimeout, "no byte came for 1m0s"),
 				)
 			},
-			reason:  aigateway.ReasonUpstreamTimeout,
+			reason:  aigatewayold.ReasonUpstreamTimeout,
 			message: "no byte came for 1m0s",
 		},
 	}
@@ -263,7 +263,7 @@ func TestAIRelayClientRelayFailures(t *testing.T) {
 			t.Parallel()
 
 			client := newRelayClients(t, &relayCoordinator{relay: tt.relay})["any coordinator"]
-			err := client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+			err := client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
 			requireRelayFailure(t, err, tt.reason, tt.message)
 		})
 	}
@@ -292,8 +292,8 @@ func TestAIRelayClientRequestTooLarge(t *testing.T) {
 				},
 			})["any coordinator"]
 			body := bytes.Repeat([]byte("x"), 16)
-			err := client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(contentLength), bytes.NewReader(body), &responseRecorder{})
-			requireRelayFailure(t, err, aigateway.ReasonRequestTooLarge, "more than 8 bytes")
+			err := client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(contentLength), bytes.NewReader(body), &responseRecorder{})
+			requireRelayFailure(t, err, aigatewayold.ReasonRequestTooLarge, "more than 8 bytes")
 			requireCallEnd(t, next)
 		})
 	}
@@ -326,11 +326,11 @@ func TestAIRelayClientCancel(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- client.Relay(ctx, testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+		result <- client.Relay(ctx, testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
 	}()
 	<-uploaded
 	cancel()
-	requireRelayFailure(t, <-result, aigateway.ReasonCanceled, "canceled")
+	requireRelayFailure(t, <-result, aigatewayold.ReasonCanceled, "canceled")
 	requireCallEnd(t, next)
 }
 
@@ -345,13 +345,13 @@ func TestAIRelayClientCancelWhileTheStreamOpens(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- client.Relay(ctx, testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+		result <- client.Relay(ctx, testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
 	}()
 	<-opener.opening
 	cancel()
 	select {
 	case err := <-result:
-		requireRelayFailure(t, err, aigateway.ReasonCanceled, "canceled")
+		requireRelayFailure(t, err, aigatewayold.ReasonCanceled, "canceled")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the opening of the stream outlived the request")
 	}
@@ -375,12 +375,12 @@ func TestAIRelayClientResponseMessageTooLarge(t *testing.T) {
 			}
 			return sendAll(stream,
 				headMessage(http.StatusOK),
-				bodyMessage(string(bytes.Repeat([]byte("x"), aigateway.MaxMessageBytes))),
+				bodyMessage(string(bytes.Repeat([]byte("x"), aigatewayold.MaxMessageBytes))),
 			)
 		},
 	})["any coordinator"]
-	err := client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
-	requireRelayFailure(t, err, aigateway.ReasonResponseTooLarge, "too large")
+	err := client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+	requireRelayFailure(t, err, aigatewayold.ReasonResponseTooLarge, "too large")
 }
 
 // A client that stops in the middle of its body still gets the answer of the
@@ -397,18 +397,18 @@ func TestAIRelayClientAnswersWhileTheBodyStalls(t *testing.T) {
 			if err := stream.Send(acceptedMessage(1024)); err != nil {
 				return err
 			}
-			return stream.Send(errorMessage(aigateway.ReasonUpstreamTimeout, "no byte came for 1m0s"))
+			return stream.Send(errorMessage(aigatewayold.ReasonUpstreamTimeout, "no byte came for 1m0s"))
 		},
 	})["any coordinator"]
 	release := make(chan struct{})
 	defer close(release)
 	result := make(chan error, 1)
 	go func() {
-		result <- client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(-1), stalledBody(release), &responseRecorder{})
+		result <- client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(-1), stalledBody(release), &responseRecorder{})
 	}()
 	select {
 	case err := <-result:
-		requireRelayFailure(t, err, aigateway.ReasonUpstreamTimeout, "no byte came for 1m0s")
+		requireRelayFailure(t, err, aigatewayold.ReasonUpstreamTimeout, "no byte came for 1m0s")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the call waits for a body that does not move")
 	}
@@ -435,8 +435,8 @@ func TestAIRelayClientReadsTheAnswerOfAnEndedStream(t *testing.T) {
 		stream := &endedStream{answers: make(chan *coordinatorv1.RelayServerMessage), status: status.Error(codes.Unimplemented, "unknown method")}
 		close(stream.answers)
 		client := coordinator.NewAIRelayClientOver(streamOpener{stream: stream}, serviceregistry.HostInfo{}, testRelayRun)
-		err := client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
-		requireRelayFailure(t, err, aigateway.ReasonRelayUnavailable, "update the coordinator")
+		err := client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+		requireRelayFailure(t, err, aigatewayold.ReasonRelayUnavailable, "update the coordinator")
 	})
 
 	t.Run("during the upload", func(t *testing.T) {
@@ -448,13 +448,13 @@ func TestAIRelayClientReadsTheAnswerOfAnEndedStream(t *testing.T) {
 			client := coordinator.NewAIRelayClientOver(streamOpener{stream: stream}, serviceregistry.HostInfo{}, testRelayRun)
 			result := make(chan error, 1)
 			go func() {
-				result <- client.Relay(t.Context(), testRelayStep, aigateway.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
+				result <- client.Relay(t.Context(), testRelayStep, aigatewayold.EndpointTarget("team"), jsonRequest(2), bytes.NewReader([]byte("{}")), &responseRecorder{})
 			}()
 			// The upload has met the end of the stream. The answer of the
 			// coordinator comes after it.
 			synctest.Wait()
-			stream.answers <- errorMessage(aigateway.ReasonEndpointUnavailable, "the provider is down")
-			requireRelayFailure(t, <-result, aigateway.ReasonEndpointUnavailable, "the provider is down")
+			stream.answers <- errorMessage(aigatewayold.ReasonEndpointUnavailable, "the provider is down")
+			requireRelayFailure(t, <-result, aigatewayold.ReasonEndpointUnavailable, "the provider is down")
 		})
 	})
 }
@@ -485,7 +485,7 @@ func (c *relayCoordinator) RelayAIRequest(stream coordinatorv1.CoordinatorServic
 // newRelayClients starts the coordinator and returns the relay clients of a
 // worker by route: one names the coordinator as the owner of the task, the other
 // finds it through discovery.
-func newRelayClients(t *testing.T, service *relayCoordinator) map[string]aigateway.Client {
+func newRelayClients(t *testing.T, service *relayCoordinator) map[string]aigatewayold.Client {
 	t.Helper()
 
 	server, addr := startMockServer(t, service)
@@ -493,7 +493,7 @@ func newRelayClients(t *testing.T, service *relayCoordinator) map[string]aigatew
 	host, port := parseHostPort(addr)
 	member := serviceregistry.HostInfo{ID: "coord-1", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}
 	client := coordinator.New(&mockServiceMonitor{members: []serviceregistry.HostInfo{member}}, coordinator.DefaultConfig())
-	clients := map[string]aigateway.Client{
+	clients := map[string]aigatewayold.Client{
 		"owner":           coordinator.NewAIRelayClient(client, member, testRelayRun),
 		"any coordinator": coordinator.NewAIRelayClient(client, serviceregistry.HostInfo{}, testRelayRun),
 	}
@@ -503,10 +503,10 @@ func newRelayClients(t *testing.T, service *relayCoordinator) map[string]aigatew
 	return clients
 }
 
-func requireRelayFailure(t *testing.T, err error, reason aigateway.Reason, message string) {
+func requireRelayFailure(t *testing.T, err error, reason aigatewayold.Reason, message string) {
 	t.Helper()
 
-	var failure *aigateway.Failure
+	var failure *aigatewayold.Failure
 	require.ErrorAs(t, err, &failure)
 	assert.Equal(t, reason, failure.Reason, failure.Error())
 	assert.Contains(t, failure.Message, message)
@@ -540,8 +540,8 @@ func requireCallEnd(t *testing.T, next <-chan clientMessage) {
 	}
 }
 
-func jsonRequest(contentLength int64) aigateway.HTTPRequest {
-	return aigateway.HTTPRequest{
+func jsonRequest(contentLength int64) aigatewayold.HTTPRequest {
+	return aigatewayold.HTTPRequest{
 		Method:        http.MethodPost,
 		Path:          "/v1/messages",
 		Header:        http.Header{"Content-Type": []string{"application/json"}},
@@ -605,7 +605,7 @@ func endMessage() *coordinatorv1.RelayServerMessage {
 	return &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_End{End: &coordinatorv1.RelayEnd{}}}
 }
 
-func errorMessage(reason aigateway.Reason, message string) *coordinatorv1.RelayServerMessage {
+func errorMessage(reason aigatewayold.Reason, message string) *coordinatorv1.RelayServerMessage {
 	return &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Error{
 		Error: &coordinatorv1.RelayError{Reason: string(reason), Message: message},
 	}}

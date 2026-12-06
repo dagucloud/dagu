@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 )
 
 // Spec 093, "Use in a step". These tests make the model check over gRPC with mutual
@@ -43,7 +43,7 @@ func startModelsFixture(t *testing.T, opts relayOptions) *relayFixture {
 }
 
 func (f *relayFixture) checkModel(provider, model string) error {
-	_, err := aigateway.CheckStart(context.Background(), f.good(), relayStep, aigateway.EndpointTarget("cle1"), provider, model)
+	_, err := aigatewayold.CheckStart(context.Background(), f.good(), relayStep, aigatewayold.EndpointTarget("cle1"), provider, model)
 	return err
 }
 
@@ -57,7 +57,7 @@ func TestAIRelay_ModelCheckOverGRPC(t *testing.T) {
 
 	err := f.checkModel("claude", "claude-ghost")
 	failure := asFailure(t, err)
-	assert.Equal(t, aigateway.ReasonModelUnknown, failure.Reason)
+	assert.Equal(t, aigatewayold.ReasonModelUnknown, failure.Reason)
 	assert.Contains(t, failure.Message, `the model "claude-ghost" is not in the models list of the endpoint (read at `)
 	assert.Contains(t, failure.Message, "reload the list on the AI page, or fix the model")
 	assert.Equal(t, before+1, f.modelsCallCount(), "a miss refreshes the list once")
@@ -107,6 +107,6 @@ func TestAIRelay_ModelCheckSkippedWithoutList(t *testing.T) {
 func TestAIRelay_UnknownEndpointFailsBeforeTheModelCheck(t *testing.T) {
 	t.Parallel()
 	f := startModelsFixture(t, relayOptions{endpointStep: "gone"})
-	_, err := aigateway.CheckStart(context.Background(), f.good(), relayStep, aigateway.EndpointTarget("gone"), "claude", "claude-a")
-	assert.Equal(t, aigateway.ReasonEndpointUnknown, asFailure(t, err).Reason)
+	_, err := aigatewayold.CheckStart(context.Background(), f.good(), relayStep, aigatewayold.EndpointTarget("gone"), "claude", "claude-a")
+	assert.Equal(t, aigatewayold.ReasonEndpointUnknown, asFailure(t, err).Reason)
 }

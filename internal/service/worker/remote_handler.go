@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"io"
 	"log/slog"
 	"os"
@@ -1055,7 +1055,7 @@ func (h *remoteTaskHandler) withAIRelay(ctx context.Context, task *coordinatorv1
 	if client == nil {
 		return ctx
 	}
-	return aigateway.WithClient(ctx, client)
+	return aigatewayold.WithClient(ctx, client)
 }
 
 func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt) providers.ReferenceResolver {

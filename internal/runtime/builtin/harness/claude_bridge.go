@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -110,11 +110,11 @@ func bridgeServer(bridge *agenttools.Bridge) claudeMCPServer {
 // attempt. The header carries the relay secret, so the value goes to the config
 // file and nowhere else. The credentials of the server entry never reach the CLI.
 // The other servers stay as they are.
-func withRelayServers(servers []claudeMCPServer, relay *aigateway.Relay) []claudeMCPServer {
+func withRelayServers(servers []claudeMCPServer, relay *aigatewayold.Relay) []claudeMCPServer {
 	out := make([]claudeMCPServer, len(servers))
 	for i, server := range servers {
 		if server.named {
-			server.url = relay.URL() + aigateway.MCPPathPrefix + server.name
+			server.url = relay.URL() + aigatewayold.MCPPathPrefix + server.name
 			server.headers = map[string]string{"Authorization": "Bearer " + relay.Secret()}
 		}
 		out[i] = server

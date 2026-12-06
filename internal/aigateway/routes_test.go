@@ -11,18 +11,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
 func TestAllow(t *testing.T) {
 	t.Parallel()
 
-	anth, oai := aiendpoint.ProtocolAnthropic, aiendpoint.ProtocolOpenAI
+	anth, oai := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat
 	long := strings.Repeat("a", 201)
 	tests := []struct {
 		name     string
-		protocol aiendpoint.Protocol
+		protocol connection.Protocol
 		method   string
 		path     string
 		query    string
@@ -48,12 +48,15 @@ func TestAllow(t *testing.T) {
 		{"trailing slash", anth, "POST", "/v1/messages/", "", "", aigateway.ReasonPathNotAllowed},
 		{"no v1", anth, "POST", "/messages", "", "", aigateway.ReasonPathNotAllowed},
 		{"traversal", anth, "POST", "/v1/messages/../../admin", "", "", aigateway.ReasonPathNotAllowed},
-		{"chat completions", oai, "POST", "/v1/chat/completions", "", aigateway.RouteChatCompletions, ""},
-		{"responses", oai, "POST", "/v1/responses", "", aigateway.RouteResponses, ""},
-		{"openai models", oai, "GET", "/v1/models", "", aigateway.RouteModels, ""},
-		{"openai query", oai, "GET", "/v1/models", "limit=1", "", aigateway.ReasonPathNotAllowed},
+		{"chat completions", oai, "POST", "/chat/completions", "", aigateway.RouteChatCompletions, ""},
+		{"openai models", oai, "GET", "/models", "", aigateway.RouteModels, ""},
+		{"openai one model", oai, "GET", "/models/gpt-5", "", aigateway.RouteModels, ""},
+		{"openai query", oai, "GET", "/models", "limit=1", "", aigateway.ReasonPathNotAllowed},
+		{"openai with v1", oai, "POST", "/v1/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
 		{"openai uses no messages", oai, "POST", "/v1/messages", "", "", aigateway.ReasonPathNotAllowed},
-		{"anthropic has no chat", anth, "POST", "/v1/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"openai chat has no responses", oai, "POST", "/responses", "", "", aigateway.ReasonPathNotAllowed},
+		{"anthropic has no chat", anth, "POST", "/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"responses not served", connection.ProtocolOpenAIResponses, "POST", "/responses", "", "", aigateway.ReasonProtocolMismatch},
 		{"connect", anth, "CONNECT", "/v1/messages", "", "", aigateway.ReasonMethodNotAllowed},
 	}
 	for _, tc := range tests {
@@ -73,10 +76,10 @@ func TestAllow(t *testing.T) {
 
 func TestUpstreamPath(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "/anthropic/v1/messages", aigateway.UpstreamPath(aiendpoint.ProtocolAnthropic, "/anthropic", "/v1/messages"))
-	assert.Equal(t, "/v1/messages", aigateway.UpstreamPath(aiendpoint.ProtocolAnthropic, "", "/v1/messages"))
-	assert.Equal(t, "/openai/v1/chat/completions", aigateway.UpstreamPath(aiendpoint.ProtocolOpenAI, "/openai/v1", "/v1/chat/completions"))
-	assert.Equal(t, "/v1/chat/completions", aigateway.UpstreamPath(aiendpoint.ProtocolOpenAI, "/v1/", "/v1/chat/completions"))
+	assert.Equal(t, "/anthropic/v1/messages", aigateway.UpstreamPath("/anthropic", "/v1/messages"))
+	assert.Equal(t, "/v1/messages", aigateway.UpstreamPath("", "/v1/messages"))
+	assert.Equal(t, "/openai/v1/chat/completions", aigateway.UpstreamPath("/openai/v1", "/chat/completions"))
+	assert.Equal(t, "/v1/chat/completions", aigateway.UpstreamPath("/v1/", "/chat/completions"))
 }
 
 func TestFilterHeaders(t *testing.T) {
@@ -119,19 +122,30 @@ func TestFilterHeaders(t *testing.T) {
 func TestReasonStatuses(t *testing.T) {
 	t.Parallel()
 	want := map[aigateway.Reason]int{
-		aigateway.ReasonRelayUnauthorized: 401, aigateway.ReasonHostNotAllowed: 403, aigateway.ReasonPathNotAllowed: 404,
-		aigateway.ReasonMethodNotAllowed: 405, aigateway.ReasonEndpointUnknown: 404, aigateway.ReasonEndpointForbidden: 403,
-		aigateway.ReasonEndpointProtocolMismatch: 400, aigateway.ReasonEndpointKeyMissing: 503, aigateway.ReasonRequestTooLarge: 413,
-		aigateway.ReasonResponseTooLarge: 502, aigateway.ReasonTooManyStreams: 503, aigateway.ReasonEndpointUnavailable: 503,
+		aigateway.ReasonRequestNotAllowed: 400, aigateway.ReasonModelNotAllowed: 400, aigateway.ReasonPathNotAllowed: 404, aigateway.ReasonMethodNotAllowed: 405,
+		aigateway.ReasonConnectionUnknown: 404, aigateway.ReasonProtocolMismatch: 400,
+		aigateway.ReasonKeyMissing: 503, aigateway.ReasonReconnectRequired: 401, aigateway.ReasonRequestTooLarge: 413,
+		aigateway.ReasonResponseTooLarge: 502, aigateway.ReasonTooManyStreams: 503, aigateway.ReasonConnectionUnavailable: 503,
 		aigateway.ReasonRelayUnavailable: 503, aigateway.ReasonUpstreamError: 502, aigateway.ReasonUpstreamTimeout: 504,
 	}
 	for reason, status := range want {
 		assert.Equal(t, status, reason.Status(), string(reason))
 	}
-	failure, ok := aigateway.ParseFailure("endpoint_forbidden: the DAG is not in the allow list")
-	require.True(t, ok)
-	assert.Equal(t, aigateway.ReasonEndpointForbidden, failure.Reason)
-	assert.Equal(t, "the DAG is not in the allow list", failure.Message)
-	_, ok = aigateway.ParseFailure("something else")
-	assert.False(t, ok)
+}
+
+// A refusal and a provider's answer give the attempt the kind of Spec 094,
+// "Failure Reasons".
+func TestReasonKinds(t *testing.T) {
+	t.Parallel()
+	want := map[aigateway.Reason]aigateway.Kind{
+		aigateway.ReasonReconnectRequired: aigateway.KindAuthRequired,
+		aigateway.ReasonKeyRejected:       aigateway.KindAuthRequired,
+		aigateway.ReasonRateLimited:       aigateway.KindRateLimited,
+		aigateway.ReasonModelUnknown:      aigateway.KindError,
+		aigateway.ReasonModelNotAllowed:   aigateway.KindError,
+		aigateway.ReasonUpstreamTimeout:   aigateway.KindError,
+	}
+	for reason, kind := range want {
+		assert.Equal(t, kind, reason.Kind(), string(reason))
+	}
 }

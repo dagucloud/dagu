@@ -11,7 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
@@ -20,23 +20,23 @@ import (
 // the configuration. It serves the endpoints and the MCP server entries. The coordinator serves it to the relays of the workers. A
 // local run calls it in its own process. It returns nil when no secret store
 // exists, because an endpoint needs one.
-func newAIGateway(ctx *Context, secrets secret.Store) (*aigateway.Gateway, error) {
+func newAIGateway(ctx *Context, secrets secret.Store) (*aigatewayold.Gateway, error) {
 	service := ctx.serverStores.AIEndpointService(ctx.Context, secrets)
 	if service == nil {
 		return nil, nil
 	}
 	ai := ctx.Config.AI
 	enableAIModels(ctx, service)
-	cfg := aigateway.Config{
+	cfg := aigatewayold.Config{
 		Endpoints: service,
-		Limits:    aigateway.LimitsFromConfig(ai.Relay),
+		Limits:    aigatewayold.LimitsFromConfig(ai.Relay),
 		ProxyURL:  ai.Upstream.ProxyURL,
 	}
 	// A MCP server entry is a managed secret too, so it needs the same secret store.
 	if servers := ctx.serverStores.AIMCPServerService(ctx.Context, secrets); servers != nil {
 		cfg.MCPServers = servers
 	}
-	gateway, err := aigateway.New(cfg)
+	gateway, err := aigatewayold.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the AI gateway: %w", err)
 	}
@@ -56,7 +56,7 @@ func withLocalAIGateway(ctx *Context, secrets secret.Store) (*Context, error) {
 	if gateway == nil {
 		return ctx, nil
 	}
-	return ctx.WithContext(aigateway.WithClient(ctx.Context, aigateway.Local{Gateway: gateway})), nil
+	return ctx.WithContext(aigatewayold.WithClient(ctx.Context, aigatewayold.Local{Gateway: gateway})), nil
 }
 
 // enableAIModels gives the endpoint service of the gateway the models lists that
@@ -67,7 +67,7 @@ func withLocalAIGateway(ctx *Context, secrets secret.Store) (*Context, error) {
 // check.
 func enableAIModels(ctx *Context, service *aiendpoint.Service) {
 	ai := ctx.Config.AI
-	client, err := aigateway.NewUpstreamClient(aigateway.LimitsFromConfig(ai.Relay), ai.Upstream.ProxyURL)
+	client, err := aigatewayold.NewUpstreamClient(aigatewayold.LimitsFromConfig(ai.Relay), ai.Upstream.ProxyURL)
 	if err != nil {
 		logger.Warn(ctx.Context, "Failed to create the client of the AI models lists", tag.Error(err))
 		return

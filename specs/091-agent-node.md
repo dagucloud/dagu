@@ -14,8 +14,9 @@ The checks are:
 - [Provider](#provider) and [Keys of the other providers](#keys-of-the-other-providers)
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
   `connection` that is not a literal, a `connection` with no `model`, `adapter_missing` and
-  `effort_unsupported`. `llm.connection` does not exist yet, so a step takes no connection from the
-  `llm` block.
+  `effort_unsupported`. An agent node is untrusted, so a provider with an adapter that names no
+  `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
+  takes `llm.model`.
 - the keys `dags`, `tools` with the category `builtin`, and `skills` of the provider `claude`, as
   [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
   list form of `tools`, the category `builtin`, and the skills with their files and limits

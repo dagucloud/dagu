@@ -9,14 +9,27 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 )
+
+// syncBuffer is a buffer that several goroutines write.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  *bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
 
 // The audit line is a line of the log. It has the fields of Spec 094, "Audit", and
 // never the key, a header value, a body or a model name.
@@ -26,25 +39,25 @@ func TestDo_AuditLineHasNoKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"model":"claude-secret-model-name"}`))
 	}))
 	defer upstream.Close()
-	src := &fakeSource{ep: endpointFor(upstream.URL, aiendpoint.ProtocolAnthropic, aiendpoint.AuthXAPIKey), key: realKey}
+	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	g := newGateway(t, src, testLimits(), nil)
 
 	buf := &syncBuffer{b: &bytes.Buffer{}}
-	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf)))
+	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
 	req := request("/v1/messages", `{"model":"claude-secret-model-name","prompt":"top secret prompt"}`)
 	req.Header.Set("Authorization", "Bearer header-value-secret")
-	require.Nil(t, g.Do(ctx, req, &recSink{}))
-	require.NotNil(t, g.Do(ctx, request("/v1/complete", `{}`), &recSink{}))
+	require.Nil(t, failureOnly(g.Do(ctx, req, &recSink{})))
+	require.NotNil(t, failureOnly(g.Do(ctx, request("/v1/complete", `{}`), &recSink{})))
 
 	buf.mu.Lock()
 	line := buf.b.String()
 	buf.mu.Unlock()
-	assert.Equal(t, 2, strings.Count(line, `"action":"ai_relay_request"`), "one line for each request")
-	for _, want := range []string{`"route":"messages"`, `"status":200`, `"target":"cle1"`, `"worker_id":"w1"`, `"run_id":"run-1"`,
-		`"key_fingerprint":"0123456789ab"`, `"first_byte_ms":`, `"reason":"path_not_allowed"`, `"request_bytes":65`} {
+	assert.Equal(t, 2, strings.Count(line, `"action":"model_relay_request"`), "one line for each request")
+	for _, want := range []string{`"route":"messages"`, `"status":200`, `"connection":"cle1"`, `"project":"ops"`, `"worker_id":"w1"`, `"run_id":"run-1"`,
+		`"first_byte_ms":`, `"reason":"path_not_allowed"`, `"request_bytes":65`} {
 		assert.Contains(t, line, want)
 	}
-	for _, secret := range []string{realKey, "header-value-secret", "claude-secret-model-name", "top secret prompt", realKey[:8]} {
+	for _, secret := range []string{realKey, "header-value-secret", "claude-secret-model-name", "top secret prompt", realKey[:8], upstream.URL} {
 		assert.NotContains(t, line, secret)
 	}
 	// A text field with no value is absent: the refusal has no route and the

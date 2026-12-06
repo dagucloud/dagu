@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -60,8 +60,8 @@ type relayIdentity struct {
 
 // relayAuth is the result of the identity checks of one call.
 type relayAuth struct {
-	subject aigateway.Subject
-	target  aigateway.Target
+	subject aigatewayold.Subject
+	target  aigatewayold.Target
 	// mcpAllow is the key allow of the step for a MCP target. It comes from the DAG
 	// that the coordinator holds.
 	mcpAllow []string
@@ -81,7 +81,7 @@ func (h *Handler) CheckAIEndpoint(ctx context.Context, req *coordinatorv1.CheckA
 		return nil, relayStatusError(err)
 	}
 	if h.aiGateway == nil {
-		return nil, failureToStatus(aigateway.Fail(aigateway.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
+		return nil, failureToStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
 	}
 	result, failure := h.aiGateway.CheckModel(ctx, auth.subject, auth.target, req.GetProvider(), req.GetModel())
 	if failure != nil {
@@ -92,12 +92,12 @@ func (h *Handler) CheckAIEndpoint(ctx context.Context, req *coordinatorv1.CheckA
 
 // relayFailureError is a refusal of the target. A stream sends it as a message. A
 // unary call turns it into a gRPC error, with the reason at the start of the
-// message, as aigateway.ParseFailure reads it.
-type relayFailureError struct{ failure *aigateway.Failure }
+// message, as aigatewayold.ParseFailure reads it.
+type relayFailureError struct{ failure *aigatewayold.Failure }
 
 func (e *relayFailureError) Error() string { return e.failure.Error() }
 
-func relayFailureStatus(f *aigateway.Failure) error {
+func relayFailureStatus(f *aigatewayold.Failure) error {
 	return &relayFailureError{failure: f}
 }
 
@@ -109,14 +109,14 @@ func relayStatusError(err error) error {
 	return err
 }
 
-func failureToStatus(f *aigateway.Failure) error {
+func failureToStatus(f *aigatewayold.Failure) error {
 	code := codes.FailedPrecondition
 	switch f.Reason { //nolint:exhaustive // the other reasons keep FailedPrecondition
-	case aigateway.ReasonEndpointForbidden, aigateway.ReasonMCPServerForbidden:
+	case aigatewayold.ReasonEndpointForbidden, aigatewayold.ReasonMCPServerForbidden:
 		code = codes.PermissionDenied
-	case aigateway.ReasonEndpointUnknown, aigateway.ReasonMCPServerUnknown:
+	case aigatewayold.ReasonEndpointUnknown, aigatewayold.ReasonMCPServerUnknown:
 		code = codes.NotFound
-	case aigateway.ReasonEndpointUnavailable:
+	case aigatewayold.ReasonEndpointUnavailable:
 		code = codes.Unavailable
 	}
 	return status.Error(code, f.Error())
@@ -149,24 +149,24 @@ func (h *Handler) authorizeAIRelay(ctx context.Context, id relayIdentity) (*rela
 	// coordinator holds, never from the request.
 	steps := relaySteps(dag, id.stepName)
 	if len(steps) == 0 {
-		return nil, relayFailureStatus(aigateway.Fail(aigateway.ReasonEndpointForbidden,
+		return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
 			"the DAG %q has no step %q", dag.Name, id.stepName))
 	}
-	target := aigateway.Target{Kind: aigateway.TargetKind(id.target.GetKind()), Name: id.target.GetName()}
+	target := aigatewayold.Target{Kind: aigatewayold.TargetKind(id.target.GetKind()), Name: id.target.GetName()}
 	var mcpAllow []string
 	// A name can be the name of steps at more than one place, such as a step of a
 	// foreach body. The request names no place, so each step of the name must
 	// grant the target, and a MCP allow is the tools that each step allows.
 	for i, step := range steps {
 		switch target.Kind {
-		case aigateway.TargetEndpoint:
+		case aigatewayold.TargetEndpoint:
 			if !slices.Contains(step.AIEndpoints(), target.Name) {
-				return nil, relayFailureStatus(aigateway.Fail(aigateway.ReasonEndpointForbidden,
+				return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
 					"the step %q does not name the endpoint %q", id.stepName, target.Name))
 			}
-		case aigateway.TargetMCP:
+		case aigatewayold.TargetMCP:
 			if !slices.Contains(step.AIMCPServers(), target.Name) {
-				return nil, relayFailureStatus(aigateway.Fail(aigateway.ReasonMCPServerForbidden,
+				return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonMCPServerForbidden,
 					"the step %q does not name the MCP server %q", id.stepName, target.Name))
 			}
 			allow := step.MCPAllow(target.Name)
@@ -182,7 +182,7 @@ func (h *Handler) authorizeAIRelay(ctx context.Context, id relayIdentity) (*rela
 
 	workspaceName, _ := workspace.WorkspaceNameFromLabels(dag.Labels)
 	return &relayAuth{
-		subject: aigateway.Subject{
+		subject: aigatewayold.Subject{
 			RunID:      lease.DAGRun.ID,
 			DAGName:    dag.Name,
 			Workspace:  workspaceName,
@@ -232,7 +232,7 @@ func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*disp
 		return nil, nil, err
 	}
 	if len(relaySteps(dag, id.stepName)) == 0 && id.stepName != "" {
-		return nil, nil, relayFailureStatus(aigateway.Fail(aigateway.ReasonEndpointForbidden,
+		return nil, nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
 			"the DAG %q has no step %q", dag.Name, id.stepName))
 	}
 	runStatus, err := attempt.ReadStatusUncached(ctx)
@@ -280,7 +280,7 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 	if open == nil {
 		return status.Error(codes.InvalidArgument, "the first message must be an open message")
 	}
-	if proto.Size(first) > aigateway.MaxMessageBytes {
+	if proto.Size(first) > aigatewayold.MaxMessageBytes {
 		return status.Error(codes.ResourceExhausted, "the open message is too large")
 	}
 	auth, err := h.authorizeAIRelay(stream.Context(), relayIdentity{
@@ -296,9 +296,9 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 			if isTarget {
 				failure = target.failure
 			}
-			h.aiGateway.AuditRefusal(stream.Context(), aigateway.Subject{
+			h.aiGateway.AuditRefusal(stream.Context(), aigatewayold.Subject{
 				DAGName: open.GetDagName(), StepName: open.GetStepName(), WorkerID: open.GetWorkerId(),
-			}, aigateway.Target{Kind: aigateway.TargetKind(open.GetTarget().GetKind()), Name: open.GetTarget().GetName()},
+			}, aigatewayold.Target{Kind: aigatewayold.TargetKind(open.GetTarget().GetKind()), Name: open.GetTarget().GetName()},
 				open.GetMethod(), failure)
 		}
 		if isTarget {
@@ -308,7 +308,7 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 		return err
 	}
 	if h.aiGateway == nil {
-		return h.refuseRelay(stream, aigateway.Fail(aigateway.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
+		return h.refuseRelay(stream, aigatewayold.Fail(aigatewayold.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
 	}
 	if _, failure := h.aiGateway.Check(stream.Context(), auth.subject, auth.target, ""); failure != nil {
 		h.aiGateway.AuditRefusal(stream.Context(), auth.subject, auth.target, open.GetMethod(), failure)
@@ -342,7 +342,7 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 		header.Add(h.GetName(), h.GetValue())
 	}
 	sink := &relaySink{stream: s}
-	failure := h.aiGateway.Do(ctx, aigateway.Request{
+	failure := h.aiGateway.Do(ctx, aigatewayold.Request{
 		Subject:       auth.subject,
 		Target:        auth.target,
 		MCPAllow:      auth.mcpAllow,
@@ -361,11 +361,11 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 		_ = s.send(final, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_End{
 			End: &coordinatorv1.RelayEnd{ResponseBytes: sink.bytes.Load()},
 		}})
-	case failure.Reason == aigateway.ReasonCanceled:
+	case failure.Reason == aigatewayold.ReasonCanceled:
 		if leaseLost.Load() {
 			// The call to the provider is canceled. The client learns why.
 			logger.Warn(ctx, "AI relay stream canceled: the lease of the attempt ended")
-			_ = s.send(final, relayErrorMessage(aigateway.Fail(aigateway.ReasonRelayUnavailable, "the lease of the attempt ended")))
+			_ = s.send(final, relayErrorMessage(aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the lease of the attempt ended")))
 		}
 	default:
 		_ = s.send(final, relayErrorMessage(failure))
@@ -374,7 +374,7 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 }
 
 // refuseRelay sends the failure as the last message of the stream.
-func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayAIRequestServer, failure *aigateway.Failure) error {
+func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayAIRequestServer, failure *aigatewayold.Failure) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(stream.Context()), relayFinalSendTimeout)
 	defer cancel()
 	s := &relayStream{stream: stream}
@@ -382,7 +382,7 @@ func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayAIReq
 	return nil
 }
 
-func relayErrorMessage(failure *aigateway.Failure) *coordinatorv1.RelayServerMessage {
+func relayErrorMessage(failure *aigatewayold.Failure) *coordinatorv1.RelayServerMessage {
 	return &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Error{
 		Error: &coordinatorv1.RelayError{Reason: string(failure.Reason), Message: failure.Message},
 	}}
@@ -475,7 +475,7 @@ func (s *relaySink) Head(ctx context.Context, statusCode int, header http.Header
 
 func (s *relaySink) Write(ctx context.Context, chunk []byte) error {
 	for len(chunk) > 0 {
-		n := min(len(chunk), aigateway.ChunkBytes)
+		n := min(len(chunk), aigatewayold.ChunkBytes)
 		data := append([]byte(nil), chunk[:n]...)
 		if err := s.stream.send(ctx, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Body{
 			Body: &coordinatorv1.RelayBody{Data: data},
@@ -521,7 +521,7 @@ func (b *relayBody) receive(stream coordinatorv1.CoordinatorService_RelayAIReque
 			}
 			return
 		}
-		if proto.Size(msg) > aigateway.MaxMessageBytes {
+		if proto.Size(msg) > aigatewayold.MaxMessageBytes {
 			b.cancel()
 			return
 		}
@@ -531,7 +531,7 @@ func (b *relayBody) receive(stream coordinatorv1.CoordinatorService_RelayAIReque
 			return
 		case msg.GetBody() != nil:
 			body := msg.GetBody()
-			if len(body.GetData()) > aigateway.ChunkBytes {
+			if len(body.GetData()) > aigatewayold.ChunkBytes {
 				b.cancel()
 				return
 			}

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package aigateway_test
+package aigatewayold_test
 
 import (
 	"context"
@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 )
 
-func startMCPRelay(t *testing.T, client aigateway.Client, endpoint string, servers ...string) *aigateway.Relay {
+func startMCPRelay(t *testing.T, client aigatewayold.Client, endpoint string, servers ...string) *aigatewayold.Relay {
 	t.Helper()
-	relay, err := aigateway.StartRelay(context.Background(), aigateway.RelayOptions{
-		Client: client, Step: aigateway.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"},
+	relay, err := aigatewayold.StartRelay(context.Background(), aigatewayold.RelayOptions{
+		Client: client, Step: aigatewayold.StepRef{RunID: "run-1", DAGName: "fix-bug", StepName: "code"},
 		Endpoint: endpoint, Protocol: aiendpoint.ProtocolAnthropic, MCPServers: servers,
 	})
 	require.NoError(t, err)
@@ -29,7 +29,7 @@ func startMCPRelay(t *testing.T, client aigateway.Client, endpoint string, serve
 	return relay
 }
 
-func bearer(relay *aigateway.Relay) http.Header {
+func bearer(relay *aigatewayold.Relay) http.Header {
 	return http.Header{"Authorization": {"Bearer " + relay.Secret()}, "Content-Type": {"application/json"}}
 }
 
@@ -54,7 +54,7 @@ func TestRelayMCP_ForwardsTheThreeMethods(t *testing.T) {
 	}
 	require.Equal(t, 3, client.count())
 	for i, target := range client.targets {
-		assert.Equal(t, aigateway.MCPTarget("docs"), target, i)
+		assert.Equal(t, aigatewayold.MCPTarget("docs"), target, i)
 		assert.Equal(t, "/mcp/docs", client.requests[i].Path)
 		assert.Empty(t, client.requests[i].RawQuery)
 		assert.Empty(t, client.requests[i].Header.Get("Authorization"), "the relay secret never leaves the worker")
@@ -67,7 +67,7 @@ func TestRelayMCP_ForwardsTheThreeMethods(t *testing.T) {
 	// The second name of the step has its own target.
 	resp := do(t, relay, http.MethodPost, "/mcp/wiki", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, header)
 	_ = resp.Body.Close()
-	assert.Equal(t, aigateway.MCPTarget("wiki"), client.targets[3])
+	assert.Equal(t, aigatewayold.MCPTarget("wiki"), client.targets[3])
 }
 
 func TestRelayMCP_RefusesWhatTheListDoesNotAllow(t *testing.T) {
@@ -83,20 +83,20 @@ func TestRelayMCP_RefusesWhatTheListDoesNotAllow(t *testing.T) {
 		path   string
 		header http.Header
 		status int
-		reason aigateway.Reason
+		reason aigatewayold.Reason
 	}{
-		{"no secret", http.MethodPost, "/mcp/docs", http.Header{}, 401, aigateway.ReasonRelayUnauthorized},
-		{"wrong secret", http.MethodPost, "/mcp/docs", http.Header{"Authorization": {"Bearer nope"}}, 401, aigateway.ReasonRelayUnauthorized},
-		{"a server that the step does not name", http.MethodPost, "/mcp/other", bearer(relay), 403, aigateway.ReasonMCPServerForbidden},
-		{"a path after the name", http.MethodPost, "/mcp/docs/extra", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"a query", http.MethodPost, "/mcp/docs?a=b", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"the root of the family", http.MethodPost, "/mcp", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"the name of the bridge", http.MethodPost, "/mcp/dagu", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"a bad name", http.MethodPost, "/mcp/Docs", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"the method PUT", http.MethodPut, "/mcp/docs", bearer(relay), 405, aigateway.ReasonMethodNotAllowed},
-		{"the method PATCH", http.MethodPatch, "/mcp/docs", bearer(relay), 405, aigateway.ReasonMethodNotAllowed},
-		{"a model path with no endpoint", http.MethodPost, "/v1/messages", bearer(relay), 404, aigateway.ReasonPathNotAllowed},
-		{"content encoding", http.MethodPost, "/mcp/docs", encoded, 403, aigateway.ReasonHostNotAllowed},
+		{"no secret", http.MethodPost, "/mcp/docs", http.Header{}, 401, aigatewayold.ReasonRelayUnauthorized},
+		{"wrong secret", http.MethodPost, "/mcp/docs", http.Header{"Authorization": {"Bearer nope"}}, 401, aigatewayold.ReasonRelayUnauthorized},
+		{"a server that the step does not name", http.MethodPost, "/mcp/other", bearer(relay), 403, aigatewayold.ReasonMCPServerForbidden},
+		{"a path after the name", http.MethodPost, "/mcp/docs/extra", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"a query", http.MethodPost, "/mcp/docs?a=b", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"the root of the family", http.MethodPost, "/mcp", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"the name of the bridge", http.MethodPost, "/mcp/dagu", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"a bad name", http.MethodPost, "/mcp/Docs", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"the method PUT", http.MethodPut, "/mcp/docs", bearer(relay), 405, aigatewayold.ReasonMethodNotAllowed},
+		{"the method PATCH", http.MethodPatch, "/mcp/docs", bearer(relay), 405, aigatewayold.ReasonMethodNotAllowed},
+		{"a model path with no endpoint", http.MethodPost, "/v1/messages", bearer(relay), 404, aigatewayold.ReasonPathNotAllowed},
+		{"content encoding", http.MethodPost, "/mcp/docs", encoded, 403, aigatewayold.ReasonHostNotAllowed},
 	}
 	for _, tc := range tests {
 		resp := do(t, relay, tc.method, tc.path, `{}`, tc.header)
@@ -150,8 +150,8 @@ func TestRelayMCP_ServesTheEndpointAndTheServers(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
 	require.Equal(t, 2, client.count())
-	assert.Equal(t, aigateway.EndpointTarget("cle1"), client.targets[0])
-	assert.Equal(t, aigateway.MCPTarget("docs"), client.targets[1])
+	assert.Equal(t, aigatewayold.EndpointTarget("cle1"), client.targets[0])
+	assert.Equal(t, aigatewayold.MCPTarget("docs"), client.targets[1])
 
 	// A model error keeps the error format of the protocol.
 	resp = do(t, relay, http.MethodPost, "/v1/other", `{}`, bearer(relay))
@@ -165,8 +165,8 @@ func TestRelayMCP_ServesTheEndpointAndTheServers(t *testing.T) {
 // the status of the reason.
 func TestRelayMCP_CoordinatorFailureIsAJSONRPCError(t *testing.T) {
 	t.Parallel()
-	client := &fakeClient{handler: func(context.Context, io.Reader, aigateway.ResponseSink) error {
-		return aigateway.Fail(aigateway.ReasonMCPServerForbidden, "the DAG is not in the allow list")
+	client := &fakeClient{handler: func(context.Context, io.Reader, aigatewayold.ResponseSink) error {
+		return aigatewayold.Fail(aigatewayold.ReasonMCPServerForbidden, "the DAG is not in the allow list")
 	}}
 	relay := startMCPRelay(t, client, "", "docs")
 	resp := do(t, relay, http.MethodPost, "/mcp/docs", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, bearer(relay))
@@ -177,5 +177,5 @@ func TestRelayMCP_CoordinatorFailureIsAJSONRPCError(t *testing.T) {
 	assert.Contains(t, string(data), "mcp_server_forbidden")
 	refusal := relay.LastRefusal()
 	require.NotNil(t, refusal)
-	assert.Equal(t, aigateway.ReasonMCPServerForbidden, refusal.Reason)
+	assert.Equal(t, aigatewayold.ReasonMCPServerForbidden, refusal.Reason)
 }

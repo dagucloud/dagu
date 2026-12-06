@@ -6,21 +6,15 @@ package aigateway
 import (
 	"sync"
 	"time"
-
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 const (
-	// ChunkBytes is the largest chunk of a request body or of a response body in
+	// chunkBytes is the largest chunk of a request body or of a response body in
 	// one message of the stream (Spec 094, "Limits and timeouts").
-	ChunkBytes = 65536
-	// MaxMessageBytes is the largest message that a receiver of the stream
-	// accepts. A larger message closes the stream with ResourceExhausted.
-	MaxMessageBytes = 1 << 20
+	chunkBytes = 65536
 )
 
-// Limits are the limits and the timeouts of the gateway. They come from the block
-// ai.relay of the configuration of the coordinator.
+// Limits are the limits and the timeouts of the gateway.
 type Limits struct {
 	MaxRequestBytes       int64
 	MaxResponseBytes      int64
@@ -33,20 +27,36 @@ type Limits struct {
 	TotalTimeout          time.Duration
 }
 
-// LimitsFromConfig reads the block ai.relay. The loader already checked the
-// ranges, so no value changes here.
-func LimitsFromConfig(c config.AIRelayConfig) Limits {
+// defaultLimits returns the defaults of Spec 094, "Configuration".
+func defaultLimits() Limits {
 	return Limits{
-		MaxRequestBytes:       int64(c.MaxRequestBytes),
-		MaxResponseBytes:      int64(c.MaxResponseBytes),
-		MaxHeaderBytes:        int64(c.MaxHeaderBytes),
-		MaxStreamsPerRun:      c.MaxStreamsPerRun,
-		MaxStreams:            c.MaxStreams,
-		ConnectTimeout:        time.Duration(c.ConnectTimeoutSec) * time.Second,
-		ResponseHeaderTimeout: time.Duration(c.ResponseHeaderTimeoutSec) * time.Second,
-		IdleTimeout:           time.Duration(c.IdleTimeoutSec) * time.Second,
-		TotalTimeout:          time.Duration(c.TotalTimeoutSec) * time.Second,
+		MaxRequestBytes:       16 << 20,
+		MaxResponseBytes:      256 << 20,
+		MaxHeaderBytes:        32 << 10,
+		MaxStreamsPerRun:      8,
+		MaxStreams:            128,
+		ConnectTimeout:        10 * time.Second,
+		ResponseHeaderTimeout: 600 * time.Second,
+		IdleTimeout:           300 * time.Second,
+		TotalTimeout:          3600 * time.Second,
 	}
+}
+
+// Streams counts the open streams of a process and of each of its runs.
+// Every gateway of a process shares one, so the limit of open streams holds
+// for the process, and the limit of a run for each run (Spec 094, "Limits and
+// Timeouts").
+type Streams struct {
+	counter *streamCounter
+}
+
+// NewStreams returns a count of open streams under the stream limits of
+// limits. The zero value takes the defaults of Spec 094.
+func NewStreams(limits Limits) *Streams {
+	if limits == (Limits{}) {
+		limits = defaultLimits()
+	}
+	return &Streams{counter: newStreamCounter(limits.MaxStreams, limits.MaxStreamsPerRun)}
 }
 
 // streamCounter counts the open streams of the coordinator and of each run.
@@ -68,7 +78,7 @@ func (c *streamCounter) acquire(run string) (func(), *Failure) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.total >= c.maxTotal {
-		return nil, Fail(ReasonTooManyStreams, "the coordinator has %d open streams", c.total)
+		return nil, Fail(ReasonTooManyStreams, "the gateway has %d open streams", c.total)
 	}
 	if c.perRun[run] >= c.maxPerRun {
 		return nil, Fail(ReasonTooManyStreams, "the run has %d open streams", c.perRun[run])
@@ -88,7 +98,7 @@ func (c *streamCounter) acquire(run string) (func(), *Failure) {
 	}, nil
 }
 
-// open returns the number of open streams of the coordinator.
+// open returns the number of open streams of the gateway.
 func (c *streamCounter) open() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

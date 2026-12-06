@@ -605,3 +605,248 @@ steps:
 		})
 	}
 }
+
+// Each form of Spec 093 "Keys" by which a harness.run attempt uses a model
+// connection declares it with the attempt's CLI as the consumer, and gives
+// the attempt the connection and model it uses. An untrusted step never
+// uses the CLI's own sign-in, so it takes llm.connection of the DAG.
+func TestHarnessConnections(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+		want ir.HarnessModelConnection
+	}{
+		{name: "Step", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
+`, want: ir.HarnessModelConnection{Provider: "codex", Name: "openai-team", Model: "${MODEL}"}},
+		{name: "Fallback", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: copilot
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5, api-key: false}]
+`, want: ir.HarnessModelConnection{Attempt: 1, Provider: "pi", Name: "openai-team", Model: "gpt-5"}},
+		{name: "DAGModel", yaml: `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, prompt: Review.}
+`, want: ir.HarnessModelConnection{Provider: "claude", Name: "openai-team", Model: "gpt-5"}},
+		{name: "HarnessDefaults", yaml: `
+harness: {provider: opencode, connection: openai-team, model: gpt-5, managed: false}
+steps:
+  - action: harness.run
+    with: {prompt: Review.}
+`, want: ir.HarnessModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
+		{name: "Untrusted", yaml: `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    untrusted: true
+    with: {provider: codex, prompt: Review.}
+`, want: ir.HarnessModelConnection{Provider: "codex", Name: "openai-team", Model: "gpt-5", Inherited: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, []ir.ConnectionRef{
+				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
+			}, dag.Connections)
+			assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
+			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
+				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+		})
+	}
+}
+
+// A harness.run step whose provider is a reference takes llm.connection
+// only when the provider resolves to a CLI with an adapter, so its load
+// declares no connection, while the DAG still needs the worker consumer
+// model (Spec 094 "Open Items").
+func TestHarnessConnectionProviderReference(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    untrusted: true
+    with: {provider: "${CLI}", prompt: Review.}
+`))
+	require.NoError(t, err)
+	assert.Empty(t, dag.Connections)
+	assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
+	assert.Equal(t, []ir.HarnessModelConnection{{Name: "openai-team", Model: "gpt-5", Inherited: true}},
+		ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+}
+
+// A trusted step uses the CLI's own sign-in without its own connection, a
+// custom harness passes connection to its CLI as a flag, and a CLI with no
+// adapter never takes llm.connection (Spec 093 "Keys", "Policy").
+func TestHarnessConnectionUnused(t *testing.T) {
+	t.Parallel()
+
+	for name, yaml := range map[string]string{
+		"Trusted": `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    with: {provider: claude, prompt: Review.}
+`,
+		"CustomHarness": `
+harnesses:
+  my-cli: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: my-cli, connection: "${PROFILE}", prompt: Review.}
+`,
+		"CustomHarnessNamedLikeBuiltin": `
+harnesses:
+  claude: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${PROFILE}", effort: extreme, settings: ./s.json, prompt: Review.}
+`,
+		"UntrustedNoAdapter": `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    untrusted: true
+    with: {provider: copilot, prompt: Review.}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(yaml))
+			require.NoError(t, err)
+			assert.Empty(t, dag.Connections)
+			assert.Empty(t, spec.ConnectionConsumers(dag))
+		})
+	}
+}
+
+func TestHarnessConnectionErrors(t *testing.T) {
+	t.Parallel()
+
+	const noModel = `connection "openai-team" needs a model`
+	const conflict = "option_conflict: option"
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{name: "Reference", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${CONN}", model: m, prompt: Review.}
+`, wantErr: "must be a literal name, not a reference"},
+		{name: "NotString", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: [openai-team], model: m, prompt: Review.}
+`, wantErr: "connection must be a literal name"},
+		{name: "AdapterMissing", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: gemini, connection: openai-team, model: m, prompt: Review.}
+`, wantErr: `adapter_missing: the provider "gemini" has no adapter`},
+		{name: "ProviderReference", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: "${CLI}", connection: openai-team, model: m, prompt: Review.}
+`, wantErr: "a step whose provider is a reference cannot have connection"},
+		{name: "NoModel", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, prompt: Review.}
+`, wantErr: noModel},
+		{name: "ModelNotString", yaml: `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: [oops], prompt: Review.}
+`, wantErr: "with.model': model must be a non-empty string beside connection"},
+		{name: "OtherDAGConnection", yaml: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, prompt: Review.}
+`, wantErr: noModel},
+		{name: "UntrustedNoModel", yaml: `
+llm: {connection: openai-team}
+steps:
+  - action: harness.run
+    untrusted: true
+    with: {provider: codex, prompt: Review.}
+`, wantErr: noModel},
+		{name: "InheritedList", yaml: `
+llm:
+  connection: openai-team
+  model: [{provider: openai, name: gpt-5}]
+steps:
+  - action: harness.run
+    untrusted: true
+    with: {provider: codex, prompt: Review.}
+`, wantErr: `connection "openai-team" cannot be combined with a model list`},
+		{name: "Effort", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, effort: extreme, prompt: Review.}
+`, wantErr: "effort must be one of low, medium, high, xhigh, max"},
+		{name: "EffortUnsupported", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, effort: max, prompt: Review.}
+`, wantErr: `effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`},
+		{name: "ClaudeSettings", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, settings: ./s.json, prompt: Review.}
+`, wantErr: conflict + ` "settings"`},
+		{name: "CodexLocalProvider", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, local_provider: ollama, prompt: Review.}
+`, wantErr: conflict},
+		{name: "OpenCodeManaged", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
+`, wantErr: conflict + ` "managed"`},
+		{name: "FallbackAttach", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: opencode, connection: openai-team, model: m, attach: "http://127.0.0.1:4096"}]
+`, wantErr: "with.fallback[0].attach"},
+		{name: "StepContainer", yaml: `
+steps:
+  - action: harness.run
+    container: {image: alpine}
+    with: {provider: claude, connection: openai-team, model: m, prompt: Review.}
+`, wantErr: "a harness.run step that runs in a container cannot use model connection"},
+		{name: "DAGContainer", yaml: `
+container: {image: alpine}
+llm: {connection: openai-team, model: m}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, prompt: Review.}
+`, wantErr: "option_conflict: a harness.run step that runs in a container"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

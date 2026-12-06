@@ -3,6 +3,11 @@
 
 package connection
 
+import (
+	"net/url"
+	"strings"
+)
+
 // presetCustom is the preset with no default value. It serves any
 // provider.
 const presetCustom = "custom"
@@ -51,6 +56,21 @@ var modelPresets = []modelPreset{
 	{"vllm", ProtocolAnthropicMessages, "", AuthXAPIKey, true},
 	{"litellm", ProtocolOpenAIChat, "", AuthBearer, true},
 	{"litellm", ProtocolAnthropicMessages, "", AuthXAPIKey, true},
+}
+
+// IsPresetPath reports whether path, the part of a base URL past its origin,
+// is the path of a default base URL of some preset. Such a path is public, so
+// it holds no secret, whichever preset a connection uses. A trailing slash
+// does not count.
+func IsPresetPath(path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	for _, p := range modelPresets {
+		u, err := url.Parse(p.baseURL)
+		if p.baseURL != "" && err == nil && strings.TrimSuffix(u.Path, "/") == path {
+			return true
+		}
+	}
+	return false
 }
 
 // lookupModelPreset returns the row of a preset for a protocol. The preset

@@ -289,6 +289,9 @@ func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject)
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
+		return nil, err
+	}
 	if err := a.dagRepository.Delete(ctx, request.FileName); err != nil {
 		return nil, fmt.Errorf("error deleting DAG: %w", err)
 	}
@@ -422,6 +425,9 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+		return nil, err
+	}
 	expected := request.Body.ExpectedSha256
 	if expected != nil {
 		current, err := a.dagRepository.GetSpec(ctx, request.FileName)
@@ -532,6 +538,9 @@ func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject)
 		}
 	}
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return nil, err
+	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 

@@ -464,6 +464,45 @@ func TestAgentRunModelKeys(t *testing.T) {
 	}
 }
 
+// An agent node is untrusted, so a provider with an adapter that names no
+// connection takes llm.connection of the DAG, and a step on that connection
+// with no model takes llm.model (Spec 093 "Keys"). A CLI with no adapter
+// takes no connection.
+func TestAgentRunInheritedConnection(t *testing.T) {
+	t.Parallel()
+
+	const llm = "llm: { connection: openai-team, model: gpt-5 }\n"
+	for _, tc := range []struct {
+		with       string
+		connection string
+		model      string
+	}{
+		{"{ provider: codex, prompt: hello }", "openai-team", "gpt-5"},
+		{"{ provider: codex, model: gpt-5-mini, prompt: hello }", "openai-team", "gpt-5-mini"},
+		{"{ provider: claude, connection: openai-team, prompt: hello }", "openai-team", "gpt-5"},
+		{"{ provider: copilot, prompt: hello }", "", ""},
+	} {
+		dag, err := loadAgentRun(t, t.TempDir(), llm+"steps:\n  - action: agent.run\n    with: "+tc.with+"\n")
+		requireRefusedOnly(t, err, tc.with)
+		run := dag.Steps[0].AgentRun
+		assert.Equal(t, tc.connection, run.Connection, tc.with)
+		assert.Equal(t, tc.model, run.Model, tc.with)
+	}
+
+	for _, tc := range []struct {
+		llm  string
+		with string
+		want string
+	}{
+		{"{ connection: openai-team }", "{ provider: codex, prompt: hello }", `with.model': connection "openai-team" needs a model`},
+		{"{ connection: openai-team, model: gpt-5 }", "{ provider: claude, connection: cle1, prompt: hello }", `connection "cle1" needs a model`},
+		{"{ connection: openai-team, model: [{ provider: openai, name: gpt-5 }] }", "{ provider: codex, prompt: hello }", "cannot be combined with a model list"},
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "llm: "+tc.llm+"\nsteps:\n  - action: agent.run\n    with: "+tc.with+"\n")
+		require.ErrorContains(t, err, tc.want, tc.with)
+	}
+}
+
 // No error of the with block prints a value: a mistyped key, a value of the
 // wrong type or an unknown provider can hold a secret.
 func TestAgentRunErrorsPrintNoValue(t *testing.T) {

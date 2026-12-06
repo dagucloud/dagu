@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -93,7 +93,7 @@ type endpointSource struct {
 	modelChecks []string
 }
 
-// CheckModel implements aigateway.ModelChecker with a fixed list.
+// CheckModel implements aigatewayold.ModelChecker with a fixed list.
 func (s *endpointSource) CheckModel(_ context.Context, ep aiendpoint.Endpoint, _, model string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -312,7 +312,7 @@ func startMCPServer(t *testing.T) (*httptest.Server, *mcpServerSeen) {
 // mode reads its key allow from the DAG, as a real run does.
 func newMCPChatRun(t *testing.T, step ir.Step, endpoints *endpointSource, mcp *mcpSource) (*chatRun, error) {
 	t.Helper()
-	gateway, err := aigateway.New(aigateway.Config{Endpoints: endpoints, MCPServers: mcp, Limits: aigateway.Limits{
+	gateway, err := aigatewayold.New(aigatewayold.Config{Endpoints: endpoints, MCPServers: mcp, Limits: aigatewayold.Limits{
 		MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32768,
 		MaxStreamsPerRun: 4, MaxStreams: 16, ConnectTimeout: 2 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, TotalTimeout: 30 * time.Second,
@@ -321,7 +321,7 @@ func newMCPChatRun(t *testing.T, step ir.Step, endpoints *endpointSource, mcp *m
 	dag := &ir.DAG{Name: "test", Steps: []ir.Step{step}}
 	ctx := runctx.NewContext(context.Background(), dag, "run-1", "/tmp/log")
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
-	ctx = aigateway.WithClient(ctx, aigateway.Local{Gateway: gateway})
+	ctx = aigatewayold.WithClient(ctx, aigatewayold.Local{Gateway: gateway})
 	exec, err := newChatExecutor(ctx, step)
 	if err != nil {
 		return nil, err

@@ -1058,28 +1058,12 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
-	for _, attempt := range harnessAttempts(config) {
+	for _, attempt := range ir.HarnessAttempts(config) {
 		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
 			return false
 		}
 	}
 	return true
-}
-
-// harnessAttempts returns the provider attempts of a harness step config: the
-// config itself, then each entry of its fallback.
-func harnessAttempts(config map[string]any) []map[string]any {
-	attempts := []map[string]any{config}
-	switch fallback := config["fallback"].(type) {
-	case []map[string]any:
-		attempts = append(attempts, fallback...)
-	case []any:
-		for _, item := range fallback {
-			attempt, _ := item.(map[string]any)
-			attempts = append(attempts, attempt)
-		}
-	}
-	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -3243,8 +3227,9 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
-	// The connection is the default of chat.completion steps, beside the
-	// provider that other steps and the agent loop use (Spec 093 "Keys").
+	// The connection is the default of chat.completion steps and of the
+	// untrusted CLI steps, beside the provider that other steps and the
+	// agent loop use (Spec 093 "Keys").
 	if cfg.Connection != "" {
 		if err := validateLiteralName(cfg.Connection); err != nil {
 			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)

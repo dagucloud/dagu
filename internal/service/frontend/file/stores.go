@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -90,7 +90,7 @@ func enableAIModels(ctx context.Context, cfg *config.Config, server *persisfile.
 	if service == nil {
 		return
 	}
-	client, err := aigateway.NewUpstreamClient(aigateway.LimitsFromConfig(cfg.AI.Relay), cfg.AI.Upstream.ProxyURL)
+	client, err := aigatewayold.NewUpstreamClient(aigatewayold.LimitsFromConfig(cfg.AI.Relay), cfg.AI.Upstream.ProxyURL)
 	if err != nil {
 		logger.Warn(ctx, "Failed to create the client of the AI models lists", tag.Error(err))
 		return

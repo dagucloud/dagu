@@ -6,7 +6,7 @@ package agentstep
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -15,9 +15,9 @@ import (
 // the DAG, the workspace of the DAG, the step and the key allow of its named MCP
 // servers. Only the local mode reads the key allow. The coordinator reads it from
 // the DAG that it holds.
-func GatewayStep(ctx context.Context, stepName string) aigateway.StepRef {
+func GatewayStep(ctx context.Context, stepName string) aigatewayold.StepRef {
 	rc := runctx.GetContext(ctx)
-	ref := aigateway.StepRef{RunID: rc.DAGRunID, StepName: stepName}
+	ref := aigatewayold.StepRef{RunID: rc.DAGRunID, StepName: stepName}
 	if rc.DAG != nil {
 		ref.DAGName = rc.DAG.Name
 		ref.Workspace, _ = workspace.WorkspaceNameFromLabels(rc.DAG.Labels)
