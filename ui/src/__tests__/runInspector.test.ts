@@ -755,6 +755,57 @@ describe('run inspector', () => {
     );
   });
 
+  // A foreach body step's log names its run, so Refresh and Stop stay in
+  // the run's project.
+  it('keeps the project of a run shown by a foreach step log', async () => {
+    const scoped = `${runURI}?project=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        return {
+          contents: [
+            {
+              uri: scoped,
+              text: JSON.stringify({ dagRunDetails: normalizedRun('running') }),
+            },
+          ],
+        };
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'step_log',
+        name: 'etl',
+        dagRunId: 'r1',
+        stepName: 'each',
+        uri: `${runURI}/steps/each/foreach/0/steps/body/logs?project=infra`,
+        data: { stdoutContent: 'item 0' },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    inspector.click('stop');
+    await vi.waitFor(() =>
+      expect(
+        inspector.calls().find((call) => call.params?.name === 'dagu_execute')
+          ?.params
+      ).toEqual({
+        name: 'dagu_execute',
+        arguments: {
+          action: 'stop',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          project: 'infra',
+        },
+      })
+    );
+    expect(inspector.calls()[0]?.params).toEqual({ uri: scoped });
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },

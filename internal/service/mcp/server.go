@@ -1295,7 +1295,8 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	details := resourceAuditDetails(req.Params.URI)
 	// One watcher notifies every session subscribed to a URI, so each
 	// subscriber must see the run's project itself.
-	if err := svc.checkResourceProject(ctx, req.Params.URI); err != nil {
+	ctx, err := svc.checkResourceProject(ctx, req.Params.URI)
+	if err != nil {
 		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.denied", withAuditResult(details, "denied"))
 		return err
 	}
@@ -1321,6 +1322,7 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 
 func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequest) error {
 	ctx = withMCPUnsubscribeSourceContext(ctx, req)
+	ctx = svc.resourceAuditContext(ctx, req.Params.URI)
 	details := resourceAuditDetails(req.Params.URI)
 	svc.mu.Lock()
 	watcher, ok := svc.watchers[req.Params.URI]

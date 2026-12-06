@@ -285,15 +285,16 @@ func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID
 	return frontendapi.DAGRunLogsResponse{SchedulerLog: info, StepLogs: []frontendapi.StepLogInfo{}}, nil
 }
 
-// checkResourceProject refuses uri, a DAG or run resource URI, when the
-// caller cannot see the project it names.
-func (svc *Service) checkResourceProject(ctx context.Context, uri string) error {
+// checkResourceProject returns ctx addressing the project that uri, a DAG
+// or run resource URI, names, and refuses uri when the caller cannot see
+// that project.
+func (svc *Service) checkResourceProject(ctx context.Context, uri string) (context.Context, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
-		return err
+		return ctx, err
 	}
-	_, _, err = svc.resourceScope(ctx, parsed)
-	return err
+	_, scoped, err := svc.resourceScope(ctx, parsed)
+	return scoped, err
 }
 
 // acrossProjects returns ctx for a search of every project the caller can
