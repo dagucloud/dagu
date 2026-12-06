@@ -187,3 +187,27 @@ func TestServerQueueSettles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gone)
 }
+
+// A process whose config.yaml does not share a queue yet writes its runs
+// to the project's own store; listing the project's own queues moves them
+// to the shared store, where the supervisor admits them.
+func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
+	local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "local")))
+	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("a", "1")))
+	require.NoError(t, local.Enqueue(ctx, "own", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "1")))
+	view := server.ForProject("p1", local, []string{"shared"})
+
+	names, err := view.(interface {
+		OwnQueueList(context.Context) ([]string, error)
+	}).OwnQueueList(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"own"}, names)
+	assert.Empty(t, mustList(t, local, "shared"))
+	shared, err := server.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, shared, 1)
+	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).ProjectID())
+}

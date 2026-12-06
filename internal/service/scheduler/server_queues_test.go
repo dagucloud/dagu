@@ -327,6 +327,7 @@ func TestHandoffOutcomeUnknown(t *testing.T) {
 	assert.True(t, handoffOutcomeUnknown(status.Error(codes.DeadlineExceeded, "timeout")))
 	assert.True(t, handoffOutcomeUnknown(fmt.Errorf("dispatch: %w", context.DeadlineExceeded)))
 	assert.True(t, handoffOutcomeUnknown(status.Error(codes.Canceled, "canceled")))
+	assert.True(t, handoffOutcomeUnknown(status.Error(codes.Internal, "bind failed after publish")))
 	assert.False(t, handoffOutcomeUnknown(status.Error(codes.FailedPrecondition, "refused")))
 	assert.True(t, handoffOutcomeUnknown(status.Error(codes.Unavailable, "connection reset")),
 		"a connection lost after the coordinator stored the task reads as unavailable")

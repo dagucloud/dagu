@@ -399,10 +399,28 @@ func (v *projectQueues) ListByDAGName(ctx context.Context, name, dagName string)
 
 // OwnQueueList lists the project's own queues with an item: those not
 // defined in config.yaml. It reads no shared item.
+//
+// An item of a shared queue in the project's own store, which a process
+// whose config.yaml did not share the queue yet wrote, moves to the shared
+// store, so it is not left where no processor reads it.
 func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range names {
+		if !v.isShared(name) {
+			continue
+		}
+		items, err := v.local.listQueue(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if _, err := v.moveItem(ctx, name, item, v.local, v.server.QueueStore, v.project); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return slices.DeleteFunc(names, v.isShared), nil
 }
