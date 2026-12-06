@@ -178,19 +178,33 @@ func (a *API) checkProjectDAGRun(ctx context.Context, name string, dag *ir.DAG) 
 	}
 }
 
-// inLibraryDir reports whether the file at path lies in the library once
-// symbolic links resolve.
+// inLibraryDir reports whether the file at path is the library's once
+// symbolic links resolve: the innermost DAG root that holds it is the
+// library, so a DAG directory inside the library keeps its own files.
 func (a *API) inLibraryDir(path string) bool {
-	library, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
-	if err != nil {
-		return false
-	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return false
 	}
-	rel, err := filepath.Rel(library, resolved)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	paths := a.config.Paths
+	owner, depth := "", -1
+	for _, root := range []string{paths.AltDAGsDir, paths.DAGsDir, paths.ProjectsDir} {
+		if root == "" {
+			continue
+		}
+		dir, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(dir, resolved)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if d := len(strings.Split(filepath.Clean(dir), string(filepath.Separator))); d > depth {
+			owner, depth = root, d
+		}
+	}
+	return owner != "" && owner == paths.AltDAGsDir
 }
 
 // errLibraryRename refuses a start of the library DAG called name under
@@ -221,6 +235,8 @@ func errLibraryOnWorker(name string) *Error {
 // from the link keeps the name the library lists, and its retries, which
 // read the run's location, reach it.
 func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*ir.DAG, error) {
+	// A request may name the DAG by its file name.
+	name = fileutil.TrimYAMLFileExtension(name)
 	if !inLibraryScope(ctx) || dag.Location == "" ||
 		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == name {
 		return dag, nil
