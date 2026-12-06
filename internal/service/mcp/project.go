@@ -129,12 +129,12 @@ func isProjectResourceURI(uri string) bool {
 // rawQuery, the query of a DAG or run resource URI, and returns the rest of
 // it unchanged when it holds neither.
 func splitProjectQuery(rawQuery string) (projectRef, string, string) {
-	if !strings.Contains(rawQuery, fieldProject) && !strings.Contains(rawQuery, fieldLibrary) {
+	if rawQuery == "" {
 		return projectRef{}, rawQuery, ""
 	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return projectRef{}, "", "The query contains malformed URL encoding, so its project cannot be read: encode it with URL query encoding."
+		return projectRef{}, "", "The query contains malformed URL encoding: encode it with URL query encoding."
 	}
 	_, hasProject := values[fieldProject]
 	_, hasLibrary := values[fieldLibrary]

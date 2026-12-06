@@ -111,6 +111,10 @@ func TestProjectParam_MCPReads(t *testing.T) {
 	// default project.
 	_, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?project=infra&x=%zz"})
 	require.Error(t, err)
+	// A query key is read decoded, as a URL query is.
+	resource, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?%70roject=infra"})
+	require.NoError(t, err)
+	assert.Contains(t, resource.Contents[0].Text, "echo hello")
 
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
 	require.True(t, failed)

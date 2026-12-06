@@ -574,8 +574,10 @@
           const server = text(args?.server);
           if (server) runIdentity.server = server;
           else delete runIdentity.server;
-          if (text(args?.project)) runIdentity.project = text(args.project);
-          if (args?.library === true) runIdentity.library = true;
+          // A call names its run whole: a call without project addresses the
+          // default project, so no project is kept from an earlier call.
+          runIdentity.project = text(args?.project);
+          runIdentity.library = args?.library === true;
           updateIdentity(args);
           if (!runIdentity.runUri && runIdentity.name && runIdentity.dagRunId) {
             runIdentity.runUri = scopedURI(`dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}`);
