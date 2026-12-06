@@ -1788,7 +1788,9 @@ func handoffOutcomeUnknown(err error) bool {
 	}
 	var withStatus interface{ GRPCStatus() *status.Status }
 	if !errors.As(err, &withStatus) {
-		return false
+		// The client retries across coordinators, so its last error may
+		// hide an earlier attempt that stored the task.
+		return true
 	}
 	// Only a refusal tells that the coordinator kept no task: a connection
 	// lost, or a write that failed, after it stored the task reads as

@@ -111,6 +111,7 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 		return nil, err
 	}
 	holding := make(map[string]struct{}, len(runs))
+	lives := make(liveRuns)
 	for _, run := range runs {
 		key := admittedKey(queueName, run)
 		// A slot this process holds counts as is while its hand-off runs or
@@ -125,7 +126,7 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 			}
 			graceFrom = handedOffAt
 		}
-		if !a.ended(ctx, queueName, run, graceFrom) {
+		if !a.ended(ctx, queueName, run, graceFrom, lives) {
 			holding[key] = struct{}{}
 			continue
 		}
@@ -148,28 +149,30 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 // running nor on its way to a worker. A run still queued within the lease
 // threshold after graceFrom keeps its slot. A run that cannot be read keeps
 // its slot, and why is logged once with how to free it.
-func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun, graceFrom time.Time) bool {
+func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun, graceFrom time.Time, lives liveRuns) bool {
 	processor, presence := a.processorOf(run.ProjectID)
 	switch presence {
 	case unitUnregistered:
 		return true
 	case unitRunning:
-	case unitPending:
-		return false
-	case unitAbsent:
+	case unitPending, unitAbsent:
+		// The project's run store is read though its processor does not
+		// run, so an ended run frees its slot.
 		if a.runsOf != nil {
 			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun) {
 				return true
 			}
 		}
-		a.warnStuck(ctx, queueName, run, nil,
-			"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
+		if presence == unitAbsent {
+			a.warnStuck(ctx, queueName, run, nil,
+				"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
+		}
 		return false
 	}
 	// A run with a live process holds its slot whatever its status reads:
 	// a retry reads as its earlier attempt until it writes its own status.
 	if processor.procRepository != nil {
-		if alive, err := processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun); err != nil || alive {
+		if alive, err := lives.alive(ctx, processor, run.ProjectID, queueName, run.DAGRun); err != nil || alive {
 			if err != nil {
 				a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
 			}
@@ -229,6 +232,32 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	}
 	return !pending
+}
+
+// liveRuns holds, by project ID, the runs with a live process in a queue,
+// read once per pass.
+type liveRuns map[string]map[ir.DAGRunRef]bool
+
+// alive reports whether ref has a live process in queueName of the project
+// whose processor is given.
+func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectID, queueName string, ref ir.DAGRunRef) (bool, error) {
+	lister, ok := processor.procRepository.(aliveLister)
+	if !ok {
+		return processor.procRepository.IsRunAlive(ctx, queueName, ref)
+	}
+	runs, read := l[projectID]
+	if !read {
+		refs, err := lister.ListAlive(ctx, queueName)
+		if err != nil {
+			return false, err
+		}
+		runs = make(map[ir.DAGRunRef]bool, len(refs))
+		for _, r := range refs {
+			runs[r] = true
+		}
+		l[projectID] = runs
+	}
+	return runs[ref], nil
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither

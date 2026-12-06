@@ -163,7 +163,7 @@ func resumeSharedRun(t *testing.T, removed bool) {
 	// variant also removed it from the source.
 	items, err := local.List(ctx, "shared")
 	require.NoError(t, err)
-	_, err = server.QueueStore.Restore(ctx, "shared", items[0], "")
+	_, err = server.QueueStore.Restore(ctx, "shared", items[0], "", "")
 	require.NoError(t, err)
 	if removed {
 		_, err = local.DeleteByItemIDs(ctx, "shared", []string{items[0].ID()})
@@ -330,4 +330,57 @@ func TestServerQueuesPlannerQueuesOff(t *testing.T) {
 	shared, err := server.QueueStore.List(ctx, "shared")
 	require.NoError(t, err)
 	assert.Empty(t, shared)
+}
+
+// A run ID two migrated projects share, queued at the same instant in two
+// stores, gives their items one ID. An attempt killed after it moved the
+// first project's item resumes without taking that copy for the default
+// queue's item of the second project.
+func TestServerQueuesPlannerResumesCollidingItems(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	cfg.Queues.Enabled = true
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	server := persisfile.NewServerStores(cfg)
+	ref := ir.NewDAGRunRef("etl", "slot-1")
+	var created []project.Project
+	for _, name := range []string{"alpha", "beta"} {
+		p, err := registry.Create(ctx, project.CreateInput{Name: name, MigratedFrom: name})
+		require.NoError(t, err)
+		created = append(created, p)
+		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+		require.NoError(t, err)
+		dag := &ir.DAG{Name: ref.Name, Queue: "shared"}
+		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, run.Open(ctx))
+		st := ir.InitialStatus(dag)
+		st.Status, st.DAGRunID = ir.Queued, ref.ID
+		require.NoError(t, run.Write(ctx, st))
+		require.NoError(t, run.Close(ctx))
+	}
+	defPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	require.NoError(t, err)
+	defQueues := store.NewQueueStore(persisfile.NewProjectBackend(defPaths).Collection(persis.CollectionQueue))
+	require.NoError(t, defQueues.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
+	items := mustItems(t, defQueues)
+	require.Len(t, items, 1)
+	// The killed attempt moved alpha's item, of the same ID, out of alpha's
+	// own queue.
+	_, err = server.QueueStore.Restore(ctx, "shared", items[0], created[0].ID, created[0].ID)
+	require.NoError(t, err)
+
+	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	moved, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	var projects []string
+	for _, item := range moved {
+		projects = append(projects, item.(queue.ProjectItem).ProjectID())
+	}
+	assert.ElementsMatch(t, []string{created[0].ID, created[1].ID}, projects)
+	assert.Empty(t, mustItems(t, defQueues))
 }

@@ -28,6 +28,9 @@ type queueItemPayload struct {
 	// Project is the ID of the project whose run the item queues, in the
 	// server-wide store; empty for the default project.
 	Project string `json:"project,omitempty"`
+	// Origin, on an item moved from another store, is the ID of the
+	// project whose own queue held it; empty for the default project's.
+	Origin string `json:"origin,omitempty"`
 }
 
 type queueItem struct {
@@ -40,12 +43,23 @@ type queueItem struct {
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
 	project   string
+	origin    string
 }
 
 var (
 	_ queue.QueuedItemData = (*queueItem)(nil)
 	_ queue.ProjectItem    = (*queueItem)(nil)
 )
+
+// OriginID returns the ID of the project whose own queue held the item
+// before it was moved, or "" for the default project's or an item never
+// moved.
+func (i *queueItem) OriginID() string {
+	if i == nil {
+		return ""
+	}
+	return i.origin
+}
 
 // ProjectID returns the ID of the project whose run the item queues, or ""
 // for the default project.
@@ -125,6 +139,7 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		recordID:  rec.ID,
 		admission: payload.Admission,
 		project:   payload.Project,
+		origin:    payload.Origin,
 	}, nil
 }
 

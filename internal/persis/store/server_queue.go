@@ -155,18 +155,18 @@ func admittedRecordID(name string, run queue.AdmittedRun) string {
 	return queuePrefix(name) + admittedRecordPrefix + hex.EncodeToString(sum[:16])
 }
 
-// Restore puts item, read from a project's own queue store, into the named
-// queue as a run of the project with the given ID ("" for the default
-// project), keeping its place in line. It returns false when the item is
-// there already.
-func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.QueuedItemData, projectID string) (bool, error) {
-	return s.restore(ctx, name, item, projectID)
+// Restore puts item, read from the own queue store of the project with ID
+// originID, into the named queue as a run of the project with ID projectID,
+// keeping its place in line. "" names the default project. It returns
+// false when the item is there already.
+func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (bool, error) {
+	return s.restore(ctx, name, item, projectID, originID)
 }
 
 // restore puts item, read from another queue store, into the named queue
 // as a run of the project with the given ID, keeping its place in line. It
 // returns false when the item is there already.
-func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, projectID string) (bool, error) {
+func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (bool, error) {
 	from, ok := item.(*queueItem)
 	if !ok || from.dataErr != nil {
 		return false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
@@ -187,7 +187,7 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 		}
 		data, err := persis.Encode(queueItemPayload{
 			FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
-			Admission: from.admission, Project: projectID,
+			Admission: from.admission, Project: projectID, Origin: originID,
 		})
 		if err != nil {
 			return false, fmt.Errorf("queue store: encode item: %w", err)
@@ -503,7 +503,7 @@ func (v *projectQueues) moveItem(ctx context.Context, name string, item *queueIt
 			tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
 		return false, nil
 	}
-	if _, err := to.restore(ctx, name, item, project); err != nil {
+	if _, err := to.restore(ctx, name, item, project, v.project); err != nil {
 		return false, fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, err)
 	}
 	if _, err := from.DeleteByItemIDs(ctx, name, []string{item.id}); err != nil {

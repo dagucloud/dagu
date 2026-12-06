@@ -342,6 +342,8 @@ func TestHandoffOutcomeUnknown(t *testing.T) {
 	assert.False(t, handoffOutcomeUnknown(status.Error(codes.FailedPrecondition, "refused")))
 	assert.True(t, handoffOutcomeUnknown(status.Error(codes.Unavailable, "connection reset")),
 		"a connection lost after the coordinator stored the task reads as unavailable")
+	assert.True(t, handoffOutcomeUnknown(fmt.Errorf("no coordinators available")),
+		"a client error may follow an earlier attempt that stored the task")
 	assert.False(t, handoffOutcomeUnknown(nil))
 }
 

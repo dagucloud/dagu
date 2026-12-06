@@ -191,7 +191,7 @@ func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, server.col.Create(ctx, &persis.Record{ID: queueRecordID("shared", from.id), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt}))
 
-	created, err := server.Restore(ctx, "shared", items[0], "p1")
+	created, err := server.Restore(ctx, "shared", items[0], "p1", "")
 	require.NoError(t, err)
 	assert.False(t, created)
 	page, err := server.ListCursor(ctx, "shared", "", 10)
@@ -211,7 +211,7 @@ func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
 	item := &queueItem{id: newQueueItemID(queue.QueuePriorityHigh, ref.ID, at), priority: queue.QueuePriorityHigh, queuedAt: at, dagRun: ref}
 
 	for _, project := range []string{"", "p1", "", "p1"} {
-		_, err := server.Restore(ctx, "shared", item, project)
+		_, err := server.Restore(ctx, "shared", item, project, project)
 		require.NoError(t, err)
 	}
 	items, err := server.List(ctx, "shared")

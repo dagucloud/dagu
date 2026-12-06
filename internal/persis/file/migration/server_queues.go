@@ -99,8 +99,9 @@ type queueDest struct {
 	// recording its project; else each moves to its project's own queue.
 	shared bool
 	server *store.ServerQueueStore
-	// copied holds, by copyKey, the project of each copy in server that an
-	// earlier attempt made.
+	// copied holds, by the ID of the project whose own queue held it and its
+	// copyKey, the project of each copy in server that an earlier attempt
+	// made.
 	copied map[string]string
 }
 
@@ -113,8 +114,8 @@ func (d queueDest) to(from, owner *runOwner) (*store.ServerQueueStore, string, b
 	return owner.own, "", owner.id != from.id
 }
 
-// copiesOf returns, by copyKey, the project of each item in the queue name
-// of server.
+// copiesOf returns, by the ID of the project whose own queue held it and
+// its copyKey, the project of each item in the queue name of server.
 func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) (map[string]string, error) {
 	items, err := server.List(ctx, name)
 	if err != nil {
@@ -124,8 +125,9 @@ func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) 
 	for _, item := range items {
 		ref, err := item.Data()
 		p, ok := item.(queue.ProjectItem)
-		if err == nil && ok {
-			copied[copyKey(item, *ref)] = p.ProjectID()
+		origin, moved := item.(interface{ OriginID() string })
+		if err == nil && ok && moved {
+			copied[origin.OriginID()+"\x00"+copyKey(item, *ref)] = p.ProjectID()
 		}
 	}
 	return copied, nil
@@ -242,13 +244,13 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if project, ok := dest.copied[copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
+		if project, ok := dest.copied[from.id+"\x00"+copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
 			// An earlier attempt copied it; restoring the copy again
 			// indexes it, in case that attempt stopped before it did.
 			if err := held(); err != nil {
 				return err
 			}
-			if _, err := dest.server.Restore(ctx, name, item, project); err != nil {
+			if _, err := dest.server.Restore(ctx, name, item, project, from.id); err != nil {
 				return fmt.Errorf("move %s: %w", file, err)
 			}
 			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
@@ -273,7 +275,7 @@ func moveServerQueue(
 		if err := held(); err != nil {
 			return err
 		}
-		if _, err := to.Restore(ctx, name, item, project); err != nil {
+		if _, err := to.Restore(ctx, name, item, project, from.id); err != nil {
 			return fmt.Errorf("move %s: %w", file, err)
 		}
 		if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
