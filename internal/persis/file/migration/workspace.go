@@ -87,11 +87,6 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	}
 	names := make([]string, 0, len(list))
 	for _, ws := range list {
-		// A record without an ID, such as a hand-made backup, is no
-		// workspace v2 made.
-		if ws.ID == "" || ws.Name == "" {
-			continue
-		}
 		names = append(names, ws.Name)
 	}
 	slices.Sort(names)

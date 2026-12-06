@@ -44,7 +44,8 @@ type statusFile struct {
 	Version int `json:"version,omitempty"`
 	// FromV2 reports that the data directory held v2 state when the moves
 	// of the default project's state were planned.
-	FromV2 bool `json:"fromV2,omitempty"`
+	// It is nil when a release that did not record it planned those moves.
+	FromV2 *bool `json:"fromV2,omitempty"`
 }
 
 // done reports whether the migration is finished, up to the moves that this

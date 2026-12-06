@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -143,7 +144,7 @@ type Migrator struct {
 	held func() error
 	// fromV2 reports that the data directory held v2 state. Only the
 	// process that holds the lock sets it.
-	fromV2 bool
+	fromV2 *bool
 	// hasV2Records reports whether a user, API key, or v2 workspace that
 	// its store can read exists, which only an install that ran before
 	// holds when migration starts.
@@ -326,10 +327,12 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		}
 		// The plan of the default project's state, also one a killed
 		// attempt recorded, shows whether v2 left state here.
-		if plan.Version == firstPlanVersion && !m.fromV2 {
-			if m.fromV2, err = m.heldV2State(ctx, plan); err != nil {
+		if plan.Version == firstPlanVersion && m.fromV2 == nil {
+			held, err := m.heldV2State(ctx, plan)
+			if err != nil {
 				return err
 			}
+			m.fromV2 = &held
 		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
@@ -852,8 +855,17 @@ func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
 				}
 			}
 		}
-		workspaces, err := v2Workspaces(ctx, cfg)
-		return err == nil && len(workspaces) > 0
+		if cfg.Paths.WorkspacesDir == "" {
+			return false
+		}
+		// A record without an ID, such as a hand-made backup, is no
+		// workspace v2 made.
+		workspaces, err := server.WorkspaceStore()
+		if err != nil {
+			return false
+		}
+		list, err := workspaces.List(ctx)
+		return err == nil && slices.ContainsFunc(list, func(ws *workspace.Workspace) bool { return ws.ID != "" && ws.Name != "" })
 	}
 }
 
@@ -873,9 +885,11 @@ func UpgradedFromV2(cfg *config.Config) (bool, error) {
 	if err != nil || !found || !status.done() {
 		return false, err
 	}
-	if status.FromV2 {
-		return true, nil
+	if status.FromV2 != nil {
+		return *status.FromV2, nil
 	}
+	// A release that did not record it migrated this directory; a project
+	// made from a v2 workspace marks the upgrade.
 	projects, err := projectregistry.New(cfg.Paths.DataDir).List(context.Background())
 	if err != nil {
 		return false, err
