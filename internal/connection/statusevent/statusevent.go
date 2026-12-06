@@ -110,6 +110,7 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 			Connections: []eventstore.ConnectionName{connectionName(change.Connection)},
 			Status:      string(change.ConnectionTo),
 			Reason:      change.Reason,
+			KeyRejected: change.KeyRejected,
 		}
 	}
 	result := &eventstore.ConnectionChange{
