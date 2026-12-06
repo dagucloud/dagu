@@ -14,6 +14,8 @@ import (
 var (
 	ErrNameTooLong                         = errors.New("name must be less than 40 characters")
 	ErrNameInvalidChars                    = errors.New("name must only contain alphanumeric characters, dashes, dots, and underscores")
+	ErrQueueNameInvalidChars               = errors.New("queue name must not contain path separators, '..', whitespace, or control characters")
+	ErrQueueNameUnresolved                 = errors.New("queue name must not contain unresolved variable references")
 	ErrInvalidSchedule                     = errors.New("invalid schedule")
 	ErrScheduleMustBeStringOrArray         = errors.New("schedule must be a string or an array of strings")
 	ErrInvalidScheduleType                 = errors.New("invalid schedule type")

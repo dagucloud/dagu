@@ -712,7 +712,7 @@
     },
     "queue": {
       "type": "string",
-      "description": "Name of the queue to assign this DAG to. If not specified, defaults to the DAG name. Used with global queue configuration to control concurrent execution across multiple DAGs."
+      "description": "Name of the queue to assign this DAG to. Supports variable substitution (e.g. bench-${params.DEVICE_ID}) resolved from params, env, and consts. If not specified, defaults to the DAG name. Used with global queue configuration to control concurrent execution across multiple DAGs."
     },
     "max_active_steps": {
       "type": "integer",

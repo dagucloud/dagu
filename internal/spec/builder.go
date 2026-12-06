@@ -102,11 +102,12 @@ const (
 	buildFlagSkipBaseHandlers // Skip merging handlerOn from base config (for sub-DAG runs)
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
+	buildFlagDeferQueue
 	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
 	buildFlagRunValues      // The run's dates and context are known
 	buildFlagDeferParamEval // Every params[].eval waits for the run
 	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector reads a value.
+	// run, also when the worker selector or queue reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read

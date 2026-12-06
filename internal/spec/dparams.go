@@ -44,12 +44,12 @@ type dagParamEntry struct {
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
-	// A map-form worker selector resolves as the DAG loads and routes the
-	// run, so it needs the params' values: a load that would defer every eval
-	// keeps evaluating when the selector reads a value, unless it leaves the
-	// selector unresolved.
+	// A map-form worker selector or top-level queue resolves as the DAG loads
+	// and routes the run, so it needs the params' values: a load that would
+	// defer every eval keeps evaluating when either field reads a value, unless
+	// it leaves those fields unresolved.
 	if ctx.opts.Has(buildFlagDeferParamEval) && !ctx.opts.Has(buildFlagDeferAllParamEvals) &&
-		workerSelectorReadsValues(ctx, d) {
+		(workerSelectorReadsValues(ctx, d) || queueReadsValues(ctx, d)) {
 		opts := ctx.opts
 		opts.Flags &^= buildFlagDeferParamEval
 		ctx = ctx.WithOpts(opts)
@@ -178,6 +178,14 @@ func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
 		return true
 	}
 	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
+}
+
+func queueReadsValues(ctx buildContext, d *dag) bool {
+	if d != nil && d.Queue != nil {
+		own, err := buildQueue(ctx, d)
+		return err == nil && cmnvalue.HasAnyReference(own)
+	}
+	return ctx.baseDAG != nil && cmnvalue.HasAnyReference(ctx.baseDAG.Queue)
 }
 
 func deferredParamNames(entries []dagParamEntry) []string {

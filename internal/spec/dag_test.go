@@ -4080,3 +4080,82 @@ func TestRouterNumericRoutePattern(t *testing.T) {
 		assert.Contains(t, err.Error(), "regexp is invalid")
 	})
 }
+
+func TestResolveQueue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Cases", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			yaml    string
+			opts    []LoadOption
+			want    string
+			wantErr error
+		}{
+			{
+				name: "ParamsDefaultAndOverride",
+				yaml: "params:\n  DEVICE_ID: dev-1\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithParams("DEVICE_ID=dev-2")},
+				want: "bench-dev-2",
+			},
+			{
+				name: "EnvAndConsts",
+				yaml: "consts:\n  - PREFIX: hil\nenv:\n  - TARGET: car01\nqueue: \"${consts.PREFIX}-${env.TARGET}\"\n",
+				want: "hil-car01",
+			},
+			{
+				name: "StaticQueueUntouched",
+				yaml: "queue: static-Q_1\n",
+				want: "static-Q_1",
+			},
+			{
+				name: "WithoutEvalPreservesTemplate",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithoutEval()},
+				want: "bench-${params.DEVICE_ID}",
+			},
+			{
+				name: "DeferAllParamEvalsPreservesTemplate",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{DeferAllParamEvals()},
+				want: "bench-${params.DEVICE_ID}",
+			},
+			{
+				name:    "MissingParamError",
+				yaml:    "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				wantErr: ir.ErrQueueNameUnresolved,
+			},
+			{
+				name:    "UnsafePathCharsRejected",
+				yaml:    "params:\n  DEVICE_ID: default\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts:    []LoadOption{WithParams("DEVICE_ID=../escape")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dag, err := LoadYAML(context.Background(), []byte(tc.yaml), tc.opts...)
+				if tc.wantErr != nil {
+					require.ErrorIs(t, err, tc.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, dag.Queue)
+			})
+		}
+	})
+
+	t.Run("EmptyResolvedRejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := LoadYAML(context.Background(), []byte("params:\n  - DEVICE_ID\nqueue: \"${params.DEVICE_ID}\"\n"), WithParams(`DEVICE_ID="   "`))
+		require.ErrorContains(t, err, "empty value")
+	})
+
+	t.Run("BaseConfigInheritance", func(t *testing.T) {
+		t.Parallel()
+		baseCfg := "env:\n  - SITE: sz\nqueue: \"${env.SITE}-${params.VIN}\"\n"
+		dag, err := LoadYAML(context.Background(), []byte("params:\n  - VIN\n"), WithBaseConfigContent([]byte(baseCfg)), WithParams("VIN=car9"))
+		require.NoError(t, err)
+		assert.Equal(t, "sz-car9", dag.Queue)
+	})
+}

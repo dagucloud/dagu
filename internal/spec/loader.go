@@ -127,11 +127,11 @@ func DeferParamEvals() LoadOption {
 }
 
 // DeferAllParamEvals makes every param's eval wait for the run, as
-// DeferParamEvals does, also when a map-form worker_selector reads a value.
-// The selector then stays as written, so the load runs no eval command.
+// DeferParamEvals does, also when a map-form worker_selector or queue reads a
+// value. Those fields then stay as written, so the load runs no eval command.
 func DeferAllParamEvals() LoadOption {
 	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector
+		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector | buildFlagDeferQueue
 	}
 }
 
@@ -1057,7 +1057,7 @@ func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
 	buildOpts := ctx.opts
 	buildOpts.Parameters = ""
 	buildOpts.ParametersList = nil
-	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagBaseDefinition
+	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {

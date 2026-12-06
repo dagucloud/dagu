@@ -798,3 +798,26 @@ params:
 	assert.Equal(t, []string{"region"}, dag.DeferredParams)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
+
+func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-queue
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(""), DeferAllParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region"}, dag.DeferredParams)
+	assert.Equal(t, "bench-${params.region}", dag.Queue)
+}

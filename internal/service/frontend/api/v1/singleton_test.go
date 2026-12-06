@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -292,5 +293,73 @@ func TestServiceDAGFollowsCurrentDefinition(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
 		})
+	}
+}
+
+func TestDynamicQueueEnqueueAndSingleton(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const dagName = "dyn_q_enq"
+	specYAML := "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: s1\n    run: echo ok\n"
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &specYAML}).
+		ExpectStatus(http.StatusCreated).Send(t)
+
+	singleton := true
+	p1, p2 := "DEVICE_ID=unit-01", "DEVICE_ID=unit-02"
+	ovr, badOvr := "custom-ovr", "../bad"
+
+	// Dynamic queue resolves per params, singleton blocks same device and allows other device.
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Singleton: &singleton}).
+		ExpectStatus(http.StatusOK).Send(t)
+	items, err := server.QueueStore.List(t.Context(), "bench-unit-01")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Singleton: &singleton}).
+		ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p2, Singleton: &singleton}).
+		ExpectStatus(http.StatusOK).Send(t)
+
+	// Explicit queue override survives ResolveRuntimeParams; unsafe overrides return 400.
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Queue: &ovr}).
+		ExpectStatus(http.StatusOK).Send(t)
+	ovrItems, err := server.QueueStore.List(t.Context(), ovr)
+	require.NoError(t, err)
+	require.Len(t, ovrItems, 1)
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Queue: &badOvr}).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+
+	// Inline spec enqueue resolves dynamic queue after WithoutEval load and validates params/singleton.
+	inlineName := "dyn_q_inline"
+	server.Client().Post("/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: specYAML, Name: &inlineName, Params: &p1, Singleton: &singleton}).
+		ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Post("/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: specYAML, Name: &inlineName, Params: &p1, Singleton: &singleton}).
+		ExpectStatus(http.StatusConflict).Send(t)
+
+	// Active distributed run lease enforces singleton; stale lease does not.
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		id, q string
+		ts    time.Time
+		want  int
+	}{
+		{"fresh-run", "bench-dist-fresh", now, http.StatusConflict},
+		{"stale-run", "bench-dist-stale", now.Add(-5 * time.Minute), http.StatusOK},
+	} {
+		ref := ir.NewDAGRunRef(dagName, tc.id)
+		require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
+			AttemptKey:      ir.GenerateAttemptKey(dagName, tc.id, dagName, tc.id, "att-"+tc.id),
+			DAGRun:          ref,
+			Root:            ref,
+			AttemptID:       "att-" + tc.id,
+			QueueName:       tc.q,
+			WorkerID:        "worker-1",
+			ClaimedAt:       tc.ts.UnixMilli(),
+			LastHeartbeatAt: tc.ts.UnixMilli(),
+		}))
+		p := "DEVICE_ID=" + tc.q[len("bench-"):]
+		server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p, Singleton: &singleton}).
+			ExpectStatus(tc.want).Send(t)
 	}
 }

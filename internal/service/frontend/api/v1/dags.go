@@ -70,6 +70,14 @@ func (a *API) resolveDAGName(ctx context.Context, fileName string) string {
 	return dag.Name
 }
 
+func singletonRunningConflict(dagName string) *Error {
+	return &Error{
+		HTTPStatus: http.StatusConflict,
+		Code:       api.ErrorCodeAlreadyExists,
+		Message:    fmt.Sprintf("DAG %s is already running (singleton mode)", dagName),
+	}
+}
+
 // checkSingletonRunning returns an error if the DAG is already running in singleton mode.
 func (a *API) checkSingletonRunning(ctx context.Context, dag *ir.DAG) error {
 	alive, err := a.procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
@@ -77,10 +85,20 @@ func (a *API) checkSingletonRunning(ctx context.Context, dag *ir.DAG) error {
 		return fmt.Errorf("failed to check singleton execution status: %w", err)
 	}
 	if alive > 0 {
-		return &Error{
-			HTTPStatus: http.StatusConflict,
-			Code:       api.ErrorCodeAlreadyExists,
-			Message:    fmt.Sprintf("DAG %s is already running (singleton mode)", dag.Name),
+		return singletonRunningConflict(dag.Name)
+	}
+	if a.dagRunLeaseStore == nil {
+		return nil
+	}
+	leases, err := a.dagRunLeaseStore.ListByQueue(ctx, dag.ProcGroup())
+	if err != nil {
+		return fmt.Errorf("failed to check distributed singleton execution status: %w", err)
+	}
+	now := time.Now().UTC()
+	staleThreshold := a.effectiveLeaseStaleThreshold()
+	for _, lease := range leases {
+		if lease.DAGRun.Name == dag.Name && lease.IsFresh(now, staleThreshold) {
+			return singletonRunningConflict(dag.Name)
 		}
 	}
 	return nil
@@ -2111,8 +2129,9 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		}
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
+	queueOverride, err := validateQueueOverride(request.Body.Queue)
+	if err != nil {
+		return nil, err
 	}
 
 	nameOverride := strings.TrimSpace(valueOf(request.Body.DagName))
@@ -2148,14 +2167,6 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	}
 
 	singleton := valueOf(request.Body.Singleton)
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
@@ -2181,6 +2192,8 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		params:         valueOf(request.Body.Params),
 		dagRunID:       dagRunId,
 		nameOverride:   nameOverride,
+		queueOverride:  queueOverride,
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		labels:         labels,
 		profileName:    profileName,
@@ -2219,16 +2232,33 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	}, nil
 }
 
+func validateQueueOverride(raw *string) (string, error) {
+	queueOverride := strings.TrimSpace(valueOf(raw))
+	if queueOverride == "" {
+		return "", nil
+	}
+	if err := ir.ValidateQueueName(queueOverride); err != nil {
+		return "", &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "invalid queue: " + err.Error(),
+		}
+	}
+	return queueOverride, nil
+}
+
 // enqueueRequest is what an enqueue asks for one queued run.
 type enqueueRequest struct {
-	params       string
-	dagRunID     string
-	nameOverride string
-	triggerType  ir.TriggerType
-	labels       string
-	profileName  string
-	noReuse      bool
-	definitionID string
+	params        string
+	dagRunID      string
+	nameOverride  string
+	queueOverride string
+	singleton     bool
+	triggerType   ir.TriggerType
+	labels        string
+	profileName   string
+	noReuse       bool
+	definitionID  string
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the enqueue subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
@@ -2258,6 +2288,9 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 	if err := reapplyWorkerSelector(resolvedDAG, req.workerSelector); err != nil {
 		return err
 	}
+	if req.queueOverride != "" {
+		resolvedDAG.Queue = req.queueOverride
+	}
 	dag = resolvedDAG
 
 	if err := buildErrorsToAPIError(dag.BuildErrors); err != nil {
@@ -2271,6 +2304,15 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    err.Error(),
+		}
+	}
+
+	if req.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return err
+		}
+		if err := a.checkSingletonQueued(ctx, dag); err != nil {
+			return err
 		}
 	}
 

@@ -3,7 +3,11 @@
 
 package ir
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+	"unicode"
+)
 
 // DAGNameMaxLen is the maximum supported DAG name length.
 const DAGNameMaxLen = 40
@@ -24,6 +28,27 @@ func ValidateDAGName(name string) error {
 	}
 	if !dagNameRegex.MatchString(name) {
 		return ErrNameInvalidChars
+	}
+	return nil
+}
+
+// ValidateQueueName validates storage-safe characters and ensures a queue name
+// has no unexpanded variable references. Empty name is allowed because an
+// omitted queue falls back to the DAG name.
+func ValidateQueueName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if name == "." || strings.Contains(name, "..") {
+		return ErrQueueNameInvalidChars
+	}
+	for _, r := range name {
+		if r == '/' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return ErrQueueNameInvalidChars
+		}
+	}
+	if strings.Contains(name, "${") {
+		return ErrQueueNameUnresolved
 	}
 	return nil
 }
