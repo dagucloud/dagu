@@ -38,11 +38,36 @@ func TestPublishSkill(t *testing.T) {
 	require.Equal(t, "guide", string(data))
 
 	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
-	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("different"), 0o600))
+
+	// A new revision replaces the copy Dagu published.
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 2"), 0o600))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	data, err = fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "revision 2", string(data))
+	require.FileExists(t, filepath.Join(dest, "references", "guide.md"))
+
+	// A copy edited in the project is no longer Dagu's to replace.
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("edited"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 3"), 0o600))
 	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"), "refusing to overwrite")
 	data, err = fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
 	require.NoError(t, err)
-	require.Equal(t, "skill", string(data))
+	require.Equal(t, "edited", string(data))
+}
+
+func TestPublishSkillKeepsProjectSkill(t *testing.T) {
+	t.Parallel()
+	source, workDir := t.TempDir(), t.TempDir()
+	dest := filepath.Join(workDir, ".agents", "skills", "implement")
+	require.NoError(t, os.MkdirAll(dest, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("project"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
+
+	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"), "refusing to overwrite")
+	data, err := fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "project", string(data))
 }
 
 func TestSkillPrompt(t *testing.T) {

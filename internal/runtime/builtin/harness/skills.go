@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -403,8 +405,9 @@ func stagedSkillRoots(staging, name string) ([]string, error) {
 	return roots, nil
 }
 
-// publishSkill never overwrites an existing project skill. An identical
-// installation can be reused; a different revision needs an explicit cleanup.
+// publishSkill reuses an identical project skill and replaces a copy it
+// published before, unless that copy has changed since. It never replaces
+// any other existing skill.
 func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -442,12 +445,18 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		return err
 	}
 	dest := filepath.Join(root, name)
+	// The record of the published copy stays outside the discovery root.
+	record := filepath.Join(agents, ".dagu-skill-"+name+".sha256")
+	replace := false
 	if _, err := os.Lstat(dest); err == nil {
 		existing, err := skillTree(dest)
 		if err == nil && maps.Equal(wanted, existing) {
 			return nil
 		}
-		return fmt.Errorf("existing project skill %q differs from requested source; refusing to overwrite", name)
+		if err != nil || !publishedSkill(record, existing) {
+			return fmt.Errorf("existing project skill %q differs from requested source and was not installed by Dagu; refusing to overwrite", name)
+		}
+		replace = true
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -483,9 +492,13 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// External project tools do not take Dagu's lock. An atomic no-replace
-	// rename protects even an empty directory created by such a tool.
-	if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
+	if replace {
+		if err := replaceSkillDirectory(ctx, agents, temp, dest); err != nil {
+			return fmt.Errorf("replace project skill %q: %w", name, err)
+		}
+	} else if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
+		// External project tools do not take Dagu's lock. An atomic no-replace
+		// rename protects even an empty directory created by such a tool.
 		if _, statErr := os.Lstat(dest); statErr == nil {
 			existing, treeErr := skillTree(dest)
 			if treeErr == nil && maps.Equal(wanted, existing) {
@@ -495,7 +508,42 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		}
 		return err
 	}
+	return fileutil.WriteFileAtomic(record, []byte(skillTreeDigest(wanted)+"\n"), 0o600)
+}
+
+// replaceSkillDirectory moves the old copy aside before moving the new one in,
+// so a failed swap can put the old copy back.
+func replaceSkillDirectory(ctx context.Context, agents, temp, dest string) error {
+	aside, err := os.MkdirTemp(agents, ".dagu-skill-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fileutil.RemoveAll(aside) }()
+	old := filepath.Join(aside, filepath.Base(dest))
+	if err := fileutil.RenameDirNoReplace(ctx, dest, old); err != nil {
+		return err
+	}
+	if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
+		return errors.Join(err, fileutil.RenameDirNoReplace(context.WithoutCancel(ctx), old, dest))
+	}
 	return nil
+}
+
+// publishedSkill reports whether tree is the copy named by record: one Dagu
+// published that has not changed since.
+func publishedSkill(record string, tree map[string]skillFile) bool {
+	data, err := fileutil.ReadFile(record)
+	return err == nil && strings.TrimSpace(string(data)) == skillTreeDigest(tree)
+}
+
+// skillTreeDigest identifies the paths, contents and execute bits of a tree.
+func skillTreeDigest(tree map[string]skillFile) string {
+	hash := sha256.New()
+	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		file := tree[path]
+		_, _ = fmt.Fprintf(hash, "%s\x00%o\x00%x\n", filepath.ToSlash(path), file.mode, file.hash)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // waitSkillLock waits for the current publisher without blocking cancellation.
