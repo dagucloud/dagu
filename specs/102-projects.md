@@ -941,6 +941,14 @@ Rules:
   Each says why in its log, and the workers page shows it.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
+- Every coordinator that shares a data directory has the same projects
+  setting, and while projects are on, every one of them is v3.0 or later.
+  A coordinator older than v3.0 sharing the data directory of one with
+  projects on is not supported: migration waits for such coordinators to
+  stop, and afterwards they read a layout that no longer exists.
+- The scheduler sends a project's scheduled and queued runs to workers as
+  that project's. Queue limits count the runs on workers of each project's
+  queue apart from another project's queue of the same name.
 
 ### Wiki
 

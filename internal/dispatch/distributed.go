@@ -47,6 +47,10 @@ type DispatchTaskClaim struct {
 	// ConnectionConsumers are the connection consumers the worker runs. It
 	// claims only a task whose consumers it all runs.
 	ConnectionConsumers []string
+	// Projects is set for a worker that runs the tasks of every project.
+	// Without it, the worker claims only tasks of the default project's own
+	// DAGs.
+	Projects bool
 }
 
 // ClaimedDispatchTask is a shared pending task that has been claimed by a
@@ -69,6 +73,9 @@ type DispatchAdmissionRequest struct {
 	AttemptID             string
 	DAGRun                ir.DAGRunRef
 	StaleThreshold        time.Duration
+	// Project is the project whose queue QueueName names. Queues of the
+	// same name in two projects are counted apart.
+	Project ProjectScope
 }
 
 // DispatchAdmissionRejectReason identifies why a reservation was not granted.
@@ -169,6 +176,8 @@ type WorkerHeartbeatRecord struct {
 	ConnectionTokens bool `json:"connectionTokens,omitempty"`
 	// ConnectionConsumers are the connection consumers the worker runs.
 	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
+	// Projects is set for a worker that runs the tasks of every project.
+	Projects bool `json:"projects,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`

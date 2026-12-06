@@ -3088,3 +3088,29 @@ func TestDispatchTaskStore_CountOutstandingByQueueKeepsProjectsApart(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
+
+// A worker that does not run every project's tasks claims only the default
+// project's own DAGs' tasks, even after it polled with nothing to claim.
+func TestDispatchTaskStore_ClaimsProjectTaskOnlyWithProjects(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	for _, scope := range []dispatch.ProjectScope{{ID: "weather"}, {Library: true}} {
+		require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+			DAGRunID: "run-" + scope.ID, Target: "dag-a", AttemptID: "attempt-" + scope.ID, AttemptKey: "key-" + scope.ID,
+			Project: scope,
+		}))
+	}
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	for range 2 {
+		claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-b", Projects: true})
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		assert.NotZero(t, claimed.Task.Project)
+	}
+}
