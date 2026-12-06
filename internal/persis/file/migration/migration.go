@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -740,7 +741,7 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if slices.ContainsFunc(records, func(path string) bool { return !strings.HasPrefix(filepath.Base(path), ".") }) {
+		if slices.ContainsFunc(records, isRecordFile) {
 			return true, nil
 		}
 	}
@@ -752,6 +753,16 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// isRecordFile reports whether path is a regular file that is not hidden,
+// following a link.
+func isRecordFile(path string) bool {
+	if strings.HasPrefix(filepath.Base(path), ".") {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // globEscape returns path as a pattern that matches path alone.

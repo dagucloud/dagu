@@ -40,6 +40,8 @@ func TestUpgradedFromV2(t *testing.T) {
 		{name: "UsersOnly", files: []string{"data/users/u1.json"}, want: true},
 		// A placeholder a deployment adds is no record.
 		{name: "Placeholder", files: []string{"data/users/.gitkeep", "data/users/README.md"}, want: false},
+		// A directory with a record's name is no record.
+		{name: "DirectoryNamedAsRecord", dirs: []string{"data/users/backup.json"}, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
