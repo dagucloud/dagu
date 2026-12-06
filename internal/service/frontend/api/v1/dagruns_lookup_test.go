@@ -79,7 +79,8 @@ func TestDAGRunLookupStatus(t *testing.T) {
 		"/sub-dag-runs", "/steps/s/outputs", "/steps/s/samples", "/steps/s/events", "/steps/s/availability",
 	}, statusRoutes...)
 
-	check := func(path string, want int) {
+	check := func(t *testing.T, path string, want int) {
+		t.Helper()
 		resp := server.Client().Get(path).Send(t)
 		assert.Equal(t, want, resp.Response.StatusCode(), path)
 	}
@@ -88,41 +89,41 @@ func TestDAGRunLookupStatus(t *testing.T) {
 
 	t.Run("Absent", func(t *testing.T) {
 		for _, route := range append([]string{"/spec", "/outputs"}, rootRoutes...) {
-			check(root+"absent"+route, http.StatusNotFound)
+			check(t, root+"absent"+route, http.StatusNotFound)
 		}
 		for _, route := range append([]string{"/spec"}, statusRoutes...) {
-			check(sub+"absent"+route, http.StatusNotFound)
+			check(t, sub+"absent"+route, http.StatusNotFound)
 		}
-		check("/api/v1/dags/"+name+"/dag-runs/absent", http.StatusNotFound)
+		check(t, "/api/v1/dags/"+name+"/dag-runs/absent", http.StatusNotFound)
 		// "latest" of a DAG that never ran is absent too.
 		for _, route := range []string{"", "/spec", "/outputs", "/artifacts"} {
-			check("/api/v1/dag-runs/never_ran/latest"+route, http.StatusNotFound)
+			check(t, "/api/v1/dag-runs/never_ran/latest"+route, http.StatusNotFound)
 		}
 		assert.Equal(t, http.StatusNotFound, server.Client().Delete(root+"absent").Send(t).Response.StatusCode())
 	})
 
 	t.Run("NoStatus", func(t *testing.T) {
 		for _, route := range append([]string{"/spec", "/outputs"}, rootRoutes...) {
-			check(root+"no-status"+route, http.StatusInternalServerError)
+			check(t, root+"no-status"+route, http.StatusInternalServerError)
 		}
 		for _, route := range append([]string{"/spec"}, statusRoutes...) {
-			check(sub+"sub-no-status"+route, http.StatusInternalServerError)
+			check(t, sub+"sub-no-status"+route, http.StatusInternalServerError)
 		}
-		check("/api/v1/dags/"+name+"/dag-runs/no-status", http.StatusInternalServerError)
+		check(t, "/api/v1/dags/"+name+"/dag-runs/no-status", http.StatusInternalServerError)
 		assert.Equal(t, http.StatusInternalServerError, server.Client().Delete(root+"no-status").Send(t).Response.StatusCode())
 	})
 
-	t.Run("Corrupt", func(*testing.T) {
+	t.Run("Corrupt", func(t *testing.T) {
 		for _, route := range rootRoutes {
-			check(root+"corrupt"+route, http.StatusInternalServerError)
+			check(t, root+"corrupt"+route, http.StatusInternalServerError)
 		}
 		for _, route := range statusRoutes {
-			check(sub+"sub-corrupt"+route, http.StatusInternalServerError)
+			check(t, sub+"sub-corrupt"+route, http.StatusInternalServerError)
 		}
-		check("/api/v1/dags/"+name+"/dag-runs/corrupt", http.StatusInternalServerError)
+		check(t, "/api/v1/dags/"+name+"/dag-runs/corrupt", http.StatusInternalServerError)
 		// The parent may record the child under its own DAG name, so a child
 		// is not known to be absent while the parent cannot be read.
-		check(root+"corrupt/sub-dag-runs/absent", http.StatusInternalServerError)
-		check(root+"corrupt/sub-dag-runs/absent/spec", http.StatusInternalServerError)
+		check(t, root+"corrupt/sub-dag-runs/absent", http.StatusInternalServerError)
+		check(t, root+"corrupt/sub-dag-runs/absent/spec", http.StatusInternalServerError)
 	})
 }
