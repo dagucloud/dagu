@@ -59,7 +59,8 @@ func WithoutDesktopProfile() ConfigLoaderOption {
 }
 
 // desktopProfile is the profile that Dagu Desktop records, as Load applies
-// it to a desktop binary run without --dagu-home or --config.
+// it to a desktop binary or the desktop service run without --dagu-home or
+// --config.
 type desktopProfile struct {
 	// settingsFile is the settings file that records the profile.
 	settingsFile string
@@ -187,16 +188,16 @@ func defaultPathSettings(paths Paths) map[string]string {
 	}
 }
 
-// useDesktopProfile selects the desktop profile for a desktop binary run
-// without a run profile, --dagu-home, or --config whose settings file
-// records one. It removes DAGU_HOME and the path variables from the process
-// environment, so neither this process nor what it starts reads them, and
-// records the ones that were set.
+// useDesktopProfile selects the desktop profile for a desktop binary, or the
+// desktop service on any binary, run without a run profile, --dagu-home, or
+// --config whose settings file records one. It removes DAGU_HOME and the
+// path variables from the process environment, so neither this process nor
+// what it starts reads them, and records the ones that were set.
 func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	if l.run != nil || l.appHomeDir != "" || l.configFile != "" || l.withoutDesktop {
 		return nil
 	}
-	settings, err := desktopSettings(false)
+	settings, err := desktopSettings(l.desktopService)
 	if err != nil {
 		return err
 	}
