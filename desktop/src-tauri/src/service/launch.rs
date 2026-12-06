@@ -82,8 +82,9 @@ struct ServiceRecord {
 }
 
 /// Starts `dagu start-all` as the desktop service under the launch ID id,
-/// listening on port, with env as its whole environment. Its output goes to
-/// the log, a file that its runs can keep writing after the host exits.
+/// listening on loopback at port, with env as its whole environment. Its
+/// output goes to the log, a file that its runs can keep writing after the
+/// host exits.
 pub(super) fn start(
     paths: &Paths,
     id: &str,
@@ -98,6 +99,8 @@ pub(super) fn start(
         .args(["start-all", "--lifeline=stdin"])
         .arg(format!("--launch-id={id}"))
         .arg(format!("--report-pipe={pipe}"))
+        // Flags win over the profile's config file and environment.
+        .arg(format!("--host={}", Ipv4Addr::LOCALHOST))
         .arg(format!("--port={port}"))
         .env_clear()
         .envs(env)

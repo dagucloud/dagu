@@ -388,7 +388,9 @@ token to a server it has not identified through the OS.
   `ip_access.trusted_proxies`, and `headless: true`.
 - Desktop mode turns off trusted-proxy login on TCP, ignores
   `auth.builtin.initial_admin`, and refuses any listener address other
-  than loopback on the final configuration.
+  than loopback on the final configuration. The host passes
+  `--host=127.0.0.1`, so the web server listens on loopback whatever the
+  profile's `host` says.
 - An existing `start-all` or `dagu server` can opt in with
   `server.local_socket: true` and `server.local_socket_user`, which binds
   socket peers of its own OS account to that user.
