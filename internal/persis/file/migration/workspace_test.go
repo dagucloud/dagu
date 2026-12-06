@@ -238,7 +238,19 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		// con becomes con-2, and a label of the new name named no
 		// workspace on v2.
 		in.writeDAG(t, "renamed", "con-2")
+		// A workspace's file that does not build still runs in place as
+		// the project's once it is fixed.
+		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(brokenPath, []byte(
+			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		real, err := filepath.EvalSymlinks(brokenPath)
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, "billing", owner)
+		label, _ := unsettled(in.cfg, "broken")
+		assert.Empty(t, label)
 		label, hideOnly := unsettled(in.cfg, "typo")
 		assert.Equal(t, "workspace=nowhere", label)
 		assert.False(t, hideOnly)

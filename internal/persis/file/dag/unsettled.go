@@ -66,8 +66,17 @@ func (o *Owners) unsettledOwner(ctx context.Context, path string, labelled bool)
 	if !labelled {
 		dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
-			if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
+			// As a listing does, a label that names the workspace a
+			// project was made from is no longer the recorded one.
+			name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+			if state == workspace.WorkspaceLabelMissing {
 				return owner, nil
+			}
+			if state == workspace.WorkspaceLabelValid {
+				placed, err := o.migratedFrom(ctx)
+				if err != nil || placed[name] {
+					return owner, err
+				}
 			}
 		}
 	}
@@ -189,18 +198,29 @@ func (f *unsettledFilter) placedLabels(ctx context.Context) (map[string]bool, er
 	if f.placed != nil {
 		return f.placed, nil
 	}
-	placed := map[string]bool{}
-	if registry := f.store.project.owners.registry; registry != nil {
-		projects, err := registry.List(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range projects {
-			if p.MigratedFrom != "" {
-				placed[p.MigratedFrom] = true
-			}
-		}
+	placed, err := f.store.project.owners.migratedFrom(ctx)
+	if err != nil {
+		return nil, err
 	}
 	f.placed = placed
+	return placed, nil
+}
+
+// migratedFrom returns the workspace names the registered projects were
+// made from.
+func (o *Owners) migratedFrom(ctx context.Context) (map[string]bool, error) {
+	placed := map[string]bool{}
+	if o.registry == nil {
+		return placed, nil
+	}
+	projects, err := o.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projects {
+		if p.MigratedFrom != "" {
+			placed[p.MigratedFrom] = true
+		}
+	}
 	return placed, nil
 }

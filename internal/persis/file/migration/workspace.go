@@ -5,6 +5,7 @@ package migration
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -206,24 +207,34 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
 		}
+		fileName := fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(file.RelPath)))
 		dag, err := spec.Load(ctx, file.ResolvedPath,
 			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err != nil {
-			// A file that does not build may still carry a label, which
-			// keeps it from users v2 hid it from once it is fixed. A label
-			// of a workspace is left to the listing, which reads it as
-			// placed.
-			label := rawWorkspaceLabel(file.ResolvedPath)
-			if label != "" && !slices.ContainsFunc(workspaces, func(ws string) bool {
-				return strings.EqualFold(label, workspaceLabel+"="+ws)
-			}) {
-				unloaded[path] = label
+			// A file that does not build still goes where its label
+			// placed it on v2, so fixing it shows it to no one v2 hid it
+			// from: a workspace's file runs in place as its project's,
+			// and any other label is recorded.
+			raw := readRawDAG(file.ResolvedPath)
+			if raw.label == "" {
+				continue
 			}
+			i := slices.IndexFunc(workspaces, func(ws string) bool {
+				return strings.EqualFold(raw.label, workspaceLabel+"="+ws)
+			})
+			if i < 0 {
+				unloaded[path] = raw.label
+				continue
+			}
+			dags = append(dags, scannedDAG{
+				name: cmp.Or(raw.name, fileName), fileName: fileName, path: path,
+				queue: raw.queue, workspace: workspaces[i], label: raw.label,
+			})
 			continue
 		}
 		scanned := scannedDAG{
 			name:     dag.Name,
-			fileName: fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(file.RelPath))),
+			fileName: fileName,
 			path:     path,
 			queue:    dag.Queue,
 		}
@@ -239,18 +250,35 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 	return dags, unloaded, nil
 }
 
-// rawWorkspaceLabel returns the workspace label of the first document of
-// the DAG file at path, read as YAML alone, such as "workspace=ops", or ""
-// when the document has none or is no YAML.
-func rawWorkspaceLabel(path string) string {
+// rawDAG is what the first document of a DAG file that does not build
+// says, read as YAML alone.
+type rawDAG struct {
+	// label is the workspace label, such as "workspace=ops", or "".
+	label string
+	// name and queue are the document's name and queue, or "".
+	name  string
+	queue string
+}
+
+// readRawDAG reads the first document of the DAG file at path as YAML
+// alone. A file that is no YAML says nothing.
+func readRawDAG(path string) rawDAG {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
-		return ""
+		return rawDAG{}
 	}
 	var doc map[string]any
 	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
-		return ""
+		return rawDAG{}
 	}
+	name, _ := doc["name"].(string)
+	queue, _ := doc["queue"].(string)
+	return rawDAG{label: rawWorkspaceLabel(doc), name: strings.TrimSpace(name), queue: strings.TrimSpace(queue)}
+}
+
+// rawWorkspaceLabel returns the workspace label of doc, such as
+// "workspace=ops", or "" when it has none.
+func rawWorkspaceLabel(doc map[string]any) string {
 	var values []string
 	for _, key := range []string{"labels", "tags"} {
 		raw, ok := doc[key]
