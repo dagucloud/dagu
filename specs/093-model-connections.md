@@ -467,7 +467,11 @@ flowchart TD
   Spec 102 [Base Config](102-projects.md#base-config) states. So
   `llm.connection` in the base config is the project's default model.
   It does not configure the decision loop of an agent DAG, which keeps
-  the model keys of Spec 032.
+  the model keys of Spec 032. A DAG's `llm` that sets `provider` or a
+  model list replaces an inherited `connection` and its model, and one
+  that sets `connection` replaces an inherited `provider`, its keys, and
+  its model, so a connection of one level never pairs with a model or
+  provider of another.
 - `chat.completion` with `connection` rejects `provider`, `base_url`, and
   `api_key_name`. The connection's protocol decides the request. For
   `agent.run` and `harness.run`, `provider` names the CLI and stays.
@@ -730,6 +734,8 @@ No entry holds a key or a value derived from it.
 - a `connection` that is not a literal
 - `connection` with `provider`, `base_url`, or `api_key_name` on a
   `chat.completion` step or model entry
+- `connection` beside a model list on a `chat.completion` step, its own
+  or one that it takes from the DAG's `llm`
 - `connection` with no model, when `llm` gives none for that connection
 - `connection` on a built-in CLI with no adapter: `adapter_missing`. A
   custom harness keeps `connection` as a flag, and only

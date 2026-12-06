@@ -1360,6 +1360,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
+	separateInheritedLLM(effective, current.LLM)
 	if err := merge(effective, current); err != nil {
 		return nil, err
 	}

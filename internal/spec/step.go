@@ -2798,9 +2798,18 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 	// If step has no LLM config, inherit from DAG
 	if s.LLM == nil {
-		if ctx.dag != nil && ctx.dag.LLM != nil {
-			result.LLM = ctx.dag.LLM
+		if ctx.dag == nil || ctx.dag.LLM == nil {
+			return nil
 		}
+		if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+			result.LLM = ctx.dag.LLM
+			return nil
+		}
+		llm, err := inheritChatLLM(ctx.dag.LLM)
+		if err != nil {
+			return err
+		}
+		result.LLM = llm
 		return nil
 	}
 
@@ -2857,7 +2866,10 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 		modelString = cfg.Model.String()
 		// A step on a connection takes llm.model when it is one model and
 		// llm.connection names the same connection (Spec 093 "Keys").
-		if modelString == "" && connection != "" && dagLLM != nil && dagLLM.Connection == connection && len(dagLLM.Models) == 0 {
+		if modelString == "" && connection != "" && dagLLM != nil && dagLLM.Connection == connection {
+			if len(dagLLM.Models) > 0 {
+				return nil, ir.NewValidationError("llm.model", nil, connectionBesideList(connection))
+			}
 			modelString = dagLLM.Model
 		}
 		switch {

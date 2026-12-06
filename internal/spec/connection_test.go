@@ -368,20 +368,125 @@ steps:
 	}
 }
 
-// A chat step's own provider wins over llm.connection of the DAG, and a DAG
-// whose llm.connection no chat step uses declares no connection.
-func TestChatConnectionUnused(t *testing.T) {
+// A chat step that inherits llm.connection gets a copy of the DAG's llm
+// block without its provider, base_url, and api_key_name, so no reader of
+// the step can use them in place of the connection. The DAG's block keeps
+// them for the steps and the agent loop that use a provider.
+func TestChatConnectionInheritedCopy(t *testing.T) {
 	t.Parallel()
 
 	dag, err := spec.LoadYAML(context.Background(), []byte(`
+llm:
+  connection: anthropic-main
+  provider: local
+  base_url: http://127.0.0.1:11434/v1
+  api_key_name: LOCAL_KEY
+  model: claude-sonnet-4-6
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`))
+	require.NoError(t, err)
+	got := dag.Steps[0].LLM
+	assert.Equal(t, "anthropic-main", got.Connection)
+	assert.Equal(t, "claude-sonnet-4-6", got.Model)
+	assert.Empty(t, got.Provider)
+	assert.Empty(t, got.BaseURL)
+	assert.Empty(t, got.APIKeyName)
+	assert.Equal(t, "local", dag.LLM.Provider)
+}
+
+// A base config's llm and a DAG's llm never mix a connection of one with a
+// model or provider of the other: a DAG block that sets a provider or a
+// model list replaces an inherited connection and its model, and one that
+// sets a connection replaces an inherited provider, its keys, and model. A
+// DAG block that sets only a model keeps the inherited connection.
+func TestChatConnectionBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		base    string
+		llm     string
+		want    *ir.LLMConfig
+		wantErr string
+	}{
+		{
+			name: "ProviderReplacesConnection",
+			base: "llm: {connection: anthropic-main, model: claude-sonnet-4-6}",
+			llm:  "{provider: openai, model: gpt-4o}",
+			want: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o"},
+		},
+		{
+			name: "ListReplacesConnection",
+			base: "llm: {connection: anthropic-main, model: claude-sonnet-4-6}",
+			llm:  "{model: [{provider: openai, name: gpt-4o}]}",
+			want: &ir.LLMConfig{Models: []ir.ModelEntry{{Provider: "openai", Name: "gpt-4o"}}},
+		},
+		{
+			name: "ConnectionReplacesProvider",
+			base: "llm: {provider: openai, model: gpt-4o, api_key_name: OPENAI_KEY}",
+			llm:  "{connection: anthropic-main, model: claude-sonnet-4-6}",
+			want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"},
+		},
+		{
+			name:    "ConnectionTakesNoInheritedModel",
+			base:    "llm: {provider: openai, model: gpt-4o}",
+			llm:     "{connection: anthropic-main}",
+			wantErr: `connection "anthropic-main" needs a model`,
+		},
+		{
+			name: "ModelKeepsConnection",
+			base: "llm: {connection: anthropic-main, model: claude-sonnet-4-6}",
+			llm:  "{model: claude-opus-4-6}",
+			want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-opus-4-6"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(
+				"llm: "+tt.llm+"\nsteps:\n  - action: chat.completion\n    with: {prompt: Hi.}\n"),
+				spec.WithBaseConfigContent([]byte(tt.base+"\n")))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			got := dag.Steps[0].LLM
+			assert.Equal(t, tt.want.Connection, got.Connection)
+			assert.Equal(t, tt.want.Provider, got.Provider)
+			assert.Equal(t, tt.want.Model, got.Model)
+			assert.Equal(t, tt.want.Models, got.Models)
+			assert.Equal(t, tt.want.Provider, dag.LLM.Provider)
+			assert.Empty(t, dag.LLM.APIKeyName)
+		})
+	}
+}
+
+// A chat step's own provider or model list wins over llm.connection of the
+// DAG (Spec 093 "Keys", rules 1 and 3), and a DAG whose llm.connection no
+// chat step uses declares no connection.
+func TestChatConnectionUnused(t *testing.T) {
+	t.Parallel()
+
+	for name, with := range map[string]string{
+		"Provider":  "{provider: openai, model: gpt-4o, prompt: Hi.}",
+		"ModelList": "{model: [{provider: openai, name: gpt-4o}], prompt: Hi.}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(`
 llm: {connection: anthropic-main, model: claude-sonnet-4-6}
 steps:
   - action: chat.completion
-    with: {provider: openai, model: gpt-4o, prompt: Hi.}
+    with: `+with+`
 `))
-	require.NoError(t, err)
-	assert.Empty(t, dag.Connections)
-	assert.Empty(t, dag.Steps[0].LLM.Connection)
+			require.NoError(t, err)
+			assert.Empty(t, dag.Connections)
+			assert.Empty(t, dag.Steps[0].LLM.Connection)
+		})
+	}
 }
 
 func TestChatConnectionErrors(t *testing.T) {
@@ -389,6 +494,8 @@ func TestChatConnectionErrors(t *testing.T) {
 
 	const conflict = `a model on connection "anthropic-main" takes no provider, base_url, or api_key_name`
 	const noModel = `connection "anthropic-main" needs a model`
+	const besideList = `connection "anthropic-main" cannot be combined with a model list`
+	const dagList = "llm:\n  connection: anthropic-main\n  model: [{provider: anthropic, name: claude-sonnet-4-6}]\n"
 	tests := []struct {
 		name    string
 		yaml    string
@@ -441,7 +548,22 @@ steps:
       connection: anthropic-main
       prompt: Hi.
       model: [{connection: anthropic-main, name: m}]
-`, wantErr: "connection cannot be combined with a model list"},
+`, wantErr: besideList},
+		{name: "InheritedList", yaml: dagList + `
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, wantErr: besideList},
+		{name: "InheritedListOwnKey", yaml: dagList + `
+steps:
+  - action: chat.completion
+    with: {temperature: 0.2, prompt: Hi.}
+`, wantErr: besideList},
+		{name: "OwnConnectionInheritedList", yaml: dagList + `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, prompt: Hi.}
+`, wantErr: besideList},
 		{name: "NoModel", yaml: `
 steps:
   - action: chat.completion

@@ -284,8 +284,12 @@ func validateLiteralName(name string) error {
 // own llm block uses (Spec 093 "Keys"): its connection, or, when the block
 // has no model list, provider, or connection, the connection of dagLLM, the
 // DAG-level llm block. A block on a connection has no provider, base_url,
-// or api_key_name, since the connection decides the request. A connection
-// beside a model list fails: each entry names its own.
+// or api_key_name, since the connection decides the request.
+//
+// A chat step never holds a connection beside a model list, own or
+// inherited: a connection names one model, and each entry of a list names
+// its own connection or provider. An own model list replaces an inherited
+// connection.
 func chatConnection(cfg *llmConfig, dagLLM *ir.LLMConfig) (string, error) {
 	name := cfg.Connection
 	switch {
@@ -294,8 +298,7 @@ func chatConnection(cfg *llmConfig, dagLLM *ir.LLMConfig) (string, error) {
 			return "", ir.NewValidationError("llm.connection", name, err)
 		}
 		if cfg.Model.IsArray() {
-			return "", ir.NewValidationError("llm.connection", name,
-				fmt.Errorf("connection cannot be combined with a model list; name a connection in each model entry"))
+			return "", ir.NewValidationError("llm.connection", name, connectionBesideList(name))
 		}
 	case cfg.Provider == "" && !cfg.Model.IsArray() && dagLLM != nil:
 		name = dagLLM.Connection
@@ -313,6 +316,49 @@ func chatConnection(cfg *llmConfig, dagLLM *ir.LLMConfig) (string, error) {
 		}
 	}
 	return name, nil
+}
+
+// inheritChatLLM returns the DAG-level llm block dagLLM as a chat.completion
+// step that has no llm block of its own uses it (Spec 093 "Keys"). On a
+// connection, the step's copy of the block has no provider, base_url, or
+// api_key_name, so that no reader of the step, such as an older binary
+// that does not know the connection, falls back to them. A connection
+// beside a model list fails, as chatConnection states.
+func inheritChatLLM(dagLLM *ir.LLMConfig) (*ir.LLMConfig, error) {
+	if dagLLM.Connection == "" {
+		return dagLLM, nil
+	}
+	if len(dagLLM.Models) > 0 {
+		return nil, ir.NewValidationError("llm.model", nil, connectionBesideList(dagLLM.Connection))
+	}
+	llm := *dagLLM
+	llm.Provider, llm.BaseURL, llm.APIKeyName = "", "", ""
+	return &llm, nil
+}
+
+// separateInheritedLLM keeps a connection of one level from mixing with a
+// model or provider of another (Spec 093 "Keys"). Before current, the
+// DAG's own llm block, merges into the inherited block of effective: a
+// block that sets a connection drops the inherited provider, its keys, and
+// model, and one that sets a provider or a model list drops an inherited
+// connection and its model. The inherited block is replaced, not changed,
+// since effective shares it with the base DAG.
+func separateInheritedLLM(effective *ir.DAG, current *ir.LLMConfig) {
+	inherited := effective.LLM
+	if inherited == nil || current == nil {
+		return
+	}
+	llm := *inherited
+	switch {
+	case current.Connection != "":
+		llm.Provider, llm.BaseURL, llm.APIKeyName, llm.ProviderOrder = "", "", "", nil
+		llm.Model, llm.Models = "", nil
+	case inherited.Connection != "" && (current.Provider != "" || len(current.Models) > 0):
+		llm.Connection, llm.Model, llm.Models = "", "", nil
+	default:
+		return
+	}
+	effective.LLM = &llm
 }
 
 // checkModelEntryConnection checks the connection of the model entry at
@@ -349,6 +395,10 @@ var errLLMConnectionChatOnly = errors.New("connection works only on a chat.compl
 
 func connectionConflict(name string) error {
 	return fmt.Errorf("a model on connection %q takes no provider, base_url, or api_key_name; the connection decides the request", name)
+}
+
+func connectionBesideList(name string) error {
+	return fmt.Errorf("connection %q cannot be combined with a model list; set one model, or name a connection in each model entry", name)
 }
 
 func missingConnectionModel(name string) error {
