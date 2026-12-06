@@ -107,6 +107,26 @@ steps:
 	}
 }
 
+func TestHarnessSkillsOneSourcePerName(t *testing.T) {
+	t.Parallel()
+	_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: plan
+    action: harness.run
+    with:
+      provider: opencode
+      skills: [{source: owner/repo, name: skill}]
+      prompt: Plan
+  - id: implement
+    action: harness.run
+    with:
+      provider: opencode
+      skills: [{source: owner/repo@v2, name: skill}]
+      prompt: Implement
+`))
+	require.ErrorContains(t, err, "one source per skill name")
+}
+
 func TestHarnessSkillsUnsupportedProvider(t *testing.T) {
 	t.Parallel()
 	_, err := LoadYAML(context.Background(), []byte(`

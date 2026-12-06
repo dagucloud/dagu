@@ -293,6 +293,9 @@ binary, unlike a remote action's schema. It checks:
   source (an abbreviated commit included) or name, or with a duplicate name:
   for example `skills[0].source must be GitHub owner/repo, optionally
   followed by @<tag> or @<full commit SHA>`.
+- One skill name declared from two sources in a DAG: `use one source per
+  skill name in a DAG`. Steps that share a working directory share the skill
+  directory, so one step would replace the copy another is running with.
 - Skills on a fallback entry: `declare skills on the step`. Skills in
   DAG-level `harness:` defaults: `declare skills on each harness.run step
   with with.skills`.

@@ -3250,7 +3250,7 @@ steps:
 ```
 
 - `source` is a GitHub `owner/repo`, optionally `@<tag>` or `@<full commit SHA>`. Without a revision the default branch is used; pin a full commit SHA for repeatable runs. Abbreviated commits are rejected.
-- `name` is the skill's lowercase name. Names are unique within a step.
+- `name` is the skill's lowercase name. Names are unique within a step, and each name has one source across the DAG.
 - Supported providers: `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode` (not `managed: true`), `pi`, and `qwen`, on the host. Containers, node targets, and custom `harnesses:` providers are rejected.
 - Declare skills on the step. They are rejected on fallback entries and in DAG-level `harness:` defaults. An explicit empty list clears skills a handler would inherit.
 - Dagu adds Node.js to the DAG tools for the installer unless the DAG already declares `nodejs/node`, and only steps with skills see it.

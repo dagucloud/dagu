@@ -19,6 +19,9 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		steps = append(steps, step)
 	})
 	needed := false
+	// Steps sharing a working directory share each skill directory, so a
+	// second source would replace the copy another step is running with.
+	sources := make(map[string]string)
 	for _, step := range steps {
 		if step.ExecutorConfig.Type != "harness" {
 			continue
@@ -43,6 +46,12 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		}
 		if len(skills) == 0 {
 			continue
+		}
+		for _, skill := range skills {
+			if prev, ok := sources[skill.Name]; ok && prev != skill.Source {
+				return fmt.Errorf("step %q: skill %q is declared from both %q and %q; use one source per skill name in a DAG", step.Name, skill.Name, prev, skill.Source)
+			}
+			sources[skill.Name] = skill.Source
 		}
 		if dag.Container != nil || step.Container != nil || step.Nodes != nil {
 			return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
