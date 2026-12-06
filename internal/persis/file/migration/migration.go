@@ -149,6 +149,8 @@ type Migrator struct {
 	// its store can read exists, which only an install that ran before
 	// holds when migration starts.
 	hasV2Records func(context.Context) bool
+	// runsDir is v2's directory of run records.
+	runsDir string
 
 	mu       sync.Mutex
 	progress Progress
@@ -212,6 +214,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		progress:  Progress{Phase: phaseStarting},
 
 		hasV2Records: v2RecordsReader(cfg),
+		runsDir:      cfg.Paths.DAGRunsDir,
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -737,9 +740,12 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error)
 	if m.hasV2Records(ctx) {
 		return true, nil
 	}
-	// Of the state that moves, a run record is v2's mark: a log or
-	// another file a deployment placed is not.
+	// Of the state that moves, a run record in v2's run directory is v2's
+	// mark: a log or another file a deployment placed is not.
 	for _, mv := range plan.Moves {
+		if m.runsDir == "" || (planKey(mv.From) != planKey(m.runsDir) && !inside(mv.From, m.runsDir)) {
+			continue
+		}
 		for _, path := range []string{mv.From, mv.To} {
 			if found, err := holdsFile(path); err != nil || found {
 				return found, err

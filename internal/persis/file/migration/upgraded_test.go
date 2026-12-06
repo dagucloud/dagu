@@ -50,7 +50,7 @@ func TestUpgradedFromV2(t *testing.T) {
 		// or an empty object, is no state.
 		{name: "StrayRecordFiles", files: []string{"data/users/backup.json", "data/apikeys/old.json"}, want: false},
 		// A file placed among the logs is no run record.
-		{name: "LogsOnly", files: []string{"logs/README.md"}, want: false},
+		{name: "LogsOnly", files: []string{"logs/README.md", "logs/etl/status.jsonl"}, want: false},
 		// A placeholder a deployment adds is no record.
 		{name: "Placeholder", files: []string{"data/users/.gitkeep", "data/users/README.md"}, want: false},
 		// A directory with a record's name is no record.
