@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -110,4 +111,18 @@ func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member servic
 			tag.Port(member.Port))
 	}
 	return errors.New("coordinator " + member.ID + " does not serve projects")
+}
+
+// projectMembers returns the members that may take a call for the runs
+// scope addresses: every member for the default project's own DAGs, and
+// otherwise those this client has not refused, which would look the run up
+// among the default project's.
+func (cli *clientImpl) projectMembers(members []serviceregistry.HostInfo, scope dispatch.ProjectScope) ([]serviceregistry.HostInfo, error) {
+	if scope == (dispatch.ProjectScope{}) {
+		return members, nil
+	}
+	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+		return nil, errNoCoordinatorServesProjects
+	}
+	return members, nil
 }

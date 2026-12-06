@@ -288,6 +288,9 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 		if err != nil {
 			return err
 		}
+		if members, err = cli.projectMembers(members, task.Project); err != nil {
+			return err
+		}
 
 		return cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 			// Create request
@@ -1646,6 +1649,9 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	if err != nil {
 		return nil, err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return nil, err
+	}
 
 	req := &coordinatorv1.GetDAGRunStatusRequest{
 		DagName:  dagName,
@@ -1701,6 +1707,9 @@ func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, 
 	if err != nil {
 		return "", err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return "", err
+	}
 
 	req := &coordinatorv1.GetDAGRequest{
 		Name:    name,
@@ -1739,6 +1748,9 @@ func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID stri
 func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return err
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return err
 	}
 

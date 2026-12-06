@@ -57,6 +57,8 @@ type workerInfo struct {
 	connectedAt time.Time
 
 	connectionConsumers []string
+	// projects is set for a poller that runs every project's tasks.
+	projects bool
 }
 
 type heartbeatInfo struct {
@@ -602,6 +604,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
+			projects:            req.Projects && h.servesProjects(),
 		}
 		h.mu.Unlock()
 
@@ -1826,6 +1829,9 @@ func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinator
 			continue
 		}
 		if !dispatch.RunsConnectionConsumers(worker.connectionConsumers, task.ConnectionConsumers) {
+			continue
+		}
+		if !worker.projects && convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
 			continue
 		}
 		matched = true

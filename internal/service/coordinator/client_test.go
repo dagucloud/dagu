@@ -796,6 +796,58 @@ func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	assert.Contains(t, err.Error(), "no coordinator serves projects")
 }
 
+// A worker with projects on sends no call for another project's run to a
+// coordinator it refused, which would look the run up among the default
+// project's runs.
+func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
+	t.Parallel()
+
+	var olderHeartbeats, olderStatusCalls atomic.Int32
+	older := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			olderHeartbeats.Add(1)
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			olderStatusCalls.Add(1)
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	current := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{Projects: true}, nil
+		},
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, older, current))
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	for olderHeartbeats.Load() == 0 {
+		_, _ = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	}
+
+	weather := coordinator.InProject(client, dispatch.ProjectScope{ID: "weather"})
+	for range 5 {
+		_, err := weather.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+		require.NoError(t, err)
+	}
+	assert.Zero(t, olderStatusCalls.Load())
+}
+
+// startMockServers serves each of services and returns their addresses.
+func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
+	t.Helper()
+	addresses := make([]string, 0, len(services))
+	for _, service := range services {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		addresses = append(addresses, addr)
+	}
+	return addresses
+}
+
 func TestClientGetWorkers(t *testing.T) {
 	t.Parallel()
 
