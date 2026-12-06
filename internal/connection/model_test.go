@@ -69,6 +69,7 @@ func TestPresetEndpoints(t *testing.T) {
 			{"Query", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com/v1?token=secret-value"}}, "https://api.anthropic.com must not have a query"},
 			{"Fragment", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com/#secret-value"}}, "must not have a fragment"},
 			{"NotAbsolute", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "/secret-value"}}, "expected an absolute URL"},
+			{"PortWithoutHost", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://:443/secret-value"}}, "expected an absolute URL"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {

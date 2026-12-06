@@ -237,7 +237,7 @@ func validateAllowedModels(ids []string) error {
 // only, since the rest of it can hold a credential.
 func validateURL(field, raw string, allowHTTP bool) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Opaque != "" {
+	if err != nil || u.Hostname() == "" || u.Opaque != "" {
 		return invalidf("%s: expected an absolute URL", field)
 	}
 	switch {
