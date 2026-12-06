@@ -1013,6 +1013,9 @@ Rules:
 - A wiki link resolves in the page's project. Backlinks of a page list only
   pages of its project.
 - A user without a role in a project gets `404` for its wiki pages.
+- A role in a project covers its whole wiki. A page under a v2 workspace's
+  directory of the default project's wiki is listed, read, and written by
+  its path, such as `ops/runbook`, without `workspace`.
 - A project that migration made reads its wiki from its v2 directory until
   `<projects_dir>/<name>/wiki/` exists. See
   [Wiki of Migrated Projects](#wiki-of-migrated-projects).

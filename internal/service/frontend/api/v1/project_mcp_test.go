@@ -223,6 +223,26 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 	assert.Equal(t, "workspace", output["field"])
 }
 
+// A page of a v2 workspace in the default project is written and read by
+// its path, as the default project's Wiki lists it.
+func TestProjectParam_MCPWorkspaceWikiPage(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	session := connectMCP(t, server, token)
+
+	output, failed := callMCP(t, session, "dagu_change", map[string]any{
+		"mode": "apply", "type": "upsert_wiki_page", "path": "ops/runbook", "content": "# Ops runbook\n",
+	})
+	require.False(t, failed, output)
+	page := readMCP(t, session, map[string]any{"target": "wiki_page", "path": "ops/runbook"})
+	assert.Equal(t, "dagu://wiki/default/ops%2Frunbook", page["data"].(map[string]any)["uri"])
+	resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://wiki/default/ops%2Frunbook"})
+	require.NoError(t, err)
+	assert.Contains(t, resource.Contents[0].Text, "Ops runbook")
+}
+
 // A run started through MCP in a project runs there, and the run URI the
 // call returns reads it back (Spec 102 "Choosing a Project", MCP).
 func TestProjectParam_MCPStartsRunInProject(t *testing.T) {
