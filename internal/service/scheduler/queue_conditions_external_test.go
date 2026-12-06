@@ -450,12 +450,12 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 }
 
 // A run of a DAG whose chat.completion or harness.run step uses a model
-// connection waits even for a worker that runs every consumer of this
-// version, since no worker serves the model gateway yet (Spec 094 "Version
-// Check"). An untrusted harness step takes the DAG's llm.connection, which
-// a provider that is a reference does only when it resolves, so its DAG
-// declares no connection.
-func TestQueueProcessorHoldsModelConnectionRun(t *testing.T) {
+// connection waits while only a worker of an older release, which runs
+// every other consumer but not model, is ready, and goes to a worker of
+// this release (Spec 094 "Version Check"). An untrusted harness step takes
+// the DAG's llm.connection, which a provider that is a reference does only
+// when it resolves, so its DAG declares no connection.
+func TestQueueProcessorModelConnectionRun(t *testing.T) {
 	t.Parallel()
 
 	untrustedHarness := func(dag *ir.DAG, provider string) {
@@ -485,7 +485,10 @@ func TestQueueProcessorHoldsModelConnectionRun(t *testing.T) {
 			f.enqueueRun("waiting-run", nil)
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
-				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+				ConnectionTokens: true,
+				ConnectionConsumers: []string{
+					spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret,
+				},
 			}))
 
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
@@ -494,6 +497,13 @@ func TestQueueProcessorHoldsModelConnectionRun(t *testing.T) {
 				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
 			)
 			require.Zero(t, dispatcher.callCount.Load())
+
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+			}))
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			require.Equal(t, int32(1), dispatcher.callCount.Load())
 		})
 	}
 }

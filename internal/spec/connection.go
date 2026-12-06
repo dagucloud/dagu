@@ -49,10 +49,10 @@ var connectionStepConsumers = map[string]string{
 }
 
 // SupportedConnectionConsumers returns every connection consumer this build
-// runs. It lacks ConnectionConsumerModel until a worker serves the model
-// gateway, so no worker gets a run that uses a model connection.
+// runs. A worker of this build sends its model requests through the
+// coordinator's gateway, so it runs ConnectionConsumerModel.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
+	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerModel, ConnectionConsumerSecret}
 }
 
 // StepConnection returns the consumer of the connection that step names in
@@ -511,4 +511,21 @@ func adapterMissing(provider string) error {
 
 func effortUnsupported(provider string, levels []string) error {
 	return fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", provider, strings.Join(levels, ", "))
+}
+
+// ModelConnectionStep reports whether dag has a step named stepName, among
+// its steps, foreach bodies, and handlers, and whether each step of that
+// name uses the model connection conn (Spec 094 "Identity Checks").
+func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found, uses bool) {
+	uses = true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		if !slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
+			uses = false
+		}
+	})
+	return found, found && uses
 }
