@@ -103,7 +103,19 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 	holding := make(map[string]struct{}, len(runs))
 	for _, run := range runs {
 		key := admittedKey(queueName, run)
-		if _, held := a.held.Load(key); held || !a.ended(ctx, queueName, run) {
+		// A slot this process holds counts as is while its hand-off runs or
+		// a goroutine waits for the run. Once handed to a worker, the run is
+		// read, with the grace counted from the hand-off's end.
+		graceFrom := run.AdmittedAt
+		if v, ok := a.held.Load(key); ok {
+			handedOffAt, settled := v.(*admittedSlot).handedOff()
+			if !settled {
+				holding[key] = struct{}{}
+				continue
+			}
+			graceFrom = handedOffAt
+		}
+		if !a.ended(ctx, queueName, run, graceFrom) {
 			holding[key] = struct{}{}
 			continue
 		}
@@ -114,15 +126,19 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 			continue
 		}
 		a.warned.Delete(key)
+		if v, ok := a.held.Load(key); ok {
+			a.held.CompareAndDelete(key, v)
+		}
 		logger.Info(ctx, "Freed the queue slot of an admitted run that ended", admittedRunAttrs(queueName, run)...)
 	}
 	return holding, nil
 }
 
 // ended reports whether run no longer holds its slot: it is neither
-// running nor on its way to a worker. A run that cannot be read keeps its
-// slot, and why is logged once with how to free it.
-func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun) bool {
+// running nor on its way to a worker. A run still queued within the lease
+// threshold after graceFrom keeps its slot. A run that cannot be read keeps
+// its slot, and why is logged once with how to free it.
+func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun, graceFrom time.Time) bool {
 	processor, presence := a.processorOf(run.ProjectID)
 	switch presence {
 	case unitUnregistered:
@@ -174,7 +190,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	// off may not show in this process's dispatch index yet, so a run
 	// admitted within the lease threshold keeps its slot.
 	d := processor.newQueueDispatcher()
-	if time.Since(run.AdmittedAt) < d.leaseStaleThresholdOrDefault() {
+	if time.Since(graceFrom) < d.leaseStaleThresholdOrDefault() {
 		return false
 	}
 	pending, err := false, error(nil)
@@ -237,20 +253,18 @@ type admittedSlot struct {
 	queueName string
 	run       queuedomain.AdmittedRun
 	// freed wakes the supervisor once the slot is free.
-	freed func()
-	// handedOffHold is how long the slot of a run handed to a worker stays
-	// held after the hand-off.
-	handedOffHold time.Duration
-
+	freed   func()
 	mu      sync.Mutex
 	waiting bool
 	done    bool
+	// settledAt is when the hand-off of a run handed to a worker ended.
+	settledAt time.Time
 }
 
 // hold admits run to the queue for this process: its slot stays held until
 // the slot is freed or settled.
-func (a *serverAdmission) hold(queueName string, run queuedomain.AdmittedRun, freed func(), handedOffHold time.Duration) *admittedSlot {
-	slot := &admittedSlot{admission: a, queueName: queueName, run: run, freed: freed, handedOffHold: handedOffHold}
+func (a *serverAdmission) hold(queueName string, run queuedomain.AdmittedRun, freed func()) *admittedSlot {
+	slot := &admittedSlot{admission: a, queueName: queueName, run: run, freed: freed}
 	a.held.Store(admittedKey(queueName, run), slot)
 	return slot
 }
@@ -300,13 +314,18 @@ func (s *admittedSlot) settle() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.waiting || s.done {
-		return
+	if !s.waiting && !s.done {
+		s.settledAt = time.Now()
 	}
-	// The coordinator's task may not show in this process's dispatch index
-	// for a while after the hand-off, so the slot stays held that long.
-	key := admittedKey(s.queueName, s.run)
-	time.AfterFunc(s.handedOffHold, func() { s.admission.held.CompareAndDelete(key, s) })
+}
+
+// handedOff returns when the run was handed to a worker, and whether it
+// was: false while the hand-off runs, or while a goroutine waits for the
+// run.
+func (s *admittedSlot) handedOff() (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settledAt, !s.settledAt.IsZero()
 }
 
 // pickedItem is an item the supervisor admits, with the processor of its
@@ -465,7 +484,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		logger.Debug(ctx, "Queued run is admitted already", tag.RunID(ref.ID))
 		return
 	}
-	slot := p.server.hold(queueName, run, p.runEnded, pick.processor.leaseStaleThresholdOrDefault())
+	slot := p.server.hold(queueName, run, p.runEnded)
 	defer slot.settle()
 	// The run's project processor stops after the supervisor, so stopping
 	// the supervisor ends the hand-off's waits itself.
@@ -708,6 +727,8 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 			tag.Error(err), slog.Duration("retry_in", wait))
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.quit:
 			return
 		case <-time.After(wait):
 		}

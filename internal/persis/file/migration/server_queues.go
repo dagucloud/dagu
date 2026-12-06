@@ -44,9 +44,12 @@ func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Con
 		if err != nil {
 			return nil, err
 		}
-		// The default project's runs, and those migrated out of it.
+		// The default project's runs, and those migrated out of it. Each
+		// other project's own items move first, so the default project's
+		// item of a run ID that projects share goes to one that has none.
 		fromDefault := slices.DeleteFunc(slices.Clone(owners), func(o runOwner) bool { return o.id != "" && !o.migrated })
-		for _, from := range owners {
+		sources := slices.Concat(owners[1:], owners[:1])
+		for _, from := range sources {
 			candidates := []runOwner{from}
 			if from.id == "" {
 				candidates = fromDefault

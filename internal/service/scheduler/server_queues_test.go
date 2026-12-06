@@ -350,21 +350,28 @@ func TestServerQueuesWaitForUnits(t *testing.T) {
 	})
 }
 
-// The slot of a run handed to a worker stays held after the hand-off, as
-// long as the coordinator's task may take to show in the dispatch index.
+// A run handed to a worker keeps its slot while it reads as queued after
+// the hand-off, as the coordinator's task may not show in the dispatch
+// index yet, and frees it as soon as it reads as ended.
 func TestServerQueueHoldsHandedOffSlot(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := &serverAdmission{}
-		run := queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ir.NewDAGRunRef("etl", "run-1")}
-		key := admittedKey(sharedQueue, run)
-		slot := a.hold(sharedQueue, run, func() {}, time.Minute)
-		slot.settle()
-		_, held := a.held.Load(key)
-		require.True(t, held, "held right after the hand-off")
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	ref := f.writeRun("weather", "run-1", ir.Queued)
+	// Admitted long ago, so only the hand-off's end can hold the slot.
+	run := queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour)}
+	ok, err := f.server.Admit(f.ctx, sharedQueue, run)
+	require.NoError(t, err)
+	require.True(t, ok)
+	a := f.supervisor.server
+	a.hold(sharedQueue, run, func() {}).settle()
 
-		time.Sleep(time.Minute + time.Second)
-		synctest.Wait()
-		_, held = a.held.Load(key)
-		assert.False(t, held, "left to the supervisor's reads after the hold")
-	})
+	holding, err := a.occupied(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Len(t, holding, 1, "queued right after the hand-off")
+
+	f.setStatus("weather", ref, ir.Succeeded)
+	holding, err = a.occupied(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Empty(t, holding, "a run that ended frees its slot at once")
+	assert.Empty(t, f.admitted())
 }
