@@ -678,6 +678,14 @@
           return structured.result;
         }
 
+        // innerResult returns the server's result of a read the inspector makes
+        // itself. The read names its server, so the answer changes no address.
+        function innerResult(structured) {
+          const server = text(structured?.server?.serverRef);
+          if (!server || !structured?.result || typeof structured.result !== "object") return structured;
+          return structured.result;
+        }
+
         // withServer names server, when the run has one, in the arguments of a
         // call. Callers pass the server of the run they address.
         function withServer(args, server) {
@@ -701,7 +709,7 @@
               arguments: withServer({ uri }, server),
             });
             if (result?.isError) throw new Error(contentText(result));
-            const data = serverResult(result?.structuredContent)?.data;
+            const data = innerResult(result?.structuredContent)?.data;
             if (data === undefined || data === null) throw new Error("The read did not return data.");
             return data;
           }
@@ -1007,7 +1015,7 @@
                 arguments: withServer(withProject(args, target), target.server),
               });
               if (result?.isError) throw new Error(contentText(result));
-              data = serverResult(result?.structuredContent)?.data;
+              data = innerResult(result?.structuredContent)?.data;
             } else if (readPath(target.server) === "resource") {
               data = resourceJSON(await request("resources/read", { uri: stepLogURIOf(target, stepName) }));
             } else {
