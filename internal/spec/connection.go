@@ -49,10 +49,10 @@ var connectionStepConsumers = map[string]string{
 }
 
 // SupportedConnectionConsumers returns every connection consumer this build
-// runs. It lacks ConnectionConsumerModel until a worker serves the model
-// gateway, so no worker gets a run that uses a model connection.
+// runs. A worker of this build sends its model requests through the
+// coordinator's gateway, so it runs ConnectionConsumerModel.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
+	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerModel, ConnectionConsumerSecret}
 }
 
 // StepConnection returns the consumer of the connection that step names in
