@@ -27,4 +27,12 @@ type InPlaceRecords interface {
 	// whatever the number of names. A project with no such file has no
 	// entry.
 	InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error)
+
+	// UnsettledLabel returns the workspace label of the file at path when
+	// migration recorded the file for that label being unsettled, or ""
+	// when it did not. hideOnly reports that the file loads, and is hidden
+	// only from a caller whose role in the default project is a Fallback
+	// grant alone; otherwise it does not load. The path is absolute, with
+	// its symbolic links resolved.
+	UnsettledLabel(ctx context.Context, path string) (label string, hideOnly bool, err error)
 }

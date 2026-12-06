@@ -207,12 +207,118 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.ErrorIs(t, killed.Run(context.Background()), errKilled)
 	before, err := projectregistry.New(in.cfg.Paths.DataDir).List(context.Background())
 	require.NoError(t, err)
+	before = slices.DeleteFunc(before, func(p project.Project) bool { return p.Name == project.DefaultName })
 
 	resumed := newStateMigrator(t, in.cfg)
 	resumed.planMoves = refusePlanOf(t, 3, resumed.planMoves)
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))
+}
+
+// A DAG whose workspace label names no workspace is recorded: on an install
+// with workspaces, so that it does not load; on a v2 install without any,
+// so that it loads hidden from fallback-only users. An install created
+// with projects on records nothing.
+func TestRunRecordsUnsettledLabels(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	unsettled := func(cfg *config.Config, name string) (string, bool) {
+		t.Helper()
+		path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
+		require.NoError(t, err)
+		label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).UnsettledLabel(ctx, path)
+		require.NoError(t, err)
+		return label, hideOnly
+	}
+
+	t.Run("WithWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		// con becomes con-2, and a label of the new name named no
+		// workspace on v2.
+		in.writeDAG(t, "renamed", "con-2")
+		// A workspace's file that does not build still runs in place as
+		// the project's once it is fixed.
+		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(brokenPath, []byte(
+			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		// Labels that are set replace the tags, as the loader reads them.
+		tagged := filepath.Join(in.cfg.Paths.DAGsDir, "tagged.yaml")
+		require.NoError(t, os.WriteFile(tagged, []byte(
+			"labels:\n  - team: ops\ntags:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		realTagged, err := filepath.EvalSymlinks(tagged)
+		require.NoError(t, err)
+		taggedOwner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, realTagged)
+		require.NoError(t, err)
+		assert.Empty(t, taggedOwner)
+		real, err := filepath.EvalSymlinks(brokenPath)
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, "billing", owner)
+		label, _ := unsettled(in.cfg, "broken")
+		assert.Empty(t, label)
+		label, hideOnly := unsettled(in.cfg, "typo")
+		assert.Equal(t, "workspace=nowhere", label)
+		assert.False(t, hideOnly)
+		label, _ = unsettled(in.cfg, "renamed")
+		assert.Equal(t, "workspace=con-2", label)
+		for _, settled := range []string{"invoices", "cleanup"} {
+			label, _ := unsettled(in.cfg, settled)
+			assert.Empty(t, label, settled)
+		}
+	})
+
+	t.Run("WithoutWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "gone", "deleted")
+		in.writeDAG(t, "cleanup", "")
+		// A file that does not build keeps its label once it is fixed.
+		broken := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(broken, []byte(
+			"labels:\n  - workspace: deleted\nschedule: \"not a cron\"\nsteps:\n  - run: echo\n"), 0o600))
+		addRun(t, in.cfg)
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "gone")
+		assert.Equal(t, "workspace=deleted", label)
+		assert.True(t, hideOnly)
+		label, _ = unsettled(in.cfg, "broken")
+		assert.Equal(t, "workspace=deleted", label)
+		label, _ = unsettled(in.cfg, "cleanup")
+		assert.Empty(t, label)
+	})
+
+	// A release that finished the default project's moves before the
+	// origin was recorded leaves it unknown, and the labelled files are
+	// recorded as on v2.
+	t.Run("OriginUnknown", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "gone", "deleted")
+		earlier := newStateMigrator(t, in.cfg)
+		require.NoError(t, earlier.journal.writeStatus(statusFile{
+			Progress: Progress{Phase: phaseDone}, Version: firstPlanVersion,
+		}))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "gone")
+		assert.Equal(t, "workspace=deleted", label)
+		assert.True(t, hideOnly)
+	})
+
+	t.Run("CreatedWithProjects", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "labelled", "ops")
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, _ := unsettled(in.cfg, "labelled")
+		assert.Empty(t, label)
+	})
 }
 
 // samePathOnDisk reports whether a and b name one existing file.

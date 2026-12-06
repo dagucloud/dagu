@@ -48,6 +48,14 @@ type Owner struct {
 	Project string
 	// Library reports a library DAG.
 	Library bool
+	// UnsettledLabel is the workspace label for which migration recorded
+	// the default project's file as one that does not load, or "" when it
+	// did not or the file's first document no longer has a workspace label.
+	UnsettledLabel string
+	// hiddenLabel is the workspace label for which migration recorded the
+	// default project's file as one that loads, hidden only from a caller
+	// whose role in the default project is a Fallback grant alone.
+	hiddenLabel string
 }
 
 // NewOwners returns the Owners of the DAG roots in dirs. The registry names
@@ -86,13 +94,15 @@ const (
 // paths.projects_dir is a project's only while the registry holds that
 // project.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
-	owner, _, err := o.of(ctx, path)
+	owner, _, err := o.of(ctx, path, false)
 	return owner, err
 }
 
 // of is Of. It also reports whether a record or a DAG root placed the file,
-// as opposed to a file outside every root.
-func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
+// as opposed to a file outside every root. labelled reports that the caller
+// read a workspace label in the file's first document, which then is not
+// read again.
+func (o *Owners) of(ctx context.Context, path string, labelled bool) (Owner, bool, error) {
 	real, err := resolveExisting(path)
 	if err != nil {
 		return Owner{}, false, err
@@ -129,7 +139,8 @@ func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
 	case inner.kind == ownedByLibrary:
 		return Owner{Library: true}, true, nil
 	case inner.kind == ownedByDefault:
-		return Owner{Project: project.DefaultName}, true, nil
+		owner, err := o.unsettledOwner(ctx, real, labelled)
+		return owner, true, err
 	default:
 		owner, err := o.projectIn(ctx, inner.dir, rel)
 		return owner, true, err
@@ -141,7 +152,7 @@ func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
 func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
-	owner, placed, err := o.of(ctx, path)
+	owner, placed, err := o.of(ctx, path, false)
 	if err != nil || placed {
 		return owner, err
 	}

@@ -74,6 +74,36 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 	assert.ErrorContains(t, err, `library DAG `+cleanup+` cannot start in project "weather": read its DAG named cleanup in `+weather.Paths.DAGsDir)
 }
 
+// An explicit start of a file that migration recorded as not loading until
+// its workspace label is settled is refused, and the error names the
+// label. A file recorded as hidden only starts, since a start by path is
+// made with no user.
+func TestProjectStoresCheckStartUnsettled(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	server := persisfile.NewServerStores(cfg)
+	defaultProject := openProject(t, cfg, server, project.DefaultName)
+	labelled := "labels:\n  - workspace: nowhere\n" + libraryTestDAG
+	typo := filepath.Join(cfg.Paths.DAGsDir, "typo.yaml")
+	gone := filepath.Join(cfg.Paths.DAGsDir, "gone.yaml")
+	for _, path := range []string{typo, gone} {
+		require.NoError(t, os.WriteFile(path, []byte(labelled), 0o600))
+	}
+	resolved := func(path string) string {
+		real, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		return real
+	}
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(typo): "workspace=nowhere"}, false))
+
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, typo), `could not place its workspace label "workspace=nowhere"`)
+
+	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(gone): "workspace=nowhere"}, true))
+	assert.NoError(t, defaultProject.CheckStart(ctx, gone))
+	assert.NoError(t, defaultProject.CheckStart(ctx, typo), "a later record replaces the earlier one")
+}
+
 // A file symlink out of the DAG directory loads as before while projects
 // are off, and never while they are on.
 func TestProjectStoresExternalSymlinks(t *testing.T) {

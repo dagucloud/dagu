@@ -41,6 +41,9 @@ type inPlaceRecords struct {
 	stamp   fileStamp
 	entries []entry
 	loaded  bool
+	// unsettled indexes, by pathKey, the unsettled-label records of the
+	// entries last read.
+	unsettled map[string]unsettledFile
 }
 
 var _ project.InPlaceRecords = (*inPlaceRecords)(nil)
@@ -109,6 +112,29 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 	return found, nil
 }
 
+func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+	if _, err := rec.load(); err != nil {
+		return "", false, err
+	}
+	rec.mu.Lock()
+	file, ok := rec.unsettled[pathKey(path)]
+	rec.mu.Unlock()
+	if !ok {
+		return "", false, nil
+	}
+	return file.label, file.hideOnly, nil
+}
+
+// pathKey returns the key under which a path names one file: the path
+// cleaned, and in lower case where the file systems ignore case.
+func pathKey(path string) string {
+	path = filepath.Clean(path)
+	if ignoresCase() {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
 // live returns the files of the records of e that have not ended, and
 // stores the end of the others.
 func (rec *inPlaceRecords) live(ctx context.Context, e entry) ([]string, error) {
@@ -157,6 +183,12 @@ func (rec *inPlaceRecords) load() ([]entry, error) {
 		return nil, err
 	}
 	rec.entries, rec.stamp, rec.loaded = entries, stamp, true
+	rec.unsettled = make(map[string]unsettledFile)
+	if i := indexByName(entries, project.DefaultName); i >= 0 {
+		for _, file := range entries[i].unsettled {
+			rec.unsettled[pathKey(file.path)] = file
+		}
+	}
 	return entries, nil
 }
 
