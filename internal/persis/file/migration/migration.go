@@ -33,7 +33,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -780,8 +779,7 @@ func hasRun(ctx context.Context, root string, layout []string) bool {
 		return false
 	}
 	if len(layout) == 0 {
-		statuses, err := attemptStatuses(ctx, root)
-		return err == nil && slices.ContainsFunc(statuses, func(st *ir.DAGRunStatus) bool { return st.DAGRunID != "" })
+		return hasReadableAttempt(ctx, root)
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -799,6 +797,32 @@ func hasRun(ctx context.Context, root string, layout []string) bool {
 			}
 		}
 		if hasRun(ctx, path, layout[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasReadableAttempt reports whether the run in dir has an attempt whose
+// status reads, skipping each one that does not.
+func hasReadableAttempt(ctx context.Context, dir string) bool {
+	run, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !filedagrun.IsAttemptDirName(entry.Name()) {
+			continue
+		}
+		attempt, err := run.AttemptByDir(entry.Name(), nil)
+		if err != nil {
+			continue
+		}
+		if status, err := attempt.ReadStatus(ctx); err == nil && status.DAGRunID != "" {
 			return true
 		}
 	}

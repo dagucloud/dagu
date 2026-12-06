@@ -110,3 +110,27 @@ func TestUpgradedFromV2BesideUnreadableDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, upgraded)
 }
+
+// A run whose newer attempt cannot be read still marks the upgrade by the
+// attempt that reads.
+func TestUpgradedFromV2BesideUnreadableAttempt(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions")
+	}
+	root := t.TempDir()
+	cfg := v2Install(root)
+	writeV2Run(t, cfg.Paths.DAGRunsDir)
+	attempts, err := filepath.Glob(filepath.Join(cfg.Paths.DAGRunsDir, "etl", "dag-runs", "*", "*", "*", "dag-run_*", "*"))
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+	locked := filepath.Join(filepath.Dir(attempts[0]), "a_20990101_000000_000Z_zz")
+	writeFile(t, filepath.Join(locked, "status.jsonl"))
+	require.NoError(t, os.Chmod(filepath.Join(locked, "status.jsonl"), 0))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.True(t, upgraded)
+}
