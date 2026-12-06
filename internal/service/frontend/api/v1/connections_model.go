@@ -83,7 +83,7 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if err != nil {
 		return nil, err
 	}
-	updated, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
+	updated, _, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
 	if err != nil {
 		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a model connection whose key was not saved", tag.Name(created.Name), tag.Error(removeErr))
@@ -120,7 +120,7 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		}
 		u.Endpoints = endpoints
 	}
-	updated, err := a.connectEngine.UpdateModel(ctx, conn, u)
+	updated, previous, err := a.connectEngine.UpdateModel(ctx, conn, u)
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
 	}
@@ -129,7 +129,7 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 	}
 	details := connectionAuditDetails(updated)
 	details["key_set"] = u.Key != ""
-	if before := modelOrigins(conn); !maps.Equal(before, modelOrigins(updated)) {
+	if before := modelOrigins(previous); !maps.Equal(before, modelOrigins(updated)) {
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)

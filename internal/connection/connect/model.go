@@ -26,11 +26,15 @@ type ModelUpdate struct {
 }
 
 // UpdateModel applies u to conn, a model connection, under the
-// connection's lock, and returns the stored connection. The key, base
+// connection's lock. It returns the record as stored after the change,
+// and the record it replaced, both read under the lock. The key, base
 // URLs, and auth forms are written together, encrypted in the token
-// state, by one compare-and-swap that increases the generation; the record
-// then takes the endpoints' origins and auth forms and the allowed models.
-// A new key, and every write of a none connection, sets connected.
+// state, by one compare-and-swap that increases the generation; a change
+// that leaves the key, the base URLs, and the auth forms as stored writes
+// no credential and keeps the generation. The record then takes the
+// endpoints' origins and auth forms and the allowed models. A new key, and
+// every credential write of a none connection, sets connected. When the record
+// write fails, the credential and status it replaced are put back.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the record
 // would be invalid, when a none connection is given a key, when an api_key
@@ -38,16 +42,16 @@ type ModelUpdate struct {
 // URL of a connection that holds a key without the key given again, so no
 // one sends a stored key to a URL of their choosing. Other providers fail
 // with ErrUnsupported.
-func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u ModelUpdate) (*connection.Connection, error) {
+func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u ModelUpdate) (updated, previous *connection.Connection, err error) {
 	if !conn.Provider.HoldsModelKey() {
-		return nil, fmt.Errorf("%w: provider %q holds no model key", ErrUnsupported, conn.Provider)
+		return nil, nil, fmt.Errorf("%w: provider %q holds no model key", ErrUnsupported, conn.Provider)
 	}
 	if u.Key != "" {
 		if conn.Grant == connection.GrantNone {
-			return nil, fmt.Errorf("%w: a connection of the %s grant holds no key", connection.ErrInvalid, connection.GrantNone)
+			return nil, nil, fmt.Errorf("%w: a connection of the %s grant holds no key", connection.ErrInvalid, connection.GrantNone)
 		}
 		if err := connection.ValidateKey(u.Key); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	// The record is checked before the credential is written, so a change
@@ -55,62 +59,117 @@ func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u
 	next := *conn
 	applyModelUpdate(&next, u)
 	if err := next.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
-		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	defer lock.Unlock()
 	// Once the credential is written, the record follows it even when the
 	// caller goes away.
 	ctx = context.WithoutCancel(ctx)
 
-	var connected bool
-	var from connection.TokenStatus
-	if u.Key != "" || u.Endpoints != nil {
-		_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-			if err := lock.Held(); err != nil {
-				return err
-			}
-			cred, err := nextCredential(conn.Grant, st.ModelCredential, u, e.now())
-			if err != nil {
-				return err
-			}
-			st.ModelCredential = cred
-			st.Generation++
-			from, connected = st.Status, u.Key != "" || conn.Grant == connection.GrantNone
-			if connected {
-				st.Status = connection.TokenStatusConnected
-				st.StatusReason = ""
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
-		}
+	replaced, written, err := e.writeCredential(ctx, conn, lock, u)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	updated, err := e.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+	updated, previous, err = e.writeModelRecord(ctx, conn, u)
+	if err != nil {
+		if written {
+			err = errors.Join(err, e.restoreCredential(ctx, conn, lock, replaced))
+		}
+		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	if written && (u.Key != "" || conn.Grant == connection.GrantNone) {
+		e.reportConnected(ctx, updated, replaced.Status)
+	}
+	return updated, previous, nil
+}
+
+// modelState is the part of a model connection's token state that a
+// credential write replaces.
+type modelState struct {
+	Credential   *connection.ModelCredential
+	Status       connection.TokenStatus
+	StatusReason string
+}
+
+// writeCredential writes the credential that u makes of conn's stored one,
+// and returns what it replaced. written is false when u leaves the key,
+// the base URLs, and the auth forms as stored.
+func (e *Engine) writeCredential(ctx context.Context, conn *connection.Connection, lock connection.Lock, u ModelUpdate) (replaced modelState, written bool, err error) {
+	if u.Key == "" && u.Endpoints == nil {
+		return modelState{}, false, nil
+	}
+	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		cred, err := nextCredential(conn.Grant, st.ModelCredential, u, e.now())
+		if err != nil {
+			return err
+		}
+		if u.Key == "" && st.ModelCredential != nil && maps.Equal(st.ModelCredential.Endpoints, cred.Endpoints) {
+			return errUnchanged
+		}
+		replaced = modelState{Credential: st.ModelCredential, Status: st.Status, StatusReason: st.StatusReason}
+		st.ModelCredential = cred
+		st.Generation++
+		if u.Key != "" || conn.Grant == connection.GrantNone {
+			st.Status = connection.TokenStatusConnected
+			st.StatusReason = ""
+		}
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return modelState{}, false, nil
+	}
+	return replaced, err == nil, err
+}
+
+// writeModelRecord applies u to conn's record and returns the record as
+// stored and the one it replaced. A record that u leaves as it is is not
+// written.
+func (e *Engine) writeModelRecord(ctx context.Context, conn *connection.Connection, u ModelUpdate) (updated, previous *connection.Connection, err error) {
+	var unchanged *connection.Connection
+	updated, err = e.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		if c.ID != conn.ID {
 			return connection.ErrNotFound
 		}
-		before := c.Model
+		before := *c
+		previous = &before
 		applyModelUpdate(c, u)
-		if before != nil && maps.Equal(before.Protocols, c.Model.Protocols) && slices.Equal(before.AllowedModels, c.Model.AllowedModels) {
+		if before.Model != nil && maps.Equal(before.Model.Protocols, c.Model.Protocols) && slices.Equal(before.Model.AllowedModels, c.Model.AllowedModels) {
+			unchanged = &before
 			return errUnchanged
 		}
 		return nil
 	})
 	if errors.Is(err, errUnchanged) {
-		updated, err = conn, nil
+		return unchanged, previous, nil
 	}
+	return updated, previous, err
+}
+
+// restoreCredential puts back what a credential write replaced, after the
+// record write that follows it failed, so the record and the credential
+// stay in step. The generation increases again, so a rejection of the
+// credential that was briefly stored does not match.
+func (e *Engine) restoreCredential(ctx context.Context, conn *connection.Connection, lock connection.Lock, replaced modelState) error {
+	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		st.ModelCredential = replaced.Credential
+		st.Status, st.StatusReason = replaced.Status, replaced.StatusReason
+		st.Generation++
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return fmt.Errorf("restore the credential: %w", err)
 	}
-	if connected {
-		e.reportConnected(ctx, updated, from)
-	}
-	return updated, nil
+	return nil
 }
 
 // applyModelUpdate sets the fields of c's record that u changes, on a copy
