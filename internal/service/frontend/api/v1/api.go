@@ -145,6 +145,7 @@ type API struct {
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
 	projectAPIs          func(project.Project) (*API, bool)
+	libraryAPIs          func(project.Project) (*API, bool)
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
 	routes               http.Handler
@@ -807,6 +808,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
+		if a.projectAPIs != nil {
+			r.Use(refuseRemoteLibrary)
+		}
 		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))

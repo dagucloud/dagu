@@ -28,6 +28,7 @@ func TestAdmit(t *testing.T) {
 		name      string
 		workspace string
 		conn      string
+		consumers []string
 		servers   []string
 		urls      []string
 		// wantErr is empty when the run is admitted.
@@ -77,11 +78,22 @@ func TestAdmit(t *testing.T) {
 			name: "URLOffBoundHosts", workspace: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
 			wantErr: `connection "ops-mail": http.request URL host api.gmail.googleapis.com is not one of its bound hosts (`,
 		},
+		{
+			name: "ModelConsumer", workspace: "ops", conn: "work-google", consumers: []string{connection.ConsumerClaude},
+			wantErr: `connection "work-google": a model step needs a model connection, not a google connection (claude)`,
+		},
+		{
+			// A model step beside another consumer fails on a connection of
+			// any provider.
+			name: "MixedConsumers", workspace: "ops", conn: "work-google", servers: []string{"gmail"},
+			consumers: []string{"mcp.call", connection.ConsumerCodex},
+			wantErr:   `connection "work-google": a model step needs a model connection, not a google connection (codex)`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.servers, tt.urls)
+			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.consumers, tt.servers, tt.urls)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
@@ -168,13 +180,16 @@ func TestAdmitMCPConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, connection.Admit(ctx, store, "ops", "tracker", nil, nil))
-	err = connection.Admit(ctx, store, "ops", "tracker", []string{"gmail"}, nil)
+	require.NoError(t, connection.Admit(ctx, store, "ops", "tracker", nil, nil, nil))
+	err = connection.Admit(ctx, store, "ops", "tracker", nil, []string{"gmail"}, nil)
 	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
 }
 
-// A model connection's key goes only to model steps, so every consumer
-// that admission checks is refused, with or without a server or URL.
+// A model connection's key goes only to model steps: every other consumer
+// is refused, with or without a server or URL, alone or beside a model
+// step, and so is a reference that names no consumer, as one from before
+// consumers were recorded. A model step passes when the connection serves
+// one of its protocols.
 func TestAdmitModelConnection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -188,10 +203,20 @@ func TestAdmitModelConnection(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, origins := range [][]string{nil, {"https://api.anthropic.com"}} {
-		err = connection.Admit(ctx, store, "ops", "anthropic-main", nil, origins)
+		err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"http.request"}, nil, origins)
 		require.ErrorIs(t, err, connection.ErrModelConnection)
 		assert.ErrorContains(t, err, `connection "anthropic-main": a model connection serves only model steps`)
 	}
-	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"gmail"}, nil)
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"mcp.call"}, []string{"gmail"}, nil)
 	assert.ErrorIs(t, err, connection.ErrModelConnection)
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", nil, nil, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{connection.ConsumerClaude, "secret"}, nil, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+
+	consumers := []string{connection.ConsumerChatCompletion, connection.ConsumerClaude, connection.ConsumerPi}
+	require.NoError(t, connection.Admit(ctx, store, "ops", "anthropic-main", consumers, nil, nil))
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{connection.ConsumerClaude, connection.ConsumerCodex}, nil, nil)
+	require.ErrorIs(t, err, connection.ErrProtocolMismatch)
+	assert.EqualError(t, err, `codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 }

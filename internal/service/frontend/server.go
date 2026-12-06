@@ -984,10 +984,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ctx:    ctx,
 			stores: setup.ProjectStores,
 			root:   func() *apiv1.API { return srv.apiV1 },
-			apis:   make(map[string]projectAPI),
+			apis:   make(map[projectAPIKey]projectAPI),
 		}
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
-		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
+		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
 		base := allAPIOptions
 		settings := projectSettingServices{
 			publicURL: resolvePublicURL,
@@ -1000,7 +1000,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if srv.incidentService != nil {
 			settings.incidents = newIncidentService
 		}
-		apis.build = func(p project.Project, stores *persisfile.ProjectStores) (*apiv1.API, error) {
+		apis.build = func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error) {
 			pcfg := projectConfig(cfg, stores)
 			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
 			if err != nil {
@@ -1008,8 +1008,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}
 			opts = append(opts, settings.options(ctx, p, stores)...)
 			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
-			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
-				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
+			dags, runs := stores.DAGRepository, stores
+			if library {
+				if dags, runs, err = libraryStores(stores); err != nil {
+					return nil, err
+				}
+				pcfg = projectConfig(cfg, runs)
+				opts = append(opts, libraryAPIOptions(runs)...)
+			}
+			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
+				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
 		}
 	}
 

@@ -122,25 +122,31 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that secrets of
 // the connection provider name in key, and that mail accounts and smtp
-// name. Each connection is listed once, with the servers that steps name
-// beside it and the origins of the literal http.request URLs that receive
-// its token.
+// name. Each connection is listed once, with the consumers that name it,
+// the servers that steps name beside it, and the origins of the literal
+// http.request URLs that receive its token.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
 // value that is not a string is left to the executor's config schema,
 // which rejects it.
 func (s *dagBuildState) collectConnections() {
 	var refs []ir.ConnectionRef
-	indexOf := func(name string) int {
+	// indexOf returns the index of name's entry, adding the entry when it is
+	// new, and records consumer on it.
+	indexOf := func(name, consumer string) int {
 		i := slices.IndexFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == name })
 		if i < 0 {
 			i = len(refs)
 			refs = append(refs, ir.ConnectionRef{Name: name})
 		}
+		if !slices.Contains(refs[i].Consumers, consumer) {
+			refs[i].Consumers = append(refs[i].Consumers, consumer)
+		}
 		return i
 	}
 	walkSteps(s.result, func(step ir.Step, path string) {
-		if _, ok := connectionStepConsumers[step.ExecutorConfig.Type]; !ok {
+		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
+		if !ok {
 			return
 		}
 		cfg := step.ExecutorConfig.Config
@@ -153,7 +159,7 @@ func (s *dagBuildState) collectConnections() {
 			s.errs = append(s.errs, ir.NewValidationError(path+stepFieldConnection, name, err))
 			return
 		}
-		i := indexOf(name)
+		i := indexOf(name, consumer)
 		// A URL that holds a reference is checked when the step sends it.
 		if u, ok := cfg[stepFieldURL].(string); ok && step.ExecutorConfig.Type == httpStepType && !value.HasAnyReference(u) {
 			if o := urlOrigin(u); !slices.Contains(refs[i].Origins, o) {
@@ -180,15 +186,19 @@ func (s *dagBuildState) collectConnections() {
 			s.errs = append(s.errs, ir.NewValidationError(fmt.Sprintf("secrets[%d].key", i), sec.Key, err))
 			continue
 		}
-		indexOf(sec.Key)
+		indexOf(sec.Key, ConnectionConsumerSecret)
 	}
 	// The connection of a mail account or of smtp is checked when mail is
 	// sent through it, so a DAG that never does runs without it. The
 	// account and smtp parsers have checked the name.
 	addAtUse := func(name string) {
-		if name != "" && !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == name }) {
+		if name == "" {
+			return
+		}
+		if !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == name }) {
 			refs = append(refs, ir.ConnectionRef{Name: name, CheckAtUse: true})
 		}
+		indexOf(name, ConnectionConsumerMail)
 	}
 	for _, address := range slices.Sorted(maps.Keys(s.result.MailAccounts)) {
 		if account := s.result.MailAccounts[address]; account != nil {

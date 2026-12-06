@@ -120,6 +120,11 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"calendar"}}},
 			},
 			"unlabeled": {Name: "unlabeled", Connections: []ir.ConnectionRef{{Name: "notify"}}},
+			"models": {
+				Name:        "models",
+				Labels:      ir.NewLabels([]string{"workspace=ops"}),
+				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
 		},
 	}
 	now := time.Now().UTC()
@@ -235,8 +240,10 @@ func TestResolveConnectionTokenCheckFails(t *testing.T) {
 	assert.ErrorContains(t, err, `server "calendar" is not one of its services`)
 }
 
-// A model connection's key stays with the coordinator: a worker gets
-// neither a token nor a binding of one, on a token or a check-only request.
+// A model connection's key stays with the coordinator: a worker gets no
+// token, and a check-only request passes only for model steps, answering
+// the provider alone. A localhost base URL names the coordinator's host,
+// so a run on a worker cannot use it.
 func TestResolveConnectionTokenModel(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -266,6 +273,23 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", CheckOnly: true})
 	assert.ErrorContains(t, err, "a model connection serves only model steps")
 	assert.NotContains(t, err.Error(), "sk-ant-key")
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model"}, resp.GetBinding()), resp.GetBinding())
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	_, err = run.conns.Update(ctx, key, func(c *connection.Connection) error {
+		c.Model = &connection.ModelSettings{Preset: "ollama", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "http://localhost:11434", Auth: connection.AuthBearer},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
 }
 
 // A connection that needs reconnecting fails with a detail that a pending

@@ -42,7 +42,7 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	clone.projectStores = stores
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, c.project)...)
+		append(projectManagerOptions(c.Config, c.project), runtime.WithManagerLibrary())...)
 	return &clone, nil
 }
 

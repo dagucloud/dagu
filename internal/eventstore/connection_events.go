@@ -28,6 +28,9 @@ type ConnectionChange struct {
 	Status string `json:"status"`
 	// Reason is the provider's error, set for TypeConnectionNeedsAttention.
 	Reason string `json:"reason,omitempty"`
+	// KeyRejected marks a model connection whose provider refused its key,
+	// which a rotation fixes, not a reconnect.
+	KeyRejected bool `json:"key_rejected,omitempty"`
 }
 
 // ConnectionName names a connection.

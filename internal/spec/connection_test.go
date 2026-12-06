@@ -46,9 +46,9 @@ handler_on:
 `))
 	require.NoError(t, err)
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "work-google", Servers: []string{"gmail", "calendar"}},
-		{Name: "ops-mail"},
-		{Name: "alerts", Servers: []string{"chat"}},
+		{Name: "work-google", Consumers: []string{spec.ConnectionConsumerMCP}, Servers: []string{"gmail", "calendar"}},
+		{Name: "ops-mail", Consumers: []string{spec.ConnectionConsumerMCP}},
+		{Name: "alerts", Consumers: []string{spec.ConnectionConsumerMCP}, Servers: []string{"chat"}},
 	}, dag.Connections)
 }
 
@@ -75,7 +75,7 @@ steps:
 `))
 	require.NoError(t, err)
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "ops-mail", Origins: []string{"https://gmail.googleapis.com"}},
+		{Name: "ops-mail", Consumers: []string{spec.ConnectionConsumerHTTP}, Origins: []string{"https://gmail.googleapis.com"}},
 	}, dag.Connections)
 }
 
@@ -109,7 +109,7 @@ func TestConnectionNameValidation(t *testing.T) {
 }
 
 // A connection secret declares its connection, once beside the steps that
-// name it, and its key must be a literal name.
+// name it with both consumers, and its key must be a literal name.
 func TestConnectionSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -131,8 +131,8 @@ steps:
 `))
 	require.NoError(t, err)
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "work-google", Servers: []string{"gmail"}},
-		{Name: "work-api"},
+		{Name: "work-google", Consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}, Servers: []string{"gmail"}},
+		{Name: "work-api", Consumers: []string{spec.ConnectionConsumerSecret}},
 	}, dag.Connections)
 
 	_, err = spec.LoadYAML(context.Background(), []byte(`
@@ -149,7 +149,7 @@ steps:
 
 // A connection that only mail accounts name, its own or its base config's,
 // is checked when a step uses the account. One that a step also names is
-// checked before the run's first step.
+// checked before the run's first step, and lists both consumers.
 func TestCollectMailAccountConnections(t *testing.T) {
 	t.Parallel()
 
@@ -174,9 +174,9 @@ steps:
 	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
 	require.NoError(t, err)
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "work-api", Origins: []string{"https://api.example.com"}},
-		{Name: "alerts-mail", CheckAtUse: true},
-		{Name: "ops-mail", CheckAtUse: true},
+		{Name: "work-api", Consumers: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}, Origins: []string{"https://api.example.com"}},
+		{Name: "alerts-mail", Consumers: []string{spec.ConnectionConsumerMail}, CheckAtUse: true},
+		{Name: "ops-mail", Consumers: []string{spec.ConnectionConsumerMail}, CheckAtUse: true},
 	}, dag.Connections)
 	assert.Equal(t, "ops-mail", dag.MailAccounts["ops@example.com"].Connection)
 	assert.Equal(t, []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
@@ -202,7 +202,7 @@ smtp:
 	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
 	require.NoError(t, err)
 	assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", Connection: "ops-mail"}, dag.SMTP)
-	assert.Equal(t, []ir.ConnectionRef{{Name: "ops-mail", CheckAtUse: true}}, dag.Connections)
+	assert.Equal(t, []ir.ConnectionRef{{Name: "ops-mail", Consumers: []string{spec.ConnectionConsumerMail}, CheckAtUse: true}}, dag.Connections)
 	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
 
 	dagPath = createTempYAMLFile(t, "smtp:\n  username: me\n  password: p\nsteps:\n  - run: \"true\"\n")

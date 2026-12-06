@@ -23,15 +23,27 @@ Implemented so far:
   `keyUpdatedAt`.
 - Every consumer of Spec 107 refuses a model connection: admission of
   `http.request`, `mcp.call`, and `secrets` entries, mail, the token
-  broker, and the coordinator's answers to workers.
+  broker, and the coordinator's token answers to workers.
+- Admission of model steps: a model connection takes only the consumers
+  of [Choosing the Protocol](#choosing-the-protocol), each through its
+  protocol order or with `protocol_mismatch`; a model step on a
+  connection of another provider, and a reference that mixes a model step
+  with another consumer, fail; a run on a worker fails with a loopback
+  base URL ([Binding](#binding)). No step names a model connection yet,
+  so no DAG reaches these checks until the step keys land.
+- The key lookup of the gateway: a request gets the stored key with the
+  base URLs and auth saved with it, only while the connection is
+  `connected` and each base URL is on its bound hosts, and fails with
+  `reconnect_required` or `key_missing` otherwise. A 401 to the stored key
+  sets `needs_reconnect` as [Connection Status](#connection-status)
+  states, and its one `connection.needs_attention` notification says
+  "Key rejected" and points to Rotate. No gateway reports a 401 yet.
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the step keys of [Steps](#steps),
-[Adapters](#adapters), [Policy](#policy), `protocol_mismatch`, the
-loopback check of [Binding](#binding), the transition to
-`needs_reconnect` on a 401, `GET /model-choices`, the `ai`
-[Configuration](#configuration), the CLI, and the
-[User Interface](#user-interface).
+[Adapters](#adapters), [Policy](#policy), the gateway of Spec 094,
+`GET /model-choices`, the `ai` [Configuration](#configuration), the CLI,
+and the [User Interface](#user-interface).
 
 **Open items.** These points are not decided:
 
