@@ -132,6 +132,9 @@ func (a *App) Validate() error {
 	if err := validateProvider(a.Provider); err != nil {
 		return err
 	}
+	if a.Provider.HoldsModelKey() {
+		return invalidf("a %s app is a shared key, which is not supported yet", a.Provider)
+	}
 	switch a.Kind {
 	case AppKindBYO, AppKindCIMD, AppKindDCR:
 	case AppKindHosted:
