@@ -240,3 +240,20 @@ func addRunInRenamedYear(t *testing.T, cfg *config.Config) {
 	year := filepath.Join(cfg.Paths.DAGRunsDir, "etl", "dag-runs", "2026")
 	require.NoError(t, os.Rename(year, year+".bak"))
 }
+
+// A plan an earlier release recorded without the origin, and without runs,
+// leaves it to the projects migration makes of v2 workspaces.
+func TestUpgradedFromV2RecordedPlanWithWorkspace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	earlier := newStateMigrator(t, cfg)
+	require.NoError(t, earlier.journal.writePlan(planFile{Version: firstPlanVersion}))
+	addWorkspace(t, cfg)
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.True(t, upgraded)
+}

@@ -338,14 +338,18 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		// an upgrade only through the runs it moves: accounts made since
 		// may come from a release with projects.
 		if plan.Version == firstPlanVersion && m.fromV2 == nil {
+			m.fromV2 = plan.FromV2
 			if plan.FromV2 == nil {
 				held, err := m.heldV2State(ctx, plan, false)
 				if err != nil {
 					return err
 				}
-				plan.FromV2 = &held
+				// Without runs the origin stays unknown, and the projects
+				// made of v2 workspaces decide it.
+				if held {
+					m.fromV2 = &held
+				}
 			}
-			m.fromV2 = plan.FromV2
 		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
