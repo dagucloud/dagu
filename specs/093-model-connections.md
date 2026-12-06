@@ -43,6 +43,19 @@ Implemented so far:
   worker reports yet, so no worker gets such a run. A local run fails the
   step before any model request, naming the step and the connection,
   since the gateway is not implemented. The step uses no other credential.
+- The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
+  of the step and of each `fallback` entry, also from the DAG-level
+  `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
+  `llm.connection` and `llm.model` of the DAG for an untrusted step of
+  Spec 103 that names no connection, the one case of [Policy](#policy)
+  that applies yet. `dagu validate` gives the [Errors](#errors) of these
+  keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
+  Each attempt's connection is a declared connection with the CLI as its
+  consumer, so admission and the editor check its protocol, and the DAG
+  uses the consumer `model`. An attempt whose provider is a reference
+  declares nothing; its connection is found when the reference resolves.
+  A local run fails such a step before any CLI starts, naming the step
+  and the connection. A custom harness passes `connection` as a flag.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts, and fails with
@@ -52,9 +65,10 @@ Implemented so far:
   "Key rejected" and points to Rotate. No gateway reports a 401 yet.
 
 Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the step keys of `agent.run` and
-`harness.run`, model requests of a step through its connection,
-[Adapters](#adapters), [Policy](#policy), the gateway of Spec 094,
+[Models List](#models-list), the runtime of the step keys of `agent.run`
+(Spec 091 checks them and refuses the step), model requests of a step
+through its connection, [Adapters](#adapters), the rest of
+[Policy](#policy), the gateway of Spec 094,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
@@ -581,7 +595,7 @@ conformance test confirms them.
   warning. Dagu passes an alias to the CLI unchanged.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
-  refuses `mcp_servers` there. Such a step fails admission with
+  refuses `mcp_servers` there. Such a step fails validation with
   `option_conflict`.
 - The `opencode` adapter covers the CLI only. An `opencode` step that
   uses a model connection runs the CLI, never the managed server.
@@ -743,12 +757,14 @@ No entry holds a key or a value derived from it.
 - `connection` on a built-in CLI with no adapter: `adapter_missing`. A
   custom harness keeps `connection` as a flag, and only
   [Policy](#policy) applies to it
+- `connection` on a `harness.run` step or `fallback` entry whose
+  `provider` is a reference
 - an effort level that the CLI does not accept: `effort_unsupported`
+- `option_conflict`: a step that uses a model connection has a CLI option
+  that changes the CLI's provider, base URL, credential, or server, or
+  runs in a container
 
 Admission, at the start of a run and in the editor, fails with:
-
-- `option_conflict`: a step that uses a model connection has a CLI option
-  that changes the CLI's provider, base URL, credential, or server
 
 - a connection that the run's project lacks, as Spec 107 states
 - `protocol_mismatch`: the connection serves none of the consumer's
@@ -863,5 +879,11 @@ validate` takes a `chat.completion` step that names a model connection
 and rejects one that also sets `provider`, that such a step fails
 admission with `protocol_mismatch` on a connection that serves none of
 its protocols, and that in a local run it passes admission and then
-fails before any model request. Each change that implements a
-part of this spec adds its tests here and updates [Status](#status).
+fails before any model request. The same holds for a `harness.run` step
+with its own connection, one that it takes from `llm` as an untrusted
+step, and one whose provider is a reference: `dagu validate` takes them
+and rejects a CLI with no adapter, `codex` fails admission on an
+`anthropic-messages` connection, and a local run fails the step before a
+fake CLI starts, with a provider key in the environment. Each change
+that implements a part of this spec adds its tests here and updates
+[Status](#status).
