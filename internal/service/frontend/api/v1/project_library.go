@@ -217,10 +217,13 @@ func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 	// recursive discovery, below it outside the directories discovery
 	// skips, as the library's lookups do.
 	var link string
-	for _, ext := range []string{".yaml", ".yml"} {
-		if path := filepath.Join(root, dag.Name+ext); isLink(path) {
-			link = path
-			break
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, entry := range entries {
+			path := filepath.Join(root, entry.Name())
+			if fileutil.IsYAMLFile(path) && fileutil.TrimYAMLFileExtension(entry.Name()) == dag.Name && isLink(path) {
+				link = path
+				break
+			}
 		}
 	}
 	if link == "" && a.config.DAGDiscovery.Recursive {
