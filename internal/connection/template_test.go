@@ -17,8 +17,8 @@ import (
 )
 
 // Each template loads as a valid DAG that declares only the given
-// connection, named by its mcp.call step, also for valid names that YAML would read as a number, a
-// boolean, or null.
+// connection, named by its mcp.call step, also for valid names that YAML
+// would read as a number, a boolean, or null.
 func TestTemplatesLoad(t *testing.T) {
 	t.Parallel()
 	templates := connection.Templates()

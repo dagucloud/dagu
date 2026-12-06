@@ -50,6 +50,10 @@ const (
 // redacted replaces a secret in a provider's error text.
 const redacted = "[redacted]"
 
+// keyRejectedReason is the status reason of a model connection whose key
+// the provider answered 401 to.
+const keyRejectedReason = "the provider rejected the key (401)"
+
 // StepMinTTL is the minTTL that a step using a token in process asks for.
 const StepMinTTL = 5 * time.Minute
 
@@ -340,20 +344,18 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 	return ModelKey{Credential: *cred, Generation: state.Generation}, nil
 }
 
-// ModelKeyRejected reports that the provider refused the key of conn, a
-// model connection, that ModelKey returned with generation. It sets
+// ModelKeyRejected reports that the provider answered 401 to the key of
+// conn, a model connection, that ModelKey returned with generation: the one
+// cause of a rejected key (Spec 093 "Connection Status"). It sets
 // needs_reconnect once and only while generation is still stored, so a
 // rejection from before a rotation or a change of base URLs changes
 // nothing. The process whose write changed the status reports it. A
 // connection of the none grant holds no key, so its status never changes.
 // Like ModelKey, it is not part of Source.
 //
-// reason says why, such as the provider's error text. It is shown to
-// people in the status, the connection event, its notification, and the
-// audit entry, so the stored key, and each base URL that holds more than
-// its origin, whole and past its origin, are removed from it first, raw
-// and in their URL-encoded forms.
-func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64, reason string) error {
+// The status, the connection event, its notification, and the audit entry
+// carry one fixed reason, so no request or answer data reaches them.
+func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
 	if err := modelConnection(conn); err != nil {
 		return err
 	}
@@ -369,9 +371,8 @@ func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connecti
 			return errNoChange
 		}
 		from = st.Status
-		reason = redact(reason, modelSecrets(st.ModelCredential)...)
 		st.Status = connection.TokenStatusNeedsReconnect
-		st.StatusReason = reason
+		st.StatusReason = keyRejectedReason
 		return nil
 	})
 	switch {
@@ -381,34 +382,12 @@ func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connecti
 		return fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	if b.onStatusChange != nil {
-		change := newStatusChange(conn, reason)
+		change := newStatusChange(conn, keyRejectedReason)
 		change.ConnectionFrom, change.ConnectionTo = from, connection.TokenStatusNeedsReconnect
 		change.KeyRejected = true
 		b.onStatusChange(context.WithoutCancel(ctx), *change)
 	}
 	return nil
-}
-
-// modelSecrets returns what of cred no person may see: its key, and each
-// base URL whole and past its origin, the longer first so a URL is
-// removed whole before its path.
-func modelSecrets(cred *connection.ModelCredential) []string {
-	if cred == nil {
-		return nil
-	}
-	secrets := []string{cred.Key}
-	for _, protocol := range slices.Sorted(maps.Keys(cred.Endpoints)) {
-		raw := cred.Endpoints[protocol].BaseURL
-		u, err := url.Parse(raw)
-		if err != nil {
-			secrets = append(secrets, raw)
-			continue
-		}
-		if rest := strings.TrimPrefix(raw, u.Scheme+"://"+u.Host); rest != "" && rest != "/" {
-			secrets = append(secrets, raw, rest)
-		}
-	}
-	return secrets
 }
 
 // modelConnection reports why conn is not a model connection.

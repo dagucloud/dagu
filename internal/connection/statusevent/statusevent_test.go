@@ -178,7 +178,7 @@ func TestRecordKeyRejected(t *testing.T) {
 	recorder.Record(ctx, broker.StatusChange{
 		Connection: connection.Key{Workspace: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
 		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
-		Reason: "key_rejected", KeyRejected: true,
+		Reason: "the provider rejected the key (401)", KeyRejected: true,
 	})
 
 	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
@@ -189,6 +189,6 @@ func TestRecordKeyRejected(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &eventstore.ConnectionChange{
 		Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "anthropic-main"}},
-		Status:      "needs_reconnect", Reason: "key_rejected", KeyRejected: true,
+		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
 	}, change)
 }

@@ -400,10 +400,10 @@ Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
 	}, {
 		name:      "KeyRejected",
 		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "key_rejected", KeyRejected: true},
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true},
 		publicURL: "https://dagu.example.com",
 		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
-Reason: key_rejected
+Reason: the provider rejected the key (401)
 Rotate the key: https://dagu.example.com/connections/work-google?workspace=ops`,
 	}, {
 		name:      "KeyRejectedNoPublicURL",
