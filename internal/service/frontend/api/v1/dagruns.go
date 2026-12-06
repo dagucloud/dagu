@@ -311,6 +311,11 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		}()
 	}
 	if err != nil {
+		// A refusal the start already classified (bad params, a conflict)
+		// keeps its status; only unclassified failures answer 500.
+		if _, ok := errors.AsType[*Error](err); ok {
+			return nil, err
+		}
 		return nil, &Error{
 			HTTPStatus: http.StatusInternalServerError,
 			Code:       api.ErrorCodeInternalError,
