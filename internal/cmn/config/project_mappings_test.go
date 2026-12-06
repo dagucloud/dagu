@@ -149,6 +149,7 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1, "+
 			"gives each group viewer on the default project, and yields to a matched group_mappings role; "+
 			"when renaming it to "+prefix+"project_mappings, add {project: default, role: viewer} to each group, "+
+			"write each workspace as the name of the project migration made of it (dagu project list shows it), "+
 			"and lower each grant above the group_mappings role its users should keep, "+
 			"since a user then gets the higher of the two")
 	}

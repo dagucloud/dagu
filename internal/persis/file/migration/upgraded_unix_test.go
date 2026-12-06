@@ -52,3 +52,18 @@ func TestRunMovesUnreadableV2Directory(t *testing.T) {
 
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.LogDir, "etl"))
 }
+
+// A data directory whose path holds characters a pattern reads specially
+// migrates, and its users mark the upgrade.
+func TestUpgradedFromV2PathWithPatternCharacters(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), `dagu\[prod]`)
+	cfg := v2Install(root)
+	writeFile(t, filepath.Join(cfg.Paths.UsersDir, "u1.json"))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.True(t, upgraded)
+}

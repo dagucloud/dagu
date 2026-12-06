@@ -737,12 +737,17 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 		}
 		// A record is a JSON file; anything else a deployment put there,
 		// such as a README, is not.
-		records, err := filepath.Glob(filepath.Join(globEscape(dir), "*.json"))
-		if err != nil {
-			return false, err
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		if slices.ContainsFunc(records, isRecordFile) {
-			return true, nil
+		if err != nil {
+			return false, fmt.Errorf("check for records in %s: %w", dir, err)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".json") && isRecordFile(filepath.Join(dir, entry.Name())) {
+				return true, nil
+			}
 		}
 	}
 	for _, mv := range plan.Moves {
@@ -765,11 +770,6 @@ func isRecordFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// globEscape returns path as a pattern that matches path alone.
-func globEscape(path string) string {
-	return strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]").Replace(path)
-}
-
 // errFileFound stops a walk at the first file.
 var errFileFound = errors.New("file found")
 
@@ -783,38 +783,39 @@ func holdsFile(path string) (bool, error) {
 }
 
 func holdsFileIn(path string, visited map[string]bool) (bool, error) {
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false, nil
-	}
-	if visited[real] {
+	// realPath follows links, and on Windows junctions too.
+	real, err := realPath(path)
+	if err != nil || visited[real] {
 		return false, nil
 	}
 	visited[real] = true
 	found := false
-	err = filepath.WalkDir(real, func(current string, entry fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(real, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if entry != nil && entry.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") && entry.Type().IsRegular() {
+			return nil
+		}
+		// A link or junction counts as what it leads to.
+		info, err := os.Stat(current)
 		switch {
-		case entry.Type()&fs.ModeSymlink != 0:
-			if found, err = holdsFileIn(current, visited); err != nil || found {
-				return errFileFound
-			}
-		case !entry.IsDir() && !strings.HasPrefix(entry.Name(), "."):
-			// A hidden file, such as a .gitkeep, is no record.
+		case err != nil:
+			return nil
+		case info.IsDir():
+			found, _ = holdsFileIn(current, visited)
+		case info.Mode().IsRegular() && !strings.HasPrefix(entry.Name(), "."):
 			found = true
+		}
+		if found {
 			return errFileFound
 		}
 		return nil
 	})
-	if errors.Is(err, errFileFound) {
-		return found, nil
-	}
-	return false, nil
+	return found, nil
 }
 
 // UpgradedFromV2 reports whether the data directory of cfg was migrated
