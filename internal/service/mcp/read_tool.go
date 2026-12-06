@@ -1678,8 +1678,14 @@ func normalizeDAGList(raw any) (map[string]any, error) {
 		if dag.NextRun != nil {
 			item["nextRun"] = dag.NextRun.Format(time.RFC3339)
 		}
+		// A run keeps the name its DAG gives it, which may differ from the
+		// file's name.
+		runName := string(dag.LatestDAGRun.Name)
+		if runName == "" {
+			runName = name
+		}
 		if latest := runSummaryEntry(
-			name,
+			runName,
 			string(dag.LatestDAGRun.DagRunId),
 			dag.LatestDAGRun.Status,
 			string(dag.LatestDAGRun.StatusLabel),

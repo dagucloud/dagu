@@ -293,6 +293,17 @@ func TestProjectParam_MCPStartsLibraryRun(t *testing.T) {
 	assert.True(t, strings.HasSuffix(runURI, "?library=true"), runURI)
 	run := readMCP(t, session, map[string]any{"uri": runURI})
 	assert.Equal(t, "nightly", run["data"].(map[string]any)["name"])
+
+	// The library list links the file's latest run under the run's name.
+	list := readMCP(t, session, map[string]any{"target": "dags", "library": true})
+	var latest string
+	for _, item := range list["data"].(map[string]any)["items"].([]any) {
+		entry := item.(map[string]any)
+		if entry["name"] == "renamed" {
+			latest = fmt.Sprint(entry["latestRun"].(map[string]any)["uri"])
+		}
+	}
+	assert.Equal(t, runURI, latest)
 }
 
 // While projects are off, project is not a field of the tools.
