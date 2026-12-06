@@ -85,7 +85,7 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
 	}
 	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault(len(proxy.WorkspaceMappings) > 0)
-	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault &&
+	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault && !aliases.projectMappings &&
 		len(proxy.WorkspaceMappings) == 0 && len(proxy.ProjectMappings) == 0
 	return nil
 }
@@ -138,6 +138,8 @@ type workspaceAliasing struct {
 	defaultAccess bool
 	// projectDefault reports that default_project_access is set.
 	projectDefault bool
+	// projectMappings reports that project_mappings is set, even empty.
+	projectMappings bool
 	warnings       []string
 }
 
@@ -189,6 +191,7 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		return workspaceAliasing{}, err
 	}
 	aliases.projectDefault = isSet(prefix + defaultProjectAccessKey)
+	aliases.projectMappings = isSet(prefix + projectMappingsKey)
 	return aliases, nil
 }
 

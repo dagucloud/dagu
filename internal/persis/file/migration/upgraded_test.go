@@ -176,3 +176,22 @@ func addNestedArchive(t *testing.T, cfg *config.Config) {
 	t.Helper()
 	writeV2Run(t, filepath.Join(cfg.Paths.DAGRunsDir, "archive"))
 }
+
+// A data directory that a release with projects already migrated, before
+// it planned the moves of the default project's state, ran with projects
+// on since, so its accounts and runs do not mark an upgrade from v2.
+func TestUpgradedFromV2AfterEarlierProjectsRelease(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	earlier := newStateMigrator(t, cfg)
+	require.NoError(t, earlier.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: 1}))
+	addUser(t, cfg)
+	addRun(t, cfg)
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.False(t, upgraded)
+}

@@ -208,6 +208,11 @@ auth:
 	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      default_project_access: none\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 
+	// An explicit project_mappings, even empty, is the project key, whose
+	// default gives no role.
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      project_mappings: {}\n")
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+
 	// An empty workspace_mappings maps nothing, so it is no reason to keep
 	// v2's meaning.
 	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")

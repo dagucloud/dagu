@@ -309,11 +309,19 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if done, err := m.checkDone(); err != nil || done {
 		return err
 	}
-	status, _, err := m.journal.readStatus()
+	status, found, err := m.journal.readStatus()
 	if err != nil {
 		return err
 	}
 	m.finished, m.fromV2 = status.Version, status.FromV2
+	// A release with projects that finished a migration here before the
+	// moves of the default project's state were planned ran with projects
+	// on, so the accounts and runs since then are no v2 evidence: the
+	// origin is unknown, and access stays as projects give it.
+	if found && status.Phase == phaseDone && status.Version < firstPlanVersion && m.fromV2 == nil {
+		unknown := false
+		m.fromV2 = &unknown
+	}
 	if err := m.waitForV2(ctx, ticks, held); err != nil {
 		return err
 	}
