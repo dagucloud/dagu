@@ -374,6 +374,37 @@ func TestModelKeyRejected(t *testing.T) {
 	assert.ErrorIs(t, err, broker.ErrNeedsAttention)
 }
 
+// A provider's error text that echoes the key or a base URL past its origin,
+// raw or URL-encoded, is stored and reported without them.
+func TestModelKeyRejectedRedacts(t *testing.T) {
+	t.Parallel()
+	const (
+		key     = "sk-ant+key/1="
+		baseURL = "https://api.anthropic.com/tenant-7f3a"
+	)
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, key)
+	_, err := f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+		st.ModelCredential.Endpoints = map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	changes := newStatusChanges(f)
+
+	reason := "401 from " + baseURL + "/v1/messages: invalid x-api-key " + key + " (" + url.QueryEscape(key) + ") at /tenant-7f3a"
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, 1, reason))
+
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	want := "401 from [redacted]/v1/messages: invalid x-api-key [redacted] ([redacted]) at [redacted]"
+	assert.Equal(t, want, state.StatusReason)
+	got := changes.all()
+	require.Len(t, got, 1)
+	assert.Equal(t, want, got[0].Reason)
+}
+
 // A rejection of a key that a rotation replaced since, named by its older
 // generation, leaves the new key's status alone.
 func TestModelKeyRejectedAfterRotation(t *testing.T) {
