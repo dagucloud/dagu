@@ -74,6 +74,17 @@ func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Con
 				if dest.copied, err = copiesOf(ctx, server.QueueStore, name); err != nil {
 					return nil, err
 				}
+			} else {
+				dest.copied = make(map[string]string)
+				for _, o := range owners {
+					copied, err := copiesOf(ctx, o.own, name)
+					if err != nil {
+						return nil, err
+					}
+					for from := range copied {
+						dest.copied[from] = o.id
+					}
+				}
 			}
 			for _, from := range sources {
 				candidates := []runOwner{from}
@@ -128,10 +139,10 @@ func (d queueDest) to(from, owner *runOwner) (*store.ServerQueueStore, string, b
 	return owner.own, "", owner.id != from.id
 }
 
-// copiesOf returns, by where each moved item in the queue name of server
-// came from, as "<project>/<item>", the project of the item.
-func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) (map[string]string, error) {
-	items, err := server.List(ctx, name)
+// copiesOf returns, by where each moved item in the queue name of s came
+// from, as "<project>/<item>", the project the item records.
+func copiesOf(ctx context.Context, s *store.ServerQueueStore, name string) (map[string]string, error) {
+	items, err := s.List(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -257,13 +268,16 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if project, ok := dest.copied[from.id+"/"+item.ID()]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
+		project, copied := dest.copied[from.id+"/"+item.ID()]
+		at := slices.IndexFunc(candidates, func(o runOwner) bool { return o.id == project })
+		if copied && at >= 0 {
 			// An earlier attempt copied it; restoring the copy again
 			// indexes it, in case that attempt stopped before it did.
 			if err := held(); err != nil {
 				return err
 			}
-			if _, err := dest.server.Restore(ctx, name, item, project, from.id); err != nil {
+			to, recorded, _ := dest.to(&from, &candidates[at])
+			if _, err := to.Restore(ctx, name, item, recorded, from.id); err != nil {
 				return fmt.Errorf("move %s: %w", file, err)
 			}
 			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {

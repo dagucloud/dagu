@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -64,6 +65,10 @@ type serverAdmission struct {
 	// contextOf, when set, returns ctx for work done in the project with
 	// the given ID.
 	contextOf func(ctx context.Context, projectID string) context.Context
+	// handedOff, when set, reports whether a worker task or a fresh worker
+	// lease holds a run of a project whose processor does not run. A check
+	// that fails counts as held.
+	handedOff func(ctx context.Context, queueName string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool
 	// runsOf, when set, returns the run store of a registered project whose
 	// processor does not run, or nil when it cannot be opened.
 	runsOf func(projectID string) (*persis.DAGRunRepository, *persis.ProcRepository)
@@ -159,7 +164,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		// The project's run store is read though its processor does not
 		// run, so an ended run frees its slot.
 		if a.runsOf != nil {
-			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom) {
+			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom, a.handedOff) {
 				return true
 			}
 		}
@@ -265,7 +270,15 @@ func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectI
 // queued with none the lease threshold after graceFrom. A project that is
 // not scheduled hands its queued runs to no worker, so such a run was left
 // by a scheduler that stopped before its hand-off.
-func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *persis.ProcRepository, queueName string, ref ir.DAGRunRef, graceFrom time.Time) bool {
+func runFinished(
+	ctx context.Context,
+	runs *persis.DAGRunRepository,
+	procs *persis.ProcRepository,
+	queueName string,
+	ref ir.DAGRunRef,
+	graceFrom time.Time,
+	handedOff func(context.Context, string, ir.DAGRunRef, dagrun.Attempt, *ir.DAGRunStatus) bool,
+) bool {
 	// A live process holds the slot whatever the status reads, as a retry
 	// reads as its earlier attempt until it writes its own status.
 	if procs != nil {
@@ -287,15 +300,19 @@ func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *pers
 	if err != nil {
 		return false
 	}
-	switch {
-	case status.Status == ir.Running:
+	if status.Status == ir.Running {
 		// Running here, its process, checked above, is gone.
 		return procs != nil && localWorker(status.WorkerID)
-	case status.Status == ir.Queued || status.Status == ir.NotStarted:
-		return procs != nil && time.Since(graceFrom) >= dagrun.DefaultStaleLeaseThreshold
-	default:
+	}
+	if status.Status != ir.Queued && status.Status != ir.NotStarted {
 		return true
 	}
+	// A task the coordinator holds, or a worker's lease, keeps the slot of
+	// a run handed off before its project stopped being scheduled.
+	if procs == nil || time.Since(graceFrom) < dagrun.DefaultStaleLeaseThreshold {
+		return false
+	}
+	return handedOff == nil || !handedOff(ctx, queueName, ref, attempt, status)
 }
 
 // localWorker reports whether a run's worker ID names this host's
@@ -632,6 +649,7 @@ func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Depende
 	}
 	processor.server = &serverAdmission{
 		store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext, runsOf: s.projectRuns,
+		handedOff: s.handedOffRun,
 	}
 	return &serverQueues{processor: processor, store: queues, quit: make(chan struct{})}
 }
@@ -667,6 +685,33 @@ func (q *serverQueues) unitStarted() {
 	}
 	q.processor.server.units.Add(1)
 	q.processor.wakeUp()
+}
+
+// handedOffRun reports whether the server-wide dispatch store holds a task
+// of the run, or a worker holds a fresh lease of it, reading by the run's
+// attempt key, which names its project. A check that fails counts as held.
+func (s *Scheduler) handedOffRun(ctx context.Context, queueName string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool {
+	p := s.queueProcessor
+	key := queueAttemptKey(ref, attempt, status)
+	if key == "" {
+		return false
+	}
+	if p.dispatchTaskStore != nil {
+		if pending, err := p.dispatchTaskStore.HasOutstandingAttempt(ctx, key, p.leaseStaleThresholdOrDefault()); err != nil || pending {
+			return true
+		}
+	}
+	if p.dagRunLeaseStore != nil {
+		lease, err := p.dagRunLeaseStore.Get(ctx, key)
+		if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		return lease != nil && lease.IsFresh(time.Now().UTC(), p.leaseStaleThresholdOrDefault())
+	}
+	return false
 }
 
 // projectRuns returns the run store of the registered project with the
