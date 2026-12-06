@@ -10,10 +10,6 @@ connection of the provider `model`, or a model connection in the step key
 
 **Open items.** These points are not decided:
 
-- Whether the gateway of a step on an agent worker moves out of the
-  coordinator, where Specs 092 and [094](094-ai-gateway.md) place it,
-  to sit next to the worker, such as in the egress proxy of
-  [Spec 105](105-egress-proxy.md). See [Model Traffic](#model-traffic).
 - Subscriptions, such as a Claude or ChatGPT plan. This draft stores no
   subscription credential: Spec 107 defines no OAuth app for the
   provider `model`, and Anthropic's terms restrict storing or relaying a
@@ -559,11 +555,11 @@ conformance test confirms them.
   `models` or `fallbacks` fields of OpenRouter.
 - It maps the provider's answer to an unknown model to `model_unknown`,
   and a 401 to `key_rejected`.
-- For a step on an agent worker, it runs in the coordinator, as Specs 092
-  and 094 state. See [Status](#status).
-- Every worker that serves the relay announces `ai_relay.v1` of Spec 092,
-  general workers too. A run with a model connection goes only to such a
-  worker.
+- For a step on a worker, it runs in the coordinator, as Specs 092 and
+  [094](094-ai-gateway.md#where-the-gateway-runs) state.
+- Every worker that serves the gateway reports the connection consumer
+  `model` of Spec 094, general workers too. A run with a model connection
+  goes only to such a worker.
 
 ## Runs
 
@@ -587,7 +583,8 @@ conformance test confirms them.
 - An unknown key of the block `ai` is logged as a warning and ignored, so
   a newer configuration file does not stop an older binary.
 - No key of the block holds a secret. Spec 094 adds the keys of the
-  gateway under `ai.relay`.
+  gateway under `ai.relay`. See
+  [Configuration](094-ai-gateway.md#configuration).
 
 ## User Interface
 
