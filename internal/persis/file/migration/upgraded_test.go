@@ -46,6 +46,12 @@ func TestUpgradedFromV2(t *testing.T) {
 		{name: "V2State", records: addRun, want: true},
 		{name: "EphemeralRunsOnly", records: addEphemeralRun, want: true},
 		{name: "Resumed", files: []string{"logs/etl/run_1.log"}, records: addRun, kill: true, want: true},
+		// The plan records the users seen when it was made, so a resumed
+		// attempt still counts them.
+		{name: "ResumedUsersOnly", files: []string{"logs/etl/run_1.log"}, records: addUser, kill: true, want: true},
+		// A date directory the run store does not read, as a backup, holds
+		// no run it finds.
+		{name: "RenamedDateDirectory", records: addRunInRenamedYear, want: false},
 		// A file named as a status file that holds no run's status is no
 		// run record.
 		{name: "StrayStatusFile", files: []string{"data/dag-runs/archive/status.jsonl"}, want: false},
@@ -224,4 +230,13 @@ func TestUpgradedFromV2RecordedPlanIgnoresLaterAccounts(t *testing.T) {
 	upgraded, err := UpgradedFromV2(cfg)
 	require.NoError(t, err)
 	assert.False(t, upgraded)
+}
+
+// addRunInRenamedYear records a run whose year directory was renamed, as a
+// backup keeps it.
+func addRunInRenamedYear(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	writeV2Run(t, cfg.Paths.DAGRunsDir)
+	year := filepath.Join(cfg.Paths.DAGRunsDir, "etl", "dag-runs", "2026")
+	require.NoError(t, os.Rename(year, year+".bak"))
 }

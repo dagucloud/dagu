@@ -329,25 +329,23 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		return err
 	}
 	for {
-		_, recorded, err := m.journal.readPlan()
-		if err != nil {
-			return err
-		}
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
 			return err
 		}
-		// The plan of the default project's state, also one a killed
-		// attempt recorded, shows whether v2 left state here. Accounts
-		// count only while this attempt plans it: one made after an
-		// earlier attempt recorded it may come from a release with
-		// projects.
+		// The plan of the default project's state records whether v2 left
+		// state here. A plan an earlier release recorded without it shows
+		// an upgrade only through the runs it moves: accounts made since
+		// may come from a release with projects.
 		if plan.Version == firstPlanVersion && m.fromV2 == nil {
-			held, err := m.heldV2State(ctx, plan, !recorded)
-			if err != nil {
-				return err
+			if plan.FromV2 == nil {
+				held, err := m.heldV2State(ctx, plan, false)
+				if err != nil {
+					return err
+				}
+				plan.FromV2 = &held
 			}
-			m.fromV2 = &held
+			m.fromV2 = plan.FromV2
 		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
@@ -596,6 +594,13 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 		return planFile{}, err
 	}
 	plan = planFile{Version: version, Moves: moves}
+	if version == firstPlanVersion {
+		fromV2, err := m.heldV2State(ctx, plan, true)
+		if err != nil {
+			return planFile{}, err
+		}
+		plan.FromV2 = &fromV2
+	}
 	if err := m.journal.writePlan(plan); err != nil {
 		return planFile{}, err
 	}
@@ -786,7 +791,9 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts bool
 
 // runLayout is where the run store finds runs below its directory:
 // <DAG>/dag-runs/YYYY/MM/DD/dag-run_....
-var runLayout = []string{"*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix + "*"}
+var runLayout = []string{
+	"*", "dag-runs", "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]", filedagrun.DAGRunDirPrefix + "*",
+}
 
 // hasRun reports whether root holds, at layout below it, a run with an
 // attempt whose status reads. It stops at the first such run, skips a

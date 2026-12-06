@@ -35,6 +35,9 @@ type planFile struct {
 	// Version is the planVersion of the release that made the plan.
 	Version int    `json:"version"`
 	Moves   []move `json:"moves"`
+	// FromV2 records, in the plan of the default project's state, whether
+	// the data directory held v2 state when the plan was made.
+	FromV2 *bool `json:"fromV2,omitempty"`
 }
 
 // statusFile is what status.json holds.
