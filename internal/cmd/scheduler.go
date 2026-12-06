@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -23,6 +25,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
@@ -103,6 +106,9 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.projectStores.LibraryRuns()
+	if projects != nil {
+		deps.LibraryDAG = libraryDAG(ctx)
+	}
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
@@ -123,8 +129,8 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 }
 
 // unitDependencies returns the dependencies of the scheduler unit of
-// project p, from its stores and the stores every project shares. A unit
-// holds no public webhook URL: the webhooks are the default project's. Its
+// project p, from its stores and the stores every project shares. The
+// unit's webhooks go into the relay the scheduler holds. Its
 // restart scanner sees the leases of its project's runs on workers, and
 // whether the coordinator still holds one of its runs for a worker; the unit
 // sends no run to a worker, so its queues read neither.
@@ -158,9 +164,65 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.WatchStore = stores.WatchStateStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
+	deps.LibraryDAG = libraryDAG(ctx)
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
+	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
+		deps.Webhooks = &openingWebhooks{open: func() (publicwebhook.Webhooks, error) {
+			webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
+			return webhooks, err
+		}}
+	}
 	return deps, nil
+}
+
+// libraryDAG reports whether a DAG file is a library DAG, by the owner
+// the server records for it.
+func libraryDAG(ctx *Context) func(context.Context, string) (bool, error) {
+	owners := ctx.serverStores.DAGOwners()
+	return func(c context.Context, path string) (bool, error) {
+		owner, err := owners.Of(c, path)
+		return owner.Library, err
+	}
+}
+
+// openingWebhooks opens a project's webhook store when first read, and
+// again at each read until it opens, so a store that fails to open for a
+// while reads as unreadable rather than as a project with no webhooks.
+type openingWebhooks struct {
+	open func() (publicwebhook.Webhooks, error)
+
+	mu     sync.Mutex
+	opened publicwebhook.Webhooks
+}
+
+func (w *openingWebhooks) store() (publicwebhook.Webhooks, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.opened == nil {
+		opened, err := w.open()
+		if err != nil {
+			return nil, fmt.Errorf("open the webhook store: %w", err)
+		}
+		w.opened = opened
+	}
+	return w.opened, nil
+}
+
+func (w *openingWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListComplete(ctx)
+}
+
+func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetByID(ctx, id)
 }
 
 // projectLeases shows a scheduler the leases of its own project's runs

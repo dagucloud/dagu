@@ -353,7 +353,7 @@ func toWebhookPublicSettings(public *auth.WebhookPublic) *api.WebhookPublicSetti
 
 func toWebhookPublicDetails(webhook *auth.Webhook, status publicwebhook.Status, log publicwebhook.Log) api.WebhookPublicDetails {
 	details := api.WebhookPublicDetails{
-		State:      publicWebhookState(webhook.DAGName, status),
+		State:      publicWebhookState(webhook.ID, status),
 		Deliveries: make([]api.WebhookPublicDelivery, 0, len(log.Deliveries)),
 		Missed: api.WebhookPublicMissed{
 			Expired: log.Missed.Expired,
@@ -393,11 +393,12 @@ func toWebhookPublicDetails(webhook *auth.Webhook, status publicwebhook.Status, 
 	return details
 }
 
-// publicWebhookState says whether the relay holds a DAG's public URL, from
-// the status the scheduler that holds the connection last stored.
-func publicWebhookState(dagName string, status publicwebhook.Status) api.WebhookPublicState {
+// publicWebhookState says whether the relay holds the public URL of the
+// webhook with the given ID, from the status the scheduler that holds the
+// connection last stored.
+func publicWebhookState(webhookID string, status publicwebhook.Status) api.WebhookPublicState {
 	switch {
-	case slices.Contains(status.LeftOut, dagName):
+	case slices.Contains(status.LeftOut, webhookID):
 		return api.WebhookPublicStateOverLimit
 	case status.Error != "":
 		return api.WebhookPublicStateError

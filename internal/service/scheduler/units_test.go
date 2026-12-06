@@ -26,6 +26,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
@@ -519,6 +520,10 @@ type unitsFixture struct {
 	onOpen    func(project.Project)
 	onStop    func(project.Project)
 	onRelease func([]string)
+	// webhooks holds, by project name, the webhooks a unit is built with.
+	webhooks map[string]publicwebhook.Webhooks
+	// failOpen names the projects whose units fail to build.
+	failOpen map[string]bool
 
 	// ctx and wg run the cache and the units until the test ends.
 	ctx context.Context
@@ -599,6 +604,9 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
+	if f.failOpen[p.Name] {
+		return nil, errors.New("the unit cannot be built")
+	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
@@ -610,6 +618,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
 		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
+		Webhooks:            f.webhooks[p.Name],
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
 				f.onStop(p)
