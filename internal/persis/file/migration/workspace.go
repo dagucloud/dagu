@@ -290,7 +290,7 @@ func rawWorkspaceLabel(doc map[string]any) string {
 			continue
 		}
 		var labels types.LabelsValue
-		if yaml.Unmarshal(encoded, &labels) != nil {
+		if yaml.Unmarshal(encoded, &labels) != nil || labels.IsZero() {
 			continue
 		}
 		for _, entry := range labels.Entries() {
@@ -298,6 +298,8 @@ func rawWorkspaceLabel(doc map[string]any) string {
 				values = append(values, strings.TrimSpace(entry.Value()))
 			}
 		}
+		// As the loader does, labels that are set replace the tags.
+		break
 	}
 	if len(values) == 0 {
 		return ""

@@ -243,7 +243,16 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
 		require.NoError(t, os.WriteFile(brokenPath, []byte(
 			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		// Labels that are set replace the tags, as the loader reads them.
+		tagged := filepath.Join(in.cfg.Paths.DAGsDir, "tagged.yaml")
+		require.NoError(t, os.WriteFile(tagged, []byte(
+			"labels:\n  - team: ops\ntags:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		realTagged, err := filepath.EvalSymlinks(tagged)
+		require.NoError(t, err)
+		taggedOwner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, realTagged)
+		require.NoError(t, err)
+		assert.Empty(t, taggedOwner)
 		real, err := filepath.EvalSymlinks(brokenPath)
 		require.NoError(t, err)
 		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
