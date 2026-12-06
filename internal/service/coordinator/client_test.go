@@ -771,6 +771,31 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	}
 }
 
+// A worker with projects on claims no agent session cleanup from a
+// coordinator it refused, which could not take the cleanup's completion.
+func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
+	t.Parallel()
+
+	older := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+	}
+	server, addr := startMockServer(t, older)
+	t.Cleanup(server.Stop)
+	registry, err := coordinator.NewStaticRegistry([]string{addr})
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	require.Error(t, err)
+
+	cleanups, ok := client.(coordinator.AgentSessionCleanupClient)
+	require.True(t, ok)
+	_, err = cleanups.ClaimAgentSessionCleanup(guardedContext(t), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no coordinator serves projects")
+}
+
 func TestClientGetWorkers(t *testing.T) {
 	t.Parallel()
 

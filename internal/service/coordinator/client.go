@@ -1463,6 +1463,10 @@ func (cli *clientImpl) ClaimAgentSessionCleanup(
 	if err != nil {
 		return nil, err
 	}
+	// A refused coordinator could not take the claim's completion.
+	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+		return nil, errNoCoordinatorServesProjects
+	}
 	var resp *coordinatorv1.ClaimAgentSessionCleanupResponse
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
 		var callErr error
