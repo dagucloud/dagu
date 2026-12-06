@@ -24,10 +24,22 @@ type masker struct {
 	secrets [][]atom
 }
 
-// atom is one character of a secret: its UTF-8 bytes, and the UTF-16 code
-// units of its \u escape. low is empty for a character of one code unit.
+// atom is one character of a secret and its JSON-escaped forms.
 type atom struct {
-	raw, unit, low []byte
+	// raw is the character's UTF-8 bytes.
+	raw []byte
+	// escapes are the forms that follow a run of backslashes: the \u escape
+	// of the first UTF-16 code unit, and the short escape of a character that
+	// JSON has one for.
+	escapes [][]byte
+	// low is the \u escape of the second code unit of a surrogate pair. It
+	// follows the \u escape of the first, after its own run of backslashes.
+	low []byte
+}
+
+// shortEscapes are the characters that JSON escapes with one letter.
+var shortEscapes = map[rune]byte{
+	'"': '"', '\\': '\\', '/': '/', '\b': 'b', '\f': 'f', '\n': 'n', '\r': 'r', '\t': 't',
 }
 
 // newMasker returns a masker of the non-empty secrets.
@@ -42,9 +54,12 @@ func newMasker(secrets []string) *masker {
 			a := atom{raw: utf8.AppendRune(nil, r)}
 			if r >= 0x10000 {
 				r -= 0x10000
-				a.unit, a.low = unitHex(0xd800+(r>>10)), unitHex(0xdc00+(r&0x3ff))
+				a.escapes, a.low = [][]byte{unitHex(0xd800 + (r >> 10))}, unitHex(0xdc00+(r&0x3ff))
 			} else {
-				a.unit = unitHex(r)
+				a.escapes = [][]byte{unitHex(r)}
+			}
+			if short, ok := shortEscapes[r]; ok {
+				a.escapes = append(a.escapes, []byte{short})
 			}
 			atoms = append(atoms, a)
 		}
@@ -58,80 +73,71 @@ func unitHex(r rune) []byte { return fmt.Appendf(nil, "u%04x", r) }
 // empty reports whether the masker has no secret.
 func (m *masker) empty() bool { return len(m.secrets) == 0 }
 
-// mask replaces each copy in buf with '*'. It returns how many bytes of buf
-// are final: those before the first copy that the bytes after buf could
-// still complete. With more false, every byte is final.
-func (m *masker) mask(buf []byte, more bool) int {
-	final := len(buf)
-	for i := 0; i < len(buf); {
-		end := -1
+// mask replaces each copy in buf with '*'. At each position it takes the
+// longest copy of any secret, so a secret inside a longer one never hides the
+// rest of the longer one. carry is how many leading bytes of buf an earlier
+// call found inside a copy. With more true, mask stops at the first position
+// where more bytes could still complete a copy, or a longer one. It returns
+// final, how many bytes of buf are decided, and the carry of the bytes from
+// final on, which keep their original value.
+func (m *masker) mask(buf []byte, carry int, more bool) (final, nextCarry int) {
+	covered := carry
+	for i := range buf {
+		end, partial := -1, false
 		for _, secret := range m.secrets {
-			n, partial := matchAtoms(buf, i, secret)
-			if n >= 0 {
-				end = n
-				break
-			}
-			if partial && more && final == len(buf) {
-				final = i
-			}
+			n, part := matchAtoms(buf, i, secret)
+			end, partial = max(end, n), partial || part
 		}
-		if end < 0 {
-			i++
-			continue
+		if partial && more {
+			return i, max(0, covered-i)
 		}
-		for j := i; j < end; j++ {
-			buf[j] = '*'
+		covered = max(covered, end)
+		if i < covered {
+			buf[i] = '*'
 		}
-		i = end
 	}
-	return final
+	return len(buf), max(0, covered-len(buf))
 }
 
-// matchAtoms returns the end of a form of atoms that starts at p in buf, or
-// -1. partial reports that buf ends inside a form that more bytes could
-// complete.
+// matchAtoms returns the end of the longest form of atoms that starts at p in
+// buf, or -1. partial reports that buf ends inside a form that more bytes
+// could complete.
 func matchAtoms(buf []byte, p int, atoms []atom) (int, bool) {
 	if len(atoms) == 0 {
 		return p, false
 	}
-	partial := false
-	for _, end := range atomForms(buf, p, atoms[0], &partial) {
-		n, part := matchAtoms(buf, end, atoms[1:])
-		if n >= 0 {
-			return n, false
-		}
-		partial = partial || part
+	end, partial := -1, false
+	for _, e := range atomForms(buf, p, atoms[0], &partial) {
+		n, part := matchAtoms(buf, e, atoms[1:])
+		end, partial = max(end, n), partial || part
 	}
-	return -1, partial
+	return end, partial
 }
 
 // atomForms returns the ends of the forms of a that start at p in buf: the
-// character as sent or as a \u escape, after a run of backslashes.
+// character as sent, or one of its escapes after a run of backslashes.
 func atomForms(buf []byte, p int, a atom, partial *bool) []int {
 	var ends []int
-	for k := 0; k <= maxEscapes; k++ {
+	if end := matchText(buf, p, a.raw, false, partial); end >= 0 {
+		ends = append(ends, end)
+	}
+	for k := 1; k <= maxEscapes; k++ {
 		q := p + k
-		if k > 0 {
-			if q > len(buf) {
-				*partial = true
-				break
+		if q > len(buf) {
+			*partial = true
+			break
+		}
+		if buf[q-1] != '\\' {
+			break
+		}
+		for i, escape := range a.escapes {
+			end := matchText(buf, q, escape, i == 0, partial)
+			if end >= 0 && i == 0 && len(a.low) > 0 {
+				end = matchLow(buf, end, a.low, partial)
 			}
-			if buf[q-1] != '\\' {
-				break
+			if end >= 0 {
+				ends = append(ends, end)
 			}
-		}
-		if end := matchText(buf, q, a.raw, false, partial); end >= 0 {
-			ends = append(ends, end)
-		}
-		if k == 0 {
-			continue
-		}
-		end := matchText(buf, q, a.unit, true, partial)
-		if end >= 0 && len(a.low) > 0 {
-			end = matchLow(buf, end, a.low, partial)
-		}
-		if end >= 0 {
-			ends = append(ends, end)
 		}
 	}
 	return ends
@@ -181,7 +187,7 @@ func (m *masker) maskHeader(header http.Header) {
 	for _, values := range header {
 		for i, value := range values {
 			buf := []byte(value)
-			m.mask(buf, false)
+			m.mask(buf, 0, false)
 			values[i] = string(buf)
 		}
 	}
@@ -197,6 +203,9 @@ type maskReader struct {
 	pending []byte
 	// ready is how many bytes of pending are final.
 	ready int
+	// carry is how many leading bytes of the held-back pending lie inside a
+	// copy that an earlier scan found.
+	carry int
 	// err is the error of src, returned once pending is empty.
 	err error
 }
@@ -227,7 +236,7 @@ func (r *maskReader) Read(p []byte) (int, error) {
 		r.pending = append(r.pending, r.chunk[:n]...)
 		r.err = err
 		broken := err != nil && !errors.Is(err, io.EOF)
-		r.ready = r.m.mask(r.pending, err == nil || broken)
+		r.ready, r.carry = r.m.mask(r.pending, r.carry, err == nil || broken)
 		if broken {
 			// The held-back bytes could start a copy that the broken stream
 			// never completes, so they are dropped, not sent in clear.
