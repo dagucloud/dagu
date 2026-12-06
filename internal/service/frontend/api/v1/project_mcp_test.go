@@ -22,13 +22,20 @@ import (
 // connectMCP opens an MCP session to server as the holder of token.
 func connectMCP(t *testing.T, server test.Server, token string) *mcpsdk.ClientSession {
 	t.Helper()
+	return connectMCPOn(t, server, token, "")
+}
+
+// connectMCPOn is connectMCP on protocol revision version, or on the
+// client's latest when version is empty.
+func connectMCPOn(t *testing.T, server test.Server, token, version string) *mcpsdk.ClientSession {
+	t.Helper()
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "project-test", Version: "v0.0.0"}, nil)
 	transport := &mcpsdk.StreamableClientTransport{
 		Endpoint:             fmt.Sprintf("http://%s:%d/mcp", server.Config.Server.Host, server.Config.Server.Port),
 		DisableStandaloneSSE: true,
 		HTTPClient:           &http.Client{Transport: bearer{token: token}},
 	}
-	session, err := client.Connect(t.Context(), transport, nil)
+	session, err := client.Connect(t.Context(), transport, &mcpsdk.ClientSessionOptions{ProtocolVersion: version})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return session
@@ -100,6 +107,10 @@ func TestProjectParam_MCPReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resource.Contents, 1)
 	assert.Contains(t, resource.Contents[0].Text, "echo hello")
+	// A query whose project cannot be read is refused, not read in the
+	// default project.
+	_, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?project=infra&x=%zz"})
+	require.Error(t, err)
 
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
 	require.True(t, failed)
@@ -122,6 +133,14 @@ func TestProjectParam_MCPReads(t *testing.T) {
 	output, failed = callMCP(t, limited, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
 	require.True(t, failed)
 	assert.Equal(t, `project "infra" not found`, output["message"])
+	// A subscription to a run of a project the caller cannot see is refused,
+	// since its watcher notifies every subscriber of the URI. Clients
+	// subscribe on the revisions that keep a session.
+	limited = connectMCPOn(t, server, viewer.Key, "2025-11-25")
+	session = connectMCPOn(t, server, token, "2025-11-25")
+	err = limited.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?project=infra"})
+	require.Error(t, err)
+	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?project=infra"}))
 }
 
 // A DAG search that names no project covers every project the caller can
@@ -179,6 +198,9 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 	resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://wiki/infra/runbook"})
 	require.NoError(t, err)
 	assert.Contains(t, resource.Contents[0].Text, "restart steps")
+	resource, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://wiki/infra?flat=true"})
+	require.NoError(t, err)
+	assert.Contains(t, resource.Contents[0].Text, "dagu://wiki/infra/runbook")
 	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "wiki_page", "path": "runbook"})
 	require.True(t, failed)
 	assert.Equal(t, "resource_not_found", output["code"])
@@ -225,6 +247,24 @@ func TestProjectParam_MCPStartsRunInProject(t *testing.T) {
 	})
 	require.True(t, failed)
 	assert.Equal(t, "library", output["field"])
+}
+
+// A library DAG starts in a project with library, and the run URI the call
+// returns reads the library run back.
+func TestProjectParam_MCPStartsLibraryRun(t *testing.T) {
+	t.Parallel()
+	server, token := setupLibraryServer(t)
+	session := connectMCP(t, server, token)
+
+	output, failed := callMCP(t, session, "dagu_execute", map[string]any{
+		"action": "start", "name": "etl", "library": true, "wait": true, "waitTimeoutSeconds": 60,
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, true, output["completed"], output)
+	runURI := fmt.Sprint(output["runUri"])
+	assert.True(t, strings.HasSuffix(runURI, "?library=true"), runURI)
+	run := readMCP(t, session, map[string]any{"uri": runURI})
+	assert.Equal(t, "etl", run["data"].(map[string]any)["name"])
 }
 
 // While projects are off, project is not a field of the tools.

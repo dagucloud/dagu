@@ -534,27 +534,16 @@
             if (!runResource && !logsResource && !stepLogResource) return;
             runIdentity.name = decodeURIComponent(segments[0]);
             runIdentity.dagRunId = decodeURIComponent(segments[1]);
-            if (runResource) {
-              parsed.search = "";
-              parsed.hash = "";
-              runIdentity.runUri = parsed.toString();
-              runIdentity.logsUri = `${runIdentity.runUri}/logs`;
-              return;
-            }
+            // A run of a project other than the default one, or of a library
+            // DAG, keeps its project and library in every URI and call.
+            runIdentity.project = text(parsed.searchParams.get("project"));
+            runIdentity.library = parsed.searchParams.get("library") === "true";
             if (stepLogResource) {
               runIdentity.stepName = decodeURIComponent(segments[3]);
-              parsed.pathname = `/${segments[0]}/${segments[1]}`;
-              parsed.search = "";
-              parsed.hash = "";
-              runIdentity.runUri = parsed.toString();
-              runIdentity.logsUri = `${runIdentity.runUri}/logs`;
-              return;
             }
-            runIdentity.logsUri = uri;
-            parsed.pathname = `/${segments[0]}/${segments[1]}`;
-            parsed.search = "";
-            parsed.hash = "";
-            runIdentity.runUri = parsed.toString();
+            const base = `dagu://runs/${segments[0]}/${segments[1]}`;
+            runIdentity.runUri = scopedURI(base);
+            runIdentity.logsUri = logsResource ? uri : scopedURI(`${base}/logs`);
           } catch {
             // Ignore malformed resource hints and keep any established identity.
           }
@@ -570,7 +559,7 @@
           updateResourceURI(value.logsUri);
           updateResourceURI(value.uri);
           if (!runIdentity.logsUri && runIdentity.runUri) {
-            runIdentity.logsUri = `${runIdentity.runUri}/logs`;
+            runIdentity.logsUri = logsURIOf(runIdentity.runUri);
           }
         }
 
@@ -580,12 +569,14 @@
           const server = text(args?.server);
           if (server) runIdentity.server = server;
           else delete runIdentity.server;
+          if (text(args?.project)) runIdentity.project = text(args.project);
+          if (args?.library === true) runIdentity.library = true;
           updateIdentity(args);
           if (!runIdentity.runUri && runIdentity.name && runIdentity.dagRunId) {
-            runIdentity.runUri = `dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}`;
+            runIdentity.runUri = scopedURI(`dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}`);
           }
           if (!runIdentity.logsUri && runIdentity.runUri) {
-            runIdentity.logsUri = `${runIdentity.runUri}/logs`;
+            runIdentity.logsUri = logsURIOf(runIdentity.runUri);
           }
         }
 
@@ -600,6 +591,30 @@
 
         function withServer(args) {
           return runIdentity.server ? { ...args, server: runIdentity.server } : args;
+        }
+
+        // withScope adds the project and library of the run to the arguments
+        // of a call that names the run by name and ID.
+        function withScope(args) {
+          const scoped = { ...args };
+          if (runIdentity.project) scoped.project = runIdentity.project;
+          if (runIdentity.library) scoped.library = true;
+          return withServer(scoped);
+        }
+
+        // scopedURI returns a run URI that names the project and library of
+        // the run.
+        function scopedURI(base) {
+          const query = new URLSearchParams();
+          if (runIdentity.project) query.set("project", runIdentity.project);
+          if (runIdentity.library) query.set("library", "true");
+          const value = query.toString();
+          return value ? `${base}?${value}` : base;
+        }
+
+        function logsURIOf(runURI) {
+          const [base, query] = runURI.split("?");
+          return query ? `${base}/logs?${query}` : `${base}/logs`;
         }
 
         // How a dagu:// URI is read: with dagu_read where a server must be
@@ -628,7 +643,7 @@
 
         function stepLogResourceURI(stepName) {
           if (!runIdentity.name || !runIdentity.dagRunId || !stepName) return "";
-          return `dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}/steps/${encodeURIComponent(stepName)}/logs`;
+          return scopedURI(`dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}/steps/${encodeURIComponent(stepName)}/logs`);
         }
 
         function setControls(run) {
@@ -886,7 +901,7 @@
             if (hostCapabilities?.serverTools) {
               const result = await request("tools/call", {
                 name: "dagu_read",
-                arguments: withServer({
+                arguments: withScope({
                   target: "step_log",
                   name: runIdentity.name,
                   dagRunId: runIdentity.dagRunId,
@@ -918,7 +933,7 @@
           try {
             const result = await request("tools/call", {
               name: "dagu_execute",
-              arguments: withServer({
+              arguments: withScope({
                 action,
                 targetType: "run",
                 name: runIdentity.name,

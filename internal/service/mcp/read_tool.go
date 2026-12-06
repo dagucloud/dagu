@@ -692,7 +692,11 @@ func canonicalReadTarget(target string) string {
 // parameters.
 func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolError) {
 	if !projects {
-		return parseResourceURI(rawURI)
+		input, readErr := parseResourceURI(rawURI)
+		if readErr == nil {
+			input.space = wikiSpace{name: input.Workspace}
+		}
+		return input, readErr
 	}
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {

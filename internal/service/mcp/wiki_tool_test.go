@@ -18,6 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A workspace Wiki collection URI lists that workspace's pages alone.
+func TestWorkspaceWikiCollectionResource(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	api, store := newWikiMCPTestAPI(t)
+	require.NoError(t, store.Create(ctx, "operations/guides/deploy", "# Deploy\n"))
+	require.NoError(t, store.Create(ctx, "readme", "# Readme\n"))
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	read, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "dagu://wiki/operations"})
+	require.NoError(t, err)
+	require.Contains(t, read.Contents[0].Text, "guides/deploy")
+	require.NotContains(t, read.Contents[0].Text, "readme")
+}
+
 func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	t.Parallel()
 

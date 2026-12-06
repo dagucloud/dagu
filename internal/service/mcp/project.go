@@ -134,7 +134,7 @@ func splitProjectQuery(rawQuery string) (projectRef, string, string) {
 	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return projectRef{}, rawQuery, ""
+		return projectRef{}, "", "The query contains malformed URL encoding, so its project cannot be read: encode it with URL query encoding."
 	}
 	_, hasProject := values[fieldProject]
 	_, hasLibrary := values[fieldLibrary]
@@ -207,6 +207,17 @@ func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (project
 	}
 	parsed.RawQuery = rest
 	return ref, scoped, nil
+}
+
+// checkResourceProject refuses uri, a DAG or run resource URI, when the
+// caller cannot see the project it names.
+func (svc *Service) checkResourceProject(ctx context.Context, uri string) error {
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		return err
+	}
+	_, _, err = svc.resourceScope(ctx, parsed)
+	return err
 }
 
 // acrossProjects returns ctx for a search of every project the caller can

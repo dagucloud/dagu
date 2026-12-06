@@ -380,6 +380,24 @@ func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 		MIMEType:    resourceMIMEText,
 	}, svc.readResource)
 
+	// Reserved expansion matches the query, so a filtered Wiki list, such
+	// as dagu://wiki/infra?flat=true, reaches the handler.
+	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
+		URITemplate: "dagu://wiki?{+query}",
+		Name:        "wiki_filtered",
+		Title:       "Filtered Wiki",
+		Description: "Wiki pages of the default project. query is a URL query string accepted by dagu_read target=wiki.",
+		MIMEType:    resourceMIMEJSON,
+	}, svc.readResource)
+
+	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
+		URITemplate: "dagu://wiki/{project}?{+query}",
+		Name:        "project_wiki_filtered",
+		Title:       "Filtered project Wiki",
+		Description: "Wiki pages of one project. query is a URL query string accepted by dagu_read target=wiki.",
+		MIMEType:    resourceMIMEJSON,
+	}, svc.readResource)
+
 	// Reserved expansion matches the query, so a DAG or run URI that names
 	// its project with ?project= reaches the handler.
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
@@ -929,6 +947,11 @@ func (svc *Service) stopDAGRun(ctx context.Context, input executeInput) error {
 
 func executeBody(input executeInput) *daguapi.ExecuteDAGJSONRequestBody {
 	body := &daguapi.ExecuteDAGJSONRequestBody{DagName: stringPtr(input.Name)}
+	if input.Library {
+		// A library run keeps the name its file gives it, so the API
+		// refuses any dagName for it.
+		body.DagName = nil
+	}
 	if input.DAGRunID != "" {
 		body.DagRunId = &input.DAGRunID
 	}
@@ -1233,6 +1256,12 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	}
 	ctx = withMCPSubscriptionSourceContext(ctx, req, "subscribe_resource")
 	details := resourceAuditDetails(req.Params.URI)
+	// One watcher notifies every session subscribed to a URI, so each
+	// subscriber must see the run's project itself.
+	if err := svc.checkResourceProject(ctx, req.Params.URI); err != nil {
+		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.denied", withAuditResult(details, "denied"))
+		return err
+	}
 
 	svc.mu.Lock()
 	if watcher, ok := svc.watchers[req.Params.URI]; ok {
