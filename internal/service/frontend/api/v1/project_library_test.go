@@ -119,6 +119,13 @@ func TestProjectParam_LibraryStart(t *testing.T) {
 	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, func(details api.DAGRunDetails) bool {
 		return succeeded(details) && details.AttemptId != nil && *details.AttemptId != *first.AttemptId
 	})
+
+	// A file that no longer loads is refused before any retry starts.
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "etl.yaml"), []byte("steps: [\n"), 0o600))
+	resp = server.Client().Post("/api/v1/dag-runs/etl/"+started.DagRunId+"/retry?library=true", api.RetryDAGRunJSONRequestBody{}).
+		WithBearerToken(token).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
+	assert.Contains(t, errorMessage(t, resp), "does not load")
 }
 
 // A library DAG listed through a file symlink inside the library starts

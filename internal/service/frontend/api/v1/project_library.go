@@ -103,6 +103,14 @@ func (a *API) libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, da
 				"restore it in the library to retry its runs", dag.Location, dag.Name, err),
 		}
 	}
+	if len(current.BuildErrors) > 0 {
+		return &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("the file %s of library DAG %s does not load: %s; fix it to retry its runs",
+				dag.Location, dag.Name, strings.Join(extractBuildErrors(current.BuildErrors), "; ")),
+		}
+	}
 	if current.Name != dag.Name {
 		return &Error{
 			HTTPStatus: http.StatusConflict,
@@ -190,19 +198,41 @@ func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 	if err != nil {
 		return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
 	}
+	isLink := func(path string) bool {
+		info, err := os.Lstat(path)
+		return err == nil && info.Mode()&os.ModeSymlink != 0 && sameDAGFile(path, dag.Location)
+	}
+	// A name resolves at the top of the library first, then, with
+	// recursive discovery, below it outside the directories discovery
+	// skips, as the library's lookups do.
 	var link string
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || link != "" || entry.Type()&os.ModeSymlink == 0 ||
-			fileutil.TrimYAMLFileExtension(entry.Name()) != dag.Name || !fileutil.IsYAMLFile(path) {
-			return nil
-		}
-		if sameDAGFile(path, dag.Location) {
+	for _, ext := range []string{".yaml", ".yml"} {
+		if path := filepath.Join(root, dag.Name+ext); isLink(path) {
 			link = path
+			break
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
+	}
+	if link == "" && a.config.DAGDiscovery.Recursive {
+		skip := make(map[string]bool, len(a.config.DAGDiscovery.SkipDirs))
+		for _, dir := range a.config.DAGDiscovery.SkipDirs {
+			skip[filepath.Join(root, dir)] = true
+		}
+		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return nil
+			case entry.IsDir() && skip[path]:
+				return filepath.SkipDir
+			case entry.Type()&os.ModeSymlink == 0 || !fileutil.IsYAMLFile(path) ||
+				fileutil.TrimYAMLFileExtension(entry.Name()) != dag.Name || !isLink(path):
+				return nil
+			}
+			link = path
+			return filepath.SkipAll
+		})
+		if err != nil {
+			return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
+		}
 	}
 	if link == "" {
 		// The file names the DAG itself, by a name field.
