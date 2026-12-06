@@ -33,6 +33,8 @@ type ResolveRuntimeParamsOptions struct {
 	Skills []ir.SkillEntry
 	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
 	DeferEvals bool
+	// QueueOverride sets the queue name before dynamic queue resolution runs.
+	QueueOverride string
 }
 
 // QuoteRuntimeParams quotes persisted params so values containing spaces survive
@@ -168,6 +170,9 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	}
 	if opts.DeferEvals {
 		loadOpts = append(loadOpts, DeferParamEvals())
+	}
+	if opts.QueueOverride != "" {
+		loadOpts = append(loadOpts, WithQueue(opts.QueueOverride))
 	}
 	if len(dag.BaseConfigData) > 0 {
 		loadOpts = append(loadOpts, WithBaseConfigContent(dag.BaseConfigData))

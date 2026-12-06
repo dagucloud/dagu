@@ -157,6 +157,14 @@ func WithName(name string) LoadOption {
 	}
 }
 
+// WithQueue overrides the DAG's queue before dynamic queue resolution runs,
+// so an explicit queue override bypasses resolving an unused YAML queue template.
+func WithQueue(queue string) LoadOption {
+	return func(o *buildOpts) {
+		o.QueueOverride = strings.TrimSpace(queue)
+	}
+}
+
 // WithDefaultName sets the entrypoint DAG name when the manifest omits it.
 func WithDefaultName(name string) LoadOption {
 	return func(o *buildOpts) {
@@ -1013,7 +1021,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, new(ir.DAG), nil
 	}
 
-	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef)
+	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef, spec)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -1023,8 +1031,8 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 }
 
 // buildDocumentBase builds the reusable base DAG and decoded defaults.
-func buildDocumentBase(ctx buildContext, baseDef *dag) (*ir.DAG, *defaults, error) {
-	baseDAG, err := buildBaseDAG(ctx, baseDef)
+func buildDocumentBase(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, *defaults, error) {
+	baseDAG, err := buildBaseDAG(ctx, baseDef, childSpec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1049,7 +1057,7 @@ func documentYAML(index int, doc map[string]any, fullData []byte) ([]byte, error
 }
 
 // buildBaseDAG builds a new base DAG from the base definition.
-func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
+func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
 	if err := validateBaseRestartPolicy(baseDef); err != nil {
 		return nil, fmt.Errorf("failed to build base ir.DAG: %w", err)
 	}
@@ -1057,7 +1065,11 @@ func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
 	buildOpts := ctx.opts
 	buildOpts.Parameters = ""
 	buildOpts.ParametersList = nil
+	buildOpts.Flags &^= buildFlagBaseQueueReadsValues
 	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
+	if effectiveQueueReadsValues(ctx, baseDef, childSpec) {
+		buildOpts.Flags |= buildFlagBaseQueueReadsValues
+	}
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {

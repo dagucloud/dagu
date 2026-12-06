@@ -141,6 +141,8 @@ func TestValidateQueueName(t *testing.T) {
 		{"default", nil},
 		{"orin-bench_VIN-01.prod:high", nil},
 		{".", ErrQueueNameInvalidChars},
+		{"..", ErrQueueNameInvalidChars},
+		{"foo..bar", nil},
 		{"../escape", ErrQueueNameInvalidChars},
 		{"foo/bar", ErrQueueNameInvalidChars},
 		{`foo\bar`, ErrQueueNameInvalidChars},

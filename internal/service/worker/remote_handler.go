@@ -635,6 +635,9 @@ func (h *remoteTaskHandler) loadTaskDAG(ctx context.Context, task *coordinatorv1
 		return nil, err
 	}
 	loadOpts = append(loadOpts, spec.WithParams(params))
+	if task.QueueName != "" {
+		loadOpts = append(loadOpts, spec.WithQueue(task.QueueName))
+	}
 
 	dag, err := spec.Load(ctx, tempFile, loadOpts...)
 	if err != nil {
@@ -682,6 +685,9 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		return nil, err
 	}
 	loadOpts = append(loadOpts, spec.WithParams(params))
+	if task.QueueName != "" {
+		loadOpts = append(loadOpts, spec.WithQueue(task.QueueName))
+	}
 
 	dag, err := spec.Load(ctx, workspace.dagFile, loadOpts...)
 	if err != nil {

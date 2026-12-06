@@ -230,7 +230,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		singleton = *request.Body.Singleton
 	}
 
-	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId)
+	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId, spec.WithoutEval())
 	if err != nil {
 		return nil, err
 	}
@@ -257,12 +257,6 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -285,6 +279,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			inline:         true,
 			workerSelector: workerSelector,
 		}); err != nil {
@@ -298,6 +293,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			targetNodes:    targetNodes,
 		})
@@ -311,6 +307,9 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		}()
 	}
 	if err != nil {
+		if apiErr, ok := errors.AsType[*Error](err); ok {
+			return nil, apiErr
+		}
 		return nil, &Error{
 			HTTPStatus: http.StatusInternalServerError,
 			Code:       api.ErrorCodeInternalError,

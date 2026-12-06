@@ -1000,6 +1000,9 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 
 func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadOption, error) {
 	loadOpts := taskDefinitionLoadOptions(task)
+	if task.QueueName != "" {
+		loadOpts = append(loadOpts, spec.WithQueue(task.QueueName))
+	}
 	if task.Params != "" {
 		return append(loadOpts, spec.WithParams(task.Params)), nil
 	}

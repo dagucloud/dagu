@@ -6,6 +6,9 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -324,9 +327,12 @@ func TestDynamicQueueEnqueueAndSingleton(t *testing.T) {
 	// Explicit queue override survives ResolveRuntimeParams; unsafe overrides return 400.
 	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Queue: &ovr}).
 		ExpectStatus(http.StatusOK).Send(t)
+	pSlash := "DEVICE_ID=foo/bar"
+	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &pSlash, Queue: &ovr}).
+		ExpectStatus(http.StatusOK).Send(t)
 	ovrItems, err := server.QueueStore.List(t.Context(), ovr)
 	require.NoError(t, err)
-	require.Len(t, ovrItems, 1)
+	require.Len(t, ovrItems, 2)
 	server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p1, Queue: &badOvr}).
 		ExpectStatus(http.StatusBadRequest).Send(t)
 
@@ -362,4 +368,77 @@ func TestDynamicQueueEnqueueAndSingleton(t *testing.T) {
 		server.Client().Post("/api/v1/dags/"+dagName+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{Params: &p, Singleton: &singleton}).
 			ExpectStatus(tc.want).Send(t)
 	}
+
+	// Start and inline-spec start resolve dynamic queue before singleton check.
+	pFresh, pOther := "DEVICE_ID=dist-fresh", "DEVICE_ID=dist-other"
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{Params: &pFresh, Singleton: &singleton}).
+		ExpectStatus(http.StatusConflict).Send(t)
+	var startResp api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{Params: &pOther, Singleton: &singleton}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &startResp)
+	waitForDAGRunStatus(t, server, dagName, startResp.DagRunId, 10*time.Second, func(s *ir.DAGRunStatus) bool {
+		return s.Status == ir.Succeeded
+	})
+
+	inlineStart := "dyn_q_inline_start"
+	inlineRef := ir.NewDAGRunRef(inlineStart, "inline-fresh")
+	require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
+		AttemptKey:      ir.GenerateAttemptKey(inlineStart, inlineRef.ID, inlineStart, inlineRef.ID, "att-inline"),
+		DAGRun:          inlineRef,
+		Root:            inlineRef,
+		AttemptID:       "att-inline",
+		QueueName:       "bench-dist-fresh",
+		WorkerID:        "worker-1",
+		ClaimedAt:       now.UnixMilli(),
+		LastHeartbeatAt: now.UnixMilli(),
+	}))
+	server.Client().Post("/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: specYAML, Name: &inlineStart, Params: &pFresh, Singleton: &singleton}).
+		ExpectStatus(http.StatusConflict).Send(t)
+	var inlineStartResp api.ExecuteDAGRunFromSpec200JSONResponse
+	server.Client().Post("/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: specYAML, Name: &inlineStart, Params: &pOther, Singleton: &singleton}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &inlineStartResp)
+	waitForDAGRunStatus(t, server, inlineStart, inlineStartResp.DagRunId, 10*time.Second, func(s *ir.DAGRunStatus) bool {
+		return s.Status == ir.Succeeded
+	})
+
+	t.Run("EvaluatedQueueParamFrozenForSubprocess", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses a POSIX shell snippet")
+		}
+		countFile := filepath.Join(t.TempDir(), "eval-count")
+		evalCmd := fmt.Sprintf("`sh -c 'f=%q; n=0; [ -f \"$f\" ] && n=$(cat \"$f\"); n=$((n+1)); printf %%s $n > \"$f\"; printf dev-%%s $n'`", countFile)
+		evalSpec := fmt.Sprintf(`dates:
+  target_day: -1d
+queue: "bench-${params.ID}"
+params:
+  - name: ID
+    eval: %q
+  - name: DAY
+    eval: "${dates.target_day}"
+steps:
+  - name: s1
+    run: "true"
+`, evalCmd)
+		const evalDag = "dyn_q_eval_freeze"
+		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: evalDag, Spec: &evalSpec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+
+		resp := server.Client().Post("/api/v1/dags/"+evalDag+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		var enqResp api.EnqueueDAGDAGRun200JSONResponse
+		resp.Unmarshal(t, &enqResp)
+
+		countBytes, err := os.ReadFile(countFile)
+		require.NoError(t, err)
+		require.Equal(t, "1", string(countBytes))
+
+		snapshot := snapshotDAGOf(t, server, evalDag, enqResp.DagRunId)
+		require.Equal(t, "bench-dev-1", snapshot.Queue)
+		require.Contains(t, snapshot.DeferredParams, "DAY")
+
+		status := waitForDAGRunStatus(t, server, evalDag, enqResp.DagRunId, 5*time.Second, func(s *ir.DAGRunStatus) bool {
+			return s.Status == ir.Queued
+		})
+		require.Contains(t, status.ParamsList, "ID=dev-1")
+	})
 }

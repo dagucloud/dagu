@@ -39,7 +39,7 @@ func ValidateQueueName(name string) error {
 	if name == "" {
 		return nil
 	}
-	if name == "." || strings.Contains(name, "..") {
+	if name == "." || name == ".." {
 		return ErrQueueNameInvalidChars
 	}
 	for _, r := range name {

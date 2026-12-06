@@ -103,9 +103,10 @@ const (
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
 	buildFlagDeferQueue
-	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
-	buildFlagRunValues      // The run's dates and context are known
-	buildFlagDeferParamEval // Every params[].eval waits for the run
+	buildFlagBaseQueueReadsValues // Child inherits or overrides base queue dynamically
+	buildFlagBaseDefinition       // Building a base config, before it merges into a DAG
+	buildFlagRunValues            // The run's dates and context are known
+	buildFlagDeferParamEval       // Every params[].eval waits for the run
 	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
 	// run, also when the worker selector or queue reads a value.
 	buildFlagDeferAllParamEvals
@@ -132,6 +133,8 @@ type buildOpts struct {
 	ParametersList []string
 	// Name overrides the entrypoint DAG name.
 	Name string
+	// QueueOverride overrides the DAG's queue before resolving dynamic queue expressions.
+	QueueOverride string
 	// DefaultName is used when the entrypoint manifest omits a name.
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.

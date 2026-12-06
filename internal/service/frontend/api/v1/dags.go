@@ -1292,12 +1292,6 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -1334,6 +1328,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			slot:           slot,
 		}); err != nil {
@@ -1346,6 +1341,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
 		targetNodes:    targetNodes,
 		slot:           slot,
@@ -1451,12 +1447,6 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -1481,6 +1471,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
 		targetNodes:    targetNodes,
 	}); err != nil {
@@ -1599,6 +1590,7 @@ type manualStart struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the start subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
@@ -1619,6 +1611,7 @@ func (a *API) startDAGRun(ctx context.Context, dag *ir.DAG, req manualStart) (*l
 		labels:         req.labels,
 		profileName:    req.profileName,
 		noReuse:        req.noReuse,
+		singleton:      req.singleton,
 		workerSelector: req.workerSelector,
 		targetNodes:    req.targetNodes,
 		scheduleTime:   req.slot.scheduleTimeOrEmpty(),
@@ -1739,6 +1732,7 @@ type startDAGRunOptions struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is a per-run override, passed to the start subprocess.
 	workerSelector map[string]string
 	// targetNodes is the run's node list, passed to the start subprocess.
@@ -1973,6 +1967,12 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    err.Error(),
+		}
+	}
+
+	if opts.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return nil, err
 		}
 	}
 
@@ -2269,14 +2269,27 @@ type enqueueRequest struct {
 	scheduleTime string
 }
 
+func hasEvaluatedParam(dag *ir.DAG) bool {
+	if dag == nil || len(dag.Params) == 0 {
+		return false
+	}
+	for _, def := range dag.ParamDefs {
+		if strings.TrimSpace(def.Eval) != "" && !slices.Contains(dag.DeferredParams, def.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest) error {
 	params, dagRunID := req.params, req.dagRunID
 	if err := launchParamsError(params); err != nil {
 		return err
 	}
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig: a.config.Paths.BaseConfig,
-		DAGsDir:    a.config.Paths.DAGsDir,
+		BaseConfig:    a.config.Paths.BaseConfig,
+		DAGsDir:       a.config.Paths.DAGsDir,
+		QueueOverride: req.queueOverride,
 	})
 	if err != nil {
 		return &Error{
@@ -2287,9 +2300,6 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 	}
 	if err := reapplyWorkerSelector(resolvedDAG, req.workerSelector); err != nil {
 		return err
-	}
-	if req.queueOverride != "" {
-		resolvedDAG.Queue = req.queueOverride
 	}
 	dag = resolvedDAG
 
@@ -2321,8 +2331,15 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 	if req.triggerType != ir.TriggerTypeUnknown {
 		triggerTypeStr = req.triggerType.String()
 	}
+	enqueueParams := params
+	if hasEvaluatedParam(dag) {
+		enqueueParams = strings.Join(spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+		if err := launchParamsError(enqueueParams); err != nil {
+			return err
+		}
+	}
 	opts := launcher.EnqueueOptions{
-		Params:         params,
+		Params:         enqueueParams,
 		DAGRunID:       dagRunID,
 		NameOverride:   req.nameOverride,
 		TriggerType:    triggerTypeStr,

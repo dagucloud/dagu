@@ -4132,6 +4132,18 @@ func TestResolveQueue(t *testing.T) {
 				opts:    []LoadOption{WithParams("DEVICE_ID=../escape")},
 				wantErr: ir.ErrQueueNameInvalidChars,
 			},
+			{
+				name: "WithQueueBypassesUnusedTemplate",
+				yaml: "params:\n  DEVICE_ID: default\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithParams("DEVICE_ID=foo/bar"), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name:    "WithQueueRejectsInvalidOverride",
+				yaml:    "queue: default\n",
+				opts:    []LoadOption{WithQueue("../bad")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dag, err := LoadYAML(context.Background(), []byte(tc.yaml), tc.opts...)

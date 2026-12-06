@@ -180,7 +180,28 @@ func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
 	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
 }
 
+func effectiveQueueReadsValues(ctx buildContext, baseDef, childSpec *dag) bool {
+	if ctx.opts.QueueOverride != "" {
+		return false
+	}
+	if childSpec != nil && childSpec.Queue != nil {
+		own, err := buildQueue(ctx, childSpec)
+		return err == nil && cmnvalue.HasAnyReference(own)
+	}
+	if baseDef != nil && baseDef.Queue != nil {
+		baseQueue, err := buildQueue(ctx, baseDef)
+		return err == nil && cmnvalue.HasAnyReference(baseQueue)
+	}
+	return false
+}
+
 func queueReadsValues(ctx buildContext, d *dag) bool {
+	if ctx.opts.QueueOverride != "" {
+		return false
+	}
+	if ctx.opts.Has(buildFlagBaseDefinition) {
+		return ctx.opts.Has(buildFlagBaseQueueReadsValues)
+	}
 	if d != nil && d.Queue != nil {
 		own, err := buildQueue(ctx, d)
 		return err == nil && cmnvalue.HasAnyReference(own)
