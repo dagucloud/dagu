@@ -329,8 +329,8 @@ func (s *ProjectStores) OpenDAGRepository(opts ...DAGRepositoryOption) (*persis.
 }
 
 // LibraryDAGRepository opens a repository of the library's DAG files alone,
-// loaded with the project's base config. It follows no symbolic link out of
-// the library. It fails while projects are off.
+// loaded with the project's base config and skills. It follows no symbolic
+// link out of the library. It fails while projects are off.
 func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
 	project := s
 	if s.project != nil {
@@ -342,6 +342,8 @@ func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
 	src := project.dags
 	src.paths = project.library.Paths
 	src.paths.DAGsDir = s.dags.library
+	// A library DAG runs with the project's skills.
+	src.loadDir = project.dags.paths.DAGsDir
 	src.library, src.project, src.owners = "", "", nil
 	// Renames and deletes of library DAGs move no scheduler record.
 	src.records = nil

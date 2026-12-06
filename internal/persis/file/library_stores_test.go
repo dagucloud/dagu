@@ -6,6 +6,7 @@ package file_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -15,9 +16,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/skill"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // libraryConfig is projectStoresConfig with a library holding etl.yaml.
@@ -186,4 +190,44 @@ func assertRunState(t *testing.T, readers sampleReaders, value string) {
 	entry, err := readers.state.Get(ctx, dagScopeState)
 	require.NoError(t, err)
 	assert.JSONEq(t, `"`+value+`"`, string(entry.Value))
+}
+
+// A project's library DAG store finds the library's DAGs alone, also where
+// the project has a DAG of the same name, and loads them with the
+// project's skills, as a library run in the project does.
+func TestLibraryDAGRepository(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "own.yaml"))
+	skillDir := filepath.Join(stores.Paths.DAGsDir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(skillDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, skill.FileName),
+		[]byte("---\nname: tone\ndescription: Voice\n---\nBe brief.\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "ask.yaml"), []byte(`steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      base_url: http://localhost:1
+      prompt: hi
+      skills: [tone]
+`), 0o600))
+
+	repo, err := stores.LibraryDAGRepository()
+	require.NoError(t, err)
+	etl, err := repo.GetMetadata(ctx, sampleDAG)
+	require.NoError(t, err)
+	library, err := filepath.EvalSymlinks(cfg.Paths.AltDAGsDir)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(library, sampleDAG+".yaml"), etl.Location)
+	_, err = repo.GetMetadata(ctx, "own")
+	require.Error(t, err)
+	ask, err := repo.GetDetails(ctx, "ask", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	require.Len(t, ask.Steps, 1)
+	require.NotNil(t, ask.Steps[0].LLM)
+	assert.Len(t, ask.Steps[0].LLM.Skills, 1)
 }

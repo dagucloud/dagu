@@ -91,6 +91,9 @@ type dagSource struct {
 	// by owners. Both are empty while projects are off.
 	project string
 	owners  *filedag.Owners
+	// loadDir is the DAG directory that loaded DAGs resolve skills against,
+	// when it is not paths.DAGsDir.
+	loadDir string
 }
 
 func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
@@ -130,10 +133,14 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	if err := dagStore.Initialize(); err != nil {
 		return nil, fmt.Errorf("initialize DAG definition store: %w", err)
 	}
+	loadDir := src.paths.DAGsDir
+	if src.loadDir != "" {
+		loadDir = src.loadDir
+	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
 		BaseConfigPath:         src.baseConfig,
 		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
-		DAGsDir:                src.paths.DAGsDir,
+		DAGsDir:                loadDir,
 		Calendars:              src.calendars,
 	}), nil
 }
