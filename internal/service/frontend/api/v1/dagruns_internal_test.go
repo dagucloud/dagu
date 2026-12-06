@@ -788,6 +788,42 @@ func TestGetSubDAGRunDetailsResolvesQueuedHumanTaskResumePending(t *testing.T) {
 	assert.Nil(t, withOutputs.Details.(openapiv1.GetSubDAGRunDetails200JSONResponse).DagRunDetails.HumanTaskResumePending)
 }
 
+// When status.ProcGroup is empty and the DAG's queue changed after an
+// admission was published, resolveHumanTaskResumePending must check the
+// attempt's saved DAG queue rather than the edited current DAG.
+func TestResolveHumanTaskResumePendingUsesSavedAttemptDAG(t *testing.T) {
+	t.Parallel()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	savedDAG := &ir.DAG{Name: "deploy", Queue: "old-queue", BaseConfigWorkspace: new("")}
+	editedDAG := &ir.DAG{Name: "deploy", Queue: "new-queue", BaseConfigWorkspace: new("")}
+
+	attempt, err := repository.CreateAttempt(t.Context(), savedDAG, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	status := ir.DAGRunStatus{
+		Name: savedDAG.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), Status: ir.Queued,
+		Resume: true, QueuedAt: "2026-10-22T01:02:03Z", ResumeAdmission: &ir.ResumeAdmission{ID: "adm-saved"},
+		Nodes: []*ir.Node{
+			{Step: ir.Step{ID: "review", Name: "review", HumanTask: &ir.HumanTaskConfig{Prompt: "Review"}}, Status: ir.NodeSucceeded, HumanTaskInput: json.RawMessage(`{"approved":true}`)},
+			{Step: ir.Step{Name: "after", Depends: []string{"review"}}, Status: ir.NodeNotStarted},
+		},
+	}
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
+
+	_, err = queueStore.EnsureRetryAdmission(t.Context(), savedDAG.ProcGroup(), queue.PriorityOf(&status), status.DAGRun(), queue.RetryAdmissionIdentity{
+		ID: status.ResumeAdmission.ID, AttemptID: status.AttemptID, AttemptKey: status.AttemptKey, QueuedAt: status.QueuedAt,
+	})
+	require.NoError(t, err)
+
+	a := &API{dagRunRepository: repository, queueStore: queueStore}
+	details := ToDAGRunDetails(status)
+	require.Equal(t, ptrOf(true), details.HumanTaskResumePending)
+	a.resolveHumanTaskResumePending(t.Context(), editedDAG, nil, &status, &details)
+	assert.Nil(t, details.HumanTaskResumePending)
+}
+
 func TestResumeApprovalStates(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

@@ -327,6 +327,30 @@ describe('RunActionsCluster', () => {
     expect(h.setDockTab).toHaveBeenCalledWith('actions', { user: true });
   });
 
+  it('leads a queued run with an unpublished approval resume to the Actions tab', () => {
+    setup({
+      ...details('running'),
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      approvalResumePending: true,
+      nodes: [],
+    } as unknown as ApiDAGRunDetails);
+    fireEvent.click(screen.getByRole('button', { name: 'Action required' }));
+    expect(h.setDockTab).toHaveBeenCalledWith('actions', { user: true });
+  });
+
+  it('hides Action required for a healthy queued run without pending approval resume', () => {
+    setup({
+      ...details('running'),
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      nodes: [],
+    } as unknown as ApiDAGRunDetails);
+    expect(
+      screen.queryByRole('button', { name: 'Action required' })
+    ).toBeNull();
+  });
+
   it('is absent for a workflow that never ran', () => {
     setup(null);
     expect(screen.queryByTestId('ww-run-actions')).toBeNull();

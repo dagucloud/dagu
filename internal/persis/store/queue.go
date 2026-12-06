@@ -193,7 +193,6 @@ func (s *QueueStore) retryAdmissionState(ctx context.Context, name string, prior
 	if !valid {
 		return queue.RetryAdmissionPresent, nil
 	}
-	s.cacheQueueIndexLocked(ctx, name, idx)
 	if idx.findItemOffset(itemID) >= 0 {
 		return queue.RetryAdmissionIndexed, nil
 	}

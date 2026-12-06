@@ -2669,7 +2669,7 @@ func (a *API) resolveHumanTaskResumePending(
 	if !humanTaskPending && !approvalCheck {
 		return
 	}
-	if dag == nil && status.ProcGroup == "" {
+	if status.ProcGroup == "" {
 		if attempt == nil && a.dagRunRepository != nil {
 			if found, err := a.dagRunRepository.FindAttempt(ctx, status.DAGRun()); err == nil {
 				attempt = found
@@ -2761,13 +2761,26 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 // GetSubDAGRunDetails implements api.StrictServerInterface.
 func (a *API) GetSubDAGRunDetails(ctx context.Context, request api.GetSubDAGRunDetailsRequestObject) (api.GetSubDAGRunDetailsResponseObject, error) {
 	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
-	dagStatus, err := withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
+	type subDetailsRead struct {
+		details    api.DAGRunDetails
+		visibleErr error
+	}
+	read, err := withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint:    "/dag-runs/{name}/{dagRunId}/sub/{subDAGRunId}",
 		dagName:     request.Name,
 		dagRunID:    request.DagRunId,
 		subDAGRunID: request.SubDAGRunId,
-	}, func(readCtx context.Context) (*ir.DAGRunStatus, error) {
-		return a.getReferencedDAGRunStatus(readCtx, root, request.SubDAGRunId, "")
+	}, func(readCtx context.Context) (subDetailsRead, error) {
+		dagStatus, err := a.getReferencedDAGRunStatus(readCtx, root, request.SubDAGRunId, "")
+		if err != nil {
+			return subDetailsRead{}, err
+		}
+		if visibleErr := a.requireDAGRunStatusVisible(readCtx, dagStatus); visibleErr != nil {
+			return subDetailsRead{visibleErr: visibleErr}, nil
+		}
+		details := ToDAGRunDetails(*dagStatus)
+		a.resolveHumanTaskResumePending(readCtx, nil, nil, dagStatus, &details)
+		return subDetailsRead{details: details}, nil
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -2784,13 +2797,11 @@ func (a *API) GetSubDAGRunDetails(ctx context.Context, request api.GetSubDAGRunD
 		}
 		return nil, dagRunLookupError(err, "sub dag-run ID %s not found for DAG %s", request.SubDAGRunId, request.Name)
 	}
-	if err := a.requireDAGRunStatusVisible(ctx, dagStatus); err != nil {
-		return nil, err
+	if read.visibleErr != nil {
+		return nil, read.visibleErr
 	}
-	details := ToDAGRunDetails(*dagStatus)
-	a.resolveHumanTaskResumePending(ctx, nil, nil, dagStatus, &details)
 	return &api.GetSubDAGRunDetails200JSONResponse{
-		DagRunDetails: details,
+		DagRunDetails: read.details,
 	}, nil
 }
 
@@ -5192,7 +5203,7 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		return DAGRunDetailsWithOutputs{}, err
 	}
 	type subRead struct {
-		status     *ir.DAGRunStatus
+		details    api.DAGRunDetails
 		outputs    *ir.DAGRunOutputs
 		outputsErr error
 		// visibleErr is kept out of the closure's error so it isn't wrapped
@@ -5207,15 +5218,17 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 	}, func(readCtx context.Context) (subRead, error) {
 		ref, dagStatus, err := a.getReferencedDAGRunStatusWithRef(readCtx, root, subDAGRunID, "")
 		if err != nil {
-			return subRead{status: dagStatus}, err
+			return subRead{}, err
 		}
 		// Check the child's visibility before reading its outputs, so a
 		// rejected read does no outputs I/O and logs nothing about the child.
 		if visibleErr := a.requireDAGRunStatusVisible(readCtx, dagStatus); visibleErr != nil {
 			return subRead{visibleErr: visibleErr}, nil
 		}
+		details := ToDAGRunDetails(*dagStatus)
+		a.resolveHumanTaskResumePending(readCtx, nil, nil, dagStatus, &details)
 		if !withOutputs || !dagStatus.Status.IsTerminal() {
-			return subRead{status: dagStatus}, nil
+			return subRead{details: details}, nil
 		}
 		runAttrs := []slog.Attr{
 			tag.DAG(name),
@@ -5234,10 +5247,10 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		}
 		if err != nil {
 			logOutputsError(readCtx, "Failed to find sub DAG run attempt for outputs", err, runAttrs...)
-			return subRead{status: dagStatus, outputsErr: err}, nil
+			return subRead{details: details, outputsErr: err}, nil
 		}
 		outputs, outputsErr := readAttemptOutputs(readCtx, attempt, runAttrs...)
-		return subRead{status: dagStatus, outputs: outputs, outputsErr: outputsErr}, nil
+		return subRead{details: details, outputs: outputs, outputsErr: outputsErr}, nil
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -5254,11 +5267,9 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		return DAGRunDetailsWithOutputs{}, read.visibleErr
 	}
 
-	details := ToDAGRunDetails(*read.status)
-	a.resolveHumanTaskResumePending(ctx, nil, nil, read.status, &details)
 	return DAGRunDetailsWithOutputs{
 		Details: api.GetSubDAGRunDetails200JSONResponse{
-			DagRunDetails: details,
+			DagRunDetails: read.details,
 		},
 		Outputs:    read.outputs,
 		OutputsErr: read.outputsErr,

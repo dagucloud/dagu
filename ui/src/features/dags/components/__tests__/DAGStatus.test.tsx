@@ -378,6 +378,18 @@ describe('DAGStatus', () => {
         {
           ...pendingRun,
           status: Status.Queued,
+          approvalResumePending: true,
+        },
+        'local',
+        true
+      )
+    );
+    expect(screen.getByRole('button', { name: 'Retry resume' })).toBeVisible();
+    rerender(
+      dagStatusView(
+        {
+          ...pendingRun,
+          status: Status.Queued,
           approvalResumePending: undefined,
         },
         'local',
