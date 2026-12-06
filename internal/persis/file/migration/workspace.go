@@ -219,9 +219,9 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 			if raw.label == "" {
 				continue
 			}
-			i := slices.IndexFunc(workspaces, func(ws string) bool {
-				return strings.EqualFold(raw.label, workspaceLabel+"="+ws)
-			})
+			// The loader reads label values in lower case and names a
+			// workspace by exactly that value.
+			i := slices.Index(workspaces, strings.TrimPrefix(strings.ToLower(raw.label), workspaceLabel+"="))
 			if i < 0 {
 				unloaded[path] = raw.label
 				continue

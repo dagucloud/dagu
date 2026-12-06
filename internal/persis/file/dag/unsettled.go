@@ -66,17 +66,8 @@ func (o *Owners) unsettledOwner(ctx context.Context, path string, labelled bool)
 	if !labelled {
 		dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
-			// As a listing does, a label that names the workspace a
-			// project was made from is no longer the recorded one.
-			name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-			if state == workspace.WorkspaceLabelMissing {
+			if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
 				return owner, nil
-			}
-			if state == workspace.WorkspaceLabelValid {
-				placed, err := o.migratedFrom(ctx)
-				if err != nil || placed[name] {
-					return owner, err
-				}
 			}
 		}
 	}
@@ -133,15 +124,11 @@ func unsettledLoadError(target, label string) error {
 }
 
 // unsettledFilter leaves out of one listing of a store the files that the
-// caller may not read. Migration records no file whose label names exactly
-// the workspace a project was made from, so the filter reads the registry
-// once and looks up the records of the other labelled files alone. It
+// caller may not read. It looks up the record of each labelled file by its
+// path alone, and finds the file's owner only for a recorded file. It
 // decides once per listing whether the caller is fallback-only.
 type unsettledFilter struct {
 	store *Store
-	// placed holds the workspace names the registered projects were made
-	// from, once read.
-	placed map[string]bool
 	// fallback holds the answer of Owners.fallbackOnly, once asked.
 	fallback *bool
 }
@@ -155,20 +142,18 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	}
 	// A file that does not build may have lost its labels in the index, so
 	// its record still applies until it builds without a workspace label.
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelMissing && len(dag.BuildErrors) == 0 {
+	if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing &&
+		len(dag.BuildErrors) == 0 {
 		return false, "", nil
 	}
-	if state == workspace.WorkspaceLabelValid {
-		placed, err := f.placedLabels(ctx)
-		if err != nil {
-			return false, "", err
-		}
-		if placed[label] {
-			return false, "", nil
-		}
+	real, err := resolveExisting(dag.Location)
+	if err != nil {
+		return false, "", err
 	}
-	owner, _, err := scope.owners.of(ctx, dag.Location, true)
+	if label, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real); err != nil || label == "" {
+		return false, "", err
+	}
+	owner, _, err := scope.owners.of(ctx, real, true)
 	if err != nil {
 		return false, "", err
 	}
@@ -190,37 +175,4 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	default:
 		return access == unsettledHidden, "", nil
 	}
-}
-
-// placedLabels returns the workspace names the registered projects were
-// made from.
-func (f *unsettledFilter) placedLabels(ctx context.Context) (map[string]bool, error) {
-	if f.placed != nil {
-		return f.placed, nil
-	}
-	placed, err := f.store.project.owners.migratedFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	f.placed = placed
-	return placed, nil
-}
-
-// migratedFrom returns the workspace names the registered projects were
-// made from.
-func (o *Owners) migratedFrom(ctx context.Context) (map[string]bool, error) {
-	placed := map[string]bool{}
-	if o.registry == nil {
-		return placed, nil
-	}
-	projects, err := o.registry.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range projects {
-		if p.MigratedFrom != "" {
-			placed[p.MigratedFrom] = true
-		}
-	}
-	return placed, nil
 }

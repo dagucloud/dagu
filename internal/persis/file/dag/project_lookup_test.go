@@ -359,6 +359,14 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 	require.Len(t, services, 1, "the blocked typo is left out for every caller")
 	assert.Equal(t, "gone", services[0].ID)
 
+	// A label that now names a project keeps the record until the file
+	// moves into that project.
+	require.NoError(t, os.WriteFile(typo, []byte("labels:\n  - workspace: weather\n"+projectDAG), 0o600))
+	_, err = store.Get(t.Context(), "typo")
+	assert.ErrorContains(t, err, "does not load")
+	_, issues := listed(t.Context())
+	assert.Len(t, issues, 1)
+
 	// A file that does not build keeps its record.
 	require.NoError(t, os.WriteFile(gone, []byte("labels:\n  - workspace: gone\ntimeout_sec: abc\n"+projectDAG), 0o600))
 	names, _ = listed(fallbackOnly)
@@ -367,7 +375,7 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 	for _, path := range []string{typo, gone} {
 		writeDAG(t, path)
 	}
-	names, issues := listed(fallbackOnly)
+	names, issues = listed(fallbackOnly)
 	assert.ElementsMatch(t, []string{"gone", "plain", "typo"}, names)
 	assert.Empty(t, issues)
 	for _, target := range []string{"gone", "typo", typo} {
