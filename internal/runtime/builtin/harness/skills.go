@@ -184,27 +184,38 @@ func resolveSkillInstaller(workDir string, envs map[string]string) (string, erro
 	return resolveBinaryPath("npx", workDir, envs)
 }
 
-// skillGitEnvironment prevents Git commands (including the installer's Git
-// subprocesses) from operating on the workflow's repository rather than staging.
-func skillGitEnvironment(env []string) []string {
-	filtered := make([]string, 0, len(env))
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		switch strings.ToUpper(key) {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-			"GIT_QUARANTINE_PATH", "GIT_NAMESPACE", "GIT_PREFIX",
-			"GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
-			"GIT_REPLACE_REF_BASE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
-			continue
+// skillInstallerEnvironment lists what the installer and Git need to reach
+// the network and their caches. Workflow variables and secrets stay out: npx
+// resolves the installer's dependencies at run time. Leaving out GIT_* also
+// keeps Git away from the workflow's repository.
+var skillInstallerEnvironment = map[string]bool{
+	"ALL_PROXY": true, "APPDATA": true, "COMSPEC": true, "GIT_SSL_CAINFO": true,
+	"HOME": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "LANG": true,
+	"LOCALAPPDATA": true, "NODE_EXTRA_CA_CERTS": true, "NO_PROXY": true,
+	"PATHEXT": true, "PROGRAMDATA": true, "SSL_CERT_DIR": true, "SSL_CERT_FILE": true,
+	"SYSTEMROOT": true, "TEMP": true, "TMP": true, "TMPDIR": true,
+	"USERPROFILE": true, "WINDIR": true, "XDG_CACHE_HOME": true, "XDG_CONFIG_HOME": true,
+}
+
+// skillInstallerEnv returns the allowed entries of envs, with binDir (if any)
+// first on PATH and the installer's usage reporting turned off.
+func skillInstallerEnv(envs map[string]string, binDir string) []string {
+	env := make([]string, 0, len(skillInstallerEnvironment)+3)
+	for key, value := range envs {
+		normalized := strings.ToUpper(key)
+		if skillInstallerEnvironment[normalized] || strings.HasPrefix(normalized, "LC_") ||
+			strings.HasPrefix(normalized, "NPM_CONFIG_") {
+			env = append(env, key+"="+value)
 		}
-		if strings.HasPrefix(strings.ToUpper(key), "GIT_CONFIG_KEY_") ||
-			strings.HasPrefix(strings.ToUpper(key), "GIT_CONFIG_VALUE_") {
-			continue
-		}
-		filtered = append(filtered, entry)
 	}
-	return filtered
+	pathValue := envPathValue(envs)
+	if pathValue == "" {
+		pathValue = os.Getenv("PATH")
+	}
+	if binDir != "" {
+		pathValue = binDir + string(os.PathListSeparator) + pathValue
+	}
+	return append(env, "PATH="+pathValue, "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1")
 }
 
 func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent string, skill ir.HarnessSkill, envs map[string]string) error {
@@ -236,14 +247,8 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 
 	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
 	cmd.Dir = staging
-	cmd.Env = runtime.AllEnvs(ctx)
-	// Preserve the installed Node/npm package layout for npx's children too.
-	cmd.Env = skillGitEnvironment(cmd.Environ())
-	pathValue := envPathValue(envs)
-	if pathValue == "" {
-		pathValue = os.Getenv("PATH")
-	}
-	cmd.Env = append(cmd.Env, "PATH="+filepath.Dir(npx)+string(os.PathListSeparator)+pathValue)
+	// npx's directory comes first so its children use the same Node and npm.
+	cmd.Env = skillInstallerEnv(envs, filepath.Dir(npx))
 	// ManagedProcess owns cancellation of the whole process group.
 	cmd.Cancel = nil
 	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
@@ -277,11 +282,11 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 // repository. A branch cannot substitute for a tag, and a SHA-shaped ref cannot
 // silently substitute different content for a full commit pin.
 func (e *harnessExecutor) checkoutSkillRevision(ctx context.Context, git, remote, revision, checkout string) error {
+	env := skillInstallerEnv(runtime.AllEnvsMap(ctx), "")
 	run := func(stdout io.Writer, args ...string) error {
 		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and revision are validated by the caller.
 		cmd.Dir = checkout
-		cmd.Env = runtime.AllEnvs(ctx)
-		cmd.Env = skillGitEnvironment(cmd.Environ())
+		cmd.Env = env
 		cmd.Cancel = nil
 		return e.runSkillCommand(ctx, cmd, stdout)
 	}

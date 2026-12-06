@@ -247,7 +247,12 @@ func TestCheckoutSkillCommit(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(git, args...)
 		cmd.Dir = repo
-		cmd.Env = skillGitEnvironment(cmd.Environ())
+		// Keep an inherited GIT_DIR (as in a Git hook) away from the fixture.
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
+				cmd.Env = append(cmd.Env, entry)
+			}
+		}
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", out)
 		return strings.TrimSpace(string(out))
@@ -344,13 +349,20 @@ func TestResolveSkillInstallerUsesPackageEntrypoint(t *testing.T) {
 	require.Equal(t, target, got)
 }
 
-func TestSkillGitEnvironment(t *testing.T) {
+// The installer resolves npm dependencies at run time, so it receives only
+// host and network settings, never workflow variables or secrets.
+func TestSkillInstallerEnv(t *testing.T) {
 	t.Parallel()
-	input := []string{"PATH=/bin", "GIT_DIR=/project/.git", "GIT_WORK_TREE=/project", "GIT_COMMON_DIR=/project/.git",
-		"GIT_INDEX_FILE=/project/index", "GIT_OBJECT_DIRECTORY=/project/objects", "GIT_ALTERNATE_OBJECT_DIRECTORIES=/other",
-		"git_dir=/lowercase", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.worktree",
-		"GIT_CONFIG_VALUE_0=/project", "GIT_SSH_COMMAND=ssh"}
-	require.Equal(t, []string{"PATH=/bin", "GIT_SSH_COMMAND=ssh"}, skillGitEnvironment(input))
+	sep := string(os.PathListSeparator)
+	envs := map[string]string{
+		"PATH": "/usr/bin", "HOME": "/home/dagu", "https_proxy": "http://proxy:3128",
+		"npm_config_registry": "https://npm.example", "API_TOKEN": "secret",
+		"GIT_DIR": "/project/.git", "DAG_RUN_ID": "run-1",
+	}
+	require.ElementsMatch(t, []string{
+		"HOME=/home/dagu", "https_proxy=http://proxy:3128", "npm_config_registry=https://npm.example",
+		"PATH=/opt/node/bin" + sep + "/usr/bin", "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1",
+	}, skillInstallerEnv(envs, "/opt/node/bin"))
 }
 
 func TestSkillWorkingDirectory(t *testing.T) {
