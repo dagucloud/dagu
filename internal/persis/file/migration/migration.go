@@ -590,9 +590,6 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 	if err := checkPlan(moves); err != nil {
 		return planFile{}, err
 	}
-	if err := held(); err != nil {
-		return planFile{}, err
-	}
 	plan = planFile{Version: version, Moves: moves}
 	if version == firstPlanVersion {
 		fromV2, err := m.heldV2State(ctx, plan, true)
@@ -600,6 +597,9 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 			return planFile{}, err
 		}
 		plan.FromV2 = &fromV2
+	}
+	if err := held(); err != nil {
+		return planFile{}, err
 	}
 	if err := m.journal.writePlan(plan); err != nil {
 		return planFile{}, err
