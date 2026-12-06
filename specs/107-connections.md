@@ -168,7 +168,8 @@ Implemented so far:
   `GET /connection-providers` and the gallery drawn from it.
 - The provider `model` with the grants `api_key` and `none`, in the API,
   the CLI's `add model` and `rotate`, admission, the broker, and the model
-  gateway of a local run, as the Status of
+  gateway of a local run and, in the coordinator, of a run on a worker,
+  as the Status of
   [Spec 093](093-model-connections.md#status) states.
   `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`

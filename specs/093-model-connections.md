@@ -39,10 +39,12 @@ Implemented so far:
   for `chat.completion`. Each connection that a chat step uses is a
   declared connection of Spec 107 with the consumer `chat.completion`, so
   admission and the editor check it, and the DAG uses the consumer `model`
-  of Spec 094 [Version Check](094-ai-gateway.md#version-check), which no
-  worker reports yet, so no worker gets such a run. In a local run, the
-  step sends its model requests through the gateway of Spec 094
-  [Local Mode](094-ai-gateway.md#local-mode), in the protocol that
+  of Spec 094 [Version Check](094-ai-gateway.md#version-check), so only a
+  worker that reports it gets such a run. In a local run, the step sends
+  its model requests through the gateway of Spec 094
+  [Local Mode](094-ai-gateway.md#local-mode), and on a worker through the
+  gateway in the coordinator over [The RPC](094-ai-gateway.md#the-rpc),
+  in the protocol that
   [Choosing the Protocol](#choosing-the-protocol) gives: the
   [Model Traffic](#model-traffic) rules apply, `allowed_models` included,
   and a failure names the connection and the reason of Spec 094. The
@@ -64,9 +66,8 @@ Implemented so far:
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the step keys of `agent.run` and
-`harness.run`, model requests of a step on a worker,
-[Adapters](#adapters), [Policy](#policy), the gateway of Spec 094 beyond
-its local mode for `chat.completion`,
+`harness.run`, [Adapters](#adapters), [Policy](#policy), the gateway
+of Spec 094 beyond `chat.completion`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
