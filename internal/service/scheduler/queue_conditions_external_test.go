@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -304,7 +305,8 @@ func TestQueueProcessorRecordsDAGSnapshotUnavailableCondition(t *testing.T) {
 
 	f := newQueueConditionFixture(t, config.ExecutionModeDistributed, nil)
 	f.enqueueRun("waiting-run", nil)
-	f.dagRunRepository.failReadDAG("waiting-run", errors.New("snapshot read failed"))
+	// A read error of the file system may pass, so the run waits.
+	f.dagRunRepository.failReadDAG("waiting-run", &fs.PathError{Op: "read", Path: "dag.json", Err: errors.New("snapshot read failed")})
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 

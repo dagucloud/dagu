@@ -5,7 +5,6 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1346,11 +1345,11 @@ func (d *queueDispatcher) failQueuedRunBeforeStartup(
 }
 
 // dagSnapshotBroken reports a DAG snapshot read error that no retry fixes:
-// the snapshot is gone, or it does not decode.
+// the snapshot is gone, or it was read and does not decode. An error of
+// the file system otherwise may pass.
 func dagSnapshotBroken(err error) bool {
-	var syntax *json.SyntaxError
-	var typ *json.UnmarshalTypeError
-	return errors.Is(err, fs.ErrNotExist) || errors.As(err, &syntax) || errors.As(err, &typ)
+	var pathErr *fs.PathError
+	return errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pathErr)
 }
 
 func shouldRecordStartupCondition(err error) bool {

@@ -167,9 +167,15 @@ func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.
 // as a run of the project with the given ID, keeping its place in line. It
 // returns false when the item is there already.
 func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (bool, error) {
+	_, created, err := s.restoreItem(ctx, name, item, projectID, originID)
+	return created, err
+}
+
+// restoreItem is restore, also returning the ID the item has in s.
+func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (string, bool, error) {
 	from, ok := item.(*queueItem)
 	if !ok || from.dataErr != nil {
-		return false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
+		return "", false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,22 +196,22 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 			Admission: from.admission, Project: projectID, Origin: originID + "/" + from.id,
 		})
 		if err != nil {
-			return false, fmt.Errorf("queue store: encode item: %w", err)
+			return "", false, fmt.Errorf("queue store: encode item: %w", err)
 		}
 		recordID := queueRecordID(name, itemID)
 		err = s.col.Create(ctx, &persis.Record{ID: recordID, Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt})
 		created := err == nil
 		if err != nil && !errors.Is(err, persis.ErrConflict) {
-			return false, err
+			return "", false, err
 		}
 		if !created {
 			mine, err := s.holdsRestored(ctx, recordID, from, projectID)
 			if err != nil {
-				return false, err
+				return "", false, err
 			}
 			if !mine {
 				if from.admission != nil {
-					return false, fmt.Errorf("queue store: item %s of another run holds the ID of a resumed run's item", itemID)
+					return "", false, fmt.Errorf("queue store: item %s of another run holds the ID of a resumed run's item", itemID)
 				}
 				continue
 			}
@@ -215,11 +221,11 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 		// it costs one write however many items move, where updating it
 		// would rewrite it whole for each.
 		if err := s.dropQueueIndexLocked(ctx, name); err != nil {
-			return false, fmt.Errorf("queue store: reindex queue %s: %w", name, err)
+			return "", false, fmt.Errorf("queue store: reindex queue %s: %w", name, err)
 		}
-		return created, nil
+		return itemID, created, nil
 	}
-	return false, fmt.Errorf("queue store: could not allocate unique item ID for dag-run %q", from.dagRun.ID)
+	return "", false, fmt.Errorf("queue store: could not allocate unique item ID for dag-run %q", from.dagRun.ID)
 }
 
 // holdsRestored reports whether the record recordID is from, restored as a
@@ -507,6 +513,11 @@ func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
 // backlog rewrites each queue's index once rather than once per item.
 func (v *projectQueues) moveItems(ctx context.Context, name string, items []*queueItem, from, to *QueueStore, project string) (int, error) {
 	moved := make([]string, 0, len(items))
+	type indexed struct {
+		priority queue.QueuePriority
+		id       string
+	}
+	var copies []indexed
 	var err error
 	for _, item := range items {
 		if item.dataErr != nil {
@@ -514,11 +525,30 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 				tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
 			continue
 		}
-		if _, err = to.restore(ctx, name, item, project, v.project); err != nil {
-			err = fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, err)
+		id, _, restoreErr := to.restoreItem(ctx, name, item, project, v.project)
+		if restoreErr != nil {
+			err = fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, restoreErr)
 			break
 		}
 		moved = append(moved, item.id)
+		copies = append(copies, indexed{priority: item.priority, id: id})
+	}
+	// Another process may publish an index it built before the copies
+	// existed; adding them to the index read now, in one write, keeps them
+	// in it before their sources go.
+	if len(copies) > 0 {
+		to.mu.Lock()
+		indexErr := to.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
+			changed := false
+			for _, c := range copies {
+				changed = idx.append(c.priority, c.id) || changed
+			}
+			return changed
+		})
+		to.mu.Unlock()
+		if indexErr != nil {
+			return 0, errors.Join(err, fmt.Errorf("queue store: index moved items of queue %s: %w", name, indexErr))
+		}
 	}
 	// A copy whose source stays is recognised by its origin when moved
 	// again.
