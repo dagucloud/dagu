@@ -605,6 +605,15 @@
           return address;
         }
 
+        // leaveRun forgets the run on screen when a view without one replaces
+        // it, so no control or late read acts on it. The server stays, for a
+        // list read from it.
+        function leaveRun() {
+          displayedRun = null;
+          latestRun = null;
+          runIdentity = runIdentity.server ? { server: runIdentity.server } : {};
+        }
+
         // sameRun reports whether two addresses name the same run on the same
         // server.
         function sameRun(a, b) {
@@ -847,6 +856,7 @@
 
         function renderRunList(items) {
           const runs = Array.isArray(items) ? items : [];
+          leaveRun();
           elements.runName.textContent = "Recent runs";
           elements.runID.textContent = "";
           elements.status.classList.add("hidden");
@@ -1109,6 +1119,7 @@
             return;
           }
 
+          leaveRun();
           elements.eyebrow.textContent = "Dagu";
           elements.runName.textContent = "Dagu result";
           elements.runID.textContent = "";

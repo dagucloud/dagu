@@ -647,6 +647,52 @@ describe('run inspector', () => {
     expect(inspector.log()).not.toBe('infra log');
   });
 
+  // A run list replaces the run on screen, so no late read brings back
+  // Stop for that run.
+  it('offers no Stop for a run that a list replaced', async () => {
+    const infra = `${runURI}?project=infra`;
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (_method, params) => {
+        later.inspector?.notify('ui/notifications/tool-result', {
+          structuredContent: {
+            target: 'runs',
+            data: { items: [{ name: 'etl', statusLabel: 'running' }] },
+          },
+        });
+        return {
+          contents: [
+            {
+              uri: String(params?.uri),
+              text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: infra,
+        data: { ...normalizedRun('running'), uri: infra, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.title()).toBe('Recent runs'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.log()).not.toBe('infra log');
+    inspector.click('stop');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      inspector.calls().filter((call) => call.params?.name === 'dagu_execute')
+    ).toHaveLength(0);
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
