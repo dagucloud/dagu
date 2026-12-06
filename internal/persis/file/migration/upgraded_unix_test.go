@@ -59,11 +59,30 @@ func TestUpgradedFromV2PathWithPatternCharacters(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), `dagu\[prod]`)
 	cfg := v2Install(root)
-	writeFile(t, filepath.Join(cfg.Paths.UsersDir, "u1.json"))
+	addUser(t, cfg)
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
 	upgraded, err := UpgradedFromV2(cfg)
 	require.NoError(t, err)
 	assert.True(t, upgraded)
+}
+
+// A workspaces directory that is a link to a directory that cannot be read
+// does not stop the migration.
+func TestRunWithUnreadableLinkedWorkspaces(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permissions")
+	}
+	root := t.TempDir()
+	cfg := v2Install(root)
+	locked := filepath.Join(t.TempDir(), "workspaces")
+	require.NoError(t, os.MkdirAll(locked, 0o750))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.Paths.WorkspacesDir), 0o750))
+	require.NoError(t, os.Symlink(locked, cfg.Paths.WorkspacesDir))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 }

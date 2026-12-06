@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,22 +26,29 @@ func TestUpgradedFromV2(t *testing.T) {
 		name  string
 		files []string
 		dirs  []string
-		kill  bool
-		want  bool
+		// records adds a user, an API key, and a workspace through their
+		// stores, as v2 kept them.
+		records func(t *testing.T, cfg *config.Config)
+		kill    bool
+		want    bool
 	}{
 		{name: "Fresh", want: false},
 		// An empty directory a release creates before migrating is no state.
 		{name: "EmptyRunDirectory", dirs: []string{"data/dag-runs/etl"}, want: false},
 		// A v2 workspace alone, which a later delete of its project
 		// leaves no trace of, marks the upgrade.
-		{name: "WorkspaceOnly", files: []string{"data/workspaces/billing.json"}, want: true},
+		{name: "WorkspaceOnly", records: addWorkspace, want: true},
 		{name: "V2State", files: []string{"data/dag-runs/etl/2026/01/02/run_1/status.jsonl"}, want: true},
 		{name: "Resumed", files: []string{
 			"data/dag-runs/etl/2026/01/02/run_1/status.jsonl",
 			"data/dag-runs/etl/2026/01/02/run_2/status.jsonl",
 			"logs/etl/run_1.log",
 		}, kill: true, want: true},
-		{name: "UsersOnly", files: []string{"data/users/u1.json"}, want: true},
+		{name: "UsersOnly", records: addUser, want: true},
+		{name: "APIKeysOnly", records: addAPIKey, want: true},
+		// A file that is no record, such as a backup that does not decode
+		// or an empty object, is no state.
+		{name: "StrayRecordFiles", files: []string{"data/users/backup.json", "data/apikeys/old.json"}, want: false},
 		// A placeholder a deployment adds is no record.
 		{name: "Placeholder", files: []string{"data/users/.gitkeep", "data/users/README.md"}, want: false},
 		// A directory with a record's name is no record.
@@ -52,6 +63,9 @@ func TestUpgradedFromV2(t *testing.T) {
 			}
 			for _, rel := range tc.dirs {
 				require.NoError(t, os.MkdirAll(filepath.Join(root, rel), 0o750))
+			}
+			if tc.records != nil {
+				tc.records(t, cfg)
 			}
 			upgraded, err := UpgradedFromV2(cfg)
 			require.NoError(t, err)
@@ -69,4 +83,27 @@ func TestUpgradedFromV2(t *testing.T) {
 			assert.Equal(t, tc.want, upgraded)
 		})
 	}
+}
+
+func addUser(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	users, err := persisfile.NewServerStores(cfg).UserStore()
+	require.NoError(t, err)
+	require.NoError(t, users.Create(context.Background(), auth.NewUser("alice", "hash", auth.RoleViewer)))
+}
+
+func addAPIKey(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	keys, err := persisfile.NewServerStores(cfg).APIKeyStore()
+	require.NoError(t, err)
+	key, err := auth.NewAPIKey("ci", "", auth.RoleViewer, "hash", "dagu_ci", "admin")
+	require.NoError(t, err)
+	require.NoError(t, keys.Create(context.Background(), key))
+}
+
+func addWorkspace(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	workspaces, err := persisfile.NewServerStores(cfg).WorkspaceStore()
+	require.NoError(t, err)
+	require.NoError(t, workspaces.Create(context.Background(), workspace.NewWorkspace("billing", "")))
 }

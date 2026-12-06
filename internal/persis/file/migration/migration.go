@@ -29,10 +29,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -142,10 +144,10 @@ type Migrator struct {
 	// fromV2 reports that the data directory held v2 state. Only the
 	// process that holds the lock sets it.
 	fromV2 bool
-	// recordDirs are the directories of the users, API keys, and v2
-	// workspaces, which hold records only when an install ran before
-	// migration starts.
-	recordDirs []string
+	// hasV2Records reports whether a user, API key, or v2 workspace that
+	// its store can read exists, which only an install that ran before
+	// holds when migration starts.
+	hasV2Records func(context.Context) bool
 
 	mu       sync.Mutex
 	progress Progress
@@ -208,7 +210,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
 
-		recordDirs: []string{cfg.Paths.UsersDir, cfg.Paths.APIKeysDir, cfg.Paths.WorkspacesDir},
+		hasV2Records: v2RecordsReader(cfg),
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -322,7 +324,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		// The plan of the default project's state, also one a killed
 		// attempt recorded, shows whether v2 left state here.
 		if plan.Version == firstPlanVersion && !m.fromV2 {
-			if m.fromV2, err = m.heldV2State(plan); err != nil {
+			if m.fromV2, err = m.heldV2State(ctx, plan); err != nil {
 				return err
 			}
 		}
@@ -730,25 +732,9 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 // migration started: a file that plan moves, or a user, API key, or v2
 // workspace, which a fresh install creates only after migration. An empty
 // directory is no state.
-func (m *Migrator) heldV2State(plan planFile) (bool, error) {
-	for _, dir := range m.recordDirs {
-		if dir == "" {
-			continue
-		}
-		// A record is a JSON file; anything else a deployment put there,
-		// such as a README, is not.
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, fmt.Errorf("check for records in %s: %w", dir, err)
-		}
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".json") && isRecordFile(filepath.Join(dir, entry.Name())) {
-				return true, nil
-			}
-		}
+func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error) {
+	if m.hasV2Records(ctx) {
+		return true, nil
 	}
 	for _, mv := range plan.Moves {
 		for _, path := range []string{mv.From, mv.To} {
@@ -760,14 +746,32 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 	return false, nil
 }
 
-// isRecordFile reports whether path is a regular file that is not hidden,
-// following a link.
-func isRecordFile(path string) bool {
-	if strings.HasPrefix(filepath.Base(path), ".") {
-		return false
+// v2RecordsReader returns a check for a user, API key, or v2 workspace in
+// the stores of cfg. Only a record the store reads counts; a stray or
+// unreadable file, or a store that cannot open, counts as none, so the
+// check never stops migration.
+func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		server := persisfile.NewServerStores(cfg)
+		if cfg.Paths.UsersDir != "" {
+			if users, err := server.UserStore(); err == nil {
+				list, err := users.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(u *auth.User) bool { return u.ID != "" && u.Username != "" }) {
+					return true
+				}
+			}
+		}
+		if cfg.Paths.APIKeysDir != "" {
+			if keys, err := server.APIKeyStore(); err == nil {
+				list, err := keys.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(k *auth.APIKey) bool { return k.ID != "" && k.Name != "" }) {
+					return true
+				}
+			}
+		}
+		workspaces, err := v2Workspaces(ctx, cfg)
+		return err == nil && len(workspaces) > 0
 	}
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 // errFileFound stops a walk at the first file.
