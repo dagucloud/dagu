@@ -464,7 +464,7 @@ describe('run inspector', () => {
 
     inspector.click('stop');
     await vi.waitFor(() => expect(inspector.calls()).not.toHaveLength(0));
-    expect(inspector.calls()[0].params).toEqual({
+    expect(inspector.calls()[0]?.params).toEqual({
       name: 'dagu_execute',
       arguments: {
         action: 'stop',

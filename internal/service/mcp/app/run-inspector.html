@@ -883,10 +883,14 @@
             setMessage("The selected run did not provide a valid resource URI.", true);
             return;
           }
+          // The run read is the one this URI names, whatever a call names while
+          // the read is pending.
+          const reading = { ...runIdentity };
           setBusy(true);
           try {
-            const data = await readData(runIdentity.runUri);
+            const data = await readData(reading.runUri);
             renderRun(data?.dagRunDetails || data);
+            displayedRun = { ...displayedRun, ...reading };
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
           } finally {
