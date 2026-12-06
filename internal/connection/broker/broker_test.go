@@ -302,6 +302,12 @@ func TestModelKeyFails(t *testing.T) {
 			wantErr: "key_rejected",
 		},
 		{
+			// A status of a newer binary, read after a downgrade.
+			name:    "UnknownStatus",
+			update:  func(st *connection.TokenState) { st.Status = "suspended" },
+			wantErr: `connection "model": unknown status "suspended"`,
+		},
+		{
 			name:    "KeyMissing",
 			update:  func(st *connection.TokenState) { st.ModelCredential.Key = "" },
 			wantIs:  []error{broker.ErrKeyMissing},

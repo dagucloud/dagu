@@ -295,10 +295,12 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 // part of Source, so no step and no worker reaches it: only the gateway
 // of a process with the connection store calls it.
 //
-// It fails with ErrReconnectRequired while conn is pending or needs a
-// reconnect, with ErrKeyMissing for the api_key grant without a key, and
-// when a base URL is not on one of conn's bound hosts. A connection of
-// another provider fails with connection.ErrNotModelConnection.
+// It hands out a key only while conn is connected: it fails with
+// ErrReconnectRequired while conn is pending or needs a reconnect, and
+// fails for a status it does not know. It also fails with ErrKeyMissing
+// for the api_key grant without a key, and when a base URL is not on one
+// of conn's bound hosts. A connection of another provider fails with
+// connection.ErrNotModelConnection.
 func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
 	if err := modelConnection(conn); err != nil {
 		return ModelKey{}, err
@@ -313,6 +315,10 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 		return ModelKey{}, reconnectRequired(conn, "the connection was never connected")
 	case connection.TokenStatusNeedsReconnect:
 		return ModelKey{}, needsReconnect(conn, state.StatusReason)
+	default:
+		// A status this build does not know, such as one a newer binary
+		// wrote, hands out no key.
+		return ModelKey{}, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
 	}
 	cred := state.ModelCredential
 	switch {
