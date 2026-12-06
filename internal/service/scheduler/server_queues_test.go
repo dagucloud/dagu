@@ -179,7 +179,10 @@ func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	launching := f.writeRun("weather", "run-1", ir.Queued)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: launching})
+	// An earlier scheduler admitted it, longer ago than a hand-off is held.
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
+		ProjectID: "weather", DAGRun: launching, AdmittedAt: time.Now().Add(-time.Hour),
+	})
 	require.NoError(t, err)
 	require.True(t, ok)
 	handle, err := f.projects["weather"].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
@@ -216,4 +219,39 @@ func TestServerQueueSkipsAdmittedItem(t *testing.T) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the free slot admits the next run")
 	assert.Equal(t, ir.Running, f.status("weather", running))
+}
+
+// A run just handed to a worker keeps its slot while the coordinator's
+// task may not show in the scheduler's dispatch index yet.
+func TestServerQueueKeepsSlotOfHandedOffRun(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	handedOff := f.writeRun("weather", "run-1", ir.Queued)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: handedOff})
+	require.NoError(t, err)
+	require.True(t, ok)
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Queued, f.status("", waiting), "the handed-off run holds the only slot")
+	require.Len(t, f.admitted(), 1)
+}
+
+// With queues disabled, no queue is shared, so a project's processor
+// drains a queue config.yaml still names from the project's own store.
+func TestProjectProcessorListsOwnQueues(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
+	view := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "local"))), nil)
+	require.NoError(t, view.Enqueue(ctx, sharedQueue, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef("etl", "run-1")))
+	processor := NewQueueProcessor(view, nil, nil, nil,
+		config.Queues{Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 1}}})
+	processor.sharedElsewhere = true
+
+	names, err := processor.listQueues(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{sharedQueue}, names)
 }

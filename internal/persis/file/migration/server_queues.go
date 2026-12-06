@@ -135,7 +135,8 @@ func moveServerQueue(
 	// resumed attempt gives a shared run's next item to the next project,
 	// and an item it copied but did not remove is only removed.
 	given := make(map[ir.DAGRunRef]map[string]bool)
-	copied := make(map[string]bool)
+	// copied holds, by copyKey, the project of each item's copy.
+	copied := make(map[string]string)
 	moved, err := server.List(ctx, name)
 	if err != nil {
 		return err
@@ -150,7 +151,7 @@ func moveServerQueue(
 			given[*ref] = make(map[string]bool)
 		}
 		given[*ref][p.ProjectID()] = true
-		copied[copyKey(item, *ref)] = true
+		copied[copyKey(item, *ref)] = p.ProjectID()
 	}
 	for _, item := range items {
 		file := filepath.Join(from.queueDir, name, item.ID()+".json")
@@ -160,7 +161,12 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if copied[copyKey(item, *ref)] {
+		if project, ok := copied[copyKey(item, *ref)]; ok {
+			// Restoring the copy again indexes it, in case the killed
+			// attempt stopped before it did.
+			if _, err := server.Restore(ctx, name, item, project); err != nil {
+				return fmt.Errorf("move %s: %w", file, err)
+			}
 			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
 				return fmt.Errorf("remove %s: %w", file, err)
 			}

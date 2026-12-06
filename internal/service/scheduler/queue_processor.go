@@ -448,9 +448,6 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Initialize queues that don't exist yet
 		activeQueues := make(map[string]struct{}, len(queueList))
 		for _, queueName := range queueList {
-			if p.sharedElsewhere && p.isGlobal(queueName) {
-				continue
-			}
 			if _, ok := p.queues.Load(queueName); !ok {
 				p.queues.Store(queueName, &queue{
 					maxConcurrency: 1,
@@ -816,12 +813,6 @@ func (p *QueueProcessor) listQueues(ctx context.Context) ([]string, error) {
 		return lister.OwnQueueList(ctx)
 	}
 	return p.queueStore.QueueList(ctx)
-}
-
-// isGlobal reports whether queueName is defined in config.yaml.
-func (p *QueueProcessor) isGlobal(queueName string) bool {
-	v, ok := p.queues.Load(queueName)
-	return ok && v.(*queue).isGlobalQueue()
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.

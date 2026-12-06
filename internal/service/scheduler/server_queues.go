@@ -151,33 +151,37 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
 		return false
 	}
-	switch status.Status {
-	case ir.Running:
+	if status.Status == ir.Running {
 		return false
-	case ir.Queued:
-		// A run handed to a worker stays queued until a worker starts it,
-		// and one an earlier scheduler launched here until its process
-		// writes its first status. Queued again with neither, it waits for
-		// a new admission.
-		d := processor.newQueueDispatcher()
-		pending, err := false, error(nil)
-		if processor.procRepository != nil {
-			pending, err = processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
-		}
-		if err == nil && !pending {
-			pending, err = d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
-		}
-		if err == nil && !pending {
-			pending, err = d.hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
-		}
-		if err != nil {
-			a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
-			return false
-		}
-		return !pending
-	default:
+	}
+	if status.Status != ir.Queued {
 		return true
 	}
+	// A run handed to a worker stays queued until a worker starts it,
+	// and one an earlier scheduler launched here until its process
+	// writes its first status. Queued again with neither, it waits for
+	// a new admission. The coordinator's task for a run just handed
+	// off may not show in this process's dispatch index yet, so a run
+	// admitted within the lease threshold keeps its slot.
+	d := processor.newQueueDispatcher()
+	if time.Since(run.AdmittedAt) < d.leaseStaleThresholdOrDefault() {
+		return false
+	}
+	pending, err := false, error(nil)
+	if processor.procRepository != nil {
+		pending, err = processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
+	}
+	if err == nil && !pending {
+		pending, err = d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
+	}
+	if err == nil && !pending {
+		pending, err = d.hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
+	}
+	if err != nil {
+		a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
+		return false
+	}
+	return !pending
 }
 
 const stuckReadMessage = "A run admitted to a queue holds a slot, but its run cannot be read; " +
