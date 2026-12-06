@@ -254,17 +254,21 @@ func TestProjectParam_MCPStartsRunInProject(t *testing.T) {
 func TestProjectParam_MCPStartsLibraryRun(t *testing.T) {
 	t.Parallel()
 	server, token := setupLibraryServer(t)
+	// A file whose DAG names itself starts runs under that name.
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "renamed.yaml"),
+		[]byte("name: nightly\n"+libraryTestDAG), 0o600))
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_execute", map[string]any{
-		"action": "start", "name": "etl", "library": true, "wait": true, "waitTimeoutSeconds": 60,
+		"action": "start", "name": "renamed", "library": true, "wait": true, "waitTimeoutSeconds": 60,
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, true, output["completed"], output)
 	runURI := fmt.Sprint(output["runUri"])
+	assert.True(t, strings.HasPrefix(runURI, "dagu://runs/nightly/"), runURI)
 	assert.True(t, strings.HasSuffix(runURI, "?library=true"), runURI)
 	run := readMCP(t, session, map[string]any{"uri": runURI})
-	assert.Equal(t, "etl", run["data"].(map[string]any)["name"])
+	assert.Equal(t, "nightly", run["data"].(map[string]any)["name"])
 }
 
 // While projects are off, project is not a field of the tools.

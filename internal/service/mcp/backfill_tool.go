@@ -116,7 +116,8 @@ func validateBackfillInput(input *executeInput, provided map[string]bool) *execu
 	}
 	allowed := backfillFields[input.Action]
 	for field := range provided {
-		if field == executeFieldAction || field == executeFieldName || slices.Contains(allowed, field) {
+		// The project fields are checked with those of every action.
+		if field == executeFieldAction || field == executeFieldName || field == fieldProject || field == fieldLibrary || slices.Contains(allowed, field) {
 			continue
 		}
 		return executeInputError(fmt.Sprintf("The %s field is not valid for %s.", field, input.Action), field)

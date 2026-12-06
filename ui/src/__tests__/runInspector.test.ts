@@ -436,6 +436,30 @@ describe('run inspector', () => {
     ]);
   });
 
+  // Stop and Retry address a root run, so a child run offers neither: they
+  // would reach the root run of the child's name and ID instead.
+  it('offers no Stop or Retry for a child run', async () => {
+    const child = `${runURI}/sub/c1?project=infra`;
+    const inspector = openInspector({ serverTools: {}, serverResources: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: child,
+        data: {
+          ...normalizedRun('running'),
+          name: 'child',
+          dagRunId: 'c1',
+          uri: child,
+          logsUri: undefined,
+        },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    expect(inspector.button('stop').classList.contains('hidden')).toBe(true);
+    expect(inspector.button('retry').classList.contains('hidden')).toBe(true);
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },

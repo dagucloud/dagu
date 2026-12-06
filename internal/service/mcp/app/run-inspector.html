@@ -527,6 +527,15 @@
             const parsed = new URL(uri);
             const segments = parsed.pathname.split("/").filter(Boolean);
             if (parsed.protocol !== "dagu:" || parsed.hostname !== "runs") return;
+            // A run of a project other than the default one, or of a library
+            // DAG, keeps its project and library in every URI and call.
+            runIdentity.project = text(parsed.searchParams.get("project"));
+            runIdentity.library = parsed.searchParams.get("library") === "true";
+            // Stop and Retry address root runs, so a child run offers neither.
+            if (segments[2] === "sub") {
+              runIdentity.childRun = true;
+              return;
+            }
             const runResource = segments.length === 2;
             const logsResource = segments.length === 3 && segments[2] === "logs";
             const stepLogResource =
@@ -534,10 +543,6 @@
             if (!runResource && !logsResource && !stepLogResource) return;
             runIdentity.name = decodeURIComponent(segments[0]);
             runIdentity.dagRunId = decodeURIComponent(segments[1]);
-            // A run of a project other than the default one, or of a library
-            // DAG, keeps its project and library in every URI and call.
-            runIdentity.project = text(parsed.searchParams.get("project"));
-            runIdentity.library = parsed.searchParams.get("library") === "true";
             if (stepLogResource) {
               runIdentity.stepName = decodeURIComponent(segments[3]);
             }
@@ -657,14 +662,16 @@
           elements.retry.disabled = busy || !canCallTools;
           elements.stop.classList.toggle(
             "hidden",
-            !label.includes("running") && !label.includes("queue") && !label.includes("wait"),
+            runIdentity.childRun ||
+              (!label.includes("running") && !label.includes("queue") && !label.includes("wait")),
           );
           elements.retry.classList.toggle(
             "hidden",
-            !label.includes("fail") &&
+            runIdentity.childRun ||
+              (!label.includes("fail") &&
               !label.includes("abort") &&
               !label.includes("reject") &&
-              !label.includes("partially_succeeded"),
+              !label.includes("partially_succeeded")),
           );
           for (const button of elements.steps.querySelectorAll(".step-log")) {
             button.disabled = busy || !canReadStepLogs;
@@ -928,7 +935,7 @@
         }
 
         async function execute(action) {
-          if (!runIdentity.name || !runIdentity.dagRunId) return;
+          if (!runIdentity.name || !runIdentity.dagRunId || runIdentity.childRun) return;
           setBusy(true);
           try {
             const result = await request("tools/call", {

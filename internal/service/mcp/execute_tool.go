@@ -318,6 +318,26 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 	return result, nil
 }
 
+// libraryRunName returns the name of the runs of the library DAG in the
+// file called fileName, or fileName when the file cannot be read.
+func (svc *Service) libraryRunName(ctx context.Context, fileName string) string {
+	resp, err := svc.apiIn(ctx).GetDAGDetails(ctx, daguapi.GetDAGDetailsRequestObject{FileName: daguapi.DAGFileName(fileName)})
+	if err != nil {
+		return fileName
+	}
+	var dag *daguapi.DAGDetails
+	switch r := resp.(type) {
+	case daguapi.GetDAGDetails200JSONResponse:
+		dag = r.Dag
+	case *daguapi.GetDAGDetails200JSONResponse:
+		dag = r.Dag
+	}
+	if dag == nil || dag.Name == "" {
+		return fileName
+	}
+	return dag.Name
+}
+
 // ref returns the project an execute action addresses.
 func (input executeInput) ref() projectRef {
 	return projectRef{name: input.Project, library: input.Library}
@@ -359,6 +379,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if input.Action == executeActionStart && input.Library {
+		// A library run keeps the name its file gives it, which may differ
+		// from the file's name, and is addressed by it.
+		input.Name = svc.libraryRunName(ctx, input.Name)
 	}
 
 	output := map[string]any{

@@ -417,7 +417,8 @@ func sortedStrings(values []string) []string {
 func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
 	ctx = withMCPResourceSourceContext(ctx, req)
 	details := resourceAuditDetails(req.Params.URI)
-	logMCPAudit(ctx, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
+	audited := svc.resourceAuditContext(ctx, req.Params.URI)
+	logMCPAudit(audited, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
 	start := time.Now()
 	text, mime, err := svc.readResourceText(ctx, req.Params.URI)
 	if err != nil {
@@ -430,13 +431,13 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 		failureDetails := withAuditResult(details, outcome)
 		failureDetails["duration_ms"] = time.Since(start).Milliseconds()
 		failureDetails["error"] = strings.TrimSpace(err.Error())
-		logMCPAudit(ctx, svc.api, action, failureDetails)
+		logMCPAudit(audited, svc.api, action, failureDetails)
 		return nil, err
 	}
 	successDetails := withAuditResult(details, "succeeded")
 	successDetails["duration_ms"] = time.Since(start).Milliseconds()
 	successDetails["mime_type"] = mime
-	logMCPAudit(ctx, svc.api, "mcp.resource.read.succeeded", successDetails)
+	logMCPAudit(audited, svc.api, "mcp.resource.read.succeeded", successDetails)
 	content := &mcpsdk.ResourceContents{
 		URI:      req.Params.URI,
 		MIMEType: mime,

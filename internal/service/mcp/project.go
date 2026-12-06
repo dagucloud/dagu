@@ -209,6 +209,34 @@ func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (project
 	return ref, scoped, nil
 }
 
+// resourceAuditContext returns ctx naming the project that uri addresses,
+// so the audit entries of its read record that project. A URI whose
+// project does not resolve leaves ctx as it is; its read fails.
+func (svc *Service) resourceAuditContext(ctx context.Context, uri string) context.Context {
+	if !svc.projectsEnabled() {
+		return ctx
+	}
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		return ctx
+	}
+	scoped := ctx
+	switch parsed.Host {
+	case readTargetDAGs, readTargetRuns:
+		_, scoped, err = svc.resourceScope(ctx, parsed)
+	case readTargetWiki, legacyReadTargetDocs:
+		input, readErr := parseReadResourceURI(uri, true)
+		if readErr != nil {
+			return ctx
+		}
+		scoped, err = svc.readScope(ctx, input)
+	}
+	if err != nil {
+		return ctx
+	}
+	return scoped
+}
+
 // checkResourceProject refuses uri, a DAG or run resource URI, when the
 // caller cannot see the project it names.
 func (svc *Service) checkResourceProject(ctx context.Context, uri string) error {
