@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -496,7 +497,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		if err := replaceSkillDirectory(ctx, agents, temp, dest); err != nil {
 			return fmt.Errorf("replace project skill %q: %w", name, err)
 		}
-	} else if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
+	} else if err := renameSkillDirectory(ctx, temp, dest); err != nil {
 		// External project tools do not take Dagu's lock. An atomic no-replace
 		// rename protects even an empty directory created by such a tool.
 		if _, statErr := os.Lstat(dest); statErr == nil {
@@ -520,13 +521,28 @@ func replaceSkillDirectory(ctx context.Context, agents, temp, dest string) error
 	}
 	defer func() { _ = fileutil.RemoveAll(aside) }()
 	old := filepath.Join(aside, filepath.Base(dest))
-	if err := fileutil.RenameDirNoReplace(ctx, dest, old); err != nil {
+	if err := renameSkillDirectory(ctx, dest, old); err != nil {
 		return err
 	}
-	if err := fileutil.RenameDirNoReplace(ctx, temp, dest); err != nil {
-		return errors.Join(err, fileutil.RenameDirNoReplace(context.WithoutCancel(ctx), old, dest))
+	if err := renameSkillDirectory(ctx, temp, dest); err != nil {
+		return errors.Join(err, renameSkillDirectory(context.WithoutCancel(ctx), old, dest))
 	}
 	return nil
+}
+
+// renameSkillDirectory moves a directory to an absent target without replacing
+// an existing one. NFS and SMB have no atomic no-replace rename, so there a
+// plain rename runs once the target is confirmed absent. Publishers hold the
+// skill lock; a plain rename still fails when the target is not empty.
+func renameSkillDirectory(ctx context.Context, source, target string) error {
+	err := fileutil.RenameDirNoReplace(ctx, source, target)
+	if !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	if _, statErr := os.Lstat(target); !errors.Is(statErr, os.ErrNotExist) {
+		return err
+	}
+	return fileutil.Rename(source, target)
 }
 
 // publishedSkill reports whether tree is the copy named by record: one Dagu
