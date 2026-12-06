@@ -136,6 +136,70 @@ func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, prio
 	return created, nil
 }
 
+// RetryAdmissionState reports whether the deterministic item for identity
+// exists and is listed in the named queue's read index.
+func (s *QueueStore) RetryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (queue.RetryAdmissionState, error) {
+	return s.retryAdmissionState(ctx, name, priority, dagRun, identity, "")
+}
+
+// retryAdmissionState is RetryAdmissionState for a run of the project with the
+// given ID. It performs read-only lookups without rebuilding or mutating
+// stored queue state.
+func (s *QueueStore) retryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity, project string) (queue.RetryAdmissionState, error) {
+	if s == nil || name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	queuedAt, err := time.Parse(time.RFC3339Nano, identity.QueuedAt)
+	if err != nil {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	itemID := retryAdmissionItemID(priority, identity.ID, project, queuedAt)
+	rec, err := s.col.Get(ctx, queueRecordID(name, itemID))
+	if errors.Is(err, persis.ErrNotFound) {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	if err != nil {
+		return queue.RetryAdmissionAbsent, err
+	}
+	var existing queueItemPayload
+	if err := persis.Decode(rec, &existing); err != nil {
+		return queue.RetryAdmissionAbsent, err
+	}
+	if existing.FileName != itemID+".json" || existing.DAGRun != dagRun || existing.Project != project ||
+		!existing.QueuedAt.Equal(queuedAt) || existing.Admission == nil || *existing.Admission != identity {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if idx, ok, err := s.cachedQueueIndexLocked(ctx, name); err != nil {
+		return queue.RetryAdmissionPresent, err
+	} else if ok {
+		if idx.findItemOffset(itemID) >= 0 {
+			return queue.RetryAdmissionIndexed, nil
+		}
+		return queue.RetryAdmissionPresent, nil
+	}
+	idxRec, err := s.col.Get(ctx, queueIndexRecordID(name))
+	if errors.Is(err, persis.ErrNotFound) || errors.Is(err, persis.ErrCorrupt) {
+		return queue.RetryAdmissionPresent, nil
+	}
+	if err != nil {
+		return queue.RetryAdmissionPresent, err
+	}
+	idx, valid := queueIndexFromRecord(idxRec)
+	if !valid {
+		return queue.RetryAdmissionPresent, nil
+	}
+	s.cacheQueueIndexLocked(ctx, name, idx)
+	if idx.findItemOffset(itemID) >= 0 {
+		return queue.RetryAdmissionIndexed, nil
+	}
+	return queue.RetryAdmissionPresent, nil
+}
+
 // retryAdmissionItemID returns the ID of the item of a retry admission of
 // the project with the given ID.
 func retryAdmissionItemID(priority queue.QueuePriority, identityID, project string, queuedAt time.Time) string {

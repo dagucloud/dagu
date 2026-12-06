@@ -13,13 +13,40 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-var errAdmissionUnchanged = errors.New("resume admission is already acknowledged or no longer current")
+var (
+	errAdmissionUnchanged = errors.New("resume admission is already acknowledged or no longer current")
+	// errAdmissionPublished aborts CompareAndSwapLatestAttemptStatus once the
+	// queue item is visible so the publisher writes nothing to the run's status
+	// or attempt files after hand-off.
+	errAdmissionPublished = errors.New("resume admission published")
+)
 
 // ResumeAdmissionPending reports a recoverable queue publication, rather than
 // an ordinary queued retry or a legacy admission with no durable identity.
 func ResumeAdmissionPending(status *ir.DAGRunStatus) bool {
 	return status != nil && status.Status == ir.Queued && status.Resume &&
 		status.ResumeAdmission != nil && status.ResumeAdmission.ID != "" && !status.ResumeAdmission.Admitted
+}
+
+// ResumeAdmissionUnpublished reports whether status holds an unacknowledged
+// resume admission whose deterministic item is not yet discoverable in store.
+func ResumeAdmissionUnpublished(ctx context.Context, store QueueStore, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
+	if !ResumeAdmissionPending(status) {
+		return false, nil
+	}
+	admissionStore, ok := store.(RetryAdmissionStore)
+	if !ok {
+		return true, nil
+	}
+	name := retryProcGroup(dag, status)
+	if name == "" {
+		return true, nil
+	}
+	state, err := admissionStore.RetryAdmissionState(ctx, name, PriorityOf(status), status.DAGRun(), resumeAdmissionIdentity(status))
+	if err != nil {
+		return true, err
+	}
+	return state != RetryAdmissionIndexed, nil
 }
 
 func resumeAdmissionIdentity(status *ir.DAGRunStatus) RetryAdmissionIdentity {
@@ -57,13 +84,15 @@ func ensureResumeAdmission(
 			if err != nil {
 				return err
 			}
-			// Publish while holding the lock every run of the DAG shares. A crash
-			// before this write leaves the same deterministic item recoverable;
-			// the dispatcher also acknowledges before removing that item.
-			latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
-			return nil
+			// Hand-off is complete once the queue item is visible. Abort the
+			// swap without writing status so a stalled publisher cannot
+			// overwrite a status the dispatcher or running attempt advanced.
+			return errAdmissionPublished
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: status.AttemptKey},
 	)
+	if errors.Is(err, errAdmissionPublished) {
+		return created, nil
+	}
 	if errors.Is(err, errAdmissionUnchanged) {
 		return false, nil
 	}
@@ -89,10 +118,10 @@ func MatchesRetryAdmission(item QueuedItemData, status *ir.DAGRunStatus) bool {
 		status.AttemptKey == identity.AttemptKey && status.QueuedAt == identity.QueuedAt
 }
 
-// AcknowledgeRetryAdmission records publication before the dispatcher deletes
-// an item. This closes the crash window between Create and the publisher's
-// status write, including a distributed handoff that leaves status Queued.
-// A failure must leave the item in the queue for the next dispatch pass.
+// AcknowledgeRetryAdmission records dispatcher acknowledgement before the
+// dispatcher dispatches or deletes an item, including a distributed handoff
+// that leaves status Queued. A failure must leave the item in the queue for
+// the next dispatch pass.
 func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRepository, item QueuedItemData) error {
 	identity := itemRetryAdmission(item)
 	if identity == nil {

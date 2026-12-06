@@ -69,6 +69,62 @@ func TestRetryAdmissionIdentity(t *testing.T) {
 	assert.Equal(t, identity, *items[0].(queue.RetryAdmissionItem).RetryAdmission())
 }
 
+func TestRetryAdmissionState(t *testing.T) {
+	col := file.NewCollection(t.TempDir())
+	s := store.NewQueueStore(col)
+	identity := queue.RetryAdmissionIdentity{ID: "resume-has", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
+	ref := queueRef("dag", "run")
+
+	state, err := s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+
+	added, err := s.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	require.True(t, added)
+
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+	// Repeated read exercises the cached queue read index path.
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	// Mismatched identity or priority must report absent.
+	other := identity
+	other.AttemptID = "attempt-2"
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, other)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityLow, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+
+	// Removing the queue index leaves the item present on disk but not indexed.
+	require.NoError(t, col.Delete(t.Context(), "main/.queue-index"))
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionPresent, state)
+
+	// Reconciling the index restores indexed state; deleting returns absent.
+	added, err = s.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.False(t, added)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	items, err := s.List(t.Context(), "main")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	_, err = s.DeleteByItemIDs(t.Context(), "main", []string{items[0].ID()})
+	require.NoError(t, err)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+}
+
 func queueRef(name, id string) ir.DAGRunRef {
 	return ir.NewDAGRunRef(name, id)
 }

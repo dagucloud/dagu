@@ -2644,6 +2644,7 @@ func (a *API) workerIDFromClaim(
 
 func (a *API) toDAGRunDetailsWithSpecSource(ctx context.Context, attempt dagrun.Attempt, status ir.DAGRunStatus) api.DAGRunDetails {
 	details := ToDAGRunDetails(status)
+	a.resolveHumanTaskResumePending(ctx, nil, attempt, &status, &details)
 	specFromFile, sourceFileName := a.dagRunSourceInfo(ctx, attempt)
 	details.SpecFromFile = ptrOf(specFromFile)
 	if sourceFileName != "" {
@@ -2651,6 +2652,45 @@ func (a *API) toDAGRunDetailsWithSpecSource(ctx context.Context, attempt dagrun.
 	}
 	details.BackfillSlot = a.backfillRunSlot(ctx, status)
 	return details
+}
+
+func (a *API) resolveHumanTaskResumePending(
+	ctx context.Context,
+	dag *ir.DAG,
+	attempt dagrun.Attempt,
+	status *ir.DAGRunStatus,
+	details *api.DAGRunDetails,
+) {
+	if details == nil || !queue.ResumeAdmissionPending(status) {
+		return
+	}
+	humanTaskPending := details.HumanTaskResumePending != nil && *details.HumanTaskResumePending
+	approvalCheck := a.queueStore != nil && details.ApprovalResumePending == nil && hasRootApproval(status)
+	if !humanTaskPending && !approvalCheck {
+		return
+	}
+	if dag == nil && status.ProcGroup == "" {
+		if attempt == nil && a.dagRunRepository != nil {
+			if found, err := a.dagRunRepository.FindAttempt(ctx, status.DAGRun()); err == nil {
+				attempt = found
+			}
+		}
+		if attempt != nil {
+			if loaded, err := attempt.ReadDAG(ctx); err == nil {
+				dag = loaded
+			}
+		}
+	}
+	unpublished, err := queue.ResumeAdmissionUnpublished(ctx, a.queueStore, dag, status)
+	if err == nil && !unpublished {
+		if humanTaskPending {
+			details.HumanTaskResumePending = nil
+		}
+		return
+	}
+	if approvalCheck {
+		details.ApprovalResumePending = ptrOf(true)
+	}
 }
 
 // backfillRunSlot tells which of its backfill's slots a backfill run ran,
@@ -2747,8 +2787,10 @@ func (a *API) GetSubDAGRunDetails(ctx context.Context, request api.GetSubDAGRunD
 	if err := a.requireDAGRunStatusVisible(ctx, dagStatus); err != nil {
 		return nil, err
 	}
+	details := ToDAGRunDetails(*dagStatus)
+	a.resolveHumanTaskResumePending(ctx, nil, nil, dagStatus, &details)
 	return &api.GetSubDAGRunDetails200JSONResponse{
-		DagRunDetails: ToDAGRunDetails(*dagStatus),
+		DagRunDetails: details,
 	}, nil
 }
 
@@ -4544,7 +4586,7 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		opts.TriggerActor = &actor
 	}
-	if a.config.FindQueueConfig(group) != nil {
+	if a.config.FindQueueConfig(group) != nil || (queue.ResumeAdmissionPending(status) && a.queueStore != nil) {
 		_, err := queue.EnqueueRetry(ctx, a.dagRunRepository, a.queueStore, dag, status, opts)
 		return err
 	}
@@ -5212,9 +5254,11 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		return DAGRunDetailsWithOutputs{}, read.visibleErr
 	}
 
+	details := ToDAGRunDetails(*read.status)
+	a.resolveHumanTaskResumePending(ctx, nil, nil, read.status, &details)
 	return DAGRunDetailsWithOutputs{
 		Details: api.GetSubDAGRunDetails200JSONResponse{
-			DagRunDetails: ToDAGRunDetails(*read.status),
+			DagRunDetails: details,
 		},
 		Outputs:    read.outputs,
 		OutputsErr: read.outputsErr,
