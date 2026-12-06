@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestConnectionRotate(t *testing.T) {
 	printed := out.String()
 	assert.Contains(t, printed, "Replaced the key of connection anthropic-main.\n")
 	assert.Regexp(t, `Status:\s+connected\n`, printed)
-	assert.Regexp(t, `Key:\s+set at `+formatConnectionTime(&rotatedAt)+`\n`, printed)
+	assert.Regexp(t, `Key:\s+set at `+regexp.QuoteMeta(formatConnectionTime(&rotatedAt))+`\n`, printed)
 	assert.NotContains(t, printed, newKey)
 }
 

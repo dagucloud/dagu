@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +111,7 @@ func TestConnectionShowModel(t *testing.T) {
 		`Protocol openai-chat:\s+https://api.openai.com \(bearer\)\n`+
 		`Protocol openai-responses:\s+https://api.openai.com \(bearer\)\n`+
 		`Allowed models:\s+gpt-5, gpt-5-mini\n`+
-		`Key:\s+set at `+formatConnectionTime(&testKeyUpdatedAt)+`\n`, out.String())
+		`Key:\s+set at `+regexp.QuoteMeta(formatConnectionTime(&testKeyUpdatedAt))+`\n`, out.String())
 	assert.NotContains(t, out.String(), "App:")
 	assert.Contains(t, out.String(), "The provider rejected the key. Run 'dagu connection rotate anthropic-main --workspace ops' to replace it.")
 }

@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestConnectionAddModel(t *testing.T) {
 	assert.Regexp(t, `Preset:\s+anthropic\n`, printed)
 	assert.Regexp(t, `Protocol anthropic-messages:\s+https://proxy.example.com \(bearer\)\n`, printed)
 	assert.Regexp(t, `Allowed models:\s+claude-sonnet-4-6\n`, printed)
-	assert.Regexp(t, `Key:\s+set at `+formatConnectionTime(&testKeyUpdatedAt)+`\n`, printed)
+	assert.Regexp(t, `Key:\s+set at `+regexp.QuoteMeta(formatConnectionTime(&testKeyUpdatedAt))+`\n`, printed)
 	assert.NotContains(t, printed, testModelKey)
 }
 
