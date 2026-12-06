@@ -151,6 +151,8 @@ type Migrator struct {
 	hasV2Records func(context.Context) bool
 	// runsDirs are v2's directories of run records, ephemeral ones too.
 	runsDirs []string
+	// dataDir holds the project registry.
+	dataDir string
 
 	mu       sync.Mutex
 	progress Progress
@@ -215,6 +217,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 
 		hasV2Records: v2RecordsReader(cfg),
 		runsDirs:     v2RunsDirs(cfg),
+		dataDir:      cfg.Paths.DataDir,
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -340,7 +343,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		if plan.Version == firstPlanVersion && m.fromV2 == nil {
 			m.fromV2 = plan.FromV2
 			if plan.FromV2 == nil {
-				held, err := m.heldV2State(ctx, plan, false)
+				held, err := m.heldV2State(ctx, plan, false, false)
 				if err != nil {
 					return err
 				}
@@ -357,6 +360,15 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		}
 		m.finished = plan.Version
 		if plan.Version >= planVersion {
+			// The origin is fixed when migration finishes, so a project
+			// deleted later does not change it.
+			if m.fromV2 == nil {
+				migrated, err := hasMigratedProject(ctx, m.dataDir)
+				if err != nil {
+					return err
+				}
+				m.fromV2 = &migrated
+			}
 			progress.Phase = phaseDone
 			if err := m.publishHeld(progress, held); err != nil {
 				return err
@@ -596,7 +608,7 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 	}
 	plan = planFile{Version: version, Moves: moves}
 	if version == firstPlanVersion {
-		fromV2, err := m.heldV2State(ctx, plan, true)
+		fromV2, err := m.heldV2State(ctx, plan, true, true)
 		if err != nil {
 			return planFile{}, err
 		}
@@ -761,8 +773,9 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 // heldV2State reports whether the data directory held v2 state when
 // migration started: a run that plan moves, or, when accounts is set, a
 // user, API key, or v2 workspace, which a fresh install creates only after
-// migration.
-func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts bool) (bool, error) {
+// migration. A move's destination counts only when destinations is set: a
+// release with projects may have written runs there since.
+func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts, destinations bool) (bool, error) {
 	if accounts && m.hasV2Records(ctx) {
 		return true, nil
 	}
@@ -780,7 +793,11 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts bool
 			default:
 				continue
 			}
-			for _, root := range []string{mv.From, mv.To} {
+			roots := []string{mv.From}
+			if destinations {
+				roots = append(roots, mv.To)
+			}
+			for _, root := range roots {
 				if hasRun(ctx, root, layout) {
 					return true, nil
 				}
@@ -918,7 +935,13 @@ func UpgradedFromV2(cfg *config.Config) (bool, error) {
 	}
 	// A release that did not record it migrated this directory; a project
 	// made from a v2 workspace marks the upgrade.
-	projects, err := projectregistry.New(cfg.Paths.DataDir).List(context.Background())
+	return hasMigratedProject(context.Background(), cfg.Paths.DataDir)
+}
+
+// hasMigratedProject reports whether the registry in dataDir holds a
+// project made from a v2 workspace.
+func hasMigratedProject(ctx context.Context, dataDir string) (bool, error) {
+	projects, err := projectregistry.New(dataDir).List(ctx)
 	if err != nil {
 		return false, err
 	}

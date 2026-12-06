@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -252,6 +253,50 @@ func TestUpgradedFromV2RecordedPlanWithWorkspace(t *testing.T) {
 	addWorkspace(t, cfg)
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.True(t, upgraded)
+}
+
+// Runs a release with projects wrote at the destination of a plan it had
+// recorded are no v2 evidence.
+func TestUpgradedFromV2RecordedPlanIgnoresLaterRuns(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	to := filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs")
+	earlier := newStateMigrator(t, cfg)
+	require.NoError(t, earlier.journal.writePlan(planFile{Version: firstPlanVersion, Moves: []move{{From: cfg.Paths.DAGRunsDir, To: to}}}))
+	require.NoError(t, earlier.journal.markMoved(0))
+	writeV2Run(t, to)
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.False(t, upgraded)
+}
+
+// The origin is fixed when migration finishes: deleting the projects made
+// of v2 workspaces later leaves the upgrade recorded.
+func TestUpgradedFromV2KeepsOriginAfterProjectDelete(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	earlier := newStateMigrator(t, cfg)
+	require.NoError(t, earlier.journal.writePlan(planFile{Version: firstPlanVersion}))
+	addWorkspace(t, cfg)
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	projects, err := registry.List(context.Background())
+	require.NoError(t, err)
+	for _, p := range projects {
+		if p.MigratedFrom != "" {
+			require.NoError(t, registry.Delete(context.Background(), p.ID))
+		}
+	}
 
 	upgraded, err := UpgradedFromV2(cfg)
 	require.NoError(t, err)
