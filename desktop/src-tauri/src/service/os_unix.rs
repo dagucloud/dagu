@@ -20,6 +20,8 @@ use std::time::Duration;
 const SOCKET_NAME: &str = "host.sock";
 /// How long the host waits for a client to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the app waits for the host to take its request and answer.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const PRIVATE_FOLDER_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 /// The largest buffer the host offers getpwuid_r.
@@ -44,7 +46,36 @@ pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
 
 /// Returns the home folder that the account database records for the user,
 /// never `HOME`.
-fn account_home() -> io::Result<PathBuf> {
+pub(crate) fn account_home() -> io::Result<PathBuf> {
+    account(|account| account.pw_dir, "home folder")
+}
+
+/// Returns the folder of the user's configuration: `XDG_CONFIG_HOME` when it
+/// is an absolute path, else `.config` in the home folder.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn config_home() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|config| config.is_absolute())
+        .map_or_else(|| account_home().map(|home| home.join(".config")), Ok)
+}
+
+/// Returns the login shell that the account database records for the user.
+pub(super) fn account_shell() -> io::Result<PathBuf> {
+    account(|account| account.pw_shell, "login shell")
+}
+
+/// Returns the name of the user's account in the account database.
+pub(crate) fn account_name() -> io::Result<String> {
+    account(|account| account.pw_name, "name")?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("the account name is not UTF-8"))
+}
+
+/// Returns the path that field reads from the account database's record of
+/// the user, which names it what.
+fn account(field: fn(&libc::passwd) -> *mut libc::c_char, what: &str) -> io::Result<PathBuf> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let mut buffer: Vec<libc::c_char> = vec![0; 1024];
@@ -72,18 +103,23 @@ fn account_home() -> io::Result<PathBuf> {
         if found.is_null() {
             return Err(io::Error::other(format!("user {uid} has no account")));
         }
-        // SAFETY: getpwuid_r found the account, so pw_dir points to a
-        // string in buffer.
-        let home = unsafe { CStr::from_ptr((*found).pw_dir) };
-        if home.is_empty() {
-            return Err(io::Error::other(format!("user {uid} has no home folder")));
+        // SAFETY: getpwuid_r found the account, so its fields point to
+        // strings in buffer, or are null.
+        let value = unsafe { field(&*found) };
+        if value.is_null() {
+            return Err(io::Error::other(format!("user {uid} has no {what}")));
         }
-        return Ok(PathBuf::from(OsStr::from_bytes(home.to_bytes())));
+        // SAFETY: value points to a NUL-terminated string in buffer.
+        let value = unsafe { CStr::from_ptr(value) };
+        if value.is_empty() {
+            return Err(io::Error::other(format!("user {uid} has no {what}")));
+        }
+        return Ok(PathBuf::from(OsStr::from_bytes(value.to_bytes())));
     }
 }
 
 /// Creates folder and its missing parents, owner-only.
-pub(super) fn create_private_dir(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(folder: &Path) -> io::Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(PRIVATE_FOLDER_MODE)
@@ -91,7 +127,7 @@ pub(super) fn create_private_dir(folder: &Path) -> io::Result<()> {
 }
 
 /// Returns options that create files owner-only.
-pub(super) fn private_options() -> OpenOptions {
+pub(crate) fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.mode(PRIVATE_FILE_MODE);
     options
@@ -103,7 +139,7 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Reports whether the process pid runs.
-pub(super) fn process_runs(pid: u32) -> bool {
+pub(crate) fn process_runs(pid: u32) -> bool {
     // Zero and negative IDs name process groups.
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
@@ -182,8 +218,63 @@ impl Listener {
     }
 }
 
-/// Connects to the IPC socket in run.
-#[cfg(test)]
+/// Connects to the IPC socket in run, the runtime folder.
 pub(super) fn connect(run: &Path) -> io::Result<Connection> {
-    UnixStream::connect(run.join(SOCKET_NAME))
+    let connection = connect_as_user(&run.join(SOCKET_NAME))?;
+    connection.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
+    connection.set_write_timeout(Some(RESPONSE_TIMEOUT))?;
+    Ok(connection)
+}
+
+/// Connects to the Unix socket at path. It fails before anything is sent
+/// when the server runs as another account (Spec 110, Peer Checks).
+pub(crate) fn connect_as_user(path: &Path) -> io::Result<UnixStream> {
+    let socket = UnixStream::connect(path)?;
+    // SAFETY: geteuid has no preconditions.
+    if peer_uid(&socket)? != unsafe { libc::geteuid() } {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("The socket {} belongs to another account", path.display()),
+        ));
+    }
+    Ok(socket)
+}
+
+/// Returns the effective user ID of the server of socket, as the OS
+/// recorded it when the server listened.
+#[cfg(target_os = "macos")]
+fn peer_uid(socket: &UnixStream) -> io::Result<libc::uid_t> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: the descriptor is open, and uid and gid outlive the call.
+    if unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+/// Returns the effective user ID of the server of socket, as the OS
+/// recorded it when the server listened.
+#[cfg(not(target_os = "macos"))]
+fn peer_uid(socket: &UnixStream) -> io::Result<libc::uid_t> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the descriptor is open, and credentials and size outlive the
+    // call, which fills credentials.
+    let read = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut credentials).cast(),
+            &mut size,
+        )
+    };
+    if read != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(credentials.uid)
 }

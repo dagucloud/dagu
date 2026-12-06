@@ -157,6 +157,9 @@ type clientImpl struct {
 
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
+
+	// older holds the coordinators a worker with projects on polls no more.
+	older olderCoordinators
 }
 
 type pinnedStateCoordinator struct {
@@ -283,6 +286,9 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 		members, err := cli.getCoordinatorMembers(ctx)
 		if err != nil {
+			return err
+		}
+		if members, err = cli.projectMembers(members, task.Project); err != nil {
 			return err
 		}
 
@@ -468,11 +474,31 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 		if err != nil {
 			return err
 		}
+		if req.Projects {
+			if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+				return errNoCoordinatorServesProjects
+			}
+		}
 
 		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
-			resp, err := client.client.Poll(ctx, req)
+			pollCtx := ctx
+			if req.Projects {
+				// A heartbeat that finds the coordinator older ends the
+				// poll waiting on it.
+				var cancel context.CancelFunc
+				pollCtx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				defer cli.older.track(member, cancel)()
+			}
+			resp, err := client.client.Poll(pollCtx, req)
 			if err != nil {
+				if ctx.Err() == nil && pollCtx.Err() != nil {
+					return fmt.Errorf("coordinator %s does not serve projects", member.ID)
+				}
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
+			}
+			if req.Projects && !resp.Projects {
+				return cli.refuseOlderCoordinator(ctx, member)
 			}
 
 			if resp.Task != nil {
@@ -856,6 +882,9 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
+	// A coordinator a worker with projects on refused would answer for its
+	// project runs as for default-project ones.
+	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
 			for i, member := range candidates[:len(candidates)-1] {
@@ -1328,6 +1357,8 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
+	// Only a coordinator with projects on reports it.
+	worker.DefaultProjectOnly = worker.DefaultProjectOnly || other.DefaultProjectOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.
 	certificateRow := worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED ||
@@ -1360,12 +1391,22 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 	if err != nil {
 		return nil, heartbeatContextError(ctx, err)
 	}
+	if req.Projects {
+		if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+			return nil, errNoCoordinatorServesProjects
+		}
+	}
 
 	var resp *coordinatorv1.HeartbeatResponse
-	call := func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
+	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		callResp, callErr := client.client.Heartbeat(ctx, req)
 		if callErr != nil {
 			return fmt.Errorf("heartbeat failed: %w", callErr)
+		}
+		if req.Projects && !callResp.Projects {
+			// An older coordinator's cancellations address the default
+			// project's runs.
+			return cli.refuseOlderCoordinator(ctx, member)
 		}
 		resp = callResp
 		return nil
@@ -1437,6 +1478,10 @@ func (cli *clientImpl) ClaimAgentSessionCleanup(
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// A refused coordinator could not take the claim's completion.
+	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+		return nil, errNoCoordinatorServesProjects
 	}
 	var resp *coordinatorv1.ClaimAgentSessionCleanupResponse
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
@@ -1617,6 +1662,9 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	if err != nil {
 		return nil, err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return nil, err
+	}
 
 	req := &coordinatorv1.GetDAGRunStatusRequest{
 		DagName:  dagName,
@@ -1672,6 +1720,9 @@ func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, 
 	if err != nil {
 		return "", err
 	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
+		return "", err
+	}
 
 	req := &coordinatorv1.GetDAGRequest{
 		Name:    name,
@@ -1710,6 +1761,9 @@ func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID stri
 func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return err
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return err
 	}
 

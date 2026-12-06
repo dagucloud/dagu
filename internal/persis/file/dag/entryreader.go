@@ -39,7 +39,7 @@ type entryReaderImpl struct {
 	targetDir              string
 	registry               map[string]*ir.DAG
 	loads                  map[string]dagFileLoad
-	watchedDirs            map[string]struct{}
+	watchedDirs            map[string]string // the path each resolved to when watched
 	lock                   sync.Mutex
 	dagRepository          *persis.DAGRepository
 	dagSource              *dagFileSource
@@ -63,6 +63,9 @@ type entryReaderImpl struct {
 	// watching reports that Start uses the watcher, so Start closes it
 	// rather than Stop. Guarded by lock.
 	watching bool
+	// rewatch makes the next refresh add every watch again, after the
+	// watcher dropped events.
+	rewatch bool
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -150,8 +153,9 @@ func withMarkerRefreshGap(gap time.Duration) EntryReaderOption {
 	}
 }
 
-// withWatcherFactory replaces the file watcher implementation.
-func withWatcherFactory(factory func() filenotify.FileWatcher) EntryReaderOption {
+// WithWatcher makes the reader take its file watcher from factory. The
+// reader closes the watcher it takes when it stops.
+func WithWatcher(factory func() filenotify.FileWatcher) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.newWatcher = factory
 	}
@@ -175,6 +179,9 @@ const (
 	// outside the watched directories, and kqueue reports nothing when a link
 	// is re-pointed under the same name.
 	defaultSymlinkPollInterval = 5 * time.Second
+	// watchStallTime is how long a failed Add must have waited for a
+	// refresh to add no more watches until the next one.
+	watchStallTime = time.Second
 	// minStampAge is how long before its load a file must have been last
 	// modified for a later load to trust an unchanged stamp. File systems
 	// record modification times in ticks of up to 2s, so a write in the same
@@ -218,7 +225,7 @@ func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursi
 		workspaceBaseConfigDir: workspaceBaseConfigDir,
 		registry:               make(map[string]*ir.DAG),
 		loads:                  make(map[string]dagFileLoad),
-		watchedDirs:            make(map[string]struct{}),
+		watchedDirs:            make(map[string]string),
 		dagRepository:          dagRepository,
 		dagSource:              newDAGFileSource(dir, dagRepository),
 		recursive:              recursive,
@@ -257,7 +264,7 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 	er.lock.Lock()
 	defer er.lock.Unlock()
 	er.watcher = er.newWatcher()
-	if err := er.addInitialWatches([]string{er.targetDir}); err != nil {
+	if err := er.addInitialWatches(ctx, []string{er.targetDir}); err != nil {
 		_ = er.watcher.Close()
 		return err
 	}
@@ -348,6 +355,10 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 	// that a slow re-read of a large registry cannot use it up.
 	var lastRefreshEnd time.Time
 	var deferredMarkerRefresh <-chan time.Time
+	// A watch Init could not add is added by a refresh at once.
+	if er.rewatch {
+		scheduleRefresh()
+	}
 	refreshAfterGap := func() {
 		if wait := er.markerRefreshGap - time.Since(lastRefreshEnd); wait > 0 {
 			deferredMarkerRefresh = time.After(wait)
@@ -424,8 +435,11 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			}
 			logger.Error(ctx, "Watcher error", tag.Error(err))
 			// Dropped events may have named DAG files, so the directory is
-			// read again rather than at the next resync.
+			// read again rather than at the next resync. They may also have
+			// removed a directory that was made again since, whose watch is
+			// gone, so that read watches every directory again.
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				er.rewatch = true
 				scheduleRefresh()
 			}
 		}
@@ -614,7 +628,7 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 		er.lock.Unlock()
 		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
 	}
-	if err := er.addInitialWatches(scan.Dirs); err != nil {
+	if err := er.addInitialWatches(ctx, scan.Dirs); err != nil {
 		_ = er.watcher.Close()
 		er.lock.Unlock()
 		return err
@@ -680,6 +694,29 @@ func (er *entryReaderImpl) reportIssues(ctx context.Context, issues []string) {
 	er.reportedIssues = reported
 }
 
+// resolveDirs returns, by directory, the path each of dirs resolves to,
+// or the directory itself when it cannot be resolved. A directory that is
+// not a symlink, below one of dirs, resolves below what that one resolves
+// to, which costs one lstat rather than one per path element.
+func resolveDirs(dirs []string) map[string]string {
+	sorted := slices.Clone(dirs)
+	slices.Sort(sorted) // a parent sorts before what is below it
+	resolved := make(map[string]string, len(sorted))
+	for _, dir := range sorted {
+		if parent, ok := resolved[filepath.Dir(dir)]; ok {
+			if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink == 0 {
+				resolved[dir] = filepath.Join(parent, filepath.Base(dir))
+				continue
+			}
+		}
+		resolved[dir] = dir
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			resolved[dir] = real
+		}
+	}
+	return resolved
+}
+
 func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	dirs, err := er.withBaseWatchDirs(dirs)
 	if err != nil {
@@ -689,14 +726,35 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	next := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
 		next[dir] = struct{}{}
-		if _, exists := er.watchedDirs[dir]; exists {
-			continue
+	}
+	rewatch := er.rewatch
+	er.rewatch = false
+	resolved := resolveDirs(dirs)
+	for _, dir := range dirs {
+		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
+			if was == resolved[dir] {
+				continue
+			}
+			// The path resolves elsewhere now, through a symlink on it,
+			// and a watch stays on the directory it resolved to, so it is
+			// watched afresh.
+			_ = er.watcher.Remove(dir)
+			delete(er.watchedDirs, dir)
 		}
+		started := time.Now()
 		if err := er.watcher.Add(dir); err != nil {
 			logger.Error(ctx, "Failed to watch DAG directory", tag.Dir(dir), tag.Error(err))
+			// The next refresh adds every watch again; a watch held from
+			// before is kept meanwhile. An Add that waited long, as on a
+			// watcher busy with a stalled file system, ends this pass, so
+			// one refresh waits at most that long.
+			er.rewatch = true
+			if time.Since(started) >= watchStallTime {
+				break
+			}
 			continue
 		}
-		er.watchedDirs[dir] = struct{}{}
+		er.watchedDirs[dir] = resolved[dir]
 	}
 
 	for dir := range er.watchedDirs {

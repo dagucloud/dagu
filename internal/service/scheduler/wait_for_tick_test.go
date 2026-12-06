@@ -29,7 +29,9 @@ func TestCronLoopWakeGap(t *testing.T) {
 			var now atomic.Int64
 			now.Store(base.UnixNano())
 			clock := func() time.Time { return time.Unix(0, now.Load()).UTC() }
-			store := &mockStateStore{state: newMockState(base)}
+			// Saved a minute before base, so the first tick changes the state
+			// and saves it, which moves the clock below.
+			store := &mockStateStore{state: newMockState(base.Add(-time.Minute))}
 			planner, _ := newTestTickPlanner(store)
 			planner.cfg.Clock = clock
 			planner.cfg.Location = time.UTC

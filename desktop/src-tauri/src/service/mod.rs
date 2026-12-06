@@ -16,24 +16,32 @@
 //! app asks for, and ending the host closes the lifeline, which stops the
 //! service without ending its runs.
 
-mod credentials;
+pub(crate) mod credentials;
+pub(crate) mod environment;
 mod ipc;
 mod launch;
 #[cfg_attr(unix, path = "os_unix.rs")]
 #[cfg_attr(windows, path = "os_windows.rs")]
 mod os;
-mod settings;
+pub(crate) mod settings;
 mod supervisor;
+#[cfg(target_os = "linux")]
+pub(crate) mod systemd;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use credentials::Keychain;
-pub(crate) use os::desktop_folder;
+use credentials::{Keychain, Store};
+pub(crate) use ipc::{NOT_RUNNING, keep, send};
+pub(crate) use launch::{is_dagu_variable, url_port};
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) use os::config_home;
 #[cfg(unix)]
-pub(crate) use os::owned_folder;
+pub(crate) use os::{account_home, account_name, connect_as_user, owned_folder};
+pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
 use supervisor::Supervisor;
+pub(crate) use supervisor::{Command, State, Status};
 
 /// The argument that runs the app as the service host.
 pub(crate) const FLAG: &str = "--service";
@@ -50,6 +58,11 @@ pub(crate) fn run() -> i32 {
 }
 
 fn serve() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if systemd::removing() {
+        eprintln!("Dagu Desktop service: the package is being removed");
+        return Ok(());
+    }
     let executable = std::env::current_exe()?;
     let folder = executable.parent().unwrap_or(Path::new(""));
     let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
@@ -59,11 +72,59 @@ fn serve() -> io::Result<()> {
         return Ok(());
     };
     let listener = os::listen(&paths.run)?;
-    let (supervisor, requests) =
-        Supervisor::new(paths, std::env::vars_os().collect(), Box::new(Keychain));
-    ipc::serve(listener, move |command| requests.send(command));
+    let settings = paths.settings.clone();
+    let inherited = std::env::vars_os().collect();
+    // Only Linux runs AppImages.
+    let inherited = if cfg!(target_os = "linux") {
+        launch::without_appimage(inherited)
+    } else {
+        inherited
+    };
+    let (supervisor, requests) = Supervisor::new(paths, inherited, Box::new(Keychain));
+    ipc::serve(listener, move |command, keep| {
+        // The host keeps the items it reads, so that the keychain lets it
+        // read them without asking.
+        if !keep.is_empty() {
+            credentials::keep(&settings, &keep, |name, value| Keychain.set(name, value))?;
+        }
+        requests.send(command)
+    });
     supervisor.run();
     Ok(())
+}
+
+/// Returns the `dagu` that the app bundles, beside its executable.
+pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
+    let executable = std::env::current_exe()
+        .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
+    Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// How the OS service manager runs the host for the running app, as the tray
+/// tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Only Linux registers the service so far.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum Registration {
+    /// The service manager runs the host of this installation, or the app
+    /// registers none, as a development build does.
+    #[default]
+    Registered,
+    /// The service manager runs the host of the other installation, which
+    /// this names; the running app can take the service over.
+    Other(&'static str),
+    /// No service manager: the app runs the host while it is open.
+    WhileOpen,
+}
+
+/// The settings file in the Desktop folder desktop.
+pub(crate) fn settings_file(desktop: &Path) -> PathBuf {
+    desktop.join("settings.json")
+}
+
+/// The log of the service in the Desktop folder desktop.
+pub(crate) fn log_file(desktop: &Path) -> PathBuf {
+    desktop.join("logs").join("service.log")
 }
 
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
@@ -85,10 +146,10 @@ struct Paths {
 impl Paths {
     fn new(desktop: &Path, dagu: PathBuf) -> Self {
         Self {
-            settings: desktop.join("settings.json"),
+            settings: settings_file(desktop),
             run: desktop.join("run"),
             launch: desktop.join("service-launch.json"),
-            log: desktop.join("logs").join("service.log"),
+            log: log_file(desktop),
             dagu,
             lock: desktop.join("service-host.lock"),
         }
@@ -116,7 +177,7 @@ fn lock_host(path: &Path) -> io::Result<Option<File>> {
 
 /// Writes data to path owner-only, whole or not at all, creating its folder
 /// owner-only when it is missing.
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         os::create_private_dir(folder)?;
     }

@@ -26,6 +26,12 @@ const DAGU_PREFIX: &str = "DAGU_";
 const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
 /// Steps get the `PATH` of the login shell (Spec 109).
 const LOGIN_SHELL_PATH: &str = "DAGU_LOGIN_SHELL_PATH";
+/// The variables that the AppImage runtime sets for the app; `APPDIR` names
+/// the mounted image.
+const APPDIR: &str = "APPDIR";
+const APPIMAGE_VARIABLES: [&str; 4] = [APPDIR, "APPIMAGE", "ARGV0", "OWD"];
+/// Separates the entries of a list of paths in a variable.
+const PATH_LIST_SEPARATOR: &str = ":";
 /// Ends the file name of a launch record in the runtime folder.
 const LAUNCH_RECORD_SUFFIX: &str = ".launch.json";
 /// A log larger than this moves to `<log>.1` when a launch starts.
@@ -153,7 +159,8 @@ pub(super) fn service_env(
     env
 }
 
-fn is_dagu_variable(name: &OsStr) -> bool {
+/// Reports whether Dagu reads the variable name.
+pub(crate) fn is_dagu_variable(name: &OsStr) -> bool {
     let Some(prefix) = name.as_encoded_bytes().get(..DAGU_PREFIX.len()) else {
         return false;
     };
@@ -163,6 +170,48 @@ fn is_dagu_variable(name: &OsStr) -> bool {
     } else {
         prefix == DAGU_PREFIX.as_bytes()
     }
+}
+
+/// Returns inherited without what an AppImage adds for the app it runs: the
+/// variables of its runtime, and each entry that names the mounted image,
+/// such as `PYTHONHOME` and the folders that its AppRun puts first in
+/// `LD_LIBRARY_PATH`. Runs then see the environment of the user's session.
+/// A variable left with no entry goes.
+pub(super) fn without_appimage(inherited: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    let image = inherited
+        .iter()
+        .find(|(name, _)| name == APPDIR)
+        .and_then(|(_, image)| image.to_str())
+        .map(|image| image.trim_end_matches('/').to_owned())
+        .filter(|image| image.starts_with('/'));
+    let Some(image) = image else {
+        return inherited;
+    };
+    let in_image = |entry: &str| {
+        entry
+            .strip_prefix(&image)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    inherited
+        .into_iter()
+        .filter(|(name, _)| !APPIMAGE_VARIABLES.iter().any(|variable| name == variable))
+        .filter_map(|(name, value)| {
+            let Some(entries) = value.to_str() else {
+                return Some((name, value));
+            };
+            if !entries.split(PATH_LIST_SEPARATOR).any(in_image) {
+                return Some((name, value));
+            }
+            let kept: Vec<&str> = entries
+                .split(PATH_LIST_SEPARATOR)
+                .filter(|entry| !in_image(entry))
+                .collect();
+            if kept.iter().all(|entry| entry.is_empty()) {
+                return None;
+            }
+            Some((name, kept.join(PATH_LIST_SEPARATOR).into()))
+        })
+        .collect()
 }
 
 /// Returns a new launch ID: letters, digits, and hyphens, unique per host.
@@ -247,7 +296,7 @@ pub(super) fn free_port_or_any(preferred: u16) -> u16 {
 }
 
 /// Returns the port of a URL such as `http://127.0.0.1:8080/dagu`.
-pub(super) fn url_port(url: &str) -> Option<u16> {
+pub(crate) fn url_port(url: &str) -> Option<u16> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split('/').next()?;
     authority.rsplit_once(':')?.1.parse().ok()
@@ -310,6 +359,43 @@ mod tests {
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
             .collect();
         assert_eq!(env, expected);
+    }
+
+    // The variables are those that the AppRun of an AppImage sets.
+    #[test]
+    fn without_appimage_leaves_the_session_environment() {
+        let env = |pairs: &[(&str, &str)]| -> Vec<(OsString, OsString)> {
+            pairs
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .collect()
+        };
+        let session = env(&[("PATH", "/usr/bin:/bin"), ("LANG", "C.UTF-8")]);
+        assert_eq!(without_appimage(session.clone()), session);
+
+        let inherited = env(&[
+            ("APPDIR", "/tmp/.mount_dagu"),
+            ("APPIMAGE", "/home/a/Dagu.AppImage"),
+            (
+                "PATH",
+                "/tmp/.mount_dagu/usr/bin/:/tmp/.mount_dagu/bin/:/usr/bin:/bin",
+            ),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_dagu/usr/lib/:/opt/lib"),
+            ("PYTHONHOME", "/tmp/.mount_dagu/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_dagu/usr/share/pyshared/:"),
+            ("LANG", "C.UTF-8"),
+            ("OTHER", "/tmp/.mount_dagu2/x"),
+        ]);
+
+        assert_eq!(
+            without_appimage(inherited),
+            env(&[
+                ("PATH", "/usr/bin:/bin"),
+                ("LD_LIBRARY_PATH", "/opt/lib"),
+                ("LANG", "C.UTF-8"),
+                ("OTHER", "/tmp/.mount_dagu2/x"),
+            ])
+        );
     }
 
     #[test]

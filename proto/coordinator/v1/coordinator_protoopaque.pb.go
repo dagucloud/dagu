@@ -549,7 +549,8 @@ type PollRequest struct {
 	xxx_hidden_Labels              map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,4,opt,name=connection_tokens,json=connectionTokens,proto3"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3"`
-	xxx_hidden_Capabilities        []string               `protobuf:"bytes,6,rep,name=capabilities,proto3"`
+	xxx_hidden_Projects            bool                   `protobuf:"varint,6,opt,name=projects,proto3"`
+	xxx_hidden_Capabilities        []string               `protobuf:"bytes,7,rep,name=capabilities,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -614,6 +615,13 @@ func (x *PollRequest) GetConnectionConsumers() []string {
 	return nil
 }
 
+func (x *PollRequest) GetProjects() bool {
+	if x != nil {
+		return x.xxx_hidden_Projects
+	}
+	return false
+}
+
 func (x *PollRequest) GetCapabilities() []string {
 	if x != nil {
 		return x.xxx_hidden_Capabilities
@@ -641,6 +649,10 @@ func (x *PollRequest) SetConnectionConsumers(v []string) {
 	x.xxx_hidden_ConnectionConsumers = v
 }
 
+func (x *PollRequest) SetProjects(v bool) {
+	x.xxx_hidden_Projects = v
+}
+
 func (x *PollRequest) SetCapabilities(v []string) {
 	x.xxx_hidden_Capabilities = v
 }
@@ -659,6 +671,10 @@ type PollRequest_builder struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string
+	// The worker has projects on and runs the tasks of every project. A
+	// worker that sends none claims only tasks of the default project's own
+	// DAGs.
+	Projects bool
 	// Capabilities of the worker, such as "ai_relay.v1" (Spec 094). A task that
 	// lists a required capability goes only to a worker that announces it.
 	Capabilities []string
@@ -673,16 +689,18 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
+	x.xxx_hidden_Projects = b.Projects
 	x.xxx_hidden_Capabilities = b.Capabilities
 	return m0
 }
 
 // Response message for polling a task.
 type PollResponse struct {
-	state           protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Task *Task                  `protobuf:"bytes,1,opt,name=task,proto3"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Task     *Task                  `protobuf:"bytes,1,opt,name=task,proto3"`
+	xxx_hidden_Projects bool                   `protobuf:"varint,2,opt,name=projects,proto3"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *PollResponse) Reset() {
@@ -717,8 +735,19 @@ func (x *PollResponse) GetTask() *Task {
 	return nil
 }
 
+func (x *PollResponse) GetProjects() bool {
+	if x != nil {
+		return x.xxx_hidden_Projects
+	}
+	return false
+}
+
 func (x *PollResponse) SetTask(v *Task) {
 	x.xxx_hidden_Task = v
+}
+
+func (x *PollResponse) SetProjects(v bool) {
+	x.xxx_hidden_Projects = v
 }
 
 func (x *PollResponse) HasTask() bool {
@@ -736,6 +765,10 @@ type PollResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Task *Task
+	// The coordinator has projects on and serves the tasks of every project.
+	// A worker with projects on takes no task from a coordinator that sends
+	// none.
+	Projects bool
 }
 
 func (b0 PollResponse_builder) Build() *PollResponse {
@@ -743,6 +776,7 @@ func (b0 PollResponse_builder) Build() *PollResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Task = b.Task
+	x.xxx_hidden_Projects = b.Projects
 	return m0
 }
 
@@ -2013,25 +2047,26 @@ func (b0 GetWorkersResponse_builder) Build() *GetWorkersResponse {
 
 // Information about a worker and its pollers.
 type WorkerInfo struct {
-	state                      protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId        string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_PollerId        string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
-	xxx_hidden_Labels          map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_ConnectedAt     int64                  `protobuf:"varint,4,opt,name=connected_at,json=connectedAt,proto3"`
-	xxx_hidden_TotalPollers    int32                  `protobuf:"varint,5,opt,name=total_pollers,json=totalPollers,proto3"`
-	xxx_hidden_BusyPollers     int32                  `protobuf:"varint,6,opt,name=busy_pollers,json=busyPollers,proto3"`
-	xxx_hidden_RunningTasks    *[]*RunningTask        `protobuf:"bytes,7,rep,name=running_tasks,json=runningTasks,proto3"`
-	xxx_hidden_LastHeartbeatAt int64                  `protobuf:"varint,8,opt,name=last_heartbeat_at,json=lastHeartbeatAt,proto3"`
-	xxx_hidden_HealthStatus    WorkerHealthStatus     `protobuf:"varint,9,opt,name=health_status,json=healthStatus,proto3,enum=coordinator.v1.WorkerHealthStatus"`
-	xxx_hidden_Version         string                 `protobuf:"bytes,10,opt,name=version,proto3"`
-	xxx_hidden_Connection      WorkerConnection       `protobuf:"varint,11,opt,name=connection,proto3,enum=coordinator.v1.WorkerConnection"`
-	xxx_hidden_PlaintextReason string                 `protobuf:"bytes,12,opt,name=plaintext_reason,json=plaintextReason,proto3"`
-	xxx_hidden_Environment     HostEnvironment        `protobuf:"varint,13,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
-	xxx_hidden_CertificateId   string                 `protobuf:"bytes,14,opt,name=certificate_id,json=certificateId,proto3"`
-	xxx_hidden_InviteId        string                 `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3"`
-	xxx_hidden_Removing        bool                   `protobuf:"varint,16,opt,name=removing,proto3"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	state                         protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId           string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_PollerId           string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
+	xxx_hidden_Labels             map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_ConnectedAt        int64                  `protobuf:"varint,4,opt,name=connected_at,json=connectedAt,proto3"`
+	xxx_hidden_TotalPollers       int32                  `protobuf:"varint,5,opt,name=total_pollers,json=totalPollers,proto3"`
+	xxx_hidden_BusyPollers        int32                  `protobuf:"varint,6,opt,name=busy_pollers,json=busyPollers,proto3"`
+	xxx_hidden_RunningTasks       *[]*RunningTask        `protobuf:"bytes,7,rep,name=running_tasks,json=runningTasks,proto3"`
+	xxx_hidden_LastHeartbeatAt    int64                  `protobuf:"varint,8,opt,name=last_heartbeat_at,json=lastHeartbeatAt,proto3"`
+	xxx_hidden_HealthStatus       WorkerHealthStatus     `protobuf:"varint,9,opt,name=health_status,json=healthStatus,proto3,enum=coordinator.v1.WorkerHealthStatus"`
+	xxx_hidden_Version            string                 `protobuf:"bytes,10,opt,name=version,proto3"`
+	xxx_hidden_Connection         WorkerConnection       `protobuf:"varint,11,opt,name=connection,proto3,enum=coordinator.v1.WorkerConnection"`
+	xxx_hidden_PlaintextReason    string                 `protobuf:"bytes,12,opt,name=plaintext_reason,json=plaintextReason,proto3"`
+	xxx_hidden_Environment        HostEnvironment        `protobuf:"varint,13,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
+	xxx_hidden_CertificateId      string                 `protobuf:"bytes,14,opt,name=certificate_id,json=certificateId,proto3"`
+	xxx_hidden_InviteId           string                 `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3"`
+	xxx_hidden_Removing           bool                   `protobuf:"varint,16,opt,name=removing,proto3"`
+	xxx_hidden_DefaultProjectOnly bool                   `protobuf:"varint,17,opt,name=default_project_only,json=defaultProjectOnly,proto3"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *WorkerInfo) Reset() {
@@ -2173,6 +2208,13 @@ func (x *WorkerInfo) GetRemoving() bool {
 	return false
 }
 
+func (x *WorkerInfo) GetDefaultProjectOnly() bool {
+	if x != nil {
+		return x.xxx_hidden_DefaultProjectOnly
+	}
+	return false
+}
+
 func (x *WorkerInfo) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -2237,6 +2279,10 @@ func (x *WorkerInfo) SetRemoving(v bool) {
 	x.xxx_hidden_Removing = v
 }
 
+func (x *WorkerInfo) SetDefaultProjectOnly(v bool) {
+	x.xxx_hidden_DefaultProjectOnly = v
+}
+
 type WorkerInfo_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -2264,6 +2310,10 @@ type WorkerInfo_builder struct {
 	InviteId      string
 	// True while the worker's certificate is removing.
 	Removing bool
+	// True when the coordinator has projects on and the worker's last
+	// heartbeat did not say it has, so it gets only tasks of the default
+	// project's own DAGs.
+	DefaultProjectOnly bool
 }
 
 func (b0 WorkerInfo_builder) Build() *WorkerInfo {
@@ -2286,6 +2336,7 @@ func (b0 WorkerInfo_builder) Build() *WorkerInfo {
 	x.xxx_hidden_CertificateId = b.CertificateId
 	x.xxx_hidden_InviteId = b.InviteId
 	x.xxx_hidden_Removing = b.Removing
+	x.xxx_hidden_DefaultProjectOnly = b.DefaultProjectOnly
 	return m0
 }
 
@@ -2489,7 +2540,8 @@ type HeartbeatRequest struct {
 	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,7,opt,name=connection_tokens,json=connectionTokens,proto3"`
 	xxx_hidden_Environment         HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3"`
-	xxx_hidden_Capabilities        []string               `protobuf:"bytes,10,rep,name=capabilities,proto3"`
+	xxx_hidden_Projects            bool                   `protobuf:"varint,10,opt,name=projects,proto3"`
+	xxx_hidden_Capabilities        []string               `protobuf:"bytes,12,rep,name=capabilities,proto3"`
 	xxx_hidden_Offline             bool                   `protobuf:"varint,11,opt,name=offline,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
@@ -2583,6 +2635,13 @@ func (x *HeartbeatRequest) GetConnectionConsumers() []string {
 	return nil
 }
 
+func (x *HeartbeatRequest) GetProjects() bool {
+	if x != nil {
+		return x.xxx_hidden_Projects
+	}
+	return false
+}
+
 func (x *HeartbeatRequest) GetCapabilities() []string {
 	if x != nil {
 		return x.xxx_hidden_Capabilities
@@ -2633,6 +2692,10 @@ func (x *HeartbeatRequest) SetConnectionConsumers(v []string) {
 	x.xxx_hidden_ConnectionConsumers = v
 }
 
+func (x *HeartbeatRequest) SetProjects(v bool) {
+	x.xxx_hidden_Projects = v
+}
+
 func (x *HeartbeatRequest) SetCapabilities(v []string) {
 	x.xxx_hidden_Capabilities = v
 }
@@ -2675,6 +2738,7 @@ type HeartbeatRequest_builder struct {
 	ConnectionTokens    bool
 	Environment         HostEnvironment
 	ConnectionConsumers []string
+	Projects            bool
 	// Capabilities of the worker, as in PollRequest.
 	Capabilities []string
 	// offline is the last heartbeat of a worker that stops. The coordinator
@@ -2696,6 +2760,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_Environment = b.Environment
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
+	x.xxx_hidden_Projects = b.Projects
 	x.xxx_hidden_Capabilities = b.Capabilities
 	x.xxx_hidden_Offline = b.Offline
 	return m0
@@ -3160,6 +3225,7 @@ func (b0 MachineLoad_builder) Build() *MachineLoad {
 type HeartbeatResponse struct {
 	state                    protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_CancelledRuns *[]*CancelledRun       `protobuf:"bytes,1,rep,name=cancelled_runs,json=cancelledRuns,proto3"`
+	xxx_hidden_Projects      bool                   `protobuf:"varint,2,opt,name=projects,proto3"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -3198,8 +3264,19 @@ func (x *HeartbeatResponse) GetCancelledRuns() []*CancelledRun {
 	return nil
 }
 
+func (x *HeartbeatResponse) GetProjects() bool {
+	if x != nil {
+		return x.xxx_hidden_Projects
+	}
+	return false
+}
+
 func (x *HeartbeatResponse) SetCancelledRuns(v []*CancelledRun) {
 	x.xxx_hidden_CancelledRuns = &v
+}
+
+func (x *HeartbeatResponse) SetProjects(v bool) {
+	x.xxx_hidden_Projects = v
 }
 
 type HeartbeatResponse_builder struct {
@@ -3208,6 +3285,7 @@ type HeartbeatResponse_builder struct {
 	// List of DAG runs that should be cancelled by the worker.
 	// Workers check this on each heartbeat and cancel matching running tasks.
 	CancelledRuns []*CancelledRun
+	Projects      bool
 }
 
 func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
@@ -3215,6 +3293,7 @@ func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_CancelledRuns = &b.CancelledRuns
+	x.xxx_hidden_Projects = b.Projects
 	return m0
 }
 
@@ -12211,19 +12290,21 @@ var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
-	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xc7\x02\n" +
+	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xe3\x02\n" +
 	"\vPollRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tpoller_id\x18\x02 \x01(\tR\bpollerId\x12?\n" +
 	"\x06labels\x18\x03 \x03(\v2'.coordinator.v1.PollRequest.LabelsEntryR\x06labels\x12+\n" +
 	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x121\n" +
-	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\"\n" +
-	"\fcapabilities\x18\x06 \x03(\tR\fcapabilities\x1a9\n" +
+	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\x1a\n" +
+	"\bprojects\x18\x06 \x01(\bR\bprojects\x12\"\n" +
+	"\fcapabilities\x18\a \x03(\tR\fcapabilities\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"8\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"T\n" +
 	"\fPollResponse\x12(\n" +
-	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\"{\n" +
+	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12\x1a\n" +
+	"\bprojects\x18\x02 \x01(\bR\bprojects\"{\n" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
@@ -12313,7 +12394,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\"\x13\n" +
 	"\x11GetWorkersRequest\"J\n" +
 	"\x12GetWorkersResponse\x124\n" +
-	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\"\x8d\x06\n" +
+	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\"\xbf\x06\n" +
 	"\n" +
 	"WorkerInfo\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
@@ -12334,7 +12415,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\venvironment\x18\r \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x12%\n" +
 	"\x0ecertificate_id\x18\x0e \x01(\tR\rcertificateId\x12\x1b\n" +
 	"\tinvite_id\x18\x0f \x01(\tR\binviteId\x12\x1a\n" +
-	"\bremoving\x18\x10 \x01(\bR\bremoving\x1a9\n" +
+	"\bremoving\x18\x10 \x01(\bR\bremoving\x120\n" +
+	"\x14default_project_only\x18\x11 \x01(\bR\x12defaultProjectOnly\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x16\n" +
@@ -12345,7 +12427,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\xab\x04\n" +
+	"lastCallAt\"\xc7\x04\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -12355,9 +12437,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12+\n" +
 	"\x11connection_tokens\x18\a \x01(\bR\x10connectionTokens\x12A\n" +
 	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x121\n" +
-	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\"\n" +
-	"\fcapabilities\x18\n" +
-	" \x03(\tR\fcapabilities\x12\x18\n" +
+	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\x1a\n" +
+	"\bprojects\x18\n" +
+	" \x01(\bR\bprojects\x12\"\n" +
+	"\fcapabilities\x18\f \x03(\tR\fcapabilities\x12\x18\n" +
 	"\aoffline\x18\v \x01(\bR\aoffline\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
@@ -12386,9 +12469,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vMachineLoad\x12\x14\n" +
 	"\x05load1\x18\x01 \x01(\x01R\x05load1\x12\x14\n" +
 	"\x05load5\x18\x02 \x01(\x01R\x05load5\x12\x16\n" +
-	"\x06load15\x18\x03 \x01(\x01R\x06load15\"X\n" +
+	"\x06load15\x18\x03 \x01(\x01R\x06load15\"t\n" +
 	"\x11HeartbeatResponse\x12C\n" +
-	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\"t\n" +
+	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x12\x1a\n" +
+	"\bprojects\x18\x02 \x01(\bR\bprojects\"t\n" +
 	"\x13AckTaskClaimRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vclaim_token\x18\x02 \x01(\tR\n" +

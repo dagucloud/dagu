@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,6 +127,8 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 	registry := projectregistry.New(in.cfg.Paths.DataDir)
 	projects, err := registry.List(ctx)
 	require.NoError(t, err)
+	// The default project, which grants name, is registered as well.
+	projects = slices.DeleteFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName })
 	require.Len(t, projects, 2)
 	billing, con := projects[0], projects[1]
 	assert.Equal(t, "billing", billing.Name)
@@ -206,7 +209,7 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, err)
 
 	resumed := newStateMigrator(t, in.cfg)
-	resumed.planMoves = refusePlan(t)
+	resumed.planMoves = refusePlanOf(t, 3, resumed.planMoves)
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))

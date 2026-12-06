@@ -1168,6 +1168,7 @@ export const baseChinese = {
   'No workers connected': '暂无连接的 Worker',
   'Version not reported': '未报告版本',
   'older than the server': '比服务器旧',
+  'gets only default-project runs': '只接收默认项目的运行',
   'newer than the server': '比服务器新',
   '{count} worker runs an older Dagu version than the server.':
     '{count} 个 Worker 运行的 Dagu 版本比服务器旧。',

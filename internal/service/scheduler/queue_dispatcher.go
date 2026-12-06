@@ -36,6 +36,7 @@ type queueDispatchDeps struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -58,6 +59,7 @@ type queueDispatcher struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -278,6 +280,20 @@ var (
 			message:       ir.NoConnectionWorkerReadyMessage,
 		},
 	}
+	noProjectWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoProjectWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoProjectWorkerReadyMessage,
+		},
+	}
 	noAvailableWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -410,6 +426,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		dagRunLeaseStore:       deps.dagRunLeaseStore,
 		dispatchTaskStore:      deps.dispatchTaskStore,
 		dispatchAdmissionStore: deps.dispatchAdmissionStore,
+		dispatchScope:          deps.dispatchScope,
 		workerHeartbeatStore:   deps.workerHeartbeatStore,
 		workerStaleAfter:       deps.workerStaleAfter,
 		dagExecutor:            deps.dagExecutor,
@@ -1114,6 +1131,7 @@ func (d *queueDispatcher) reserveDistributedAdmission(
 		AttemptID:             attemptID,
 		DAGRun:                runRef,
 		StaleThreshold:        d.leaseStaleThresholdOrDefault(),
+		Project:               d.dispatchScope,
 	})
 	if err != nil {
 		logger.Error(ctx, "Failed to reserve distributed queue admission",
@@ -1591,7 +1609,8 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 	if err != nil {
 		conditionDefs = assignmentUnavailableConditionDefs
 	} else {
-		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status)
+		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status,
+			d.dispatchScope != (dispatch.ProjectScope{}))
 		if available {
 			return true, nil
 		}
@@ -1624,6 +1643,7 @@ func workerAvailableInSnapshot(
 	staleThreshold time.Duration,
 	dag *ir.DAG,
 	status *ir.DAGRunStatus,
+	otherProject bool,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
 	// The task carries the selector with the implied labels (Spec 092), so the
@@ -1635,7 +1655,7 @@ func workerAvailableInSnapshot(
 		consumers = spec.ConnectionConsumers(dag)
 	}
 	healthyWorkers := 0
-	tooOld := false
+	tooOld, withoutProjects := false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1645,13 +1665,20 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it.
-		if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			return true, nil
+		// it, and only one with projects runs another project's run.
+		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
+			tooOld = true
+			continue
 		}
-		tooOld = true
+		if otherProject && !record.Projects {
+			withoutProjects = true
+			continue
+		}
+		return true, nil
 	}
 	switch {
+	case withoutProjects:
+		return false, noProjectWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(selector) == 0 && len(required) == 0 && targetWorkerID == "":
@@ -1695,6 +1722,9 @@ func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecis
 }
 
 func queuedDispatchCondition(err error) []queuedConditionDef {
+	if isNoProjectWorker(err) {
+		return noProjectWorkerConditionDefs
+	}
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
 	}
@@ -1713,6 +1743,12 @@ func isNoMatchingWorker(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no workers match the required selector")
+}
+
+// isNoProjectWorker reports the coordinator's refusal of another project's
+// run when every matching worker lacks projects.
+func isNoProjectWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no matching worker has projects on")
 }
 
 // isNoConnectionWorker reports the coordinator's refusal of a DAG that
@@ -1748,15 +1784,16 @@ func isDispatchAdmissionLost(err error) bool {
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
-// that the coordinator refused because the worker is offline or being
-// removed.
+// that the coordinator refused because the worker is offline, being
+// removed, or without projects for another project's run.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
 	}
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
-		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`))
+		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
+			isNoProjectWorker(err))
 }
 
 func errorMessage(err error) string {
@@ -2025,7 +2062,7 @@ func (d *queueDispatcher) countOutstandingDispatchReservations(ctx context.Conte
 	if d.dispatchTaskStore == nil {
 		return 0, nil
 	}
-	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, queueName, d.leaseStaleThresholdOrDefault())
+	count, err := d.dispatchTaskStore.CountOutstandingByQueue(ctx, d.dispatchScope, queueName, d.leaseStaleThresholdOrDefault())
 	if err != nil {
 		return 0, fmt.Errorf("list outstanding distributed dispatches for queue %q: %w", queueName, err)
 	}

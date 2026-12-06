@@ -42,6 +42,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -1060,6 +1061,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
 	if a.workspaceSeed != nil {
 		ctx = runtimeexec.WithWorkspaceSeed(ctx, *a.workspaceSeed)
+	} else {
+		// An external child may inherit its parent's context but not its
+		// workspace. Inline children carry their seed explicitly.
+		ctx = runtimeexec.WithoutWorkspaceSeed(ctx)
 	}
 	ctx, closeSubDAGRunSchedulerLog, replacedLogger := a.withSubDAGRunSchedulerLogWriter(ctx)
 	defer closeSubDAGRunSchedulerLog()
@@ -2271,7 +2276,11 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 func (a *Agent) prepareWorkspace(ctx context.Context) error {
 	alreadyMaterialized := a.workspaceSeed != nil
 	if a.workspaceSeed == nil {
-		seed, err := runtimeexec.PrepareDAGWorkspace(ctx, a.dag)
+		prepare := runtimeexec.PrepareLocalDAGWorkspace
+		if dispatch.IsRemoteWorkerID(a.workerID) {
+			prepare = runtimeexec.PrepareDAGWorkspace
+		}
+		seed, err := prepare(ctx, a.dag)
 		if err != nil {
 			return err
 		}

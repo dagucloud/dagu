@@ -1229,6 +1229,7 @@ export const baseGerman = {
   'No workers connected': 'Keine Worker verbunden',
   'Version not reported': 'Version nicht gemeldet',
   'older than the server': 'älter als der Server',
+  'gets only default-project runs': 'erhält nur Läufe des Standardprojekts',
   'newer than the server': 'neuer als der Server',
   '{count} worker runs an older Dagu version than the server.':
     '{count} Worker hat eine ältere Dagu-Version als der Server.',

@@ -148,14 +148,22 @@ message PollRequest {
   // "http.request", and "secret". The worker claims only a task whose
   // connection_consumers it all runs.
   repeated string connection_consumers = 5;
+  // The worker has projects on and runs the tasks of every project. A
+  // worker that sends none claims only tasks of the default project's own
+  // DAGs.
+  bool projects = 6;
   // Capabilities of the worker, such as "ai_relay.v1" (Spec 094). A task that
   // lists a required capability goes only to a worker that announces it.
-  repeated string capabilities = 6;
+  repeated string capabilities = 7;
 }
 
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
+  // The coordinator has projects on and serves the tasks of every project.
+  // A worker with projects on takes no task from a coordinator that sends
+  // none.
+  bool projects = 2;
 }
 
 // Request message for dispatching a task.
@@ -336,6 +344,10 @@ message WorkerInfo {
   string invite_id = 15;
   // True while the worker's certificate is removing.
   bool removing = 16;
+  // True when the coordinator has projects on and the worker's last
+  // heartbeat did not say it has, so it gets only tasks of the default
+  // project's own DAGs.
+  bool default_project_only = 17;
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -371,8 +383,9 @@ message HeartbeatRequest {
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
+  bool projects = 10; // As PollRequest.projects
   // Capabilities of the worker, as in PollRequest.
-  repeated string capabilities = 10;
+  repeated string capabilities = 12;
   // offline is the last heartbeat of a worker that stops. The coordinator
   // removes the worker at once, so no dispatch counts on it. The checks of a
   // heartbeat apply: only the pool of the worker ID can remove the worker.
@@ -415,6 +428,7 @@ message HeartbeatResponse {
   // List of DAG runs that should be cancelled by the worker.
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 message AckTaskClaimRequest {

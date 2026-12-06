@@ -33,7 +33,7 @@ var encryptedCollections = []string{
 // project shares, the store of a registered project, whether or not projects
 // are on, or a store where v2 keeps state. It creates nothing.
 func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error) {
-	backends := []*Backend{newServerBackend(cfg.Paths), newProjectBackend(v2ProjectPaths(cfg.Paths))}
+	backends := []*Backend{newServerBackend(cfg.Paths), NewProjectBackend(v2ProjectPaths(cfg.Paths))}
 	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
 		return false, err
@@ -52,7 +52,7 @@ func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error)
 		if err != nil {
 			return false, err
 		}
-		backends = append(backends, newProjectBackend(paths))
+		backends = append(backends, NewProjectBackend(paths))
 	}
 	for _, backend := range backends {
 		for _, name := range encryptedCollections {

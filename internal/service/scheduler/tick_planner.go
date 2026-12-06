@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1558,6 +1559,11 @@ func (tp *TickPlanner) Flush(ctx context.Context) {
 			}
 			tp.mu.Unlock()
 		}
+	}
+	// The flusher runs every few seconds; the state is written only once a
+	// watermark or the last tick changed.
+	if reflect.DeepEqual(snapshot, tp.saved.Load()) {
+		return
 	}
 	if err := tp.cfg.StateStore.Save(ctx, snapshot); err != nil {
 		logger.Error(ctx, "Failed to flush watermark state", tag.Error(err))

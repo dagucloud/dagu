@@ -4,6 +4,7 @@
 package value
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"sort"
@@ -436,6 +437,44 @@ func (f Field) HasStepRuntimeOutputReference(raw, stepID string) bool {
 		return true
 	}
 	return false
+}
+
+// StepDependencyReference identifies a reference that may require an upstream
+// producer. An empty RuntimePath denotes a canonical declared-output reference;
+// a nonempty path denotes a legacy attempt-output or JSON environment reference.
+type StepDependencyReference struct {
+	StepName    string
+	RuntimePath string
+}
+
+// StepDependencyReferences collects canonical and legacy dependency references
+// in one scan, respecting the field's dollar-escape policy.
+func (f Field) StepDependencyReferences(raw string) []StepDependencyReference {
+	var out []StepDependencyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if ref.StepOutput != nil {
+			out = append(out, StepDependencyReference{StepName: ref.StepOutput.StepName})
+			continue
+		}
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if ok && isStepRuntimeOutputPath(path) {
+			out = append(out, StepDependencyReference{StepName: name, RuntimePath: path})
+		}
+	}
+	return out
+}
+
+// ResolvesLegacyStepReference checks a collected legacy reference with the
+// field's normal lookup, including its JSON environment fallback. It does not
+// evaluate command substitutions or the rest of the prompt.
+func (r Resolver) ResolvesLegacyStepReference(ctx context.Context, field Field, ref StepDependencyReference) bool {
+	ctx = r.withRuntimeEnv(ctx)
+	lookup := newResolver(ctx, buildOptions(r.optionsFor(policyForField(field))))
+	_, ok := lookup.resolveReference(ctx, ref.StepName, ref.RuntimePath)
+	return ok
 }
 
 // StepTextReferences returns the references in raw, read as a value of the

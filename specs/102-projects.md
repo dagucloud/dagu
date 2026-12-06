@@ -588,6 +588,15 @@ Rules:
 - A run that a webhook starts belongs to the project the URL reached. It
   waits in that project's queue, and the request gets `200` once it is
   queued, in the default project and in every other one.
+- The scheduler holds one Dagu Cloud relay connection for the public
+  webhook URLs of every project it schedules. A delivery to a public URL
+  queues its run in the project of the webhook that has the URL. A
+  deleted project has its public URLs left out of the relay's set. A
+  registered project that is not scheduled for now, as while it is
+  missing or marked deleting, keeps those the scheduler last read, and
+  their deliveries wait at Dagu Cloud. Until it has read the webhooks of every
+  registered project that is not missing, the scheduler leaves the
+  relay's set as it was.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.
@@ -932,6 +941,14 @@ Rules:
   Each says why in its log, and the workers page shows it.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
+- Every coordinator that shares a data directory has the same projects
+  setting, and while projects are on, every one of them is v3.0 or later.
+  A coordinator older than v3.0 sharing the data directory of one with
+  projects on is not supported: migration waits for such coordinators to
+  stop, and afterwards they read a layout that no longer exists.
+- The scheduler sends a project's scheduled and queued runs to workers as
+  that project's. Queue limits count the runs on workers of each project's
+  queue apart from another project's queue of the same name.
 
 ### Wiki
 
@@ -1103,13 +1120,17 @@ Rules:
   stays in the default project when they name none, as v2 showed the run
   to that workspace's users. The rest of the name's state stays in the
   default project, and the report lists the name.
-- v2 keeps a DAG's suspend flag, DAG settings, scheduler record, and
-  webhook by its file's name, so they move with the file to its project.
+- v2 keeps a DAG's suspend flag, DAG settings, notification routes,
+  incident policies, scheduler record, and webhook by its file's name, so
+  they move with the file to its project.
   When files of more than one project have the same name, they stay in the
   default project when it has such a file, else move to the project of the
   one whose path sorts first, so v2's webhook URL of the name keeps reaching a DAG
   that holds its webhook. A suspend flag is copied to each project with
   such a file, so no suspended DAG resumes. The report lists the name.
+- A sub-DAG run's record stays in its root run, which moves to the root
+  DAG's project. The sub-DAG run's logs and artifacts move with that
+  record, also when the sub-DAG is another project's DAG.
 - State moves by rename. A directory on another file system, such as one
   that `paths.queue_dir` placed, is copied.
 - A v2 directory that is a symbolic link or a junction moves as a link.
@@ -1174,9 +1195,18 @@ Rules:
   every global secret, profile, and profile default; the global routes when
   `X`'s route set has `inheritGlobal`; and the global policies when `X`'s
   policy set has `inheritParent`.
-- An entry of `X`'s own with the same name stays as it is.
+- An entry of `X`'s own with the same name stays as it is: a secret of the
+  same ref, a profile of the same name, or a profile default of the same
+  key.
+- v2 chose a whole route set and a whole policy set. When `X`'s set
+  inherited the global one, or `X` had none, `X` gets the global routes or
+  policies; `X`'s own routes and policies, which v2 never applied, are
+  dropped. When `X`'s set did not inherit, `X` gets its own set alone.
 - Both inheritance flags are then dropped.
+- The routes and incident policies of a single DAG move with its DAG
+  settings, as [What Moves](#what-moves) says.
 - A later change to a default-project entry does not reach its copies.
+- `X`'s settings leave the default project's stores.
 
 #### Wiki of Migrated Projects
 
@@ -1219,13 +1249,29 @@ Rules:
 #### Access After Migration
 
 - Each user and API key can see and do what it could on v2, and no more,
-  with three exceptions: every user can read a library DAG that carried a
+  with four exceptions: every user can read a library DAG that carried a
   `workspace` label; a user limited to workspaces can read default-project
-  DAGs through MCP, as through the UI on v2; and a user with a role in the
+  DAGs through MCP, as through the UI on v2; a user with a role in the
   default project can read the past runs of a DAG with an
-  [unsettled label](#unsettled-labels). The report lists each of these.
+  [unsettled label](#unsettled-labels); and a user with a role in a root
+  run's project can read the logs and artifacts of that run's sub-DAG runs
+  made before migration, which move with the run's record, also when the
+  sub-DAG is another project's. The report lists each of these.
+- A user or API key limited to workspaces gets, for each workspace it had
+  a role in, a grant with that role on the workspace's project, and a
+  `viewer` grant on the default project. It keeps no server-wide role.
 - A workspace name that migration changed reads, in `workspace_mappings`,
-  as its project's name.
+  as its project's name. A name in `workspace_mappings` names the project
+  made from the v2 workspace of exactly that name, else the project of
+  exactly that name, since v2 told workspace names apart by case. A name in
+  `project_mappings` names the project of exactly that name, else the
+  project of that name without regard to case.
+- Each group in `workspace_mappings` also gives `viewer` on the default
+  project, as v2 showed DAGs without a workspace to its users. So does
+  `default_workspace_access: none` for a user no group matches. `default`
+  always names the default project.
+- While `workspace_mappings` is read, a matched global role applies in
+  every project in place of the mapped grants, as on v2.
 
 #### Names of Migrated Projects
 

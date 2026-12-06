@@ -233,9 +233,9 @@ steps:
 		wantStderr string
 	}{
 		{
-			name:       "with.prompt missing",
+			name:       "both prompt sources missing",
 			file:       "invalid_missing_prompt.yaml",
-			wantStderr: "with.prompt is required",
+			wantStderr: "with.prompt is required when with.prompt_files is not supplied",
 		},
 		{
 			name:       "with.provider names neither a built-in nor a defined custom harness",
@@ -282,6 +282,93 @@ steps:
 			result := dagu.Run("validate", tc.file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.wantStderr)
+		})
+	}
+}
+
+func TestHarnessPromptFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ordered composition and substitution from authored directory", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("workflows/prompts/common.md", "Common")
+		dagu.WriteFile("workflows/prompts/task.md", "Review ${TARGET}")
+		dagu.WriteFile("agent/keep.txt", "")
+		dagu.WriteFile("workflows/review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+env:
+  - TARGET: the patch
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [prompts/common.md, prompts/task.md]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+		result := dagu.Run("start", "workflows/review.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Common", "", "Review the patch", "STDIN:")
+	})
+
+	t.Run("local dependency workspace does not change prompt directory", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("workflows/task.md", "Authored prompt")
+		dagu.WriteFile("agent/task.md", "Unrelated dependency")
+		dagu.WriteFile("workflows/review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [task.md]
+    dependencies: [task.md]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+		result := dagu.Run("start", "workflows/review.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Authored prompt", "STDIN:")
+	})
+
+	for _, tc := range []struct {
+		name, file, content string
+	}{
+		{name: "missing", file: "missing.md"},
+		{name: "blank", file: "blank.md", content: " \n"},
+	} {
+		t.Run(tc.name+" file prevents provider startup", func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			dagu.WriteExecutable("scripts/marker.sh", "#!/bin/sh\nprintf started > \"$1\"\n")
+			dagu.WriteFile("first.md", "First")
+			if tc.name == "blank" {
+				dagu.WriteFile(tc.file, tc.content)
+			}
+			dagu.WriteFile("review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q, %q]
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [first.md, %s]
+`, dagu.ProjectPath("scripts/marker.sh"), dagu.ProjectPath("started.txt"), tc.file))
+			result := dagu.Run("start", "review.yaml")
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "with.prompt_files")
+			require.Contains(t, result.Stdout()+result.Stderr(), tc.file)
+			dagu.ExpectNoFile("started.txt")
 		})
 	}
 }

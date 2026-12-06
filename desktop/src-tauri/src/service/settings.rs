@@ -6,9 +6,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -16,20 +17,37 @@ use serde_json::{Map, Value};
 const DESIRED_STATE: &str = "desiredState";
 const PORT: &str = "port";
 const STORE_KEYS: &str = "storeKeys";
+const COORDINATOR: &str = "coordinator";
+const ENABLED: &str = "enabled";
+const OPEN_AT_LOGIN: &str = "openAtLogin";
+/// The extension of the lock file beside the settings file.
+const LOCK_EXTENSION: &str = "lock";
+const PROFILE: &str = "profile";
+const PROFILE_ID: &str = "id";
+const PROFILE_CREDENTIALS: &str = "credentials";
+const DESKTOP_USER: &str = "desktopUser";
 
-/// The members of the settings file that the host reads. `dagu` reads the
-/// profile's folders, the desktop user binding, and the store key
+/// Orders the updates of this process, which share a temporary file name.
+static UPDATES: Mutex<()> = Mutex::new(());
+
+/// The members of the settings file that the host and the app read. `dagu`
+/// reads the profile's folders, the desktop user binding, and the store key
 /// fingerprints itself (Spec 110).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Settings {
+pub(crate) struct Settings {
     #[serde(default)]
     pub(super) desired_state: DesiredState,
     /// The port of the service, which its first start records.
-    pub(super) port: Option<u16>,
+    pub(crate) port: Option<u16>,
     #[serde(default)]
-    pub(super) coordinator: Coordinator,
-    pub(super) profile: Option<Profile>,
+    pub(crate) coordinator: Coordinator,
+    pub(crate) profile: Option<Profile>,
+    /// Whether the app starts at login, hidden in the tray; unset means
+    /// it does. Only the app reads it.
+    pub(crate) open_at_login: Option<bool>,
+    /// The desktop user, which only the app reads here.
+    pub(crate) desktop_user: Option<DesktopUser>,
 }
 
 /// Whether the app wants the service running. Stop lasts across logins.
@@ -43,35 +61,45 @@ pub(super) enum DesiredState {
 
 /// The coordinator choice of Settings.
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct Coordinator {
+pub(crate) struct Coordinator {
     #[serde(default)]
-    pub(super) enabled: bool,
+    pub(crate) enabled: bool,
+}
+
+/// The binding of the desktop user (Spec 110, Desktop User).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DesktopUser {
+    pub(crate) user_id: String,
 }
 
 /// What the host passes the service of the desktop profile.
 #[derive(Debug, Default, Deserialize)]
-pub(super) struct Profile {
+pub(crate) struct Profile {
+    /// The profile ID that `dagu desktop report` printed, which only the app
+    /// reads.
+    pub(crate) id: Option<String>,
     /// The profile's folders by `paths.*` setting, which `dagu` applies.
     #[serde(default)]
-    pub(super) paths: BTreeMap<String, String>,
+    pub(crate) paths: BTreeMap<String, String>,
     /// Non-secret `DAGU_*` settings, by variable name.
     #[serde(default)]
     pub(super) environment: BTreeMap<String, String>,
     /// Names of the variables whose values the OS keychain keeps.
     #[serde(default)]
-    pub(super) credentials: Vec<String>,
+    pub(crate) credentials: Vec<String>,
 }
 
 impl Settings {
     /// Returns the data folder that the profile records.
-    pub(super) fn data_dir(&self) -> Option<&str> {
+    pub(crate) fn data_dir(&self) -> Option<&str> {
         let profile = self.profile.as_ref()?;
         profile.paths.get("paths.data_dir").map(String::as_str)
     }
 }
 
 /// Reads the settings file at path. A missing file gives the defaults.
-pub(super) fn read(path: &Path) -> io::Result<Settings> {
+pub(crate) fn read(path: &Path) -> io::Result<Settings> {
     match fs::read(path) {
         Ok(data) => serde_json::from_slice(&data).map_err(|err| unreadable(path, err)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
@@ -82,10 +110,14 @@ pub(super) fn read(path: &Path) -> io::Result<Settings> {
 /// Applies change to the settings file at path, keeping every member the
 /// host does not know. It writes the file only when change reports that it
 /// changed something.
-pub(super) fn update(
+pub(crate) fn update(
     path: &Path,
     change: impl FnOnce(&mut Map<String, Value>) -> bool,
 ) -> io::Result<()> {
+    let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
+    // The app and the host both update the file; each holds the lock from
+    // reading it to replacing it, so that neither drops the other's change.
+    let _locked = lock_updates(path)?;
     let mut settings = match fs::read(path) {
         Ok(data) => match serde_json::from_slice(&data).map_err(|err| unreadable(path, err))? {
             Value::Object(settings) => settings,
@@ -102,9 +134,95 @@ pub(super) fn update(
     super::write_private(path, &data)
 }
 
+/// Takes the lock beside the settings file at path that orders the updates
+/// of all processes, and holds it while the returned file stays open.
+fn lock_updates(path: &Path) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        super::os::create_private_dir(folder)?;
+    }
+    let lock = super::os::private_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension(LOCK_EXTENSION))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// Records state as the desired state.
 pub(super) fn set_desired_state(settings: &mut Map<String, Value>, state: DesiredState) {
     settings.insert(DESIRED_STATE.to_owned(), serde_json::json!(state));
+}
+
+/// Records port as the port of the service.
+pub(crate) fn set_port(settings: &mut Map<String, Value>, port: u16) {
+    settings.insert(PORT.to_owned(), port.into());
+}
+
+/// Records whether the service runs the coordinator.
+pub(crate) fn set_coordinator(settings: &mut Map<String, Value>, enabled: bool) {
+    let coordinator = settings
+        .entry(COORDINATOR)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !coordinator.is_object() {
+        *coordinator = Value::Object(Map::new());
+    }
+    if let Some(coordinator) = coordinator.as_object_mut() {
+        coordinator.insert(ENABLED.to_owned(), enabled.into());
+    }
+}
+
+/// Records whether the app starts at login.
+pub(crate) fn set_open_at_login(settings: &mut Map<String, Value>, enabled: bool) {
+    settings.insert(OPEN_AT_LOGIN.to_owned(), enabled.into());
+}
+
+/// Records profile as the desktop profile. A binding of the desktop user
+/// names the users folder of the profile, so it goes when the profile ID
+/// changes.
+pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
+    let id = |profile: Option<&Value>| profile.and_then(|profile| profile.get(PROFILE_ID)).cloned();
+    if id(settings.get(PROFILE)) != id(Some(&profile)) {
+        settings.remove(DESKTOP_USER);
+    }
+    settings.insert(PROFILE.to_owned(), profile);
+}
+
+/// Records the binding of the desktop user, from a setup or bind (Spec 110,
+/// Desktop User).
+pub(crate) fn set_desktop_user(settings: &mut Map<String, Value>, store_id: &str, user_id: &str) {
+    settings.insert(
+        DESKTOP_USER.to_owned(),
+        serde_json::json!({"storeId": store_id, "userId": user_id}),
+    );
+}
+
+/// Adds names to the variables of the profile whose values the keychain
+/// keeps. It reports whether it added one.
+pub(super) fn add_credentials<'a>(
+    settings: &mut Map<String, Value>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let Some(profile) = settings.get_mut(PROFILE).and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let kept = profile
+        .entry(PROFILE_CREDENTIALS)
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !kept.is_array() {
+        *kept = Value::Array(Vec::new());
+    }
+    let Some(kept) = kept.as_array_mut() else {
+        return false;
+    };
+    let mut added = false;
+    for name in names {
+        if !kept.iter().any(|kept| kept == name) {
+            kept.push(name.into());
+            added = true;
+        }
+    }
+    added
 }
 
 /// Records port as the port of the service, unless one is recorded.
@@ -118,7 +236,7 @@ pub(super) fn keep_first_port(settings: &mut Map<String, Value>, port: u16) -> b
 
 /// Records fingerprint as the store key fingerprint of data_dir, unless one
 /// is recorded for it (Spec 110).
-pub(super) fn keep_store_key(
+pub(crate) fn keep_store_key(
     settings: &mut Map<String, Value>,
     data_dir: &str,
     fingerprint: &str,
@@ -172,6 +290,21 @@ mod tests {
         expected[DESIRED_STATE] = "stopped".into();
         assert_eq!(after, expected);
         assert_eq!(read(&path).unwrap().desired_state, DesiredState::Stopped);
+
+        update(&path, |settings| {
+            set_port(settings, 9090);
+            set_coordinator(settings, true);
+            set_open_at_login(settings, false);
+            true
+        })
+        .unwrap();
+
+        let settings = read(&path).unwrap();
+        assert_eq!(settings.port, Some(9090));
+        assert!(settings.coordinator.enabled);
+        assert_eq!(settings.open_at_login, Some(false));
+        assert_eq!(settings.desktop_user.as_ref().unwrap().user_id, "user-1");
+        assert_eq!(settings.data_dir(), Some("/data"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

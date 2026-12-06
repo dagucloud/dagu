@@ -5,14 +5,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod service;
+mod startup;
+#[cfg(unix)]
+mod tools;
+mod tray;
 mod window;
 
 fn main() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == service::FLAG)
-    {
+    let arg = std::env::args_os().nth(1);
+    if arg.as_deref().is_some_and(|arg| arg == service::FLAG) {
         std::process::exit(service::run());
     }
-    window::run();
+    window::run(arg.as_deref().is_some_and(|arg| arg == tray::HIDDEN));
 }
