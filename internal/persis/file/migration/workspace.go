@@ -210,8 +210,13 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err != nil {
 			// A file that does not build may still carry a label, which
-			// keeps it from users v2 hid it from once it is fixed.
-			if label := rawWorkspaceLabel(file.ResolvedPath); label != "" {
+			// keeps it from users v2 hid it from once it is fixed. A label
+			// of a workspace is left to the listing, which reads it as
+			// placed.
+			label := rawWorkspaceLabel(file.ResolvedPath)
+			if label != "" && !slices.ContainsFunc(workspaces, func(ws string) bool {
+				return strings.EqualFold(label, workspaceLabel+"="+ws)
+			}) {
 				unloaded[path] = label
 			}
 			continue
