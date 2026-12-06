@@ -5960,71 +5960,12 @@
       "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
     },
     "harnessConnectionRules": {
-      "allOf": [
-        {
-          "if": {
-            "required": ["provider", "connection"],
-            "properties": { "provider": { "enum": ["claude", "codex", "opencode", "pi"] } }
-          },
-          "then": {
-            "properties": {
-              "connection": { "$ref": "#/definitions/connectionName" },
-              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
-            }
-          }
-        },
-        {
-          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "pi" } } },
-          "then": {
-            "properties": { "effort": { "enum": ["low", "medium", "high", "xhigh"] } },
-            "not": { "anyOf": [{ "required": ["api-key"] }, { "required": ["api_key"] }] }
-          }
-        },
-        {
-          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "claude" } } },
-          "then": { "not": { "required": ["settings"] } }
-        },
-        {
-          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "codex" } } },
-          "then": {
-            "not": {
-              "anyOf": [
-                { "required": ["config"] },
-                { "required": ["profile"] },
-                { "required": ["oss"], "properties": { "oss": { "not": { "const": false } } } },
-                { "required": ["local-provider"] },
-                { "required": ["local_provider"] }
-              ]
-            }
-          }
-        },
-        {
-          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "opencode" } } },
-          "then": {
-            "not": {
-              "anyOf": [
-                { "required": ["attach"] },
-                { "required": ["managed"], "properties": { "managed": { "const": true } } }
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "required": ["provider"],
-            "properties": {
-              "provider": {
-                "anyOf": [
-                  { "enum": ["aider", "amp", "cline", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "qwen"] },
-                  { "pattern": "\\$\\{" }
-                ]
-              }
-            }
-          },
-          "then": { "not": { "required": ["connection"] } }
-        }
-      ],
-      "description": "A harness attempt with connection: a literal name on claude, codex, opencode, or pi, with an effort level that the CLI accepts and no option that changes the CLI's provider, base URL, credential, or server. A built-in CLI with no adapter, and a provider that is a reference, take no connection."
+      "if": {
+        "required": ["provider"],
+        "properties": { "provider": { "pattern": "\\$\\{" } }
+      },
+      "then": { "not": { "required": ["connection"] } },
+      "description": "A harness attempt whose provider is a reference takes no connection. The other checks of connection, effort, and options depend on whether the provider is a built-in CLI, which a harnesses entry of the same name replaces, so dagu validate makes them."
     },
     "harnessSkills": {
       "type": "array",

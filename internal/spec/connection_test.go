@@ -707,6 +707,13 @@ steps:
   - action: harness.run
     with: {provider: my-cli, connection: "${PROFILE}", prompt: Review.}
 `,
+		"CustomHarnessNamedLikeBuiltin": `
+harnesses:
+  claude: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${PROFILE}", effort: extreme, settings: ./s.json, prompt: Review.}
+`,
 		"UntrustedNoAdapter": `
 llm: {connection: openai-team, model: gpt-5}
 steps:
