@@ -404,3 +404,20 @@ func connectionBesideList(name string) error {
 func missingConnectionModel(name string) error {
 	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
 }
+
+// ModelConnectionStep reports whether dag has a step named stepName, among
+// its steps, foreach bodies, and handlers, and whether each step of that
+// name uses the model connection conn (Spec 094 "Identity Checks").
+func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found, uses bool) {
+	uses = true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		if !slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
+			uses = false
+		}
+	})
+	return found, found && uses
+}

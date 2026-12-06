@@ -28,6 +28,7 @@ const (
 	ReasonRequestNotAllowed     Reason = "request_not_allowed"
 	ReasonPathNotAllowed        Reason = "path_not_allowed"
 	ReasonMethodNotAllowed      Reason = "method_not_allowed"
+	ReasonConnectionForbidden   Reason = "connection_forbidden"
 	ReasonConnectionUnknown     Reason = "connection_unknown"
 	ReasonProtocolMismatch      Reason = "protocol_mismatch"
 	ReasonKeyMissing            Reason = "key_missing"
@@ -68,6 +69,7 @@ var statusOf = map[Reason]int{
 	ReasonRequestNotAllowed:     http.StatusBadRequest,
 	ReasonPathNotAllowed:        http.StatusNotFound,
 	ReasonMethodNotAllowed:      http.StatusMethodNotAllowed,
+	ReasonConnectionForbidden:   http.StatusForbidden,
 	ReasonConnectionUnknown:     http.StatusNotFound,
 	ReasonProtocolMismatch:      http.StatusBadRequest,
 	ReasonKeyMissing:            http.StatusServiceUnavailable,

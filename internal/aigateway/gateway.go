@@ -140,6 +140,22 @@ func New(cfg Config) (*Gateway, error) {
 	}, nil
 }
 
+// Limits returns the limits of the gateway.
+func (g *Gateway) Limits() Limits {
+	return g.limits
+}
+
+// AuditRefusal writes the audit line of a request that a check before Do
+// refused, such as an identity check of the relay. Only the fields of
+// subject and project that the check read are set.
+func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, project, method string, failure *Failure) {
+	g.writeAudit(ctx, auditRecord{
+		RunID: subject.RunID, DAGName: subject.DAGName, StepName: subject.StepName, WorkerID: subject.WorkerID,
+		Connection: conn, Project: project, Method: method,
+		Status: failure.Reason.Status(), Reason: failure.Reason,
+	})
+}
+
 // newUpstreamClient wraps a transport in the client of the calls to the provider.
 // A redirect never leaves the host of the base URL: the client does not follow
 // it, and the caller reports an error.

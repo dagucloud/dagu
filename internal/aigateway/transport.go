@@ -29,6 +29,15 @@ var answerText = map[Reason]string{
 	ReasonRateLimited:  "the provider limited the rate of requests (429)",
 }
 
+// Doer carries one request of a step to a gateway and streams its answer to
+// sink, with the results of Gateway.Do. *Gateway serves it in the process;
+// a worker serves it over the coordinator's relay stream.
+type Doer interface {
+	Do(ctx context.Context, req Request, sink ResponseSink) (answer Reason, failure *Failure)
+}
+
+var _ Doer = (*Gateway)(nil)
+
 // Local is the gateway of a local run (Spec 094, "Local Mode"): the process
 // of the run is the gateway, and its steps send their requests to it with no
 // relay.
