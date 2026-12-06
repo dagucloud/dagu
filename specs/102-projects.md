@@ -69,7 +69,11 @@ Some cases need a step, and the preview lists each before the upgrade:
 - An install whose paths overlap ([Overlapping Paths](#overlapping-paths))
   sets `paths.projects_dir` or moves a path.
 - A DAG that migration finds with an [unsettled label](#unsettled-labels)
-  loads once its label is removed or its file moves into a project.
+  on an install with workspaces loads once its label is removed or its
+  file moves into a project. On an install without workspaces, such a DAG
+  loads, and is shown to a user whose only role in the default project is
+  the [fallback grant](#access-after-migration) once its label is removed
+  or its file moves into a project.
 - A DAG that v2 found through a symbolic link out of `<dags_dir>`, and a
   library DAG that v2 scheduled because `alt_dags_dir` lay inside
   `dags_dir`, are scheduled again once their files move into a DAG
@@ -1110,6 +1114,7 @@ the default project's state moves too.
 | DAG labelled `workspace=X`, where `X` is a v2 workspace | Project `X`'s DAG. Its file stays where it is and runs in place. Its runs, logs, artifacts, DAG state, suspend flags, and DAG settings move to `X`'s state directories |
 | DAG without a `workspace` label | The default project's DAG. Its file stays in `<dags_dir>`. Its runs, logs, and state move to the default project's state directories |
 | On an install with workspaces, DAG whose `workspace` label is not a valid workspace name, has two values, or names no v2 workspace | Recorded, and does not load. Its file stays in `<dags_dir>`, and its runs and state move to the default project's state directories. See [Unsettled Labels](#unsettled-labels) |
+| On an install without workspaces, DAG with a `workspace` label | Recorded. The default project's DAG, which loads and is scheduled, hidden from a user whose only role there is the fallback grant. See [Unsettled Labels](#unsettled-labels) |
 | File with several documents | The first document decides the file's project. See [Files With Several Documents](#files-with-several-documents) |
 | DAG under `paths.alt_dags_dir` | A library DAG, in place |
 | Global base config (`paths.base_config`) | The default project's base config, at the same path |
@@ -1299,14 +1304,23 @@ Rules:
   with four exceptions: every user can read a library DAG that carried a
   `workspace` label; a user limited to workspaces can read default-project
   DAGs through MCP, as through the UI on v2; a user with a role in the
-  default project can read the past runs of a DAG with an
-  [unsettled label](#unsettled-labels); and a user with a role in a root
-  run's project can read the logs and artifacts of that run's sub-DAG runs
-  made before migration, which move with the run's record, also when the
-  sub-DAG is another project's. The report lists each of these.
+  default project can read the runs of a DAG with an
+  [unsettled label](#unsettled-labels), those made before migration and,
+  for a file that still loads, those made after; and a user with a role
+  in a root run's project can read the logs and artifacts of that run's
+  sub-DAG runs made before migration, which move with the run's record,
+  also when the sub-DAG is another project's. The report lists each of
+  these.
 - A user or API key limited to workspaces gets, for each workspace it had
   a role in, a grant with that role on the workspace's project, and a
   `viewer` grant on the default project. It keeps no server-wide role.
+- The fallback grant is the `viewer` grant on the default project that
+  stands for v2's view of the DAGs without a workspace: the one migration
+  gives a user or API key limited to workspaces, and the one that
+  `workspace_mappings` or `default_workspace_access: none` gives. It is
+  stored as such, and a change to an API key that leaves the grant as it
+  is keeps it so. Any other grant on the default project, and any
+  server-wide role, is a real role there.
 - A workspace name that migration changed reads, in `workspace_mappings`,
   as its project's name. A name in `workspace_mappings` names the project
   made from the v2 workspace of exactly that name, else the project of
@@ -1356,7 +1370,9 @@ Rules:
   the error names the project. Moving the file to `<projects_dir>/X/` or
   removing the label fixes it.
 - A file that migration recorded for an
-  [unsettled label](#unsettled-labels) does not load.
+  [unsettled label](#unsettled-labels) on an install with workspaces does
+  not load. One recorded on an install without workspaces loads, hidden
+  as that section says.
 - Both rules read the first document of a file. A later document's
   `workspace` label is an ordinary label.
 
@@ -1372,8 +1388,16 @@ users with access to every workspace saw such a DAG.
   unsettled label. A recorded file does not load, and the error names the
   label. Loaded in the default project, the DAG would be visible to every
   user with a role there.
-- An install without workspaces has no such records, since no v2 user
-  there could be limited to a workspace.
+- On an install migrated from v2 that had no workspace, as when every
+  workspace was deleted, every `workspace` label is unsettled, and
+  migration records each DAG file in `<dags_dir>` whose first document
+  has one. A recorded file loads and is scheduled in the default project,
+  as on v2. A user or API key whose only role in the default project is
+  the [fallback grant](#access-after-migration) does not see it: listings
+  and searches, through the UI, the API, and MCP, leave it out, and a
+  request for it gets `404`, as for a DAG that does not exist. Admins and
+  every other role there see it as before.
+- An install created with projects on has no such records.
 - Only migration records such files. A file added or labelled later is an
   ordinary default-project DAG, unless its label names a migrated project.
 - A record ends when the file's first document has no `workspace` label,
@@ -1381,7 +1405,8 @@ users with access to every workspace saw such a DAG.
   ends it on the projects page. The DAG then loads where its file is. The
   record stays while the file is absent.
 - A later document of a file is never recorded, and its label is ordinary.
-- The preview and the report list each recorded file.
+- The preview and the report list each recorded file, and how to settle
+  it.
 
 #### Files With Several Documents
 
@@ -1419,7 +1444,8 @@ attention:
 - each `dag.run` target that contains a variable, which migration cannot
   resolve
 - each DAG file recorded for an unsettled `workspace` label, which does not
-  load
+  load, or, on an install without workspaces, which users whose only role
+  in the default project is the fallback grant do not see
 - each later document of a file whose `workspace` label differs from the
   first document's
 - each workspace DAG whose name a DAG in `<projects_dir>/X/` already has,
@@ -1536,8 +1562,9 @@ delete of a project runs for more than 10 seconds.
 - A default-project DAG whose `workspace` label names a migrated project,
   by its name or by the v2 workspace name it came from, does not load, and
   the error names the project.
-- A DAG file that migration recorded for an unsettled `workspace` label
-  does not load, and the error names the label.
+- A DAG file that migration recorded for an unsettled `workspace` label,
+  on an install with workspaces, does not load, and the error names the
+  label.
 - An explicit start of a library DAG in a project that has a DAG of the
   same name is refused.
 - A library DAG with a `schedule` loads with a validation warning and is
