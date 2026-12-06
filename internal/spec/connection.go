@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v2/internal/spec/types"
 )
 
 const (
@@ -34,6 +36,9 @@ const (
 	ConnectionConsumerHTTP   = "http.request"
 	ConnectionConsumerSecret = "secret"
 	ConnectionConsumerMail   = "mail"
+	// ConnectionConsumerModel is a step that uses a model connection, whose
+	// requests go through the model gateway (Spec 094 "Version Check").
+	ConnectionConsumerModel = "model"
 )
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -44,7 +49,8 @@ var connectionStepConsumers = map[string]string{
 }
 
 // SupportedConnectionConsumers returns every connection consumer this build
-// runs.
+// runs. It lacks ConnectionConsumerModel until a worker serves the model
+// gateway, so no worker gets a run that uses a model connection.
 func SupportedConnectionConsumers() []string {
 	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
 }
@@ -73,6 +79,38 @@ func StepConnection(step ir.Step) (consumer string, ref ir.ConnectionRef, ok boo
 	return consumer, ref, true
 }
 
+// ChatModelConnection is a model connection that a chat.completion step
+// uses.
+type ChatModelConnection struct {
+	Name string
+	// Key is the key of the step's llm block that names it: connection, or
+	// model[i].connection for the model entry at index i.
+	Key string
+}
+
+// ChatConnections returns the model connections that step uses when it is
+// a chat.completion step, in the order it tries its models, once for each
+// model. A connection of an llm block is used only without a model list,
+// as a model list names its own (Spec 093 "Keys").
+func ChatConnections(step ir.Step) []ChatModelConnection {
+	if step.ExecutorConfig.Type != ir.ExecutorTypeChat || step.LLM == nil {
+		return nil
+	}
+	if len(step.LLM.Models) == 0 {
+		if step.LLM.Connection == "" {
+			return nil
+		}
+		return []ChatModelConnection{{Name: step.LLM.Connection, Key: stepFieldConnection}}
+	}
+	var uses []ChatModelConnection
+	for i, model := range step.LLM.Models {
+		if model.Connection != "" {
+			uses = append(uses, ChatModelConnection{Name: model.Connection, Key: fmt.Sprintf("model[%d].connection", i)})
+		}
+	}
+	return uses
+}
+
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
 // uses none.
@@ -86,6 +124,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
+			if len(ChatConnections(step)) > 0 {
+				add(ConnectionConsumerModel)
+			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {
 				return
@@ -120,7 +161,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 }
 
 // collectConnections records the connections that steps name in
-// with.connection, including foreach bodies and handlers, that secrets of
+// with.connection, including foreach bodies and handlers, that
+// chat.completion steps use as model connections, that secrets of
 // the connection provider name in key, and that mail accounts and smtp
 // name. Each connection is listed once, with the consumers that name it,
 // the servers that steps name beside it, and the origins of the literal
@@ -145,6 +187,10 @@ func (s *dagBuildState) collectConnections() {
 		return i
 	}
 	walkSteps(s.result, func(step ir.Step, path string) {
+		// The llm parser has checked the names.
+		for _, use := range ChatConnections(step) {
+			indexOf(use.Name, connection.ConsumerChatCompletion)
+		}
 		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 		if !ok {
 			return
@@ -232,4 +278,79 @@ func validateLiteralName(name string) error {
 		return fmt.Errorf("%q must be up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit", name)
 	}
 	return nil
+}
+
+// chatConnection returns the model connection that a chat.completion step's
+// own llm block uses (Spec 093 "Keys"): its connection, or, when the block
+// has no model list, provider, or connection, the connection of dagLLM, the
+// DAG-level llm block. A block on a connection has no provider, base_url,
+// or api_key_name, since the connection decides the request. A connection
+// beside a model list fails: each entry names its own.
+func chatConnection(cfg *llmConfig, dagLLM *ir.LLMConfig) (string, error) {
+	name := cfg.Connection
+	switch {
+	case name != "":
+		if err := validateLiteralName(name); err != nil {
+			return "", ir.NewValidationError("llm.connection", name, err)
+		}
+		if cfg.Model.IsArray() {
+			return "", ir.NewValidationError("llm.connection", name,
+				fmt.Errorf("connection cannot be combined with a model list; name a connection in each model entry"))
+		}
+	case cfg.Provider == "" && !cfg.Model.IsArray() && dagLLM != nil:
+		name = dagLLM.Connection
+	}
+	if name == "" {
+		return "", nil
+	}
+	for _, key := range []struct{ path, value string }{
+		{"llm.provider", cfg.Provider},
+		{"llm.base_url", cfg.BaseURL},
+		{"llm.api_key_name", cfg.APIKeyName},
+	} {
+		if key.value != "" {
+			return "", ir.NewValidationError(key.path, nil, connectionConflict(name))
+		}
+	}
+	return name, nil
+}
+
+// checkModelEntryConnection checks the connection of the model entry at
+// index: a literal name, with no provider, base_url, or api_key_name.
+func checkModelEntryConnection(entry types.ModelEntry, index int) error {
+	if entry.Connection == "" {
+		return nil
+	}
+	path := fmt.Sprintf("llm.model[%d].connection", index)
+	if err := validateLiteralName(entry.Connection); err != nil {
+		return ir.NewValidationError(path, entry.Connection, err)
+	}
+	if entry.Provider != "" || entry.BaseURL != "" || entry.APIKeyName != "" {
+		return ir.NewValidationError(path, nil, connectionConflict(entry.Connection))
+	}
+	return nil
+}
+
+// rejectLLMConnection refuses a connection in the llm block of a step other
+// than chat.completion, which is the only one that takes it.
+func rejectLLMConnection(cfg *llmConfig) error {
+	if cfg.Connection != "" {
+		return ir.NewValidationError("llm.connection", nil, errLLMConnectionChatOnly)
+	}
+	for i, entry := range cfg.Model.Entries() {
+		if entry.Connection != "" {
+			return ir.NewValidationError(fmt.Sprintf("llm.model[%d].connection", i), nil, errLLMConnectionChatOnly)
+		}
+	}
+	return nil
+}
+
+var errLLMConnectionChatOnly = errors.New("connection works only on a chat.completion step")
+
+func connectionConflict(name string) error {
+	return fmt.Errorf("a model on connection %q takes no provider, base_url, or api_key_name; the connection decides the request", name)
+}
+
+func missingConnectionModel(name string) error {
+	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
 }

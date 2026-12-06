@@ -3233,6 +3233,13 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
+	// The connection is the default of chat.completion steps, beside the
+	// provider that other steps and the agent loop use (Spec 093 "Keys").
+	if cfg.Connection != "" {
+		if err := validateLiteralName(cfg.Connection); err != nil {
+			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)
+		}
+	}
 
 	// Get model string or entries (optional at DAG level)
 	var modelString string
@@ -3319,6 +3326,7 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		Provider:    cfg.Provider,
 		Model:       modelString,
 		Models:      models,
+		Connection:  cfg.Connection,
 		System:      cfg.System,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,

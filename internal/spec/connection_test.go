@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -283,6 +284,16 @@ steps:
   - action: http.request
     with: {connection: work, method: GET, url: "https://api.example.com/v1"}
 `, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMCP}},
+		{name: "ChatInLocalDAG", yaml: `
+steps:
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+`, want: []string{spec.ConnectionConsumerModel}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,6 +301,185 @@ steps:
 			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
+		})
+	}
+}
+
+// Each form of Spec 093 "Keys" by which a chat.completion step uses a model
+// connection declares it with the consumer chat.completion, and gives the
+// step the connection and model it uses.
+func TestChatConnections(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+		want *ir.LLMConfig
+	}{
+		{name: "Step", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+`, want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}},
+		{name: "ModelEntry", yaml: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model:
+        - {provider: openai, name: gpt-4o}
+        - {connection: anthropic-main, name: claude-sonnet-4-6}
+`, want: &ir.LLMConfig{Models: []ir.ModelEntry{
+			{Provider: "openai", Name: "gpt-4o"},
+			{Connection: "anthropic-main", Name: "claude-sonnet-4-6"},
+		}}},
+		{name: "DAGDefault", yaml: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}},
+		{name: "DAGConnectionStepModel", yaml: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {model: claude-opus-4-6, temperature: 0.2, prompt: Hi.}
+`, want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-opus-4-6"}},
+		{name: "DAGModel", yaml: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, temperature: 0.2, prompt: Hi.}
+`, want: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, []ir.ConnectionRef{
+				{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion}},
+			}, dag.Connections)
+			got := dag.Steps[0].LLM
+			assert.Equal(t, tt.want.Connection, got.Connection)
+			assert.Equal(t, tt.want.Model, got.Model)
+			assert.Equal(t, tt.want.Models, got.Models)
+		})
+	}
+}
+
+// A chat step's own provider wins over llm.connection of the DAG, and a DAG
+// whose llm.connection no chat step uses declares no connection.
+func TestChatConnectionUnused(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi.}
+`))
+	require.NoError(t, err)
+	assert.Empty(t, dag.Connections)
+	assert.Empty(t, dag.Steps[0].LLM.Connection)
+}
+
+func TestChatConnectionErrors(t *testing.T) {
+	t.Parallel()
+
+	const conflict = `a model on connection "anthropic-main" takes no provider, base_url, or api_key_name`
+	const noModel = `connection "anthropic-main" needs a model`
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{name: "Reference", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: "${CONN}", model: m, prompt: Hi.}
+`, wantErr: "must be a literal name, not a reference"},
+		{name: "Provider", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, provider: anthropic, model: m, prompt: Hi.}
+`, wantErr: conflict},
+		{name: "BaseURL", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, base_url: "https://api.example.com", model: m, prompt: Hi.}
+`, wantErr: conflict},
+		{name: "APIKeyName", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, api_key_name: KEY, model: m, prompt: Hi.}
+`, wantErr: conflict},
+		{name: "DAGConnectionStepBaseURL", yaml: `
+llm: {connection: anthropic-main, model: m}
+steps:
+  - action: chat.completion
+    with: {base_url: "https://api.example.com", prompt: Hi.}
+`, wantErr: conflict},
+		{name: "EntryProvider", yaml: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{connection: anthropic-main, provider: anthropic, name: m}]
+`, wantErr: conflict},
+		{name: "EntryReference", yaml: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{connection: "${CONN}", name: m}]
+`, wantErr: "llm.model[0].connection"},
+		{name: "ModelList", yaml: `
+steps:
+  - action: chat.completion
+    with:
+      connection: anthropic-main
+      prompt: Hi.
+      model: [{connection: anthropic-main, name: m}]
+`, wantErr: "connection cannot be combined with a model list"},
+		{name: "NoModel", yaml: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, prompt: Hi.}
+`, wantErr: noModel},
+		{name: "OtherDAGConnection", yaml: `
+llm: {connection: openai-team, model: gpt-4o}
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, prompt: Hi.}
+`, wantErr: noModel},
+		{name: "DAGConnectionNoModel", yaml: `
+llm: {connection: anthropic-main}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, wantErr: noModel},
+		{name: "DAGReference", yaml: `
+llm: {connection: "${CONN}", model: m}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, wantErr: "llm.connection"},
+		{name: "OtherAction", yaml: `
+steps:
+  - action: browser.run
+    with:
+      llm: {connection: anthropic-main, model: m}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`, wantErr: "connection works only on a chat.completion step"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }
