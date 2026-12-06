@@ -165,7 +165,7 @@ func TestQueueStoreCreateQueueItemSkipsExistingTimestamp(t *testing.T) {
 		UpdatedAt: start,
 	}))
 
-	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, start)
+	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, "", start)
 	require.NoError(t, err)
 
 	wantQueuedAt := start.Add(time.Nanosecond)

@@ -31,6 +31,7 @@ func versionPlanner(
 		2: stateMovePlanner(cfg),
 		3: workspaceMovePlanner(cfg, sameFileSystem),
 		4: workspaceSettingsPlanner(cfg, held),
+		5: serverQueuesPlanner(cfg, held),
 	}
 	return func(ctx context.Context, version int) ([]move, error) {
 		plan, ok := planners[version]

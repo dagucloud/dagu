@@ -25,6 +25,9 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
+	// Project is the ID of the project whose run the item queues, in the
+	// server-wide store; empty for the default project.
+	Project string `json:"project,omitempty"`
 }
 
 type queueItem struct {
@@ -36,9 +39,22 @@ type queueItem struct {
 	recordID  string
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
+	project   string
 }
 
-var _ queue.QueuedItemData = (*queueItem)(nil)
+var (
+	_ queue.QueuedItemData = (*queueItem)(nil)
+	_ queue.ProjectItem    = (*queueItem)(nil)
+)
+
+// ProjectID returns the ID of the project whose run the item queues, or ""
+// for the default project.
+func (i *queueItem) ProjectID() string {
+	if i == nil {
+		return ""
+	}
+	return i.project
+}
 
 func (i *queueItem) ID() string {
 	if i == nil {
@@ -95,6 +111,7 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 			priority: priority,
 			queuedAt: queuedAt,
 			recordID: rec.ID,
+			project:  payload.Project,
 			dataErr:  fmt.Errorf("queue store: invalid dag-run in %q", rec.ID),
 		}, nil
 	}
@@ -107,6 +124,7 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		dagRun:    payload.DAGRun,
 		recordID:  rec.ID,
 		admission: payload.Admission,
+		project:   payload.Project,
 	}, nil
 }
 

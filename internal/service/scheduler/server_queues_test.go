@@ -1,0 +1,170 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
+)
+
+// serverQueueProject is one project of a serverQueueFixture.
+type serverQueueProject struct {
+	id        string
+	runs      *persis.DAGRunRepository
+	processor *QueueProcessor
+}
+
+// serverQueueFixture is a supervisor over a queue defined in config.yaml
+// that two projects share.
+type serverQueueFixture struct {
+	t          *testing.T
+	ctx        context.Context
+	server     *store.ServerQueueStore
+	supervisor *QueueProcessor
+	projects   map[string]*serverQueueProject
+	dag        *ir.DAG
+}
+
+const sharedQueue = "shared"
+
+func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
+	t.Helper()
+	root := t.TempDir()
+	queues := config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: limit}}}
+	f := &serverQueueFixture{
+		t:        t,
+		ctx:      context.Background(),
+		server:   store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server"))),
+		projects: make(map[string]*serverQueueProject),
+		dag: &ir.DAG{
+			Name: "etl", Queue: sharedQueue,
+			YamlData: []byte("name: etl\nqueue: shared\nsteps:\n  - name: test\n    command: echo hello"),
+			Steps:    []ir.Step{{Name: "test", Command: "echo hello"}},
+		},
+	}
+	for _, id := range []string{"", "weather"} {
+		dir := filepath.Join(root, "project-"+id)
+		runs := testutil.NewFileDAGRunRepository(filepath.Join(dir, "runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+		view := f.server.ForProject(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
+		processor := NewQueueProcessor(view, runs, newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil),
+			localDAGExecutor(unlaunchableExecutable(t)), queues,
+			WithBackoffConfig(BackoffConfig{InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, MaxRetries: 2}))
+		processor.sharedElsewhere = true
+		f.projects[id] = &serverQueueProject{id: id, runs: runs, processor: processor}
+	}
+	f.supervisor = NewQueueProcessor(f.server, nil, nil, nil, queues)
+	f.supervisor.server = &serverAdmission{store: f.server, processorOf: func(id string) (*QueueProcessor, unitPresence) {
+		if p, ok := f.projects[id]; ok {
+			return p.processor, unitRunning
+		}
+		return nil, unitUnregistered
+	}}
+	return f
+}
+
+// writeRun records a run of the fixture's DAG in project id with status.
+func (f *serverQueueFixture) writeRun(id, runID string, status ir.Status) ir.DAGRunRef {
+	f.t.Helper()
+	run, err := f.projects[id].runs.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(f.t, err)
+	require.NoError(f.t, run.Open(f.ctx))
+	st := ir.InitialStatus(f.dag)
+	st.Status, st.DAGRunID, st.AttemptID = status, runID, run.ID()
+	st.TriggerType = ir.TriggerTypeManual
+	require.NoError(f.t, run.Write(f.ctx, st))
+	require.NoError(f.t, run.Close(f.ctx))
+	return ir.NewDAGRunRef(f.dag.Name, runID)
+}
+
+func (f *serverQueueFixture) setStatus(id string, ref ir.DAGRunRef, status ir.Status) {
+	f.t.Helper()
+	attempt, err := f.projects[id].runs.FindAttempt(f.ctx, ref)
+	require.NoError(f.t, err)
+	st, err := attempt.ReadStatus(f.ctx)
+	require.NoError(f.t, err)
+	st.Status = status
+	require.NoError(f.t, attempt.Open(f.ctx))
+	require.NoError(f.t, attempt.Write(f.ctx, *st))
+	require.NoError(f.t, attempt.Close(f.ctx))
+}
+
+func (f *serverQueueFixture) status(id string, ref ir.DAGRunRef) ir.Status {
+	f.t.Helper()
+	attempt, err := f.projects[id].runs.FindAttempt(f.ctx, ref)
+	require.NoError(f.t, err)
+	st, err := attempt.ReadStatus(f.ctx)
+	require.NoError(f.t, err)
+	return st.Status
+}
+
+func (f *serverQueueFixture) admitted() []queuedomain.AdmittedRun {
+	f.t.Helper()
+	runs, err := f.server.Admitted(f.ctx, sharedQueue)
+	require.NoError(f.t, err)
+	return runs
+}
+
+// A queue defined in config.yaml has one limit across projects: a run one
+// project's processor launched holds the slot that another project's run
+// waits for, and the supervisor frees it once it reads the run as ended,
+// counting the admitted runs rather than any process heartbeat.
+func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	running := f.writeRun("weather", "run-1", ir.Running)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	require.NoError(t, err)
+	require.True(t, ok)
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Queued, f.status("", waiting), "the other project's run holds the only slot")
+	require.Len(t, f.admitted(), 1)
+
+	f.setStatus("weather", running, ir.Succeeded)
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	// The executable cannot launch, so the admitted run fails at once and
+	// frees its slot.
+	assert.Equal(t, ir.Failed, f.status("", waiting), "the freed slot admits the waiting run")
+	require.Eventually(t, func() bool { return len(f.admitted()) == 0 }, 5*time.Second, 10*time.Millisecond,
+		"a run that ended frees its slot")
+}
+
+// Runs of every project are admitted oldest first, up to the limit.
+func TestServerQueueAdmitsOldestFirst(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 2)
+	var refs []struct {
+		project string
+		ref     ir.DAGRunRef
+	}
+	for i, project := range []string{"weather", "", "weather"} {
+		ref := f.writeRun(project, fmt.Sprintf("run-%d", i), ir.Queued)
+		require.NoError(t, f.projects[project].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, ref))
+		refs = append(refs, struct {
+			project string
+			ref     ir.DAGRunRef
+		}{project, ref})
+	}
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Failed, f.status(refs[0].project, refs[0].ref))
+	assert.Equal(t, ir.Failed, f.status(refs[1].project, refs[1].ref))
+	assert.Equal(t, ir.Queued, f.status(refs[2].project, refs[2].ref), "the third run waits beyond the limit")
+}

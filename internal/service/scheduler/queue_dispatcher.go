@@ -769,7 +769,17 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	batch queueDispatchBatch,
 	incInflight,
 	decInflight func(),
+	slot *admittedSlot,
 ) bool {
+	// The slot is freed once the run ends, or at once when none launched
+	// here. A run handed to a worker keeps it until the supervisor finds the
+	// run ended.
+	waited, handedOff := false, false
+	defer func() {
+		if !waited && !handedOff {
+			slot.free()
+		}
+	}()
 	if d.isClosed() || d.admissionClosed() {
 		return false
 	}
@@ -897,16 +907,20 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		if !reserved {
 			return false
 		}
-		return d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, status, token, conditionStage)
+		handedOff = d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, status, token, conditionStage)
+		return handedOff
 	}
 
 	execErrCh := make(chan error, 1)
 	execDoneCh := make(chan struct{})
 	var execDoneErr error
+	waited = true
+	slot.wait()
 	go func() {
 		// A run that never started wakes the usual pass, not one at once.
 		wake := d.runEnded
 		defer func() { wake() }()
+		defer slot.free()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)

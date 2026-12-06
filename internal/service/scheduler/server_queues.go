@@ -1,0 +1,526 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+)
+
+// While projects are on, the runs of every project wait together in each
+// queue defined in config.yaml. The supervisor's processor admits them
+// oldest first under the queue's limit and hands each run to its project's
+// processor, which launches it as it launches the runs of its own queues:
+//
+//	server store   items of every project, and the runs admitted to each queue
+//	 |
+//	 +- supervisor   counts the admitted runs, admits the next items,
+//	     |           and frees the slots of runs it finds ended
+//	     +- default project's processor   launches its runs
+//	     +- unit: weather's processor     launches its runs
+//
+// A run launched here frees its slot when its process exits. A run handed
+// to a worker, and a run a previous scheduler process admitted, frees its
+// slot once the supervisor reads it as ended from its project's run store.
+
+// unitPresence is whether a project's runs can be launched now.
+type unitPresence int
+
+const (
+	// unitRunning: the project's processor runs.
+	unitRunning unitPresence = iota
+	// unitPending: the project's processor is about to run: the registry
+	// is not read yet, or the project's unit is starting.
+	unitPending
+	// unitAbsent: the project is registered but not scheduled: it is
+	// missing or marked deleting.
+	unitAbsent
+	// unitUnregistered: the registry holds no such project.
+	unitUnregistered
+)
+
+// serverAdmission admits runs to the queues defined in config.yaml.
+type serverAdmission struct {
+	store *store.ServerQueueStore
+	// processorOf returns the queue processor of the project with the given
+	// ID, "" for the default project.
+	processorOf func(projectID string) (*QueueProcessor, unitPresence)
+	// held holds the admitted runs whose slot a goroutine of this process
+	// frees, by admittedKey.
+	held sync.Map
+	// warned holds the admitted runs whose stuck slot has been logged, so
+	// each is logged once.
+	warned sync.Map
+	// units counts the project units started.
+	units atomic.Uint64
+}
+
+func admittedKey(queueName string, run queuedomain.AdmittedRun) string {
+	return queueName + "\x00" + run.ProjectID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID
+}
+
+func admittedRunAttrs(queueName string, run queuedomain.AdmittedRun) []slog.Attr {
+	return []slog.Attr{tag.Queue(queueName), slog.String("project", projectLabel(run.ProjectID)),
+		tag.DAG(run.DAGRun.Name), tag.RunID(run.DAGRun.ID)}
+}
+
+// projectLabel names a project ID in logs.
+func projectLabel(id string) string {
+	if id == "" {
+		return "default"
+	}
+	return id
+}
+
+// occupied returns how many slots of the queue are held. It first frees
+// the slots of the runs it reads as ended.
+func (a *serverAdmission) occupied(ctx context.Context, queueName string) (int, error) {
+	runs, err := a.store.Admitted(ctx, queueName)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, run := range runs {
+		key := admittedKey(queueName, run)
+		if _, held := a.held.Load(key); held || !a.ended(ctx, queueName, run) {
+			count++
+			continue
+		}
+		if err := a.store.Release(ctx, queueName, run); err != nil {
+			logger.Error(ctx, "Failed to free the queue slot of an admitted run that ended; retrying on the next pass",
+				append(admittedRunAttrs(queueName, run), tag.Error(err))...)
+			count++
+			continue
+		}
+		a.warned.Delete(key)
+		logger.Info(ctx, "Freed the queue slot of an admitted run that ended", admittedRunAttrs(queueName, run)...)
+	}
+	return count, nil
+}
+
+// ended reports whether run no longer holds its slot: it is neither
+// running nor on its way to a worker. A run that cannot be read keeps its
+// slot, and why is logged once with how to free it.
+func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun) bool {
+	processor, presence := a.processorOf(run.ProjectID)
+	switch presence {
+	case unitUnregistered:
+		return true
+	case unitPending:
+		return false
+	case unitAbsent:
+		a.warnStuck(ctx, queueName, run, nil,
+			"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
+		return false
+	}
+	attempt, err := processor.dagRunRepository.FindAttempt(ctx, run.DAGRun)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return true
+	}
+	if err != nil {
+		a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
+		return false
+	}
+	if attempt.Hidden() {
+		return true
+	}
+	status, err := attempt.ReadStatusUncached(ctx)
+	if errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, dagrun.ErrCorruptedStatusData) {
+		logger.Warn(ctx, "Freeing the queue slot of an admitted run whose status cannot be decoded",
+			append(admittedRunAttrs(queueName, run), tag.Error(err))...)
+		return true
+	}
+	if err != nil {
+		a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
+		return false
+	}
+	switch status.Status {
+	case ir.Running:
+		return false
+	case ir.Queued:
+		// Handed to a worker, the run stays queued until a worker starts
+		// it; queued again without either, it waits for a new admission.
+		d := processor.newQueueDispatcher()
+		pending, err := d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
+		if err == nil && !pending {
+			pending, err = d.hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
+		}
+		if err != nil {
+			a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
+			return false
+		}
+		return !pending
+	default:
+		return true
+	}
+}
+
+const stuckReadMessage = "A run admitted to a queue holds a slot, but its run cannot be read; " +
+	"the slot frees once the run reads as ended. To free it now, stop the run with `dagu stop`, " +
+	"or fix or remove its unreadable run record"
+
+// warnStuck logs once why run keeps its slot.
+func (a *serverAdmission) warnStuck(ctx context.Context, queueName string, run queuedomain.AdmittedRun, err error, msg string) {
+	if _, logged := a.warned.LoadOrStore(admittedKey(queueName, run), struct{}{}); logged {
+		return
+	}
+	attrs := admittedRunAttrs(queueName, run)
+	if err != nil {
+		attrs = append(attrs, tag.Error(err))
+	}
+	logger.Warn(ctx, msg, attrs...)
+}
+
+// admittedSlot is the slot of an admitted run while the supervisor hands it
+// to its project. Its methods do nothing on a nil slot.
+type admittedSlot struct {
+	admission *serverAdmission
+	queueName string
+	run       queuedomain.AdmittedRun
+	// freed wakes the supervisor once the slot is free.
+	freed func()
+
+	mu      sync.Mutex
+	waiting bool
+	done    bool
+}
+
+// hold admits run to the queue for this process: its slot stays held until
+// the slot is freed or settled.
+func (a *serverAdmission) hold(queueName string, run queuedomain.AdmittedRun, freed func()) *admittedSlot {
+	a.held.Store(admittedKey(queueName, run), struct{}{})
+	return &admittedSlot{admission: a, queueName: queueName, run: run, freed: freed}
+}
+
+// wait records that a goroutine of this process frees the slot when the
+// run's process exits.
+func (s *admittedSlot) wait() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waiting = true
+}
+
+// free frees the slot, once.
+func (s *admittedSlot) free() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.done {
+		s.mu.Unlock()
+		return
+	}
+	s.done = true
+	s.mu.Unlock()
+
+	ctx := context.Background()
+	key := admittedKey(s.queueName, s.run)
+	if err := s.admission.store.Release(ctx, s.queueName, s.run); err != nil {
+		// Unheld, the record is freed once the run reads as ended.
+		logger.Error(ctx, "Failed to free the queue slot of a run; it frees once the run reads as ended",
+			append(admittedRunAttrs(s.queueName, s.run), tag.Error(err))...)
+	} else {
+		s.admission.warned.Delete(key)
+	}
+	s.admission.held.Delete(key)
+	s.freed()
+}
+
+// settle ends the hand-off. A slot neither freed nor waited for belongs to
+// a run handed to a worker, which keeps it until the run reads as ended.
+func (s *admittedSlot) settle() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.waiting && !s.done {
+		s.admission.held.Delete(admittedKey(s.queueName, s.run))
+	}
+}
+
+// pickedItem is an item the supervisor admits, with the processor of its
+// project.
+type pickedItem struct {
+	item      queuedomain.QueuedItemData
+	projectID string
+	processor *QueueProcessor
+}
+
+// processServerQueue admits the next runs of a queue defined in config.yaml
+// and hands each to its project's processor.
+func (p *QueueProcessor) processServerQueue(
+	ctx context.Context,
+	queueName string,
+	q *queue,
+	workerSnapshot *workerHeartbeatSnapshot,
+	workerGeneration workerEligibilityGeneration,
+) {
+	occupied, err := p.server.occupied(ctx, queueName)
+	if err != nil {
+		logger.Error(ctx, "Failed to read the runs admitted to the queue", tag.Error(err))
+		return
+	}
+	revision, err := p.queueStore.Revision(ctx, queueName)
+	if err != nil {
+		logger.Error(ctx, "Failed to read queue revision", tag.Error(err))
+		return
+	}
+	maxConcurrency := q.getMaxConcurrency()
+	generation := queueScanGeneration{
+		queueRevision: revision,
+		workers:       workerGeneration,
+		capacity:      queueCapacityGeneration{maxConcurrency: maxConcurrency, localAliveCount: occupied},
+		units:         p.server.units.Load(),
+	}
+	cursor, parked := q.scanPosition(generation, time.Now())
+	if parked {
+		p.wakeUp()
+		return
+	}
+	page, err := p.listQueueScanPage(ctx, queueName, cursor)
+	if err != nil {
+		logger.Error(ctx, "Failed to get queued items", tag.Error(err))
+		return
+	}
+	if len(page.Items) == 0 {
+		p.finishQueueScan(q, generation, false)
+		return
+	}
+
+	free := maxConcurrency - occupied
+	if free <= 0 {
+		logger.Debug(ctx, "Max concurrency reached", tag.MaxConcurrency(maxConcurrency), tag.Alive(occupied))
+		p.recordServerQueueFull(ctx, queueName, page.Items)
+		p.finishQueueScan(q, generation, false)
+		return
+	}
+	picked, retryScan := p.pickServerQueueItems(ctx, queueName, page.Items, free, workerSnapshot)
+	if len(picked) == 0 {
+		if page.HasMore && page.NextCursor != "" {
+			q.advanceScan(generation, page.NextCursor, retryScan)
+			p.wakeUp()
+		} else {
+			p.finishQueueScan(q, generation, retryScan)
+		}
+		return
+	}
+	logger.Info(ctx, "Admitting queued runs", tag.Count(len(picked)), tag.MaxConcurrency(maxConcurrency), tag.Alive(occupied))
+
+	var wg sync.WaitGroup
+	for _, pick := range picked {
+		wg.Go(func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
+				}
+			}()
+			p.admitServerQueueItem(ctx, queueName, q, pick, maxConcurrency)
+		})
+	}
+	wg.Wait()
+	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
+	p.wakeUp()
+}
+
+// pickServerQueueItems picks, in line, up to free items that can run now.
+// The items of a project whose processor does not run wait.
+func (p *QueueProcessor) pickServerQueueItems(
+	ctx context.Context,
+	queueName string,
+	items []queuedomain.QueuedItemData,
+	free int,
+	workerSnapshot *workerHeartbeatSnapshot,
+) ([]pickedItem, bool) {
+	var picked []pickedItem
+	retryScan := false
+	for _, item := range items {
+		if len(picked) >= free {
+			break
+		}
+		projectID := itemProject(item)
+		processor, presence := p.server.processorOf(projectID)
+		if presence != unitRunning {
+			retryScan = true
+			continue
+		}
+		runnable, retry, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
+			ctx, queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
+		retryScan = retryScan || retry
+		if err != nil {
+			logger.Error(ctx, "Failed to check whether a queued run can start", tag.Error(err),
+				slog.String("project", projectLabel(projectID)))
+			retryScan = true
+			continue
+		}
+		if len(runnable) == 1 {
+			picked = append(picked, pickedItem{item: item, projectID: projectID, processor: processor})
+		}
+	}
+	return picked, retryScan
+}
+
+// admitServerQueueItem admits the item's run and hands it to its project's
+// processor. The item leaves the queue once the run is handled.
+func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName string, q *queue, pick pickedItem, maxConcurrency int) {
+	ref, err := pick.item.Data()
+	if err != nil {
+		logger.Error(ctx, "Failed to get item data", tag.Error(err))
+		return
+	}
+	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, AdmittedAt: time.Now()}
+	ctx = logger.WithValues(ctx, slog.String("project", projectLabel(pick.projectID)))
+	admitted, err := p.server.store.Admit(ctx, queueName, run)
+	if err != nil {
+		logger.Error(ctx, "Failed to admit a queued run", tag.Error(err), tag.RunID(ref.ID))
+		return
+	}
+	if !admitted {
+		// A slot held under this run already, left by an earlier hand-off,
+		// is freed once the run reads as ended.
+		logger.Debug(ctx, "Queued run is admitted already", tag.RunID(ref.ID))
+		return
+	}
+	slot := p.server.hold(queueName, run, p.runEnded)
+	defer slot.settle()
+	dispatcher := pick.processor.newQueueDispatcher()
+	batch := queueDispatchBatch{maxConcurrency: maxConcurrency}
+	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {
+		return
+	}
+	if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{pick.item.ID()}); err != nil {
+		logger.Error(ctx, "Failed to delete processed queue item", tag.Error(err))
+	}
+}
+
+// recordServerQueueFull records on the queued runs that the queue is full,
+// through each run's project.
+func (p *QueueProcessor) recordServerQueueFull(ctx context.Context, queueName string, items []queuedomain.QueuedItemData) {
+	byProject := make(map[string][]queuedomain.QueuedItemData)
+	for _, item := range queuedConditionItemsForRefresh(items) {
+		id := itemProject(item)
+		byProject[id] = append(byProject[id], item)
+	}
+	for id, items := range byProject {
+		if processor, presence := p.server.processorOf(id); presence == unitRunning {
+			processor.newQueueDispatcher().recordCapacityUnavailableConditions(ctx, queueName, items, false)
+		}
+	}
+}
+
+// serverQueues runs the supervisor's processor of the queues defined in
+// config.yaml, and the watcher that wakes it.
+type serverQueues struct {
+	processor *QueueProcessor
+	store     *store.ServerQueueStore
+
+	mu      sync.Mutex
+	watcher queuedomain.QueueWatcher
+	started bool
+	stopped bool
+}
+
+// newServerQueues builds the supervisor's processor of s, the scheduler of
+// the default project, whose units the processor hands runs to.
+func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Dependencies) *serverQueues {
+	processor := NewQueueProcessor(queues, s.dagRunRepository, nil, s.dagExecutor, s.config.Queues)
+	processor.workerHeartbeatStore = deps.WorkerHeartbeatStore
+	if deps.WorkerStaleAfter != 0 {
+		processor.workerStaleAfter = deps.WorkerStaleAfter
+	}
+	processor.server = &serverAdmission{store: queues, processorOf: s.queueProcessorOf}
+	return &serverQueues{processor: processor, store: queues}
+}
+
+// queueProcessorOf returns the queue processor of the project with the
+// given ID, "" for the default project.
+func (s *Scheduler) queueProcessorOf(projectID string) (*QueueProcessor, unitPresence) {
+	if projectID == "" {
+		return s.queueProcessor, unitRunning
+	}
+	if r, ok := s.units.current()[projectID]; ok {
+		return r.scheduler.queueProcessor, unitRunning
+	}
+	if s.units.registered.Load() == nil {
+		return nil, unitPending
+	}
+	r, ok := s.units.registration(projectID)
+	switch {
+	case !ok:
+		return nil, unitUnregistered
+	case r.missing || r.deleting:
+		return nil, unitAbsent
+	default:
+		return nil, unitPending
+	}
+}
+
+// unitStarted wakes the processor to admit the runs of a project whose
+// unit just started. It does nothing on a nil q.
+func (q *serverQueues) unitStarted() {
+	if q == nil {
+		return
+	}
+	q.processor.server.units.Add(1)
+	q.processor.wakeUp()
+}
+
+// start starts the processor until stop. It does nothing on a nil q.
+func (q *serverQueues) start(ctx context.Context) error {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.stopped {
+		return nil
+	}
+	watcher := q.store.QueueWatcher(ctx)
+	notifyCh, err := watcher.Start(ctx)
+	if err != nil {
+		return err
+	}
+	q.watcher = watcher
+	q.processor.Start(ctx, notifyCh)
+	q.started = true
+	return nil
+}
+
+// stop stops the processor and waits for it. It does nothing on a nil q.
+func (q *serverQueues) stop(ctx context.Context) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.stopped = true
+	if !q.started {
+		return
+	}
+	q.started = false
+	q.processor.Stop()
+	q.watcher.Stop(ctx)
+}
+
+// itemProject returns the ID of the project of an item of the server store.
+func itemProject(item queuedomain.QueuedItemData) string {
+	if p, ok := item.(queuedomain.ProjectItem); ok {
+		return p.ProjectID()
+	}
+	return ""
+}

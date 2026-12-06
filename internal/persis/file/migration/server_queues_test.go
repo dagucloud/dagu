@@ -1,0 +1,117 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package migration
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/queue"
+)
+
+// Earlier versions left the items of the queues defined in config.yaml in
+// the default project's queue. They move to the server-wide store as runs
+// of the project that holds each run, in their order. A run ID that a
+// migrated project shares with the default project gives each its own
+// item, and an item whose run no project holds stays where it was.
+func TestServerQueuesPlannerMovesItems(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	cfg.Queues.Enabled = true
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	billing, err := registry.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	server := persisfile.NewServerStores(cfg)
+
+	writeQueuedRun := func(p project.Project, name, runID string) {
+		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+		require.NoError(t, err)
+		dag := &ir.DAG{Name: name}
+		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, run.Open(ctx))
+		st := ir.InitialStatus(dag)
+		st.Status, st.DAGRunID = ir.Queued, runID
+		require.NoError(t, run.Write(ctx, st))
+		require.NoError(t, run.Close(ctx))
+	}
+	writeQueuedRun(def, "etl", "slot-1")
+	writeQueuedRun(billing, "etl", "slot-1")
+	writeQueuedRun(billing, "invoices", "run-2")
+	writeQueuedRun(billing, "invoices", "run-4")
+
+	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	require.NoError(t, err)
+	local := store.NewQueueStore(persisfile.NewProjectBackend(paths).Collection(persis.CollectionQueue))
+	for _, ref := range []ir.DAGRunRef{
+		ir.NewDAGRunRef("etl", "slot-1"),
+		ir.NewDAGRunRef("invoices", "run-2"),
+		ir.NewDAGRunRef("etl", "slot-1"),
+		ir.NewDAGRunRef("gone", "run-3"),
+	} {
+		require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
+	}
+
+	// A project's own queue may hold an item of a shared queue too.
+	billingPaths, err := persisfile.ProjectStorePaths(cfg, billing.Name)
+	require.NoError(t, err)
+	billingQueues := store.NewQueueStore(persisfile.NewProjectBackend(billingPaths).Collection(persis.CollectionQueue))
+	require.NoError(t, billingQueues.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("invoices", "run-4")))
+
+	moves, err := serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, moves)
+
+	moved, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	var got []string
+	for _, item := range moved {
+		ref, err := item.Data()
+		require.NoError(t, err)
+		got = append(got, item.(queue.ProjectItem).ProjectID()+"/"+ref.Name+"/"+ref.ID)
+	}
+	assert.Equal(t, []string{
+		"/etl/slot-1",
+		billing.ID + "/invoices/run-2",
+		billing.ID + "/etl/slot-1",
+		billing.ID + "/invoices/run-4",
+	}, got)
+	assert.Empty(t, mustItems(t, billingQueues))
+
+	left, err := local.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, left, 1, "an item whose run no project holds stays")
+	ref, err := left[0].Data()
+	require.NoError(t, err)
+	assert.Equal(t, "gone", ref.Name)
+
+	// A resumed attempt moves nothing twice.
+	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	again, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	assert.Len(t, again, 4)
+	assert.DirExists(t, filepath.Join(cfg.Paths.DataDir, "server", "queues"))
+}
+
+func mustItems(t *testing.T, s *store.QueueStore) []queue.QueuedItemData {
+	t.Helper()
+	items, err := s.List(context.Background(), "shared")
+	require.NoError(t, err)
+	return items
+}

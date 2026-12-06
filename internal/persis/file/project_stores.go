@@ -164,6 +164,15 @@ func NewProjectStores(
 		dags:                     dags,
 	}
 	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
+	if local, ok := s.QueueStore.(*store.QueueStore); ok && server.QueueStore != nil {
+		// The runs of every project wait together in each queue defined in
+		// config.yaml. A run of the default project records no project.
+		id := p.ID
+		if isDefault {
+			id = ""
+		}
+		s.QueueStore = server.QueueStore.ForProject(id, local, serverQueueNames(cfg))
+	}
 	s.projectState = s.StateStore
 	dagOpts := []DAGRepositoryOption{WithDAGFileCache(opts.DAGCache)}
 	if !isDefault {
@@ -182,6 +191,19 @@ func NewProjectStores(
 	}
 	logger.Debug(ctx, "Opened project stores", tag.Name(p.Name), tag.Dir(paths.StateDir))
 	return s, nil
+}
+
+// serverQueueNames names the queues defined in config.yaml, which every
+// project shares while projects are on.
+func serverQueueNames(cfg *config.Config) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.Queues.Config))
+	for _, q := range cfg.Queues.Config {
+		names = append(names, q.Name)
+	}
+	return names
 }
 
 // openRuns opens on paths the stores that record runs: their records and

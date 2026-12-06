@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -168,6 +169,9 @@ type Scheduler struct {
 	events *eventstore.Service
 	// units runs the other projects' units; nil while projects are off.
 	units *projectUnits
+	// serverQueues admits the runs of every project to the queues defined
+	// in config.yaml; nil while projects are off.
+	serverQueues *serverQueues
 	// dirless reports a unit built for a project found with no DAG
 	// directory, which therefore reads no DAG.
 	dirless bool
@@ -249,6 +253,9 @@ type Dependencies struct {
 	// project with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
 	InPlace project.InPlaceRecords
+	// ServerQueues, while projects are on, holds the queues defined in
+	// config.yaml, whose runs the scheduler admits for every project.
+	ServerQueues *store.ServerQueueStore
 }
 
 type startupState struct {
@@ -279,6 +286,10 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 		if scheduler.publicWebhooks != nil {
 			every := newProjectWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
+		}
+		if deps.ServerQueues != nil {
+			scheduler.serverQueues = scheduler.newServerQueues(deps.ServerQueues, deps)
+			scheduler.queueProcessor.sharedElsewhere = true
 		}
 	}
 	return scheduler, nil
@@ -676,6 +687,9 @@ func (s *Scheduler) SetOpenCodeHost(host *opencodehost.Host) {
 func (s *Scheduler) SetAdmission(gate *intake.Gate) {
 	s.admission = gate
 	s.queueProcessor.admission = gate
+	if s.serverQueues != nil {
+		s.serverQueues.processor.admission = gate
+	}
 }
 
 func (s *Scheduler) registerStartupCancel(cancel context.CancelFunc) bool {
@@ -733,6 +747,7 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 	if state.queueWatcherStarted {
 		s.stopQueueWatcher(cleanupCtx)
 	}
+	s.serverQueues.stop(cleanupCtx)
 	if state.queueProcessorStarted {
 		s.queueProcessor.Stop()
 	}
@@ -946,6 +961,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 	if err := s.units.start(ctx, &wg); err != nil {
 		return fmt.Errorf("start the project units: %w", err)
+	}
+	if err := s.serverQueues.start(ctx); err != nil {
+		return fmt.Errorf("start the queues defined in config.yaml: %w", err)
 	}
 
 	// A hold a previous process left behind would pause this one for nobody.
@@ -1456,6 +1474,8 @@ func (s *Scheduler) Stop(ctx context.Context) {
 		if s.units != nil {
 			s.endRelayConnection()
 		}
+		// The supervisor hands runs to the units, so it stops before them.
+		s.serverQueues.stop(ctx)
 		s.units.stop()
 
 		var wg sync.WaitGroup

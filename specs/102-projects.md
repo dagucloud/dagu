@@ -893,6 +893,21 @@ Rules:
 - A queue defined in `config.yaml` is server-wide. Runs from every project
   that use it wait in one store in `<data_dir>/server/`, and are admitted
   oldest first under the queue's one limit.
+- An admitted run holds one of the queue's slots, recorded in the same
+  store, until it ends. A run of the default project and a run of a
+  migrated project with the same DAG name and run ID are two runs: each
+  waits, is admitted, and is dequeued apart from the other.
+- A run that starts without waiting in the queue, such as `dagu start` or
+  a start from the API that skips the queue, takes no slot of a queue
+  defined in `config.yaml`, and the queue's limit does not hold it back.
+- A run admitted while its project is not scheduled, because the project
+  is missing or its scheduler unit is not running, keeps its slot until it
+  ends; its project's runs that wait are admitted once the project is
+  scheduled again.
+- After the scheduler restarts or another scheduler takes over, each
+  admitted run keeps its slot until the scheduler reads it as ended from
+  its project. A slot whose run cannot be read is logged with the run and
+  how to free it.
 - Every other queue belongs to a project. Two projects that use a queue of
   the same name have two queues, each with its own limit.
 - A queue page for a queue defined in `config.yaml` lists the runs of the
@@ -1144,10 +1159,13 @@ Rules:
   incident providers, and the scheduler's lock, pause flag, and restart
   backoff beside the default project's routes, policies, and scheduler
   state.
-- Runs waiting in a queue keep their order and move to their DAG's
-  project's queue, those in a queue defined in `config.yaml` included. The
-  release that admits queues defined in `config.yaml` across projects moves
-  their items to `<data_dir>/server/`.
+- Runs waiting in a queue keep their order. Those in a queue not defined
+  in `config.yaml` move to their DAG's project's queue. Those in a queue
+  defined in `config.yaml` move to `<data_dir>/server/` as runs of the
+  project that holds their run, also on a data directory that an earlier
+  v3.0 start migrated. An item whose run no project holds stays in the
+  default project's queue directory and is logged with its file; it does
+  not run.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its

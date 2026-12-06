@@ -129,6 +129,12 @@ type QueueProcessor struct {
 	fallbackInterval       time.Duration
 	// admission, while closed, leaves every queued run queued.
 	admission *intake.Gate
+	// sharedElsewhere reports that the supervisor admits the runs of the
+	// queues defined in config.yaml, so this processor leaves them alone.
+	sharedElsewhere bool
+	// server, set on the supervisor's processor, admits the runs of every
+	// project to the queues defined in config.yaml.
+	server *serverAdmission
 }
 
 type queue struct {
@@ -154,6 +160,9 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
+	// units counts the project units started, so the supervisor scans
+	// again for the runs of a project whose unit just started.
+	units uint64
 }
 
 func (q *queue) getMaxConcurrency() int {
@@ -439,6 +448,9 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Initialize queues that don't exist yet
 		activeQueues := make(map[string]struct{}, len(queueList))
 		for _, queueName := range queueList {
+			if p.sharedElsewhere && p.isGlobal(queueName) {
+				continue
+			}
 			if _, ok := p.queues.Load(queueName); !ok {
 				p.queues.Store(queueName, &queue{
 					maxConcurrency: 1,
@@ -576,6 +588,10 @@ func (p *QueueProcessor) processQueueItems(
 	}
 	q := v.(*queue)
 	logger.Debug(ctx, "Processing queue", tag.MaxConcurrency(q.getMaxConcurrency()))
+	if p.server != nil {
+		p.processServerQueue(ctx, queueName, q, workerSnapshot, workerGeneration)
+		return
+	}
 	dispatcher := p.newQueueDispatcher()
 
 	revision, err := p.queueStore.Revision(ctx, queueName)
@@ -645,7 +661,7 @@ func (p *QueueProcessor) processQueueItems(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight) {
+			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight, nil) {
 				return
 			}
 			if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{queuedItem.ID()}); err != nil {
@@ -784,6 +800,12 @@ func (p *QueueProcessor) runEnded() {
 	case p.runEndCh <- struct{}{}:
 	default:
 	}
+}
+
+// isGlobal reports whether queueName is defined in config.yaml.
+func (p *QueueProcessor) isGlobal(queueName string) bool {
+	v, ok := p.queues.Load(queueName)
+	return ok && v.(*queue).isGlobalQueue()
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.
