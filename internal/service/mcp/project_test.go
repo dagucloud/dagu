@@ -26,6 +26,15 @@ func TestChildRunLogsURI(t *testing.T) {
 	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"run_logs","name":"etl","dagRunId":"r1","subRunId":"c1"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, "dagu://runs/etl/r1/sub/c1/logs", input.URI)
+
+	// resources/read routes the URI, with or without tail, to the server's
+	// handler, which answers here that no API is configured.
+	ctx := context.Background()
+	session := connectTestClient(t, ctx, NewServer(nil))
+	for _, uri := range []string{"dagu://runs/etl/r1/sub/c1/logs", "dagu://runs/etl/r1/sub/c1/logs?tail=5"} {
+		_, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
+		require.ErrorContains(t, err, "dagu API is not configured", uri)
+	}
 }
 
 // One watcher serves every session subscribed to a URI, so only a session

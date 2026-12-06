@@ -663,13 +663,15 @@
           return structured.result;
         }
 
-        function withServer(args, server = runIdentity.server) {
+        // withServer names server, when the run has one, in the arguments of a
+        // call. Callers pass the server of the run they address.
+        function withServer(args, server) {
           return server ? { ...args, server } : args;
         }
 
         // How a dagu:// URI is read: with dagu_read where a server must be
         // named or the host reads no resources, otherwise with resources/read.
-        function readPath(server = runIdentity.server) {
+        function readPath(server) {
           if (hostCapabilities?.serverTools && (server || !hostCapabilities?.serverResources)) {
             return "tool";
           }
@@ -677,7 +679,7 @@
           return null;
         }
 
-        async function readData(uri, server = runIdentity.server) {
+        async function readData(uri, server) {
           if (readPath(server) === "tool") {
             const result = await request("tools/call", {
               name: "dagu_read",
@@ -826,7 +828,7 @@
               logs.type = "button";
               logs.className = "step-log";
               logs.textContent = "Logs";
-              logs.disabled = busy || !(hostCapabilities?.serverTools || readPath());
+              logs.disabled = busy || !(hostCapabilities?.serverTools || readPath(controlledRun()?.server));
               logs.addEventListener("click", () => loadStepLogs(rawStepName));
               row.append(logs);
             }
@@ -846,6 +848,8 @@
           elements.runs.replaceChildren();
           elements.runsSection.classList.toggle("hidden", runs.length === 0);
 
+          // A run picked from the list is on the server of the list.
+          const listServer = runIdentity.server;
           for (const run of runs.slice(0, 20)) {
             const button = document.createElement("button");
             button.type = "button";
@@ -853,7 +857,7 @@
             button.disabled = busy;
             button.addEventListener("click", () => {
               if (busy) return;
-              void loadRunResource(text(run?.uri));
+              void loadRunResource(text(run?.uri), listServer);
             });
 
             const dot = document.createElement("span");
@@ -914,9 +918,10 @@
           return JSON.parse(content.text);
         }
 
-        // loadRunResource reads the run at uri, by default the run on screen,
-        // and shows it at that address, whatever a call names meanwhile.
-        async function loadRunResource(uri) {
+        // loadRunResource reads the run at uri, a run of a list on listServer,
+        // or by default the run on screen, and shows it at that address,
+        // whatever a call names meanwhile.
+        async function loadRunResource(uri, listServer) {
           const current = controlledRun();
           const target = uri ? addressFromURI(uri) : current;
           if (!target) {
@@ -924,8 +929,7 @@
             setMessage("The selected run did not provide a valid resource URI.", true);
             return;
           }
-          // A run picked from a list is on the server of the list.
-          const server = uri ? runIdentity.server : current?.server;
+          const server = uri ? listServer : current?.server;
           const address = {
             name: target.name,
             dagRunId: target.dagRunId,
@@ -1058,7 +1062,7 @@
               statusLabel: "Logs",
             });
             renderLogs(output?.data);
-            if (readPath() && runIdentity.runUri) {
+            if (readPath(runIdentity.server) && runIdentity.runUri) {
               await loadRunResource();
             }
             return;
@@ -1070,7 +1074,7 @@
               statusLabel: "Step log",
             });
             renderLogs(output?.data, `${text(output?.stepName, "Step")} log`, stepLogText);
-            if (readPath() && runIdentity.runUri) {
+            if (readPath(runIdentity.server) && runIdentity.runUri) {
               await loadRunResource();
             }
             return;
@@ -1086,7 +1090,7 @@
               dagRunId: output.dagRunId,
               statusLabel: `${text(output.action, "Execute")} requested`,
             });
-            if (readPath() && runIdentity.runUri) {
+            if (readPath(runIdentity.server) && runIdentity.runUri) {
               await loadRunResource();
             }
             return;

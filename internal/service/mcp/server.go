@@ -499,6 +499,16 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
+	// Reserved expansion matches the query, so a read with tail reaches the
+	// handler.
+	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
+		URITemplate: "dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs?{+query}",
+		Name:        "sub_dag_run_logs_filtered",
+		Title:       "Sub DAG-run logs (filtered)",
+		Description: "Scheduler log of a child DAG-run. query takes tail.",
+		MIMEType:    resourceMIMEJSON,
+	}, svc.readResource)
+
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs",
 		Name:        "sub_dag_run_step_log",

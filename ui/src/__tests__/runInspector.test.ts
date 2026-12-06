@@ -524,8 +524,9 @@ describe('run inspector', () => {
     ]);
   });
 
-  // A call that names another run while one is on screen never retargets
-  // Refresh, Logs, or Stop before its own result shows.
+  // A call that names another run, on another server, while one is on
+  // screen never retargets Refresh, Logs, or Stop before its own result
+  // shows.
   it('keeps every control on the run on screen while a call is pending', async () => {
     const scoped = `${runURI}?project=infra`;
     const scopedLogs = `${runURI}/logs?project=infra`;
@@ -570,6 +571,7 @@ describe('run inspector', () => {
         name: 'other',
         dagRunId: 'r9',
         project: 'payments',
+        server: 'prod',
       },
     });
 
