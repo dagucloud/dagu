@@ -92,10 +92,11 @@ func TestChatConnectionValidate(t *testing.T) {
 // so the first step runs, and in a local run then fails before any model
 // request, naming the step and the connection: this version has no model
 // gateway (Spec 094 §Local Mode). The step uses neither the connection's
-// base URL, nor another model entry, nor a key of the environment.
+// base URL, nor another model entry, nor the provider, base_url, and key
+// that the DAG's llm block holds beside the connection it inherits.
 func TestChatConnectionRefused(t *testing.T) {
 	t.Parallel()
-	for _, file := range []string{"chat.yaml", "chat_fallback.yaml"} {
+	for _, file := range []string{"chat.yaml", "chat_fallback.yaml", "chat_inherited.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			var requests atomic.Int32
@@ -112,12 +113,12 @@ func TestChatConnectionRefused(t *testing.T) {
 			dagu := harness.NewRunner(t)
 			result := dagu.RunWithEnv(env, "start", file)
 			srv.Close()
+			require.Zero(t, requests.Load(), "the step sent a model request")
 			result.ExpectNonZeroExitCode()
 			require.Contains(t, result.Stdout()+result.Stderr(),
 				`step "summarize": connection "anthropic-main": the model gateway is not available in this version of Dagu`)
 			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
 			dagu.ExpectTextFileContent("executed.txt", "executed\n")
-			require.Zero(t, requests.Load())
 		})
 	}
 }
