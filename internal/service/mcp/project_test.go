@@ -4,11 +4,37 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
+
+// One watcher serves every session subscribed to a URI, so only a session
+// that subscribed ends its own subscription.
+func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {
+	t.Parallel()
+
+	svc := &Service{watchers: make(map[string]*resourceWatcher), watchPollInterval: time.Hour}
+	const uri = "dagu://runs/etl/r1"
+	subscriber, other := &mcpsdk.ServerSession{}, &mcpsdk.ServerSession{}
+	ctx := context.Background()
+	require.NoError(t, svc.subscribe(ctx, &mcpsdk.SubscribeRequest{Session: subscriber, Params: &mcpsdk.SubscribeParams{URI: uri}}))
+	watching := func() bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		_, ok := svc.watchers[uri]
+		return ok
+	}
+
+	require.NoError(t, svc.unsubscribe(ctx, &mcpsdk.UnsubscribeRequest{Session: other, Params: &mcpsdk.UnsubscribeParams{URI: uri}}))
+	require.True(t, watching())
+	require.NoError(t, svc.unsubscribe(ctx, &mcpsdk.UnsubscribeRequest{Session: subscriber, Params: &mcpsdk.UnsubscribeParams{URI: uri}}))
+	require.False(t, watching())
+}
 
 // Backfill actions take project as every other action does, and refuse
 // library, which their REST paths do not take.

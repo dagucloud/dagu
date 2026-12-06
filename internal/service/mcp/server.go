@@ -66,7 +66,9 @@ type remoteCalls struct {
 type resourceWatcher struct {
 	id     uint64
 	cancel func()
-	refs   int
+	// sessions are the sessions subscribed to the watched URI. Only a
+	// session that subscribed ends its own subscription.
+	sessions map[*mcpsdk.ServerSession]struct{}
 }
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
@@ -1265,7 +1267,7 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 
 	svc.mu.Lock()
 	if watcher, ok := svc.watchers[req.Params.URI]; ok {
-		watcher.refs++
+		watcher.sessions[req.Session] = struct{}{}
 		svc.mu.Unlock()
 		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.succeeded", withAuditResult(details, "succeeded"))
 		return nil
@@ -1274,7 +1276,7 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	watchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	svc.nextID++
 	id := svc.nextID
-	svc.watchers[req.Params.URI] = &resourceWatcher{id: id, cancel: cancel, refs: 1}
+	svc.watchers[req.Params.URI] = &resourceWatcher{id: id, cancel: cancel, sessions: map[*mcpsdk.ServerSession]struct{}{req.Session: {}}}
 	svc.mu.Unlock()
 
 	go svc.watchRunResource(watchCtx, req.Params.URI, id)
@@ -1288,8 +1290,8 @@ func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequ
 	svc.mu.Lock()
 	watcher, ok := svc.watchers[req.Params.URI]
 	if ok {
-		watcher.refs--
-		if watcher.refs <= 0 {
+		delete(watcher.sessions, req.Session)
+		if len(watcher.sessions) == 0 {
 			watcher.cancel()
 			delete(svc.watchers, req.Params.URI)
 		}
