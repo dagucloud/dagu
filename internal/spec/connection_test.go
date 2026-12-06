@@ -767,6 +767,12 @@ steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, prompt: Review.}
 `, wantErr: noModel},
+		{name: "ModelNotString", yaml: `
+llm: {connection: openai-team, model: gpt-5}
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: [oops], prompt: Review.}
+`, wantErr: "with.model': model must be a non-empty string beside connection"},
 		{name: "OtherDAGConnection", yaml: `
 llm: {connection: anthropic-main, model: claude-sonnet-4-6}
 steps:

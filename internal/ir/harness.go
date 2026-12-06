@@ -214,8 +214,8 @@ type HarnessModelConnection struct {
 	// Name is the connection's name.
 	Name string
 	// Model is the attempt's model, or llm.model of the DAG when the attempt
-	// sets none and llm.connection names the same connection. It is empty
-	// when neither applies.
+	// has no model key and llm.connection names the same connection. It is
+	// empty when neither applies or the attempt's model is not a string.
 	Model string
 	// Inherited reports that the connection is llm.connection of the DAG.
 	Inherited bool
@@ -256,8 +256,9 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 		default:
 			continue
 		}
-		use.Model, _ = attempt["model"].(string)
-		if use.Model == "" && dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) == 0 {
+		rawModel, ownModel := attempt["model"]
+		use.Model, _ = rawModel.(string)
+		if !ownModel && dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) == 0 {
 			use.Model = dagLLM.Model
 		}
 		uses = append(uses, use)

@@ -462,8 +462,11 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 			continue
 		}
 		attempt, prefix := attempts[use.Attempt], harnessAttemptField(use.Attempt)
+		_, ownModel := attempt["model"]
 		switch {
 		case use.Model != "":
+		case ownModel:
+			add(prefix+"model", errors.New("model must be a non-empty string beside connection"))
 		case dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) > 0:
 			add("llm.model", connectionBesideList(use.Name))
 		default:

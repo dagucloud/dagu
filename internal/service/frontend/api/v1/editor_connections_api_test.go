@@ -309,6 +309,12 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 			message:   codexMismatch,
 		},
 		{
+			name:      "LegacyConfig",
+			spec:      "steps:\n  - name: review\n    type: harness\n    command: Review.\n    config: {provider: codex, connection: anthropic-main, model: gpt-5}\n",
+			fieldPath: "steps[0].config.connection",
+			message:   codexMismatch,
+		},
+		{
 			name:      "NotModelConnection",
 			spec:      harnessStep + "    with: {provider: claude, connection: api, model: sonnet, prompt: Review.}\n",
 			fieldPath: "steps[0].with.connection",

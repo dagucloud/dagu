@@ -333,26 +333,31 @@ func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConne
 }
 
 // harnessConnectionPath returns the field that names use for the harness
-// step at path: the key of the step's with in doc, the DAG's first YAML
-// document, when the attempt sets it there, and otherwise the key of the
-// DAG-level block that the step inherits it from, llm or harness.
+// step at path: the key of the step's with, or of config for a type:
+// harness step, in doc, the DAG's first YAML document, when the attempt sets
+// it there, and otherwise the key of the DAG-level block that the step
+// inherits it from, llm or harness.
 func harnessConnectionPath(doc map[string]any, path string, use ir.HarnessModelConnection) string {
 	if use.Inherited {
 		return "llm.connection"
 	}
 	key := ir.HarnessConnectionKey
-	with, _ := docStep(doc, path)["with"].(map[string]any)
-	attempt := with
 	if use.Attempt > 0 {
 		key = fmt.Sprintf("fallback[%d].%s", use.Attempt-1, ir.HarnessConnectionKey)
-		fallback, _ := with["fallback"].([]any)
-		attempt = nil
-		if use.Attempt <= len(fallback) {
-			attempt, _ = fallback[use.Attempt-1].(map[string]any)
-		}
 	}
-	if _, own := attempt[ir.HarnessConnectionKey]; own {
-		return path + ".with." + key
+	step := docStep(doc, path)
+	for _, block := range []string{"with", "config"} {
+		attempt, _ := step[block].(map[string]any)
+		if use.Attempt > 0 {
+			fallback, _ := attempt["fallback"].([]any)
+			attempt = nil
+			if use.Attempt <= len(fallback) {
+				attempt, _ = fallback[use.Attempt-1].(map[string]any)
+			}
+		}
+		if _, own := attempt[ir.HarnessConnectionKey]; own {
+			return path + "." + block + "." + key
+		}
 	}
 	return "harness." + key
 }
