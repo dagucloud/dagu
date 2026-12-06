@@ -306,8 +306,16 @@ func call(ctx context.Context, cdpURL, method string, params, result any) error 
 	c := browserCallConns.acquire(webSocketURL)
 	defer browserCallConns.release(webSocketURL, c)
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	select {
+	case c.gate <- struct{}{}:
+		defer func() { <-c.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// The context may have ended while the gate was becoming free.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	cached := c.conn != nil
 	if !cached {
 		conn, err := dialWebSocket(ctx, webSocketURL)
@@ -433,13 +441,14 @@ type callConnPool struct {
 }
 
 type callConn struct {
-	// mu serializes commands on conn, whose replies would otherwise
-	// interleave.
-	mu   sync.Mutex
+	// gate admits one command at a time, since replies on a shared
+	// connection would otherwise interleave. It is a channel rather than a
+	// mutex so a queued caller can give up when its context ends.
+	gate chan struct{}
 	conn *websocket.Conn
 
 	// The fields below are guarded by callConnPool.mu. generation invalidates
-	// an idle timer whose callback is still waiting for mu.
+	// an idle timer whose callback is still waiting for the pool lock.
 	refs       int
 	idle       *time.Timer
 	generation uint64
@@ -452,7 +461,7 @@ func (p *callConnPool) acquire(key string) *callConn {
 	defer p.mu.Unlock()
 	c := p.conns[key]
 	if c == nil {
-		c = &callConn{}
+		c = &callConn{gate: make(chan struct{}, 1)}
 		p.conns[key] = c
 	}
 	if c.idle != nil {
@@ -492,8 +501,10 @@ func (p *callConnPool) expire(key string, c *callConn, generation uint64) {
 	c.idle = nil
 	p.mu.Unlock()
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// No call holds or waits for the gate: expire runs only with refs at
+	// zero, which a call reaches after it leaves the gate.
+	c.gate <- struct{}{}
+	defer func() { <-c.gate }()
 	if c.conn != nil {
 		_ = c.conn.CloseNow()
 		c.conn = nil

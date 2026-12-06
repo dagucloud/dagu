@@ -56,10 +56,14 @@ type fakeBrowser struct {
 	hung        bool
 	// hangup closes the connection after each command, as a browser that
 	// drops idle DevTools connections does.
-	hangup      bool
+	hangup bool
+	// silent leaves commands unanswered, as a browser that stopped
+	// answering DevTools does.
+	silent      bool
 	mu          sync.Mutex
 	methods     []string
 	connections int
+	versions    int
 }
 
 var fakeBrowserIDs atomic.Int64
@@ -89,6 +93,9 @@ func (f *fakeBrowser) start() {
 
 func (f *fakeBrowser) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/json/version" {
+		f.mu.Lock()
+		f.versions++
+		f.mu.Unlock()
 		wsURL := "ws" + strings.TrimPrefix(f.server.URL, "http") + "/devtools/browser/" + f.id
 		_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": wsURL, "Browser": fakeProduct, "User-Agent": fakeUserAgent})
 		return
@@ -114,6 +121,9 @@ func (f *fakeBrowser) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.methods = append(f.methods, request.Method)
 		f.mu.Unlock()
+		if f.silent {
+			continue
+		}
 		result := map[string]any{}
 		switch request.Method {
 		case "Extensions.getExtensions":
@@ -146,6 +156,12 @@ func (f *fakeBrowser) connectionCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.connections
+}
+
+func (f *fakeBrowser) versionRequests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.versions
 }
 
 // fakeProduct and fakeUserAgent are what a fakeBrowser says about itself.
@@ -249,6 +265,50 @@ func TestCallsReconnectAfterTheBrowserClosesTheConnection(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, 2, fake.connectionCount())
+}
+
+// A call waiting for a shared connection stops when its own context ends,
+// even though the command holding the connection never answers.
+func TestQueuedCallStopsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeBrowser(t)
+	fake.silent = true
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		_, _ = browserhost.StagehandExtension(firstCtx, fake.server.URL)
+	}()
+	require.Eventually(t, func() bool {
+		return len(fake.calls()) == 1
+	}, time.Second, 10*time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	queued := make(chan error, 1)
+	go func() {
+		_, err := browserhost.StagehandExtension(ctx, fake.server.URL)
+		queued <- err
+	}()
+	// A second version request means the call has passed dial setup and is
+	// about to wait for the connection.
+	require.Eventually(t, func() bool {
+		return fake.versionRequests() == 2
+	}, time.Second, 10*time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-queued:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued call ignored its context")
+	}
+
+	cancelFirst()
+	<-firstDone
 }
 
 func TestConcurrentCallsShareOneConnection(t *testing.T) {
