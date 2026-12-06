@@ -249,6 +249,12 @@ function CursorSearchFeed<T extends SearchPageResult>({
   renderResults,
 }: CursorSearchFeedProps<T>) {
   const sentinelRef = useRef<HTMLDivElement>(null);
+  // A node of an earlier version with projects on refuses the project
+  // parameter on search; it searches its default project without it.
+  const [refusingNode, setRefusingNode] = React.useState<string | null>(
+    null
+  );
+  const projectRefused = refusingNode === remoteNode;
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
     endpoint,
     (pageIndex, previousPage: SearchFeedPage | null) => {
@@ -266,6 +272,10 @@ function CursorSearchFeed<T extends SearchPageResult>({
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
             ...workspaceQuery,
+            // The DAG and Wiki pages open the default project's items, so
+            // the page searches that project alone, on this server and on
+            // remote nodes. Servers with projects off ignore the parameter.
+            ...(projectRefused ? {} : { project: 'default' }),
           },
         },
       };
@@ -277,6 +287,18 @@ function CursorSearchFeed<T extends SearchPageResult>({
       revalidateFirstPage: false,
     }
   );
+
+  useEffect(() => {
+    if (
+      !projectRefused &&
+      error &&
+      getErrorMessage(error, '').includes(
+        'does not take the project parameter'
+      )
+    ) {
+      setRefusingNode(remoteNode);
+    }
+  }, [error, projectRefused, remoteNode]);
 
   const pages = (data ?? []) as SearchFeedPage[];
   const results = pages.flatMap((page) => page.results ?? []) as T[];

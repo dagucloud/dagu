@@ -172,3 +172,108 @@ func TestModelConnectionValidate(t *testing.T) {
 		})
 	}
 }
+
+// Each model consumer takes the first protocol of its order in Spec 093
+// "Choosing the Protocol" that the connection serves, for every set of
+// protocols a connection can serve; an empty want is protocol_mismatch.
+func TestProtocolFor(t *testing.T) {
+	t.Parallel()
+	const (
+		messages  = connection.ProtocolAnthropicMessages
+		chat      = connection.ProtocolOpenAIChat
+		responses = connection.ProtocolOpenAIResponses
+	)
+	served := [][]connection.Protocol{
+		{messages}, {chat}, {responses},
+		{messages, chat}, {messages, responses}, {chat, responses},
+		{messages, chat, responses},
+	}
+	// want holds the protocol chosen for each entry of served, in order.
+	tests := []struct {
+		consumer string
+		want     []connection.Protocol
+	}{
+		{connection.ConsumerChatCompletion, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{connection.ConsumerClaude, []connection.Protocol{messages, "", "", messages, messages, "", messages}},
+		{connection.ConsumerCodex, []connection.Protocol{"", "", responses, "", responses, responses, responses}},
+		{connection.ConsumerOpenCode, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{connection.ConsumerPi, []connection.Protocol{messages, chat, responses, messages, messages, responses, messages}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.consumer, func(t *testing.T) {
+			t.Parallel()
+			for i, protocols := range served {
+				conn := &connection.Connection{Name: "m", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
+					Protocols: map[connection.Protocol]connection.ModelProtocol{},
+				}}
+				for _, protocol := range protocols {
+					conn.Model.Protocols[protocol] = connection.ModelProtocol{}
+				}
+				got, err := conn.ProtocolFor(tt.consumer)
+				if tt.want[i] == "" {
+					assert.ErrorIs(t, err, connection.ErrProtocolMismatch, "%v", protocols)
+					continue
+				}
+				require.NoError(t, err, "%v", protocols)
+				assert.Equal(t, tt.want[i], got, "%v", protocols)
+			}
+		})
+	}
+}
+
+// The mismatch error is the text of Spec 093 "Errors", listing what the
+// connection serves and what the consumer accepts.
+func TestProtocolForErrors(t *testing.T) {
+	t.Parallel()
+	conn := &connection.Connection{Name: "openai-main", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
+		Protocols: map[connection.Protocol]connection.ModelProtocol{connection.ProtocolOpenAIResponses: {}},
+	}}
+	_, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	assert.EqualError(t, err, `chat.completion cannot use connection "openai-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
+
+	_, err = conn.ProtocolFor("http.request")
+	assert.EqualError(t, err, `connection "openai-main": http.request is not a model consumer`)
+
+	google := &connection.Connection{Name: "work", Provider: connection.ProviderGoogle}
+	_, err = google.ProtocolFor(connection.ConsumerClaude)
+	assert.ErrorIs(t, err, connection.ErrNotModelConnection)
+}
+
+// A run on a worker cannot use a model connection whose base URL is local
+// to the host that dials it: localhost in any spelling, a loopback
+// address, or the unspecified address, since each names the Dagu host.
+func TestAdmitOnWorker(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		origin string
+		local  bool
+	}{
+		{origin: "https://api.anthropic.com"},
+		{origin: "http://ollama.internal:11434"},
+		{origin: "http://localhost:11434", local: true},
+		{origin: "http://LOCALHOST", local: true},
+		{origin: "http://127.0.0.1:11434", local: true},
+		{origin: "http://127.1.2.3", local: true},
+		{origin: "http://[::1]:11434", local: true},
+		{origin: "http://localhost.:11434", local: true},
+		{origin: "http://models.localhost:11434", local: true},
+		{origin: "http://0.0.0.0:11434", local: true},
+		{origin: "http://[::]:11434", local: true},
+		{origin: "http://[::ffff:127.0.0.1]:11434", local: true},
+	}
+	for _, tt := range tests {
+		conn := &connection.Connection{Name: "local", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
+			Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com"},
+				connection.ProtocolOpenAIChat:        {Origin: tt.origin},
+			},
+		}}
+		err := conn.AdmitOnWorker()
+		if !tt.local {
+			assert.NoError(t, err, tt.origin)
+			continue
+		}
+		assert.ErrorContains(t, err, fmt.Sprintf(`connection "local": the base URL of openai-chat, %s, is local to the host that dials it`, tt.origin))
+	}
+	assert.NoError(t, (&connection.Connection{Name: "work", Provider: connection.ProviderGoogle}).AdmitOnWorker())
+}

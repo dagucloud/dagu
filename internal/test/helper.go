@@ -558,6 +558,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		configData["experimental_projects"] = true
 		paths["projects_dir"] = cfg.Paths.ProjectsDir
 	}
+	if cfg.Paths.AltDAGsDir != "" {
+		// A subprocess finds the library DAGs its parent finds.
+		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
+	}
 	discovery := map[string]any{"recursive": cfg.DAGDiscovery.Recursive}
 	if len(cfg.DAGDiscovery.SkipDirs) > 0 {
 		discovery["skip_directories"] = cfg.DAGDiscovery.SkipDirs

@@ -79,6 +79,18 @@ func TestAllBoundHosts(t *testing.T) {
 		}
 		assert.Equal(t, []string{"mcp.example.com:8443"}, conn.AllBoundHosts())
 	})
+	t.Run("ModelBaseURLs", func(t *testing.T) {
+		t.Parallel()
+		conn := &connection.Connection{
+			Provider: connection.ProviderModel,
+			Model: &connection.ModelSettings{Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIChat:        {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIResponses:   {Origin: "http://localhost:11434"},
+			}},
+		}
+		assert.Equal(t, []string{"openrouter.ai", "localhost:11434"}, conn.AllBoundHosts())
+	})
 }
 
 // A preset that gains a scope in an upgrade reports it as missing for a
