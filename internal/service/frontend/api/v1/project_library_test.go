@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const libraryTestDAG = "steps:\n  - id: from-library\n    run: echo library\n"
+const libraryTestDAG = "steps:\n  - id: from_library\n    run: echo library\n"
 
 // setupLibraryServer is setupProjectDAGsServer with a library that holds
 // etl, the name of a DAG of infra and of payments.
@@ -64,8 +64,8 @@ func TestProjectParam_LibraryRuns(t *testing.T) {
 		projectGet(t, server, token, path).Unmarshal(t, &body)
 		return body.Spec
 	}
-	assert.Contains(t, spec("/api/v1/dags/etl/spec?project=infra&library=true"), "from-library")
-	assert.NotContains(t, spec("/api/v1/dags/etl/spec?project=infra"), "from-library")
+	assert.Contains(t, spec("/api/v1/dags/etl/spec?project=infra&library=true"), "from_library")
+	assert.NotContains(t, spec("/api/v1/dags/etl/spec?project=infra"), "from_library")
 	assert.Equal(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?project=payments&library=true"))
 
 	server.Client().Get("/api/v1/dag-runs/etl/lib-1?project=infra&library=true").WithBearerToken(token).
@@ -83,6 +83,27 @@ func TestProjectParam_LibraryRuns(t *testing.T) {
 	assert.Equal(t, "lib-1", history.DagRuns[0].DagRunId)
 }
 
+// A library DAG starts with library=true in a project without a DAG of its
+// name, runs from the library's file, and its run is read only as a library
+// run, and retried there.
+func TestProjectParam_LibraryStart(t *testing.T) {
+	t.Parallel()
+	server, token := setupLibraryServer(t)
+
+	resp := server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	resp.Unmarshal(t, &started)
+	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
+	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, succeeded)
+	assert.Equal(t, http.StatusNotFound,
+		projectGet(t, server, token, "/api/v1/dag-runs/etl/"+started.DagRunId).Response.StatusCode())
+
+	server.Client().Post("/api/v1/dag-runs/etl/"+started.DagRunId+"/retry?library=true", api.RetryDAGRunJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, succeeded)
+}
+
 // library is refused where it is not taken, and a caller with no role in
 // the project gets 404 for its library runs.
 func TestProjectParam_LibraryRefusals(t *testing.T) {
@@ -91,14 +112,28 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	writeLibraryRun(t, server, "infra", "lib-1")
 
 	for _, value := range []string{"true", "false"} {
-		resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library="+value, api.ExecuteDAGJSONRequestBody{}).
+		resp := server.Client().Post("/api/v1/dags/etl/enqueue?project=infra&library="+value, api.EnqueueDAGDAGRunJSONRequestBody{}).
 			WithBearerToken(adminToken).Send(t)
 		require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), value)
 		assert.Contains(t, errorMessage(t, resp), "does not take the library parameter")
 	}
 
-	resp := projectGet(t, server, adminToken, "/api/v1/dags/etl?project=infra&library=maybe")
-	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	for path, message := range map[string]string{
+		"/api/v1/dags/etl?project=infra&library=maybe":             "must be true or false",
+		"/api/v1/dags/etl?project=infra&library=true&library=true": "given 2 times",
+		"/api/v1/dags/etl?project=infra&project=payments":          "given 2 times",
+	} {
+		resp := projectGet(t, server, adminToken, path)
+		require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), path)
+		assert.Contains(t, errorMessage(t, resp), message, path)
+	}
+
+	// An explicit start of a library DAG is refused in a project that has a
+	// DAG of the same name (Spec 102 "Runs of Library DAGs").
+	resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
+	assert.Contains(t, errorMessage(t, resp), "which has a DAG named etl")
 
 	// A remote node may not keep library runs apart, so library never
 	// reaches one.
@@ -111,4 +146,14 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	resp = projectGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+}
+
+// Without paths.alt_dags_dir, library=true answers 404 and says how to set
+// the library up.
+func TestProjectParam_NoLibrary(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	resp := projectGet(t, server, token, "/api/v1/dags?project=infra&library=true")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "set paths.alt_dags_dir")
 }

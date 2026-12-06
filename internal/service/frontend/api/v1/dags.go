@@ -1246,6 +1246,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if err != nil {
 		return nil, err
 	}
+	if err := a.checkLibraryStart(ctx, request.FileName, dag, targetNodes); err != nil {
+		return nil, err
+	}
 
 	if dagRunId == "" {
 		var err error

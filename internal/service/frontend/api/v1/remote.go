@@ -62,7 +62,7 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 				WriteErrorResponse(w, &Error{
 					HTTPStatus: http.StatusBadRequest,
 					Code:       api.ErrorCodeBadRequest,
-					Message:    fmt.Sprintf("the %s parameter is not served through remote nodes", libraryParam),
+					Message:    fmt.Sprintf("the %s parameter is not served through remote nodes: send the request to the API of node %s itself", libraryParam, remoteNodeName),
 				})
 				return
 			}

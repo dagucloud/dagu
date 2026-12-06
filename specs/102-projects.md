@@ -723,9 +723,16 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 - API paths, URLs, and CLI commands address a library DAG in a project with
   `library` beside `project`.
 - Through the API, `library=true` reads the library's DAGs and the runs of
-  library DAGs in the project, and stops those runs, even where the
-  project has a DAG of the same name. A path that starts, retries, queues,
-  or changes runs or DAGs takes no `library` and refuses it with `400`.
+  library DAGs in the project, and retries and stops those runs, even
+  where the project has a DAG of the same name. It also starts a library
+  DAG, which the next rule refuses in a project with a DAG of the same
+  name. A path that queues runs or changes runs or DAGs takes no
+  `library` and refuses it with `400`. A library run that would go to a
+  worker or through a queue is refused with `400`, since library runs run
+  only on the server that starts them.
+- While no library is configured, `library=true` gets `404`, and the error
+  names `paths.alt_dags_dir`. A request that sets `library` and names a
+  remote node gets `400`.
 - An explicit start of a library DAG is refused in a project that has a DAG
   of the same name.
 - A library DAG that sets no `working_dir` has its file's directory as its

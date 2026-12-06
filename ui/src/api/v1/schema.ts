@@ -13963,6 +13963,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
             path: {
@@ -17284,6 +17286,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
             path: {

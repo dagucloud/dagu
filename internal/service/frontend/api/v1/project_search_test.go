@@ -57,6 +57,13 @@ func TestProjectParam_SearchAcrossProjects(t *testing.T) {
 	require.NotNil(t, first.NextCursor)
 	resp := projectGet(t, server, adminToken, "/api/v1/search/wiki?q=hello&cursor="+url.QueryEscape(*first.NextCursor))
 	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	var infraFirst api.DAGSearchFeedResponse
+	server.Client().Get("/api/v1/search/dags?q=hello&limit=1&project=infra").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &infraFirst)
+	require.NotNil(t, infraFirst.NextCursor)
+	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=payments&cursor="+url.QueryEscape(*infraFirst.NextCursor))
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "continues a search of project infra")
 
 	hits, _ = dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&project=infra")
 	assert.Equal(t, []string{"infra/etl", "infra/report"}, hits)

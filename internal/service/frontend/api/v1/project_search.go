@@ -155,12 +155,9 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 	if raw == "" {
 		return 0, "", nil
 	}
-	var cursor projectSearchCursor
-	if err := pagination.DecodeSearchCursor(raw, &cursor); err != nil {
-		return 0, "", invalidSearchCursorError()
-	}
-	if cursor.Version != projectSearchCursorVersion || cursor.Scope != scope {
-		return 0, "", invalidSearchCursorError()
+	cursor, err := decodeProjectSearchCursor(scope, raw)
+	if err != nil {
+		return 0, "", err
 	}
 	for i, access := range visible {
 		if strings.EqualFold(access.Project.Name, cursor.Project) {
@@ -169,7 +166,65 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 	}
 	// The project is gone or hidden from the caller since the cursor was
 	// made.
-	return 0, "", invalidSearchCursorError()
+	return 0, "", &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Code:       api.ErrorCodeBadRequest,
+		Message: fmt.Sprintf("this cursor continues the search in project %s, which is gone or hidden from you: "+
+			"start the search again without cursor", cursor.Project),
+	}
+}
+
+// decodeProjectSearchCursor decodes raw, a cursor of the search that scope
+// names.
+func decodeProjectSearchCursor(scope, raw string) (projectSearchCursor, error) {
+	var cursor projectSearchCursor
+	if err := pagination.DecodeSearchCursor(raw, &cursor); err != nil {
+		return projectSearchCursor{}, invalidSearchCursorError()
+	}
+	if cursor.Version != projectSearchCursorVersion || cursor.Scope != scope {
+		return projectSearchCursor{}, invalidSearchCursorError()
+	}
+	return cursor, nil
+}
+
+// projectSearchCursor returns the cursor that the store of a one-project
+// search resumes from, and what turns the store's next cursor into the one
+// the response gives. While projects are on, a search that names a project
+// gives cursors that name it too, in the form of a search across projects,
+// so a cursor never resumes a search of another project.
+func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (string, func(*string) *string, error) {
+	keep := func(next *string) *string { return next }
+	access, ok := projectScopeFrom(ctx)
+	if _, inner := ctx.Value(allProjectsSearchKey{}).(bool); inner || !ok || a.projectRequests == nil {
+		return raw, keep, nil
+	}
+	bind := func(next *string) *string {
+		if next == nil || *next == "" {
+			return next
+		}
+		return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
+			Version: projectSearchCursorVersion,
+			Scope:   scope,
+			Project: access.Project.Name,
+			Cursor:  *next,
+		}))
+	}
+	if raw == "" {
+		return "", bind, nil
+	}
+	cursor, err := decodeProjectSearchCursor(scope, raw)
+	if err != nil {
+		return "", nil, err
+	}
+	if !strings.EqualFold(cursor.Project, access.Project.Name) {
+		return "", nil, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("this cursor continues a search of project %s: send project=%s, or start the search again without cursor",
+				cursor.Project, cursor.Project),
+		}
+	}
+	return cursor.Cursor, bind, nil
 }
 
 // searchProjectBatch searches each project of batch at once, from the
@@ -230,7 +285,7 @@ func searchProject[T any](
 		return projectSearchPage[T]{}, &Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
-			Message:    fmt.Sprintf("project %s cannot be searched", p.Name),
+			Message:    fmt.Sprintf("project %s cannot be searched: its DAGs or wiki could not be read (see the server log); retry, or search other projects with project=<name>", p.Name),
 		}
 	}
 }

@@ -145,28 +145,61 @@ func (ops projectOperations) refusal(routes http.Handler, r *http.Request, param
 	if !ok || takes[id] {
 		return nil
 	}
+	hint := "this path serves no single project; remove project"
+	if param == libraryParam {
+		hint = "library applies to reading library DAGs and their runs, and to starting, retrying, and stopping those runs; remove library"
+	}
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeBadRequest,
-		Message:    fmt.Sprintf("%s does not take the %s parameter", id, param),
+		Message:    fmt.Sprintf("%s does not take the %s parameter: %s", id, param, hint),
 	}
 }
 
-// libraryRequested reports whether query sets library to true.
-func libraryRequested(query url.Values) (bool, error) {
-	values := query[libraryParam]
-	if len(values) == 0 {
-		return false, nil
-	}
-	library, err := strconv.ParseBool(values[0])
-	if err != nil {
-		return false, &Error{
+// singleValue returns the value of param in query, and whether query sets
+// it. A parameter given more than once is refused, since the request would
+// otherwise address only one of the values.
+func singleValue(query url.Values, param string) (string, bool, error) {
+	values, ok := query[param]
+	switch {
+	case !ok:
+		return "", false, nil
+	case len(values) > 1:
+		return "", true, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message:    fmt.Sprintf("invalid %s parameter %q", libraryParam, values[0]),
+			Message:    fmt.Sprintf("the %s parameter is given %d times: give it once", param, len(values)),
+		}
+	case len(values) == 0:
+		return "", true, nil
+	default:
+		return values[0], true, nil
+	}
+}
+
+// libraryRequested reports whether query sets library, and to true.
+func libraryRequested(query url.Values) (requested, named bool, err error) {
+	value, named, err := singleValue(query, libraryParam)
+	if err != nil || !named {
+		return false, named, err
+	}
+	library, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, true, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    fmt.Sprintf("the %s parameter must be true or false, not %q", libraryParam, value),
 		}
 	}
-	return library, nil
+	return library, true, nil
+}
+
+// errNoLibrary answers a request for the library while no library is
+// configured.
+var errNoLibrary = &Error{
+	HTTPStatus: http.StatusNotFound,
+	Code:       api.ErrorCodeNotFound,
+	Message:    "no library is configured: set paths.alt_dags_dir to the library's directory to read library DAGs and their runs",
 }
 
 // projectRoutes returns the handler of the API's routes, built once by
@@ -198,13 +231,19 @@ func (a *API) dispatchProjects(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		routes := a.projectRoutes(build)
 		query := r.URL.Query()
-		values, named := query[projectParam]
-		library, err := libraryRequested(query)
-		if _, libraryNamed := query[libraryParam]; err == nil && libraryNamed {
+		name, named, err := singleValue(query, projectParam)
+		library, libraryNamed := false, false
+		if err == nil {
+			library, libraryNamed, err = libraryRequested(query)
+		}
+		if err == nil && libraryNamed {
 			err = ops.refusal(routes, r, libraryParam, ops.library)
 		}
 		if err == nil && named {
 			err = ops.refusal(routes, r, projectParam, ops.takes)
+		}
+		if err == nil && library && a.config.Paths.AltDAGsDir == "" {
+			err = errNoLibrary
 		}
 		if err != nil {
 			a.handleError(w, r, err)
@@ -214,12 +253,8 @@ func (a *API) dispatchProjects(
 			routes.ServeHTTP(w, r)
 			return
 		}
-		name := project.DefaultName
-		if named {
-			name = ""
-			if len(values) > 0 {
-				name = values[0]
-			}
+		if !named {
+			name = project.DefaultName
 		}
 		access, err := a.projectAccessFor(r.Context(), name)
 		if err != nil {
@@ -309,7 +344,7 @@ func projectUnserved(p project.Project, name string) *Error {
 	return &Error{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Code:       api.ErrorCodeInternalError,
-		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open", name),
+		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name),
 	}
 }
 

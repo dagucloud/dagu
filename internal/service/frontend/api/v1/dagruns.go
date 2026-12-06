@@ -3456,6 +3456,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	// For DAGs using a global queue, enqueue the retry so it respects queue capacity.
 	// Step retry is not supported via queue (queue processor does not pass step name).
 	if stepName == "" && a.config.FindQueueConfig(dag.ProcGroup()) != nil {
+		if err := a.checkLibraryRetry(ctx, dagName, true, false); err != nil {
+			return retryDAGRunResult{}, err
+		}
 		if err := a.enqueueRetry(ctx, prevStatus, dag); err != nil {
 			return retryDAGRunResult{}, err
 		}
@@ -3470,6 +3473,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
 	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		if err := a.checkLibraryRetry(ctx, dagName, false, true); err != nil {
+			return retryDAGRunResult{}, err
+		}
 		if dag.Type == ir.TypeBuild {
 			return retryDAGRunResult{}, buildRequiresLocalAPIError()
 		}
