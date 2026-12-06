@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,8 @@ func TestConnectionRotate(t *testing.T) {
 }
 
 // rotate refuses a connection that takes no key before it reads one, and
-// reconnect on a model connection names rotate.
+// reconnect on a model connection names rotate. A key read fails the
+// test.
 func TestConnectionRotateRefusals(t *testing.T) {
 	t.Parallel()
 	local := testModelConnection()
@@ -80,6 +82,10 @@ func TestConnectionRotateRefusals(t *testing.T) {
 			t.Parallel()
 			fake, client := newFakeConnectionAPI(t, map[string]any{"GET /connections/" + tt.conn.Name: tt.conn})
 			c, _ := testConnectionCLI(client, strings.NewReader(testModelKey+"\n"), nil)
+			c.term.readSecret = func(context.Context) (string, error) {
+				t.Error("read a key for a connection that takes none")
+				return "", errors.New("unexpected read")
+			}
 
 			require.ErrorContains(t, tt.run(c), tt.wantErr)
 			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?workspace=ops"}, fake.sent())

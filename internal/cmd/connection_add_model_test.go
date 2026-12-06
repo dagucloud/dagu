@@ -105,7 +105,7 @@ func TestConnectionAddModelTerminal(t *testing.T) {
 	c.term.interactive = true
 	c.term.readSecret = func(context.Context) (string, error) { return testModelKey, nil }
 
-	require.NoError(t, c.addModel(context.Background(), modelAddRequest{}))
+	require.NoError(t, c.addModel(context.Background(), modelAddRequest{keyStdin: true}))
 
 	var body api.CreateConnectionRequest
 	fake.body(t, "POST /connections", &body)
@@ -114,6 +114,21 @@ func TestConnectionAddModelTerminal(t *testing.T) {
 	assert.Equal(t, testModelKey, *body.Key)
 	assert.Contains(t, out.String(), "API key, not shown: ")
 	assert.NotContains(t, out.String(), testModelKey)
+}
+
+// Ctrl-C at the key prompt cancels the key entry, which is no sign-in,
+// and sends nothing.
+func TestConnectionKeyPromptCancelled(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, map[string]any{})
+	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
+	c.term.interactive = true
+	c.term.readSecret = func(context.Context) (string, error) { return "", errSignInCancelled }
+
+	err := c.addModel(context.Background(), modelAddRequest{name: "anthropic-main", preset: "anthropic"})
+
+	require.EqualError(t, err, "API key entry cancelled")
+	assert.Empty(t, fake.sent())
 }
 
 // Without a terminal, add model fails before any request when it has no

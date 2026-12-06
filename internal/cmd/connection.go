@@ -420,6 +420,10 @@ func (c *connectionCLI) readSecretInput(ctx context.Context, in secretInput, fro
 		return "", fmt.Errorf("pass --%s with the %s on stdin, or run the command on a terminal to be asked for it", in.stdinFlag.name, in.name)
 	}
 	secret, err := c.term.readSecret(ctx)
+	if errors.Is(err, errSignInCancelled) {
+		// Ctrl-C at the prompt, which is no sign-in.
+		return "", fmt.Errorf("%s entry cancelled", in.name)
+	}
 	if err != nil {
 		return "", fmt.Errorf("failed to read the %s: %w", in.name, err)
 	}

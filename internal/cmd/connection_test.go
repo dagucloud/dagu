@@ -554,6 +554,23 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
 }
 
+// remove says that a model connection's key is deleted here and stays
+// valid at the provider, with no refresh token warning.
+func TestConnectionRemoveModel(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /connections/anthropic-main":    testModelConnection(),
+		"DELETE /connections/anthropic-main": nil,
+	})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
+
+	require.NoError(t, c.remove(context.Background(), "anthropic-main", true))
+
+	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?workspace=ops")
+	assert.Contains(t, out.String(), "Removing anthropic-main deletes its key from this server. The key stays valid at the provider.\n")
+	assert.NotContains(t, out.String(), "refresh token")
+}
+
 // The command group stays out of the root help while connections are
 // experimental, and its own help still answers.
 func TestConnectionHidden(t *testing.T) {
