@@ -66,7 +66,7 @@ type serverAdmission struct {
 	contextOf func(ctx context.Context, projectID string) context.Context
 	// runsOf, when set, returns the run store of a registered project whose
 	// processor does not run, or nil when it cannot be opened.
-	runsOf func(projectID string) *persis.DAGRunRepository
+	runsOf func(projectID string) (*persis.DAGRunRepository, *persis.ProcRepository)
 	// held holds, by admittedKey, the slot of each admitted run that this
 	// process frees or has just handed to a worker.
 	held sync.Map
@@ -75,6 +75,15 @@ type serverAdmission struct {
 	warned sync.Map
 	// units counts the project units started.
 	units atomic.Uint64
+}
+
+// inProject returns ctx for work on a run of the project with the given
+// ID, whose events go to that project's event store.
+func (a *serverAdmission) inProject(ctx context.Context, projectID string) context.Context {
+	if a.contextOf == nil {
+		return ctx
+	}
+	return a.contextOf(ctx, projectID)
 }
 
 func admittedKey(queueName string, run queuedomain.AdmittedRun) string {
@@ -149,7 +158,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	case unitAbsent:
 		if a.runsOf != nil {
-			if runs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, run.DAGRun) {
+			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun) {
 				return true
 			}
 		}
@@ -237,8 +246,8 @@ func (a *serverAdmission) runLive(
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither
-// running nor queued.
-func runFinished(ctx context.Context, runs *persis.DAGRunRepository, ref ir.DAGRunRef) bool {
+// running nor queued, or running here with no live process in procs.
+func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *persis.ProcRepository, queueName string, ref ir.DAGRunRef) bool {
 	attempt, err := runs.FindAttempt(ctx, ref)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return true
@@ -253,7 +262,17 @@ func runFinished(ctx context.Context, runs *persis.DAGRunRepository, ref ir.DAGR
 	if err != nil {
 		return false
 	}
+	if status.Status == ir.Running && procs != nil && localWorker(status.WorkerID) {
+		alive, err := procs.IsRunAlive(ctx, queueName, ref)
+		return err == nil && !alive
+	}
 	return status.Status != ir.Running && status.Status != ir.Queued
+}
+
+// localWorker reports whether a run's worker ID names this host's
+// processes rather than a distributed worker.
+func localWorker(workerID string) bool {
+	return workerID == "" || workerID == "local"
 }
 
 const stuckReadMessage = "A run admitted to a queue holds a slot, but its run cannot be read; " +
@@ -474,7 +493,7 @@ func (p *QueueProcessor) pickServerQueueItems(
 			continue
 		}
 		runnable, retry, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
-			ctx, queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
+			p.server.inProject(ctx, projectID), queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
 		retryScan = retryScan || retry
 		if err != nil {
 			logger.Error(ctx, "Failed to check whether a queued run can start", tag.Error(err),
@@ -499,10 +518,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	}
 	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, AdmittedAt: time.Now()}
 	ctx = logger.WithValues(ctx, slog.String("project", projectLabel(pick.projectID)))
-	if p.server.contextOf != nil {
-		// The run's events go to its own project's event store.
-		ctx = p.server.contextOf(ctx, pick.projectID)
-	}
+	ctx = p.server.inProject(ctx, pick.projectID)
 	admitted, err := p.server.store.Admit(ctx, queueName, run)
 	if err != nil {
 		logger.Error(ctx, "Failed to admit a queued run", tag.Error(err), tag.RunID(ref.ID))
@@ -550,7 +566,7 @@ func (p *QueueProcessor) recordServerQueueFull(ctx context.Context, queueName st
 	}
 	for id, items := range byProject {
 		if processor, presence := p.server.processorOf(id); presence == unitRunning {
-			processor.newQueueDispatcher().recordCapacityUnavailableConditions(ctx, queueName, items, false)
+			processor.newQueueDispatcher().recordCapacityUnavailableConditions(p.server.inProject(ctx, id), queueName, items, false)
 		}
 	}
 }
@@ -574,7 +590,13 @@ type serverQueues struct {
 // newServerQueues builds the supervisor's processor of s, the scheduler of
 // the default project, whose units the processor hands runs to.
 func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Dependencies) *serverQueues {
-	processor := NewQueueProcessor(queues, s.dagRunRepository, nil, s.dagExecutor, s.config.Queues)
+	// With queues off, no queue is shared: the supervisor returns any item
+	// a process with an older config.yaml shared to its project's queue.
+	shared := s.config.Queues
+	if !shared.Enabled {
+		shared.Config = nil
+	}
+	processor := NewQueueProcessor(queues, s.dagRunRepository, nil, s.dagExecutor, shared)
 	processor.workerHeartbeatStore = deps.WorkerHeartbeatStore
 	if deps.WorkerStaleAfter != 0 {
 		processor.workerStaleAfter = deps.WorkerStaleAfter
@@ -620,14 +642,14 @@ func (q *serverQueues) unitStarted() {
 
 // projectRuns returns the run store of the registered project with the
 // given ID, or nil.
-func (s *Scheduler) projectRuns(projectID string) *persis.DAGRunRepository {
+func (s *Scheduler) projectRuns(projectID string) (*persis.DAGRunRepository, *persis.ProcRepository) {
 	if s.units == nil {
-		return nil
+		return nil, nil
 	}
 	if stores, ok := s.units.stores.Get(projectID); ok {
-		return stores.DAGRunRepository
+		return stores.DAGRunRepository, stores.ProcRepository
 	}
-	return nil
+	return nil, nil
 }
 
 // projectContext returns ctx for work done in the project with the given

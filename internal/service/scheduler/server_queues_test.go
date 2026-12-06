@@ -273,8 +273,18 @@ func TestProjectProcessorListsOwnQueues(t *testing.T) {
 // read, though the project is not scheduled.
 func TestServerQueueFreesSlotOfMissingProject(t *testing.T) {
 	t.Parallel()
+	// Succeeded, and running here with its process gone.
+	for _, status := range []ir.Status{ir.Succeeded, ir.Running} {
+		t.Run(status.String(), func(t *testing.T) {
+			t.Parallel()
+			freesSlotOfMissingProject(t, status)
+		})
+	}
+}
+
+func freesSlotOfMissingProject(t *testing.T, status ir.Status) {
 	f := newServerQueueFixture(t, 1)
-	ended := f.writeRun("weather", "run-1", ir.Succeeded)
+	ended := f.writeRun("weather", "run-1", status)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ended})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -285,11 +295,11 @@ func TestServerQueueFreesSlotOfMissingProject(t *testing.T) {
 		}
 		return f.projects[id].processor, unitRunning
 	}
-	f.supervisor.server.runsOf = func(id string) *persis.DAGRunRepository {
+	f.supervisor.server.runsOf = func(id string) (*persis.DAGRunRepository, *persis.ProcRepository) {
 		if id == "weather" {
-			return weather.runs
+			return weather.runs, weather.procs
 		}
-		return nil
+		return nil, nil
 	}
 	waiting := f.writeRun("", "run-2", ir.Queued)
 	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
