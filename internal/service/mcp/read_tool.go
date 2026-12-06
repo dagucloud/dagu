@@ -1727,7 +1727,9 @@ func normalizeDAGDetails(raw any, fallbackName string) (map[string]any, error) {
 	}
 	out := map[string]any{
 		"name":      name,
-		"specUri":   dagSpecURI(name),
+		// A spec is read by its file's name, which the DAG's name may differ
+		// from.
+		"specUri":   dagSpecURI(fallbackName),
 		"suspended": resp.Suspended,
 	}
 	if dag != nil {

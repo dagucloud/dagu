@@ -304,6 +304,35 @@ func TestProjectParam_MCPStartsLibraryRun(t *testing.T) {
 		}
 	}
 	assert.Equal(t, runURI, latest)
+	// The DAG's spec link names its file.
+	details := readMCP(t, session, map[string]any{"target": "dag", "name": "renamed", "library": true})
+	assert.Equal(t, "dagu://dags/renamed/spec?library=true", details["data"].(map[string]any)["specUri"])
+}
+
+// A library DAG is shared by every project, so a developer of one project
+// cannot change or delete it through that project (Spec 102 "Library
+// Definitions").
+func TestProjectParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
+	t.Parallel()
+	server, token := setupLibraryServer(t)
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "shared.yaml"),
+		[]byte(libraryTestDAG), 0o600))
+	developer := createAPIKey(t, server, token, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+	session := connectMCP(t, server, developer.Key)
+
+	for _, arguments := range []map[string]any{
+		{"mode": "apply", "name": "shared", "project": "infra", "spec": projectTestDAG},
+		{"mode": "apply", "type": "delete_dag", "name": "shared", "project": "infra"},
+	} {
+		output, failed := callMCP(t, session, "dagu_change", arguments)
+		require.True(t, failed, output)
+		assert.Equal(t, "unauthorized", output["code"], output)
+		assert.Contains(t, output["message"], "shared is a library DAG")
+	}
+	data, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "shared.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, libraryTestDAG, string(data))
 }
 
 // While projects are off, project is not a field of the tools.
