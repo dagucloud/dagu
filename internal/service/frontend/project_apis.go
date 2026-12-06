@@ -93,14 +93,14 @@ func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bo
 	if !ok {
 		return nil, false
 	}
-	if api, ok := p.kept(key, stores); ok {
+	if api, ok := p.kept(key, stores, false); ok {
 		return api, true
 	}
 	// The key names the stores too, so a lookup never joins a build on
 	// stores that the cache has since replaced.
 	build := fmt.Sprintf("%s\x00%t\x00%p", proj.ID, library, stores)
 	built, err, _ := p.builds.Do(build, func() (any, error) {
-		if api, ok := p.kept(key, stores); ok {
+		if api, ok := p.kept(key, stores, true); ok {
 			return api, nil
 		}
 		api, err := p.build(proj, stores, library)
@@ -132,14 +132,18 @@ func (p *projectAPIs) open(proj project.Project) (*persisfile.ProjectStores, boo
 	return p.stores.Get(proj.ID)
 }
 
-// kept returns the API kept for key when it was built on stores. It first
-// drops the APIs of the projects whose stores the cache has released.
-func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores) (*apiv1.API, bool) {
+// kept returns the API kept for key when it was built on stores. With
+// evict, it first drops the APIs of the projects whose stores the cache
+// has released; a lookup evicts only before it builds an API, so a lookup
+// of a kept API costs no scan.
+func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores, evict bool) (*apiv1.API, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for other, kept := range p.apis {
-		if open, ok := p.open(kept.project); !ok || open != kept.stores {
-			delete(p.apis, other)
+	if evict {
+		for other, kept := range p.apis {
+			if open, ok := p.open(kept.project); !ok || open != kept.stores {
+				delete(p.apis, other)
+			}
 		}
 	}
 	kept, ok := p.apis[key]
