@@ -11347,7 +11347,7 @@ export interface components {
             duplicates: string[];
         };
         UpdateConnectionRequest: {
-            /** @description model only: the protocols the connection serves from now on, as on create. A new or changed base URL of a connection that holds a key needs key in the same request. */
+            /** @description model only: the full set of protocols the connection serves from now on; a protocol left out is removed. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request. */
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };

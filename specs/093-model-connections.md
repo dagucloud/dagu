@@ -762,7 +762,7 @@ A read of it:
   "provider": "model",
   "preset": "anthropic",
   "protocols": {
-    "anthropic-messages": { "baseUrl": "https://api.anthropic.com", "auth": "x-api-key" }
+    "anthropic-messages": { "origin": "https://api.anthropic.com", "auth": "x-api-key" }
   },
   "grant": "api_key",
   "keySet": true,
