@@ -112,14 +112,19 @@ func searchProjects[T any](
 	}
 
 	var result projectSearchPage[T]
-	for first := start; first < len(visible); first += projectSearchBatch {
+	for first, last := start, start; first < len(visible); first = last {
 		if len(result.items) == limit {
 			// A full page reads no further project: the next page starts
 			// at this batch, and may be empty.
 			result.hasMore, result.next = true, nextCursor(first, cursorOf(first))
 			return result, nil
 		}
-		last := min(first+projectSearchBatch, len(visible))
+		// A page resuming inside a project reads that project alone first,
+		// as it often fills the page; the later ones go in batches.
+		last = min(first+projectSearchBatch, len(visible))
+		if first == start && inner != "" {
+			last = first + 1
+		}
 		batchLimit := max(limit-len(result.items), 1)
 		pages, errs := searchProjectBatch(ctx, a, visible[first:last], func(j int) string { return cursorOf(first + j) }, batchLimit, search)
 		for j, page := range pages {

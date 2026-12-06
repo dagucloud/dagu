@@ -257,7 +257,7 @@ func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*
 			switch {
 			case err != nil:
 				return nil
-			case entry.IsDir() && skip[path]:
+			case entry.IsDir() && path != root && (skip[path] || strings.HasPrefix(entry.Name(), ".")):
 				return filepath.SkipDir
 			case entry.Type()&os.ModeSymlink == 0 || !fileutil.IsYAMLFile(path) ||
 				fileutil.TrimYAMLFileExtension(entry.Name()) != name || !isLink(path):
