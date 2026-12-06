@@ -606,6 +606,47 @@ describe('run inspector', () => {
     ]);
   });
 
+  // Logs that arrive after another run shows are not shown beside it.
+  it('drops logs read for a run no longer on screen', async () => {
+    const infra = `${runURI}?project=infra`;
+    const payments = `${runURI}?project=payments`;
+    const shown = (uri: string, statusLabel: string) => ({
+      structuredContent: {
+        target: 'run',
+        uri,
+        data: { ...normalizedRun(statusLabel), uri, logsUri: undefined },
+      },
+    });
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (_method, params) => {
+        // Another run shows while the log read is in flight.
+        later.inspector?.notify(
+          'ui/notifications/tool-result',
+          shown(payments, 'failed')
+        );
+        return {
+          contents: [
+            {
+              uri: String(params?.uri),
+              text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', shown(infra, 'running'));
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.log()).not.toBe('infra log');
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },

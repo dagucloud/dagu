@@ -605,6 +605,12 @@
           return address;
         }
 
+        // sameRun reports whether two addresses name the same run on the same
+        // server.
+        function sameRun(a, b) {
+          return Boolean(a && b) && runURIOf(a) === runURIOf(b) && text(a.server) === text(b.server);
+        }
+
         // The run the controls act on: the run on screen, or before any run
         // shows, the run the call names.
         function controlledRun() {
@@ -748,12 +754,15 @@
         function renderRun(run, address) {
           elements.eyebrow.textContent = "Dagu run";
           latestRun = run || {};
+          const previous = displayedRun;
           if (address) {
             displayedRun = { ...address };
           } else {
             updateIdentity(run);
             displayedRun = addressOf(runIdentity);
           }
+          // Logs on screen belong to the run they were read for.
+          if (previous && !sameRun(previous, displayedRun)) elements.logsSection.classList.add("hidden");
           const name = text(run?.name || runIdentity.name, "Dagu run");
           const id = text(run?.dagRunId || runIdentity.dagRunId);
           const label = text(run?.statusLabel, "Unknown");
@@ -962,7 +971,10 @@
           if (!target) return;
           setBusy(true);
           try {
-            renderLogs(await readData(logsURIOf(target), target.server));
+            const data = await readData(logsURIOf(target), target.server);
+            // A read that ends after another run shows belongs to no run on screen.
+            if (!sameRun(target, controlledRun())) return;
+            renderLogs(data);
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
           } finally {
@@ -991,6 +1003,7 @@
             } else {
               return;
             }
+            if (!sameRun(target, controlledRun())) return;
             renderLogs(data, `${stepName} log`, stepLogText);
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
