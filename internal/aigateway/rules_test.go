@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -211,7 +212,7 @@ func TestSharedStreams(t *testing.T) {
 		req.AttemptKey = "run-a"
 		done <- failureOnly(gateways[0].Do(context.Background(), req, &recSink{onChnk: func(int) { close(opened) }}))
 	}()
-	<-opened
+	await(t, opened, done)
 	req := request("/v1/messages", `{}`)
 	req.AttemptKey = "run-b"
 	failure := failureOnly(gateways[1].Do(context.Background(), req, &recSink{}))
@@ -305,4 +306,38 @@ func TestAnswerReasons(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A base URL path with an escaped separator reaches the provider as stored.
+func TestEscapedBasePath(t *testing.T) {
+	t.Parallel()
+	var got string
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RequestURI }))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL+"/a%2Fb", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{})))
+	assert.Equal(t, "/a%2Fb/v1/messages", got)
+}
+
+// A request body whose bytes keep moving within the idle timeout is read to
+// its end, though the whole read takes longer than the timeout.
+func TestSlowBodyStaysAlive(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
+	defer upstream.Close()
+	limits := testLimits()
+	limits.IdleTimeout = 200 * time.Millisecond
+	reader, writer := io.Pipe()
+	go func() {
+		for _, part := range []string{`{"a"`, `:`, `1`, `}`} {
+			time.Sleep(120 * time.Millisecond)
+			_, _ = io.WriteString(writer, part)
+		}
+		_ = writer.Close()
+	}()
+	req := request("/v1/messages", `{}`)
+	req.ContentLength = -1
+	req.Body = reader
+	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	require.Nil(t, failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), req, &recSink{})))
 }

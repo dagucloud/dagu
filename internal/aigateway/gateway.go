@@ -429,7 +429,9 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 		data []byte
 		err  error
 	}
-	moved := make(chan struct{}, 1)
+	// lastMove is when the body last moved a byte, in Unix nanoseconds.
+	var lastMove atomic.Int64
+	lastMove.Store(time.Now().UnixNano())
 	done := make(chan result, 1)
 	go func() {
 		var buf bytes.Buffer
@@ -439,10 +441,7 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 			n, err := limited.Read(chunk)
 			if n > 0 {
 				buf.Write(chunk[:n])
-				select {
-				case moved <- struct{}{}:
-				default:
-				}
+				lastMove.Store(time.Now().UnixNano())
 			}
 			if errors.Is(err, io.EOF) {
 				done <- result{data: buf.Bytes()}
@@ -469,9 +468,13 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 				return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", limit)
 			}
 			return res.data, nil
-		case <-moved:
-			idle.Reset(g.limits.IdleTimeout)
 		case <-idle.C:
+			// The timer measures from the last byte that moved, so a byte just
+			// before the deadline extends it.
+			if left := g.limits.IdleTimeout - time.Since(time.Unix(0, lastMove.Load())); left > 0 {
+				idle.Reset(left)
+				continue
+			}
 			return nil, Fail(ReasonUpstreamTimeout, "no byte of the request body came for %s", g.limits.IdleTimeout)
 		case <-call.Done():
 			return nil, g.classify(parent, call, "", call.Err())
@@ -487,8 +490,9 @@ func buildUpstreamRequest(ctx context.Context, endpoint connection.ModelEndpoint
 	if err != nil || target.Host == "" {
 		return nil, Fail(ReasonConnectionUnavailable, "the base URL of the connection is not valid")
 	}
+	// The escaped path keeps an escaped separator, such as %2F, as stored.
+	target.RawPath = upstreamPath(target.EscapedPath(), route.Path)
 	target.Path = upstreamPath(target.Path, route.Path)
-	target.RawPath = ""
 	target.RawQuery = route.Query
 	var reader io.Reader
 	if method != http.MethodGet && method != http.MethodHead {
