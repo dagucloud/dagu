@@ -218,11 +218,20 @@ func moveServerQueue(
 	dest queueDest,
 	candidates []runOwner,
 	held func() error,
-) error {
+) (err error) {
 	items, err := from.queues.List(ctx, name)
 	if err != nil || len(items) == 0 {
 		return err
 	}
+	// The sources go in one removal at the end, so a large backlog rewrites
+	// the queue's index once; a copy whose source stays is recognised by
+	// its origin when the migration resumes.
+	var moved []string
+	defer func() {
+		if _, delErr := from.queues.DeleteByItemIDs(ctx, name, moved); delErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove the moved items of queue %s of project %s: %w", name, from.name, delErr))
+		}
+	}()
 	// The items already moved count as given, so a shared run's next item
 	// goes to the next project.
 	given := make(map[ir.DAGRunRef]map[string]bool)
@@ -280,9 +289,7 @@ func moveServerQueue(
 			if _, err := to.Restore(ctx, name, item, recorded, from.id); err != nil {
 				return fmt.Errorf("move %s: %w", file, err)
 			}
-			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
-				return fmt.Errorf("remove %s: %w", file, err)
-			}
+			moved = append(moved, item.ID())
 			continue
 		}
 		owner, err := ownerOf(ctx, name, item, *ref, candidates, given[*ref])
@@ -290,7 +297,7 @@ func moveServerQueue(
 			return err
 		}
 		if owner == nil {
-			logger.Warn(ctx, "Left a queued item in its project's own queue: no project holds its run, so it will not run. Remove the file, and queue the DAG again if it is still wanted",
+			logger.Warn(ctx, "A queued item's run is in no project, so it will not run and the scheduler drops it; queue the DAG again if the run is still wanted",
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.DAG(ref.Name), tag.RunID(ref.ID))
 			continue
 		}
@@ -305,9 +312,7 @@ func moveServerQueue(
 		if _, err := to.Restore(ctx, name, item, project, from.id); err != nil {
 			return fmt.Errorf("move %s: %w", file, err)
 		}
-		if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
-			return fmt.Errorf("remove %s: %w", file, err)
-		}
+		moved = append(moved, item.ID())
 	}
 	return nil
 }

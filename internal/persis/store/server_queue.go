@@ -210,12 +210,11 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 				continue
 			}
 		}
-		// Index the item also when an earlier restore stopped after writing it.
-		if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-			return idx.append(from.priority, itemID)
-		}); err != nil {
-			return false, fmt.Errorf("queue store: index restored item: %w", err)
-		}
+		// The queue's index is read again from its items, which also takes
+		// in an item an earlier restore wrote before it stopped. Dropping
+		// it costs one write however many items move, where updating it
+		// would rewrite it whole for each.
+		s.invalidateQueueIndexLocked(ctx, name)
 		return created, nil
 	}
 	return false, fmt.Errorf("queue store: could not allocate unique item ID for dag-run %q", from.dagRun.ID)
@@ -454,10 +453,8 @@ func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range items {
-			if _, err := v.moveItem(ctx, name, item, v.local, v.server.QueueStore, v.project); err != nil {
-				return nil, err
-			}
+		if _, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.project); err != nil {
+			return nil, err
 		}
 	}
 	return slices.DeleteFunc(names, v.isShared), nil
@@ -475,14 +472,10 @@ func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
 		if err != nil {
 			return moved, err
 		}
-		for _, item := range items {
-			ok, err := v.moveItem(ctx, name, item, v.local, v.server.QueueStore, v.project)
-			if err != nil {
-				return moved, err
-			}
-			if ok {
-				moved++
-			}
+		n, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.project)
+		moved += n
+		if err != nil {
+			return moved, err
 		}
 	}
 	names, err := v.server.QueueList(ctx)
@@ -497,34 +490,40 @@ func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
 		if err != nil {
 			return moved, err
 		}
-		for _, item := range items {
-			ok, err := v.moveItem(ctx, name, item, v.server.QueueStore, v.local, "")
-			if err != nil {
-				return moved, err
-			}
-			if ok {
-				moved++
-			}
+		n, err := v.moveItems(ctx, name, items, v.server.QueueStore, v.local, "")
+		moved += n
+		if err != nil {
+			return moved, err
 		}
 	}
 	return moved, nil
 }
 
-// moveItem moves item of the named queue from one store to another, where
-// it records project. An unreadable item stays where it is.
-func (v *projectQueues) moveItem(ctx context.Context, name string, item *queueItem, from, to *QueueStore, project string) (bool, error) {
-	if item.dataErr != nil {
-		logger.Warn(ctx, "Left an unreadable queue item where it is; it will not run. Remove it, and queue the run again if it is still wanted",
-			tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
-		return false, nil
+// moveItems moves items of the named queue from one store to another,
+// where each records project, and returns how many moved. An unreadable
+// item stays where it is. The sources go in one removal, so a large
+// backlog rewrites each queue's index once rather than once per item.
+func (v *projectQueues) moveItems(ctx context.Context, name string, items []*queueItem, from, to *QueueStore, project string) (int, error) {
+	moved := make([]string, 0, len(items))
+	var err error
+	for _, item := range items {
+		if item.dataErr != nil {
+			logger.Warn(ctx, "Left an unreadable queue item where it is; it will not run. Remove it, and queue the run again if it is still wanted",
+				tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
+			continue
+		}
+		if _, err = to.restore(ctx, name, item, project, v.project); err != nil {
+			err = fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, err)
+			break
+		}
+		moved = append(moved, item.id)
 	}
-	if _, err := to.restore(ctx, name, item, project, v.project); err != nil {
-		return false, fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, err)
+	// A copy whose source stays is recognised by its origin when moved
+	// again.
+	if _, delErr := from.DeleteByItemIDs(ctx, name, moved); delErr != nil {
+		return 0, errors.Join(err, fmt.Errorf("queue store: remove moved items of queue %s: %w", name, delErr))
 	}
-	if _, err := from.DeleteByItemIDs(ctx, name, []string{item.id}); err != nil {
-		return false, fmt.Errorf("queue store: remove moved item %s of queue %s: %w", item.id, name, err)
-	}
-	return true, nil
+	return len(moved), err
 }
 
 // QueueList lists the local queues with an item, and the shared ones with

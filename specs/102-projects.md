@@ -1172,9 +1172,9 @@ Rules:
   in `config.yaml` move to their DAG's project's queue. Those in a queue
   defined in `config.yaml` move to `<data_dir>/server/` as runs of the
   project that holds their run, also on a data directory that an earlier
-  v3.0 start migrated. An item whose run no project holds stays in the
-  default project's queue directory and is logged with its file; it does
-  not run.
+  v3.0 start migrated. An item whose run no project holds is logged
+  with its file and does not run; the scheduler drops it as it drops any
+  queued item whose run is gone.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its
