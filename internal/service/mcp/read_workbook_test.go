@@ -26,7 +26,7 @@ import (
 func TestValidateWorkbookReadInput(t *testing.T) {
 	t.Parallel()
 	ok := readInput{Target: readTargetWorkbook, Path: "orders.xlsx", Password: "secret"}
-	require.Nil(t, validateTargetReadInput(&ok))
+	require.Nil(t, validateTargetReadInput(&ok, false))
 	assert.Empty(t, ok.URI, "the workbook target has no resource URI")
 	assert.Equal(t, "secret", ok.Password)
 
@@ -46,7 +46,7 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			input := tc.input
-			err := validateTargetReadInput(&input)
+			err := validateTargetReadInput(&input, false)
 			require.NotNil(t, err)
 			assert.Equal(t, readErrorInvalidToolInput, err.Code)
 			assert.Equal(t, tc.field, err.Field)
@@ -56,20 +56,20 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 
 func TestParseWorkbookPasswordKeepsSpaces(t *testing.T) {
 	t.Parallel()
-	input, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":" orders.xlsx ","password":" secret "}`))
+	input, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":" orders.xlsx ","password":" secret "}`), false)
 	require.Nil(t, err)
 	assert.Equal(t, "orders.xlsx", input.Path)
 	assert.Equal(t, " secret ", input.Password)
 
-	spaces, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":"   "}`))
+	spaces, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":"   "}`), false)
 	require.Nil(t, err)
 	assert.Equal(t, "   ", spaces.Password)
 
-	empty, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":""}`))
+	empty, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":""}`), false)
 	require.Nil(t, err)
 	assert.Empty(t, empty.Password)
 
-	_, err = parseReadToolInput(json.RawMessage(`{"target":"dags","password":"   "}`))
+	_, err = parseReadToolInput(json.RawMessage(`{"target":"dags","password":"   "}`), false)
 	require.NotNil(t, err)
 	assert.Equal(t, readFieldPassword, err.Field)
 }

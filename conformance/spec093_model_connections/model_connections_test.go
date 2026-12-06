@@ -5,11 +5,14 @@ package spec093_model_connections_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -90,35 +93,52 @@ func TestChatConnectionValidate(t *testing.T) {
 		`a model on connection "anthropic-main" takes no provider, base_url, or api_key_name`)
 }
 
-// A chat.completion step that names a model connection passes admission,
-// so the first step runs, and in a local run then fails before any model
-// request, naming the step and the connection: this version has no model
-// gateway (Spec 094 §Local Mode). The step uses neither the connection's
-// base URL, nor another model entry, nor the provider, base_url, and key
-// that the DAG's llm block holds beside the connection it inherits.
-func TestChatConnectionRefused(t *testing.T) {
+// A chat.completion step that names a model connection passes admission
+// and, in a local run, sends its model request through the gateway with the
+// connection's key (Spec 094 §Local Mode). The step uses neither another
+// model entry, nor the provider, base_url, and key that the DAG's llm block
+// holds beside the connection it inherits, nor a key of the environment.
+func TestChatConnectionRuns(t *testing.T) {
 	t.Parallel()
 	for _, file := range []string{"chat.yaml", "chat_fallback.yaml", "chat_inherited.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
-			var requests atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				requests.Add(1)
-				http.Error(w, "unexpected model request", http.StatusTeapot)
+			var keys []string
+			var mu sync.Mutex
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				keys = append(keys, r.URL.Path+" "+r.Header.Get("X-Api-Key"))
+				mu.Unlock()
+				// A step with a fallback list asks for no stream.
+				body, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(body), `"stream":true`) {
+					_, _ = io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: content_block_delta\n"+
+					`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done"}}`+"\n\n"+
+					"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
 			}))
 			t.Cleanup(srv.Close)
+			var other atomic.Int32
+			decoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				other.Add(1)
+				http.Error(w, "unexpected model request", http.StatusTeapot)
+			}))
+			t.Cleanup(decoy.Close)
 			env := modelHomeWith(t, "custom", map[connection.Protocol]connection.ModelEndpoint{
 				connection.ProtocolAnthropicMessages: {BaseURL: srv.URL, Auth: connection.AuthXAPIKey},
 			})
-			env = append(env, "LLM_BASE_URL="+srv.URL, "ANTHROPIC_API_KEY=sk-ant-environment-key")
+			env = append(env, "LLM_BASE_URL="+decoy.URL, "ANTHROPIC_API_KEY=sk-ant-environment-key")
 
 			dagu := harness.NewRunner(t)
 			result := dagu.RunWithEnv(env, "start", file)
 			srv.Close()
-			require.Zero(t, requests.Load(), "the step sent a model request")
-			result.ExpectNonZeroExitCode()
-			require.Contains(t, result.Stdout()+result.Stderr(),
-				`step "summarize": connection "anthropic-main": the model gateway is not available in this version of Dagu`)
+			decoy.Close()
+			result.ExpectExitCode(0)
+			require.Equal(t, []string{"/v1/messages " + modelKey}, keys)
+			require.Zero(t, other.Load(), "the step used a provider beside its connection")
 			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
 			dagu.ExpectTextFileContent("executed.txt", "executed\n")
 		})

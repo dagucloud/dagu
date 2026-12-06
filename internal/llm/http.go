@@ -36,7 +36,22 @@ type HTTPClient struct {
 // Each client gets its own http.Transport to avoid sharing connection state
 // across unrelated providers.
 func NewHTTPClient(cfg Config) *HTTPClient {
-	transport := &http.Transport{
+	transport := cfg.Transport
+	if transport == nil {
+		transport = newTransport()
+	}
+
+	return &HTTPClient{
+		client:          &http.Client{Transport: transport, Timeout: cfg.Timeout},
+		maxRetries:      cfg.MaxRetries,
+		initialInterval: cfg.InitialInterval,
+		maxInterval:     cfg.MaxInterval,
+	}
+}
+
+// newTransport returns the connection pool of one client.
+func newTransport() *http.Transport {
+	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
@@ -50,13 +65,6 @@ func NewHTTPClient(cfg Config) *HTTPClient {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-	}
-
-	return &HTTPClient{
-		client:          &http.Client{Transport: transport, Timeout: cfg.Timeout},
-		maxRetries:      cfg.MaxRetries,
-		initialInterval: cfg.InitialInterval,
-		maxInterval:     cfg.MaxInterval,
 	}
 }
 

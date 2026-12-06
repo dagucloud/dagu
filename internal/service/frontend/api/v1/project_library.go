@@ -207,6 +207,25 @@ func (a *API) inLibraryDir(path string) bool {
 	return owner != "" && owner == paths.AltDAGsDir
 }
 
+// requireLibraryWrite requires an admin to change, rename, or delete dag,
+// called name, when its file is in the library while projects are on. A
+// library DAG is shared by every project, so a role in one project does not
+// cover it.
+func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
+	if !a.ProjectsEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
+		return nil
+	}
+	if err := a.requireAdmin(ctx); err != nil {
+		return &Error{
+			HTTPStatus: http.StatusForbidden,
+			Code:       api.ErrorCodeForbidden,
+			Message: fmt.Sprintf("%s is a library DAG, shared by every project: only an admin changes it; "+
+				"to change it for this project alone, create a DAG of that name in the project", name),
+		}
+	}
+	return nil
+}
+
 // errLibraryRename refuses a start of the library DAG called name under
 // another name: a library run is retried from its file, which names it.
 func errLibraryRename(name string) *Error {

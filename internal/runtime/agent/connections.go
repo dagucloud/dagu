@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -101,6 +103,9 @@ type storeConnectionChecker struct {
 	store          connection.Store
 	tokens         *broker.Broker
 	err            error
+	// gatewayOnce makes gateway, which the runs of the checker share.
+	gatewayOnce sync.Once
+	gateway     *aigateway.Gateway
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -215,6 +220,83 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 		return nil, errNoConnectionTokens
 	}
 	return s.checker.tokens, nil
+}
+
+// modelGatewaySource is the part of a ConnectionChecker that gives a local
+// run the model gateway of its process (Spec 094 "Local Mode"). Only a
+// checker over the connection store hands out model keys, so a checker
+// without it, such as a worker's, gives its runs no gateway.
+type modelGatewaySource interface {
+	modelGateway() *aigateway.Gateway
+}
+
+var _ modelGatewaySource = (*storeConnectionChecker)(nil)
+
+// processStreams counts the open model streams of the process, so the limits
+// of Spec 094 hold across every gateway of the process and for each run.
+var processStreams = aigateway.NewStreams(aigateway.Limits{})
+
+// modelGateway returns the gateway that the checker's runs share.
+func (c *storeConnectionChecker) modelGateway() *aigateway.Gateway {
+	c.gatewayOnce.Do(func() {
+		// New fails only without a key source.
+		c.gateway, _ = aigateway.New(aigateway.Config{Keys: storeModelKeys{checker: c}, Streams: processStreams})
+	})
+	return c.gateway
+}
+
+// storeModelKeys reads the keys of model connections through the checker's
+// broker. A process that cannot open the store, or has no locks, fails each
+// request.
+type storeModelKeys struct {
+	checker *storeConnectionChecker
+}
+
+var _ aigateway.KeySource = storeModelKeys{}
+
+func (k storeModelKeys) ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error) {
+	keys, err := k.broker()
+	if err != nil {
+		return broker.ModelKey{}, err
+	}
+	return keys.ModelKey(ctx, conn)
+}
+
+func (k storeModelKeys) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	keys, err := k.broker()
+	if err != nil {
+		return err
+	}
+	return keys.ModelKeyRejected(ctx, conn, generation)
+}
+
+func (k storeModelKeys) broker() (*broker.Broker, error) {
+	if err := k.checker.load(); err != nil {
+		return nil, err
+	}
+	if k.checker.tokens == nil {
+		return nil, errNoConnectionTokens
+	}
+	return k.checker.tokens, nil
+}
+
+// localModelGateway is the gateway of a local run, in its own process.
+type localModelGateway struct {
+	local *aigateway.Local
+}
+
+func (g localModelGateway) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) runtime.ModelTransport {
+	return g.local.Transport(step, conn, protocol, stepLog)
+}
+
+// newModelGateway returns the gateway of the run's model requests, or nil
+// when its checker hands out no model key.
+func (a *Agent) newModelGateway() runtime.ModelGateway {
+	source, ok := a.connectionChecker.(modelGatewaySource)
+	if !ok {
+		return nil
+	}
+	return localModelGateway{local: aigateway.NewLocal(source.modelGateway(), a.dagRunID, a.dag.Name)}
 }
 
 // runConnections returns where the run gets its connections, or nil when

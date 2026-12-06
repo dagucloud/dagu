@@ -125,3 +125,15 @@ func TestLookupPreset(t *testing.T) {
 	_, ok = connection.LookupPreset(connection.ProviderMicrosoft, "gmail")
 	assert.False(t, ok)
 }
+
+// A path that some preset publishes as the path of its default base URL is
+// public for every connection; any other path is not.
+func TestIsPresetPath(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"", "/v1", "/v1/", "/openai/v1", "/api/paas/v4", "/anthropic"} {
+		assert.True(t, connection.IsPresetPath(path), path)
+	}
+	for _, path := range []string{"/gw/tok-9f2e", "/v1/tok", "/v2"} {
+		assert.False(t, connection.IsPresetPath(path), path)
+	}
+}

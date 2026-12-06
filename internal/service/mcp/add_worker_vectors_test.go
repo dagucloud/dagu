@@ -181,7 +181,7 @@ func vectorResultOf(in vectorInput) vectorResult {
 	if err != nil {
 		panic(err)
 	}
-	input, refusal := parseExecuteToolInput(raw)
+	input, refusal := parseExecuteToolInput(raw, false)
 	if refusal == nil {
 		refusal = checkAddWorkerInput(input)
 	}
