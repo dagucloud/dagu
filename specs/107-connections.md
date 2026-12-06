@@ -165,6 +165,9 @@ Implemented so far:
   `--auth-param`, and the Custom OAuth2 app form.
 - Provider traits ([Providers](#providers)), with every provider in
   `GET /connection-providers` and the gallery drawn from it.
+- The provider `model` with the grants `api_key` and `none`, in the API
+  only, as the Status of [Spec 093](093-model-connections.md#status)
+  states. `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
