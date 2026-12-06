@@ -54,12 +54,13 @@ func Connection() *cobra.Command {
 		Hidden:  true,
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a workspace's DAGs name from steps such as mcp.call.
+account, that a workspace's DAGs name from steps such as mcp.call, and
+model connections, which hold a model provider's API key.
 
 Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this
 host's configuration describes, which must be running. No command prints
-a client secret, refresh token, or access token.`,
+a client secret, API key, refresh token, or access token.`,
 	}, nil, func(ctx *Context, _ []string) error {
 		return ctx.Command.Help()
 	})
@@ -71,6 +72,7 @@ a client secret, refresh token, or access token.`,
 	cmd.AddCommand(connectionShowCommand())
 	cmd.AddCommand(connectionTestCommand())
 	cmd.AddCommand(connectionReconnectCommand())
+	cmd.AddCommand(connectionRotateCommand())
 	cmd.AddCommand(connectionRemoveCommand())
 	cmd.AddCommand(connectionToolsCommand())
 	cmd.AddCommand(connectionCallCommand())
@@ -398,6 +400,57 @@ func (t *connectionTerm) ask(ctx context.Context, question, def string) (string,
 	return answer, nil
 }
 
+// secretInput names a secret that a command reads, and the flag that reads
+// it from stdin.
+type secretInput struct {
+	// prompt asks for the secret on a terminal.
+	prompt string
+	// name names the secret in errors.
+	name      string
+	stdinFlag commandLineFlag
+}
+
+// readSecretInput reads in: from stdin with its flag, or without echo on a
+// terminal, which asks for it either way. An empty secret fails.
+func (c *connectionCLI) readSecretInput(ctx context.Context, in secretInput, fromStdin bool) (string, error) {
+	switch {
+	case c.term.interactive:
+		c.term.printf("%s, not shown: ", in.prompt)
+	case !fromStdin:
+		return "", fmt.Errorf("pass --%s with the %s on stdin, or run the command on a terminal to be asked for it", in.stdinFlag.name, in.name)
+	}
+	secret, err := c.term.readSecret(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the %s: %w", in.name, err)
+	}
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return "", fmt.Errorf("the %s is empty", in.name)
+	}
+	return secret, nil
+}
+
+// askMissing asks on the terminal each question whose answer is empty,
+// until it gets one.
+func (c *connectionCLI) askMissing(ctx context.Context, questions []missingAnswer) error {
+	for _, q := range questions {
+		for *q.dst == "" {
+			v, err := c.term.ask(ctx, q.question, "")
+			if err != nil {
+				return err
+			}
+			*q.dst = strings.TrimSpace(v)
+		}
+	}
+	return nil
+}
+
+// missingAnswer is a question that askMissing asks while dst is empty.
+type missingAnswer struct {
+	dst      *string
+	question string
+}
+
 // confirm asks a yes or no question, whose empty answer is def.
 func (t *connectionTerm) confirm(ctx context.Context, question string, def bool) (bool, error) {
 	hint := "[y/N]"
@@ -499,8 +552,12 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 	if conn.Provider == api.ConnectionProviderNameGoogle {
 		same = "any OAuth client in the same Google Cloud project"
 	}
-	c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
-		conn.Name, same)
+	if conn.Provider == api.ConnectionProviderNameModel {
+		c.term.printf("Removing %s deletes its key from this server. The key stays valid at the provider.\n", conn.Name)
+	} else {
+		c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
+			conn.Name, same)
+	}
 	if !yes {
 		if !c.term.interactive {
 			return errors.New("pass --yes to remove a connection without a terminal")
