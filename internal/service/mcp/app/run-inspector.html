@@ -393,6 +393,9 @@
         let hostCapabilities = {};
         let runIdentity = {};
         let latestRun = null;
+        // displayedRun is the identity of the run on screen. Stop and Retry act on
+        // it, not on a run a later call names before its read succeeds.
+        let displayedRun = null;
         let busy = false;
         // The run on screen, as runKey gives it, and whether its step list
         // shows every step. Another run starts with the list collapsed.
@@ -702,6 +705,7 @@
           elements.eyebrow.textContent = "Dagu run";
           latestRun = run || {};
           updateIdentity(run);
+          displayedRun = { ...runIdentity };
           const name = text(run?.name || runIdentity.name, "Dagu run");
           const id = text(run?.dagRunId || runIdentity.dagRunId);
           const label = text(run?.statusLabel, "Unknown");
@@ -937,17 +941,17 @@
         }
 
         async function execute(action) {
-          if (!runIdentity.name || !runIdentity.dagRunId || runIdentity.childRun) return;
+          const target = displayedRun;
+          if (!target?.name || !target.dagRunId || target.childRun) return;
+          const args = { action, targetType: "run", name: target.name, dagRunId: target.dagRunId };
+          if (target.project) args.project = target.project;
+          if (target.library) args.library = true;
+          if (target.server) args.server = target.server;
           setBusy(true);
           try {
             const result = await request("tools/call", {
               name: "dagu_execute",
-              arguments: withScope({
-                action,
-                targetType: "run",
-                name: runIdentity.name,
-                dagRunId: runIdentity.dagRunId,
-              }),
+              arguments: args,
             });
             if (result?.isError) throw new Error(contentText(result));
             if (readPath()) {

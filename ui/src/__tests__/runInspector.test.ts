@@ -436,6 +436,46 @@ describe('run inspector', () => {
     ]);
   });
 
+  // Stop acts on the run on screen, not on a run a later call names before
+  // its result arrives.
+  it('stops the run on screen while a later call is pending', async () => {
+    const scoped = `${runURI}?project=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        return { contents: [] };
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: scoped,
+        data: { ...normalizedRun('running'), uri: scoped, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: { target: 'run', name: 'other', dagRunId: 'r9' },
+    });
+
+    inspector.click('stop');
+    await vi.waitFor(() => expect(inspector.calls()).not.toHaveLength(0));
+    expect(inspector.calls()[0].params).toEqual({
+      name: 'dagu_execute',
+      arguments: {
+        action: 'stop',
+        targetType: 'run',
+        name: 'etl',
+        dagRunId: 'r1',
+        project: 'infra',
+      },
+    });
+  });
+
   // Stop and Retry address a root run, so a child run offers neither: they
   // would reach the root run of the child's name and ID instead.
   it('offers no Stop or Retry for a child run', async () => {
