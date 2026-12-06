@@ -238,6 +238,13 @@ func TestEditorChatConnectionIssues(t *testing.T) {
 			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
 		},
 		{
+			// The step sets only its model and takes the DAG's connection.
+			name:      "StepModelDAGConnection",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep + "      model: gpt-5-mini\n",
+			fieldPath: "llm.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+		{
 			name:      "DAGDefault",
 			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep,
 			fieldPath: "llm.connection",

@@ -3439,6 +3439,11 @@ steps:
       prompt: Hi.
       model: [{connection: openai-team, name: gpt-4o}]
 `},
+		"step provider list": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: [{provider: openai, name: m}], prompt: Hi.}
+`},
 		"legacy step model list": {doc: `
 steps:
   - type: chat

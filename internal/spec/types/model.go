@@ -98,7 +98,10 @@ func parseModelEntry(m map[string]any, index int) (ModelEntry, error) {
 		return entry, fmt.Errorf("model[%d].connection: must be a string", index)
 	}
 	provider, ok := m["provider"].(string)
-	if connection == "" && (!ok || provider == "") {
+	if _, present := m["provider"]; present && !ok {
+		return entry, fmt.Errorf("model[%d].provider: must be a string", index)
+	}
+	if connection == "" && provider == "" {
 		return entry, fmt.Errorf("model[%d].provider: required unless the entry names a connection", index)
 	}
 	entry.Provider = provider

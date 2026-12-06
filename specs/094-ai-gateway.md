@@ -3,9 +3,13 @@
 ## Status
 
 Not implemented, except the dispatch rule of
-[Version Check](#version-check): a DAG that uses a model connection needs
-the consumer `model`, which no worker reports yet, so no worker gets such
-a run. A local run fails the step that uses one, as the Status of
+[Version Check](#version-check): a DAG that uses a model connection, in
+its steps or its local DAGs, needs the consumer `model`, which no worker
+reports yet, so no such run is dispatched to a worker. A child DAG of
+another file that a worker runs in its own process, such as one with
+`worker_selector: local`, is outside that rule: it is admitted as any
+child, and its step that uses a model connection fails at set-up. A
+local run fails that step the same way, as the Status of
 [Spec 093](093-model-connections.md#status) states.
 
 This spec describes planned behavior. No version of Dagu runs the gateway
