@@ -566,9 +566,17 @@ Rules:
 
 - MCP tools that address DAGs, runs, secrets, profiles, notification routes,
   incident policies, base config, or wiki pages take `project`, with the
-  default project as the default, as the API does.
+  default project as the default, as the API does. A call that names a
+  project the caller cannot see is not found, and a call for a DAG the
+  project lacks names the projects the caller can see that have one.
+- `library` beside `project` addresses the library DAGs that run in the
+  project and their runs there, where the API takes it.
+- A DAG or Wiki search that names no project covers every project the
+  caller can see, as [Search](#search) states.
+- DAG and run URIs name their project with `?project=<name>`, and every URI
+  a result returns names the project it reads back.
 - Wiki URIs are `dagu://wiki/{project}` and `dagu://wiki/{project}/{path}`.
-- Specs 020 and 021 define the rest of each tool and URI.
+- Specs 020, 021, 022, and 036 define the rest of each tool and URI.
 
 #### Webhooks
 
@@ -1005,6 +1013,9 @@ Rules:
 - A wiki link resolves in the page's project. Backlinks of a page list only
   pages of its project.
 - A user without a role in a project gets `404` for its wiki pages.
+- A role in a project covers its whole wiki. A page under a v2 workspace's
+  directory of the default project's wiki is listed, read, and written by
+  its path, such as `ops/runbook`, without `workspace`.
 - A project that migration made reads its wiki from its v2 directory until
   `<projects_dir>/<name>/wiki/` exists. See
   [Wiki of Migrated Projects](#wiki-of-migrated-projects).

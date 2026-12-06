@@ -18,6 +18,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A workspace Wiki collection URI lists that workspace's pages alone.
+func TestWorkspaceWikiCollectionResource(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	api, store := newWikiMCPTestAPI(t)
+	require.NoError(t, store.Create(ctx, "operations/guides/deploy", "# Deploy\n"))
+	require.NoError(t, store.Create(ctx, "readme", "# Readme\n"))
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	read, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "dagu://wiki/operations"})
+	require.NoError(t, err)
+	require.Contains(t, read.Contents[0].Text, "guides/deploy")
+	require.NotContains(t, read.Contents[0].Text, "readme")
+}
+
 func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	t.Parallel()
 
@@ -32,11 +48,12 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	require.Contains(t, templateURIs, "dagu://wiki/{workspace}/{path}")
 
 	const uri = "dagu://wiki/operations/guides%2Fdeploy"
-	input, readErr := parseReadResourceURI(uri)
+	input, readErr := parseReadResourceURI(uri, false)
 	require.Nil(t, readErr)
 	require.Equal(t, readInput{
 		Target:    readTargetWikiPage,
 		Workspace: "operations",
+		space:     wikiSpace{name: "operations"},
 		Path:      "guides/deploy",
 		URI:       uri,
 	}, input)
@@ -131,20 +148,20 @@ func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
 	for _, target := range []string{readTargetWikiSearch, legacyReadTargetDocSearch} {
 		t.Run(target+" limit type", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"` + target + `",
+				"target":"`+target+`",
 				"search":"needle",
 				"limit":"1"
-			}`))
+			}`), false)
 			require.NotNil(t, readErr)
 			require.Equal(t, readFieldLimit, readErr.Field)
 		})
 
 		t.Run(target+" limit range", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"` + target + `",
+				"target":"`+target+`",
 				"search":"needle",
 				"limit":51
-			}`))
+			}`), false)
 			require.NotNil(t, readErr)
 			require.Equal(t, readFieldLimit, readErr.Field)
 		})
@@ -153,10 +170,10 @@ func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
 	for _, target := range []string{readTargetWiki, legacyReadTargetDocs} {
 		t.Run(target+" query", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"` + target + `",
+				"target":"`+target+`",
 				"prefix":"guides",
 				"query":"page=%zz"
-			}`))
+			}`), false)
 			require.NotNil(t, readErr)
 			require.Equal(t, readErrorInvalidToolInput, readErr.Code)
 		})
@@ -265,7 +282,7 @@ func TestLegacyWikiPageChangeAliasRejectsAllWorkspace(t *testing.T) {
 		"type":"delete_doc",
 		"workspace":"all",
 		"path":"guides/deploy"
-	}`))
+	}`), false)
 	require.NotNil(t, changeErr)
 	require.Equal(t, changeErrorInvalidToolInput, changeErr.Code)
 	require.Equal(t, changeFieldWorkspace, changeErr.Field)

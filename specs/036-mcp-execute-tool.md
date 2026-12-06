@@ -228,6 +228,36 @@ Structured output rules:
 - With `wait`, a wait interruption or persistent poll failure is reported as
   `waitError` text alongside `completed=false`.
 
+## Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)):
+
+- Every action except `add_worker` takes the optional string field
+  `project`, a project name matched without regard to case, defaulting to
+  `default`. A run that an action starts, queues, retries, or resumes
+  belongs to that project, and the caller's role in it decides access. A
+  project the caller cannot see fails with `resource_not_found`, as one
+  that does not exist. `add_worker` with `project` fails with
+  `invalid_tool_input`.
+- `library: true` starts a library DAG in the project (`start` with
+  `targetType` `dag`), or retries or stops a run of one there, as the API's
+  `library` parameter does: the run runs on this server, a project DAG of
+  the same name refuses the start with `conflict`, and the refusals of the
+  API apply. `library` with any other action or target type fails with
+  `invalid_tool_input`; with `enqueue`, the message says that library runs
+  are not queued. Backfill actions take `project` and refuse `library`.
+- A start, enqueue, or backfill of a DAG the project lacks fails with
+  `resource_not_found`, and the message names the projects the caller can
+  see that have a DAG of that name.
+- `runUri`, `logsUri`, `subscribe`, and the resource links carry
+  `?project=<name>`, and `library=true` for a library run, when the action
+  names them, so a read or subscription of the URI reaches the same run.
+  A library start reports the run under the name its file gives the DAG,
+  in `dagName` and the URIs, since the run keeps that name.
+
+While `experimental_projects` is off, `project` and `library` are unknown
+fields.
+
 ## Errors
 
 Failed tool calls return an MCP tool result with `isError=true` and structured

@@ -204,6 +204,11 @@ func (a *API) wikiPointReadScopeForParams(
 		return "", wikiWorkspaceVisibility{}, err
 	}
 	if workspaceName == "" {
+		// In a project, the caller's role in the project covers its whole
+		// wiki, so a page of a v2 workspace reads by its path, as it lists.
+		if _, ok := projectScopeFrom(ctx); ok {
+			return "", wikiWorkspaceVisibility{all: true}, nil
+		}
 		visibility, err := a.noWorkspaceWikiVisibility(ctx)
 		if err != nil {
 			return "", wikiWorkspaceVisibility{}, err
@@ -221,7 +226,9 @@ func wikiMutationScopeForParams(workspaceParam *api.Workspace) (string, error) {
 }
 
 func (a *API) scopedWikiPageMutationPath(ctx context.Context, workspaceName, path string) (string, error) {
-	if workspaceName == "" {
+	// In a project, the caller's role in the project covers its whole wiki,
+	// so a page of a v2 workspace is written by its path.
+	if _, inProject := projectScopeFrom(ctx); workspaceName == "" && !inProject {
 		known, err := a.knownWikiWorkspaceNames(ctx, a.workspaceStore != nil)
 		if err != nil {
 			return "", err
