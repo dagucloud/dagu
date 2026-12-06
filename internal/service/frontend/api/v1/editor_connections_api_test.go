@@ -183,8 +183,12 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 // one that serves none fails with protocol_mismatch, and a connection of
 // another provider fails. Each warning points at the key that names the
 // connection, in the step or in the DAG-level llm block it inherits.
-func TestEditorChatConnectionIssues(t *testing.T) {
-	t.Parallel()
+// modelConnectionServer returns a server with connections on and, in the
+// global workspace, the model connections anthropic-main, which serves
+// anthropic-messages, and openai-responses, which serves openai-responses,
+// and the oauth2 connection api.
+func modelConnectionServer(t *testing.T) test.Server {
+	t.Helper()
 	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
@@ -208,6 +212,12 @@ func TestEditorChatConnectionIssues(t *testing.T) {
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
+	return server
+}
+
+func TestEditorChatConnectionIssues(t *testing.T) {
+	t.Parallel()
+	server := modelConnectionServer(t)
 
 	const chatStep = "steps:\n  - name: summarize\n    action: chat.completion\n    with:\n      prompt: Hi.\n"
 	for _, tt := range []struct {
@@ -249,6 +259,72 @@ func TestEditorChatConnectionIssues(t *testing.T) {
 			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep,
 			fieldPath: "llm.connection",
 			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := validateIssues(t, server, tt.spec)
+			require.True(t, body.Valid, body.Errors)
+			issues := connectionIssues(body)
+			if tt.message == "" {
+				assert.Empty(t, issues)
+				return
+			}
+			require.Len(t, issues, 1)
+			assert.Equal(t, tt.message, issues[0].Message)
+			require.NotNil(t, issues[0].FieldPath)
+			assert.Equal(t, tt.fieldPath, *issues[0].FieldPath)
+		})
+	}
+}
+
+// The editor checks the connection of each harness.run attempt with the
+// attempt's CLI as the consumer, and points each warning at the key that
+// names the connection: the attempt's own, or that of the DAG-level llm or
+// harness block it inherits.
+func TestEditorHarnessConnectionIssues(t *testing.T) {
+	t.Parallel()
+	server := modelConnectionServer(t)
+
+	const harnessStep = "steps:\n  - name: review\n    action: harness.run\n"
+	const codexMismatch = `step "review": codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`
+	const claudeMismatch = `step "review": claude cannot use connection "openai-responses": it serves openai-responses, and claude needs anthropic-messages`
+	for _, tt := range []struct {
+		name      string
+		spec      string
+		fieldPath string
+		message   string
+	}{
+		{name: "ModelConnection", spec: harnessStep + "    with: {provider: claude, connection: anthropic-main, model: sonnet, prompt: Review.}\n"},
+		{
+			name:      "ProtocolMismatch",
+			spec:      harnessStep + "    with: {provider: codex, connection: anthropic-main, model: gpt-5, prompt: Review.}\n",
+			fieldPath: "steps[0].with.connection",
+			message:   codexMismatch,
+		},
+		{
+			name:      "Fallback",
+			spec:      harnessStep + "    with:\n      provider: copilot\n      prompt: Review.\n      fallback: [{provider: codex, connection: anthropic-main, model: gpt-5}]\n",
+			fieldPath: "steps[0].with.fallback[0].connection",
+			message:   codexMismatch,
+		},
+		{
+			name:      "NotModelConnection",
+			spec:      harnessStep + "    with: {provider: claude, connection: api, model: sonnet, prompt: Review.}\n",
+			fieldPath: "steps[0].with.connection",
+			message:   `step "review": connection "api": a model step needs a model connection, not a oauth2 connection (claude)`,
+		},
+		{
+			name:      "Untrusted",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + harnessStep + "    untrusted: true\n    with: {provider: claude, prompt: Review.}\n",
+			fieldPath: "llm.connection",
+			message:   claudeMismatch,
+		},
+		{
+			name:      "HarnessDefaults",
+			spec:      "harness: {provider: claude, connection: openai-responses, model: gpt-5}\n" + harnessStep + "    with: {prompt: Review.}\n",
+			fieldPath: "harness.connection",
+			message:   claudeMismatch,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
