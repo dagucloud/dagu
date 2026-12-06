@@ -159,7 +159,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		// The project's run store is read though its processor does not
 		// run, so an ended run frees its slot.
 		if a.runsOf != nil {
-			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun) {
+			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom) {
 				return true
 			}
 		}
@@ -261,8 +261,11 @@ func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectI
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither
-// running nor queued, or running here with no live process in procs.
-func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *persis.ProcRepository, queueName string, ref ir.DAGRunRef) bool {
+// running nor queued, running here with no live process in procs, or still
+// queued with none the lease threshold after graceFrom. A project that is
+// not scheduled hands its queued runs to no worker, so such a run was left
+// by a scheduler that stopped before its hand-off.
+func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *persis.ProcRepository, queueName string, ref ir.DAGRunRef, graceFrom time.Time) bool {
 	// A live process holds the slot whatever the status reads, as a retry
 	// reads as its earlier attempt until it writes its own status.
 	if procs != nil {
@@ -284,11 +287,15 @@ func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *pers
 	if err != nil {
 		return false
 	}
-	if status.Status == ir.Running && procs != nil && localWorker(status.WorkerID) {
+	switch {
+	case status.Status == ir.Running:
 		// Running here, its process, checked above, is gone.
+		return procs != nil && localWorker(status.WorkerID)
+	case status.Status == ir.Queued || status.Status == ir.NotStarted:
+		return procs != nil && time.Since(graceFrom) >= dagrun.DefaultStaleLeaseThreshold
+	default:
 		return true
 	}
-	return status.Status != ir.Running && status.Status != ir.Queued
 }
 
 // localWorker reports whether a run's worker ID names this host's

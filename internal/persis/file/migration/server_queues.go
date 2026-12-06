@@ -114,9 +114,8 @@ type queueDest struct {
 	// recording its project; else each moves to its project's own queue.
 	shared bool
 	server *store.ServerQueueStore
-	// copied holds, by the ID of the project whose own queue held it and its
-	// copyKey, the project of each copy in server that an earlier attempt
-	// made.
+	// copied holds, by where each copy in server came from, as
+	// "<project>/<item>", the project of the copy an earlier attempt made.
 	copied map[string]string
 }
 
@@ -129,8 +128,8 @@ func (d queueDest) to(from, owner *runOwner) (*store.ServerQueueStore, string, b
 	return owner.own, "", owner.id != from.id
 }
 
-// copiesOf returns, by the ID of the project whose own queue held it and
-// its copyKey, the project of each item in the queue name of server.
+// copiesOf returns, by where each moved item in the queue name of server
+// came from, as "<project>/<item>", the project of the item.
 func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) (map[string]string, error) {
 	items, err := server.List(ctx, name)
 	if err != nil {
@@ -138,11 +137,10 @@ func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) 
 	}
 	copied := make(map[string]string, len(items))
 	for _, item := range items {
-		ref, err := item.Data()
 		p, ok := item.(queue.ProjectItem)
-		origin, moved := item.(interface{ OriginID() string })
-		if err == nil && ok && moved {
-			copied[origin.OriginID()+"\x00"+copyKey(item, *ref)] = p.ProjectID()
+		origin, moved := item.(interface{ MovedFrom() string })
+		if ok && moved && origin.MovedFrom() != "" {
+			copied[origin.MovedFrom()] = p.ProjectID()
 		}
 	}
 	return copied, nil
@@ -259,7 +257,7 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if project, ok := dest.copied[from.id+"\x00"+copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
+		if project, ok := dest.copied[from.id+"/"+item.ID()]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
 			// An earlier attempt copied it; restoring the copy again
 			// indexes it, in case that attempt stopped before it did.
 			if err := held(); err != nil {
@@ -298,18 +296,6 @@ func moveServerQueue(
 		}
 	}
 	return nil
-}
-
-// copyKey identifies an item and the copy a move makes of it: by its ID,
-// or, for a resumed run's item, whose ID a move may change, by its
-// admission and run.
-func copyKey(item queue.QueuedItemData, ref ir.DAGRunRef) string {
-	if a, ok := item.(queue.RetryAdmissionItem); ok {
-		if identity := a.RetryAdmission(); identity != nil {
-			return "admission\x00" + identity.ID + "\x00" + ref.Name + "\x00" + ref.ID
-		}
-	}
-	return "item\x00" + item.ID()
 }
 
 // ownerOf returns the project whose run ref is: the first, by owners'

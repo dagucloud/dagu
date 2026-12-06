@@ -187,7 +187,7 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 		}
 		data, err := persis.Encode(queueItemPayload{
 			FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
-			Admission: from.admission, Project: projectID, Origin: originID,
+			Admission: from.admission, Project: projectID, Origin: originID + "/" + from.id,
 		})
 		if err != nil {
 			return false, fmt.Errorf("queue store: encode item: %w", err)
@@ -304,15 +304,30 @@ func (v *projectQueues) DeleteByItemIDs(ctx context.Context, name string, itemID
 	if !v.isShared(name) {
 		return v.local.DeleteByItemIDs(ctx, name, itemIDs)
 	}
-	owned := make([]string, 0, len(itemIDs))
+	// The record deleted is the one read as the project's, so an item that
+	// took the ID meanwhile stays.
+	s := v.server.QueueStore
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deletedIDs := make([]string, 0, len(itemIDs))
 	for _, id := range itemIDs {
-		if _, err := v.GetByItemID(ctx, name, id); err == nil {
-			owned = append(owned, id)
-		} else if !errors.Is(err, queue.ErrQueueItemNotFound) {
-			return 0, err
+		id = normalizeQueueItemID(id)
+		if id == "" {
+			continue
+		}
+		ok, err := s.deleteQueueRecordIf(ctx, queueRecordID(name, id), func(rec *persis.Record) bool {
+			item, err := queueItemFromRecord(rec)
+			return err == nil && item.project == v.project
+		})
+		if err != nil {
+			return len(deletedIDs), err
+		}
+		if ok {
+			deletedIDs = append(deletedIDs, id)
 		}
 	}
-	return v.server.DeleteByItemIDs(ctx, name, owned)
+	s.removeQueueIndexItemsLocked(ctx, name, deletedIDs...)
+	return len(deletedIDs), nil
 }
 
 func (v *projectQueues) Len(ctx context.Context, name string) (int, error) {

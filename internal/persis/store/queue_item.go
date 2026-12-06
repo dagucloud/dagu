@@ -28,8 +28,9 @@ type queueItemPayload struct {
 	// Project is the ID of the project whose run the item queues, in the
 	// server-wide store; empty for the default project.
 	Project string `json:"project,omitempty"`
-	// Origin, on an item moved from another store, is the ID of the
-	// project whose own queue held it; empty for the default project's.
+	// Origin, on an item moved from another store, is "<project>/<item>":
+	// the ID of the project whose own queue held it, empty for the default
+	// project's, and the item's ID there.
 	Origin string `json:"origin,omitempty"`
 }
 
@@ -51,10 +52,11 @@ var (
 	_ queue.ProjectItem    = (*queueItem)(nil)
 )
 
-// OriginID returns the ID of the project whose own queue held the item
-// before it was moved, or "" for the default project's or an item never
-// moved.
-func (i *queueItem) OriginID() string {
+// MovedFrom returns where the item was before it was moved, as
+// "<project>/<item>": the ID of the project whose own queue held it, empty
+// for the default project's, and the item's ID there. It returns "" for an
+// item never moved.
+func (i *queueItem) MovedFrom() string {
 	if i == nil {
 		return ""
 	}

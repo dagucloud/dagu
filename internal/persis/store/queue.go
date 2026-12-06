@@ -452,6 +452,12 @@ func (s *QueueStore) queueRecordIDs(ctx context.Context, prefix string) ([]strin
 }
 
 func (s *QueueStore) deleteQueueRecord(ctx context.Context, recordID string) (bool, error) {
+	return s.deleteQueueRecordIf(ctx, recordID, nil)
+}
+
+// deleteQueueRecordIf deletes the record recordID when accepts, if set,
+// accepts the record it read.
+func (s *QueueStore) deleteQueueRecordIf(ctx context.Context, recordID string, accepts func(*persis.Record) bool) (bool, error) {
 	deleted := false
 	err := retryConflict(ctx, func(ctx context.Context) error {
 		rec, err := s.col.Get(ctx, recordID)
@@ -460,6 +466,9 @@ func (s *QueueStore) deleteQueueRecord(ctx context.Context, recordID string) (bo
 		}
 		if err != nil {
 			return err
+		}
+		if accepts != nil && !accepts(rec) {
+			return nil
 		}
 		err = s.col.CompareAndDelete(ctx, rec)
 		if errors.Is(err, persis.ErrNotFound) {
