@@ -5901,14 +5901,23 @@
         },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag."
+          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+        },
+        "connection": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+        },
+        "effort": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
         }
       },
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
       "required": ["provider"],
-      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback; all other keys are passed through to the CLI as flags."
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
+      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; all other keys are passed through to the CLI as flags."
     },
     "harnessExecutorConfig": {
       "type": "object",
@@ -5930,7 +5939,15 @@
         },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag."
+          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+        },
+        "connection": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+        },
+        "effort": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
@@ -5939,7 +5956,75 @@
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
       "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
+    },
+    "harnessConnectionRules": {
+      "allOf": [
+        {
+          "if": {
+            "required": ["provider", "connection"],
+            "properties": { "provider": { "enum": ["claude", "codex", "opencode", "pi"] } }
+          },
+          "then": {
+            "properties": {
+              "connection": { "$ref": "#/definitions/connectionName" },
+              "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+            }
+          }
+        },
+        {
+          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "pi" } } },
+          "then": {
+            "properties": { "effort": { "enum": ["low", "medium", "high", "xhigh"] } },
+            "not": { "anyOf": [{ "required": ["api-key"] }, { "required": ["api_key"] }] }
+          }
+        },
+        {
+          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "claude" } } },
+          "then": { "not": { "required": ["settings"] } }
+        },
+        {
+          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "codex" } } },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["config"] },
+                { "required": ["profile"] },
+                { "required": ["oss"], "properties": { "oss": { "not": { "const": false } } } },
+                { "required": ["local-provider"] },
+                { "required": ["local_provider"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "required": ["provider", "connection"], "properties": { "provider": { "const": "opencode" } } },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["attach"] },
+                { "required": ["managed"], "properties": { "managed": { "const": true } } }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["provider"],
+            "properties": {
+              "provider": {
+                "anyOf": [
+                  { "enum": ["aider", "amp", "cline", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "qwen"] },
+                  { "pattern": "\\$\\{" }
+                ]
+              }
+            }
+          },
+          "then": { "not": { "required": ["connection"] } }
+        }
+      ],
+      "description": "A harness attempt with connection: a literal name on claude, codex, opencode, or pi, with an effort level that the CLI accepts and no option that changes the CLI's provider, base URL, credential, or server. A built-in CLI with no adapter, and a provider that is a reference, take no connection."
     },
     "harnessSkills": {
       "type": "array",
@@ -7199,7 +7284,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection. A step that sets no model takes llm.model when llm.connection names the same connection."
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",

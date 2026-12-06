@@ -3471,6 +3471,83 @@ steps:
 	}
 }
 
+// A harness.run attempt takes connection, model, and effort on a CLI with
+// an adapter, and the schema rejects each form of Spec 093 "Errors" that
+// one attempt shows. A custom harness passes connection as a flag.
+func TestDAGSchemaHarnessConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
+`, valid: true},
+		"fallback": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5, effort: xhigh}]
+`, valid: true},
+		"custom harness": {doc: `
+harnesses:
+  my-cli: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: my-cli, connection: "${PROFILE}", prompt: Review.}
+`, valid: true},
+		"reference": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${CONN}", model: m, prompt: Review.}
+`},
+		"no adapter": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: copilot, connection: openai-team, model: m, prompt: Review.}
+`},
+		"provider reference": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: "${CLI}", connection: openai-team, model: m, prompt: Review.}
+`},
+		"effort": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, effort: max, prompt: Review.}
+`},
+		"option": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
+`},
+		"fallback option": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: codex, connection: openai-team, model: m, config: model_provider=ollama}]
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestDAGSchemaLocalRegistry(t *testing.T) {
 	resolved := mustResolveDAGSchema(t)
 	for _, tc := range []struct {
