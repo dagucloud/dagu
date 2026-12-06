@@ -184,8 +184,14 @@ func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == dag.Name {
 		return dag, nil
 	}
+	// The walk starts at the library's real directory, since a walk does
+	// not enter a root that is a link.
+	root, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
+	if err != nil {
+		return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
+	}
 	var link string
-	err := filepath.WalkDir(a.config.Paths.AltDAGsDir, func(path string, entry os.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || link != "" || entry.Type()&os.ModeSymlink == 0 ||
 			fileutil.TrimYAMLFileExtension(entry.Name()) != dag.Name || !fileutil.IsYAMLFile(path) {
 			return nil

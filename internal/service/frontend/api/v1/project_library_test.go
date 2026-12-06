@@ -128,8 +128,13 @@ func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.DAGDiscovery.Symlinks = true
+		// The library directory is itself a link.
+		files := filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library-files")
+		require.NoError(t, os.MkdirAll(files, 0o750))
 		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
-		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
+		if err := os.Symlink(files, cfg.Paths.AltDAGsDir); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
 		// The link's file lies in a directory that discovery that is not
 		// recursive does not list.
 		nested := filepath.Join(cfg.Paths.AltDAGsDir, "shared", "nested.yaml")
