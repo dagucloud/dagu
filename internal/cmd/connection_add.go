@@ -82,6 +82,7 @@ consent, it asks to confirm the account and checks each service.`,
 	}))
 	cmd.AddCommand(connectionAddOAuth2Command())
 	cmd.AddCommand(connectionAddMCPCommand())
+	cmd.AddCommand(connectionAddModelCommand())
 	return cmd
 }
 
@@ -110,6 +111,10 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 	conn, err := c.client.connection(ctx, c.workspace, name)
 	if err != nil {
 		return err
+	}
+	if conn.Provider == api.ConnectionProviderNameModel {
+		return fmt.Errorf("connection %s is a model connection, which signs in no account; replace its key with '%s'",
+			conn.Name, c.command("rotate", conn.Name))
 	}
 	if conn.Grant == api.ConnectionGrantClientCredentials {
 		fetched, err := c.client.fetchConnectionToken(ctx, c.workspace, name)

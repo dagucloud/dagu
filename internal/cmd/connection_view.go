@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -120,13 +122,73 @@ func (c *connectionCLI) list(ctx context.Context) error {
 		c.term.printf("No connections in workspace %s. Add one with '%s'.\n", orGlobal(c.workspace), c.command("add", "google"))
 		return nil
 	}
+	// Model connections have no account or services, so they get a table
+	// of their own after the others.
+	signIns, models := partitionModels(conns)
+	if len(signIns) > 0 {
+		w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
+		_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tACCOUNT\tSTATUS\tSERVICES")
+		for _, conn := range signIns {
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, orDash(printable(derefString(conn.Account))),
+				conn.Status, orDash(serviceList(conn.Services)))
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(models) == 0 {
+		return nil
+	}
+	if len(signIns) > 0 {
+		c.term.printf("\n")
+	}
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tACCOUNT\tSTATUS\tSERVICES")
-	for _, conn := range conns {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, orDash(printable(derefString(conn.Account))),
-			conn.Status, orDash(serviceList(conn.Services)))
+	_, _ = fmt.Fprintln(w, "NAME\tPRESET\tSTATUS\tPROTOCOLS\tALLOWED MODELS\tKEY")
+	for _, conn := range models {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", conn.Name, derefString(conn.Preset), conn.Status,
+			printable(protocolList(conn)), printable(allowedModelsBrief(&conn)), modelKeyState(&conn))
 	}
 	return w.Flush()
+}
+
+// partitionModels splits conns into the sign-in connections and the model
+// connections, each in its order.
+func partitionModels(conns []api.Connection) (signIns, models []api.Connection) {
+	for _, conn := range conns {
+		if conn.Provider == api.ConnectionProviderNameModel {
+			models = append(models, conn)
+		} else {
+			signIns = append(signIns, conn)
+		}
+	}
+	return signIns, models
+}
+
+// listedModels is how many allowed model IDs a list row names before it
+// counts the rest.
+const listedModels = 3
+
+// allowedModelsBrief lists the first allowed model IDs of conn and counts
+// the rest, which can number a thousand.
+func allowedModelsBrief(conn *api.Connection) string {
+	if conn.AllowedModels == nil || len(*conn.AllowedModels) <= listedModels {
+		return allowedModels(conn)
+	}
+	ids := *conn.AllowedModels
+	return fmt.Sprintf("%s +%d more", strings.Join(ids[:listedModels], ", "), len(ids)-listedModels)
+}
+
+// protocolList lists a model connection's protocols as PROTOCOL=ORIGIN,
+// sorted.
+func protocolList(conn api.Connection) string {
+	if conn.Protocols == nil {
+		return ""
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(*conn.Protocols)) {
+		out = append(out, name+"="+(*conn.Protocols)[name].Origin)
+	}
+	return strings.Join(out, ",")
 }
 
 func connectionShowCommand() *cobra.Command {
@@ -146,6 +208,14 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	status := string(conn.Status)
+	if reason := derefString(conn.StatusReason); reason != "" {
+		status += ": " + reason
+	}
+	if conn.Provider == api.ConnectionProviderNameModel {
+		c.showModel(conn, status)
+		return nil
+	}
 	// A viewer may read a connection but not the apps, so the app's ID
 	// stands in for its name. Any other failure is shown beside the ID.
 	app := conn.App
@@ -155,10 +225,6 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 		app = fmt.Sprintf("%s (%s)", a.Name, a.Id)
 	case !isRemoteStatus(err, http.StatusForbidden):
 		app = fmt.Sprintf("%s (not read: %v)", conn.App, err)
-	}
-	status := string(conn.Status)
-	if reason := derefString(conn.StatusReason); reason != "" {
-		status += ": " + reason
 	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
@@ -182,6 +248,20 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+// showModel prints a model connection, which has no app, account, or
+// scopes, and says how to replace a rejected key.
+func (c *connectionCLI) showModel(conn *api.Connection, status string) {
+	printLabeled(c.term.out, "", append([]labeledValue{
+		{"Name", conn.Name},
+		{"Workspace", conn.Workspace},
+		{"Provider", string(conn.Provider)},
+		{"Status", status},
+	}, modelRows(conn)...))
+	if conn.Status == api.ConnectionStatusNeedsReconnect {
+		c.term.printf("The provider rejected the key. Run '%s' to replace it.\n", c.command("rotate", conn.Name))
+	}
 }
 
 func connectionToolsCommand() *cobra.Command {
