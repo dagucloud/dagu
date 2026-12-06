@@ -234,26 +234,30 @@ the local CLI. When skills are declared, `with.cd` (codex), `with.dir`
 (opencode) and `with.workspace` (cursor) must name the step's working
 directory.
 
-Before each provider attempt, Dagu installs every skill with a pinned skills
-installer and publishes the complete skill directory into the step's working
-directory, under the project directory the installer selects for that provider
-(for example `.claude/skills/<name>` or `.agents/skills/<name>`). A tag is
-fetched as `refs/tags/<tag>`, never as a branch of the same name, and a commit
-must match the fetched commit exactly. A source without a revision uses the
-repository's default branch.
+Before each provider attempt, Dagu installs every skill with the skills
+installer. A lockfile in the `dagu` binary pins the installer and every
+package it loads; npm installs them once per tools directory and checks each
+against its integrity hash. Dagu then publishes the complete skill directory
+into the step's working directory, under the project directory the installer
+selects for that provider (for example `.claude/skills/<name>` or
+`.agents/skills/<name>`). A tag is fetched as `refs/tags/<tag>`, never as a
+branch of the same name, and a commit must match the fetched commit exactly.
+A source without a revision uses the repository's default branch.
 
 An existing skill directory with identical contents is reused. The comparison
 ignores entries the installer never copies: files named `metadata.json` and
 directories named `.git`, `__pycache__` or `__pypackages__`. A directory
 that Dagu published earlier, and that has not changed since, is replaced with
 the new contents. Any other existing directory is left in place and the step
-fails. The prompt ends with a line asking the agent to load the named skills
+fails. A directory Dagu published from the same full commit SHA with the same
+installer, unchanged since, is reused without installing again, so it needs no
+network. The prompt ends with a line asking the agent to load the named skills
 through its own skill discovery.
 
-The installer receives only the host, proxy, certificate and npm settings of
-the step's environment, not workflow variables or secrets. Unless the DAG
-declares `nodejs/node` among its `tools`, Dagu adds Node.js for the installer
-and puts it on the `PATH` of the steps that declare skills only.
+npm and the installer receive only the host, proxy, certificate and npm
+settings of the step's environment, not workflow variables or secrets. Unless
+the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
+installer and puts it on the `PATH` of the steps that declare skills only.
 
 ### Result
 

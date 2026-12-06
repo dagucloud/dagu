@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -29,8 +31,30 @@ import (
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
-// Pin the installer independently of the skill source revision.
-const skillsCLI = "skills@1.10.1"
+// The lockfile pins the installer and every dependency it loads, and npm
+// checks each package against the lockfile's integrity hash.
+//
+//go:embed assets/skills/package.json assets/skills/package-lock.json
+var skillsInstallerFiles embed.FS
+
+const skillsInstallerAssets = "assets/skills"
+
+// skillsInstallerID names one locked installer tree. It keys the installer
+// cache and the record of where a published skill came from.
+var skillsInstallerID = func() string {
+	lock, err := skillsInstallerFiles.ReadFile(skillsInstallerAssets + "/package-lock.json")
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(lock)
+	return "skills-" + hex.EncodeToString(sum[:8])
+}()
+
+// skillAgentRoots lists the project directory the pinned installer uses for
+// agents outside .agents. It only locates an existing copy before installing.
+var skillAgentRoots = map[string]string{
+	"claude-code": ".claude", "goose": ".goose", "kiro-cli": ".kiro", "qwen-code": ".qwen",
+}
 
 func skillPrompt(prompt string, skills []ir.HarnessSkill) string {
 	names := make([]string, 0, len(skills))
@@ -151,28 +175,128 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 		return err
 	}
 
+	// A copy published from the same full commit SHA needs no network.
+	var pending []ir.HarnessSkill
+	for _, skill := range e.skills {
+		if !publishedPinnedSkill(workDir, agent, skill) {
+			pending = append(pending, skill)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
 	envs := runtime.AllEnvsMap(ctx)
-	npx, err := resolveSkillInstaller(workDir, envs)
+	installer, err := e.prepareSkillsInstaller(ctx, workDir, envs)
 	if err != nil {
-		return fmt.Errorf("harness: resolve skills installer: %w", err)
+		return fmt.Errorf("harness: prepare skills installer: %w", err)
 	}
 
 	// Stage outside the project: the installer can overwrite skill directories
 	// and generates a project lockfile. Only the requested directory is copied.
-	for _, skill := range e.skills {
+	for _, skill := range pending {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := e.installSkill(ctx, workDir, npx, agent, skill, envs); err != nil {
+		if err := e.installSkill(ctx, workDir, installer, agent, skill, envs); err != nil {
 			return fmt.Errorf("harness: provision skill %q: %w", skill.Name, err)
 		}
 	}
 	return nil
 }
 
-// resolveSkillInstaller uses the actual Node package entrypoint, not the
-// flattened command shim. On Windows npx.cmd locates npm beside itself.
-func resolveSkillInstaller(workDir string, envs map[string]string) (string, error) {
+// skillsInstaller is the locked installer, run with a specific Node.js.
+type skillsInstaller struct {
+	node    string
+	cli     string
+	nodeDir string
+}
+
+// prepareSkillsInstaller installs the locked installer once per tools
+// directory and returns how to run it.
+func (e *harnessExecutor) prepareSkillsInstaller(ctx context.Context, workDir string, envs map[string]string) (skillsInstaller, error) {
+	nodeDir, err := resolveNodeDir(workDir, envs)
+	if err != nil {
+		return skillsInstaller{}, err
+	}
+	// Prefer the programs beside the selected npx so one Node.js runs all.
+	lookup := map[string]string{"PATH": nodeDir + string(os.PathListSeparator) + envPathValue(envs)}
+	node, err := resolveBinaryPath("node", workDir, lookup)
+	if err != nil {
+		return skillsInstaller{}, err
+	}
+	installer := skillsInstaller{node: node, nodeDir: nodeDir}
+
+	cache := filepath.Join(skillsInstallerCacheRoot(ctx), skillsInstallerID)
+	installer.cli = filepath.Join(cache, "node_modules", "skills", "bin", "cli.mjs")
+	if regularFile(installer.cli) {
+		return installer, nil
+	}
+	npm, err := resolveBinaryPath("npm", workDir, lookup)
+	if err != nil {
+		return skillsInstaller{}, err
+	}
+	if err := fileutil.MkdirAll(filepath.Dir(cache), 0o750); err != nil {
+		return skillsInstaller{}, err
+	}
+	temp, err := os.MkdirTemp(filepath.Dir(cache), ".install-")
+	if err != nil {
+		return skillsInstaller{}, err
+	}
+	defer func() { _ = fileutil.RemoveAll(temp) }()
+	for _, name := range []string{"package.json", "package-lock.json"} {
+		data, err := skillsInstallerFiles.ReadFile(skillsInstallerAssets + "/" + name)
+		if err != nil {
+			return skillsInstaller{}, err
+		}
+		if err := os.WriteFile(filepath.Join(temp, name), data, 0o600); err != nil {
+			return skillsInstaller{}, err
+		}
+	}
+	cmd := exec.CommandContext(ctx, npm, "ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund") //nolint:gosec // Fixed arguments and the resolved npm.
+	cmd.Dir = temp
+	cmd.Env = skillInstallerEnv(envs, nodeDir)
+	cmd.Cancel = nil
+	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
+		return resolveBinaryPath(name, workDir, lookup)
+	}); err != nil {
+		return skillsInstaller{}, err
+	}
+	if err := e.runSkillInstaller(ctx, cmd); err != nil {
+		return skillsInstaller{}, fmt.Errorf("npm ci failed: %w", err)
+	}
+	// A cache entry without its entrypoint is incomplete; replace it. One
+	// another process published meanwhile is complete and kept.
+	if _, err := os.Lstat(cache); err == nil && !regularFile(installer.cli) {
+		if err := fileutil.RemoveAll(cache); err != nil {
+			return skillsInstaller{}, err
+		}
+	}
+	if err := renameSkillDirectory(ctx, temp, cache); err != nil && !regularFile(installer.cli) {
+		return skillsInstaller{}, err
+	}
+	return installer, nil
+}
+
+// skillsInstallerCacheRoot is shared by every run on the host.
+func skillsInstallerCacheRoot(ctx context.Context) string {
+	if dir := strings.TrimSpace(config.GetConfig(ctx).Paths.ToolsDir); dir != "" {
+		return filepath.Join(dir, "harness-skills")
+	}
+	if dir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(dir, "dagu", "harness-skills")
+	}
+	return filepath.Join(os.TempDir(), "dagu-harness-skills")
+}
+
+func regularFile(path string) bool {
+	info, err := fileutil.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// resolveNodeDir finds the directory of the actual Node.js package, not the
+// flattened command shims: on Windows npm.cmd locates its files beside itself.
+func resolveNodeDir(workDir string, envs map[string]string) (string, error) {
 	if path := envs[dagutools.EnvManifest]; path != "" {
 		manifest, err := dagutools.ReadManifest(path)
 		if err != nil {
@@ -182,15 +306,22 @@ func resolveSkillInstaller(workDir string, envs map[string]string) (string, erro
 		if !ok || npx.Package != "nodejs/node" || !filepath.IsAbs(npx.TargetPath) {
 			return "", errors.New("tool manifest does not contain the original Node.js npx entrypoint")
 		}
-		return resolveBinaryPath(npx.TargetPath, workDir, envs)
+		target, err := resolveBinaryPath(npx.TargetPath, workDir, envs)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Dir(target), nil
 	}
-	return resolveBinaryPath("npx", workDir, envs)
+	npx, err := resolveBinaryPath("npx", workDir, envs)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(npx), nil
 }
 
-// skillInstallerEnvironment lists what the installer and Git need to reach
-// the network and their caches. Workflow variables and secrets stay out: npx
-// resolves the installer's dependencies at run time. Leaving out GIT_* also
-// keeps Git away from the workflow's repository.
+// skillInstallerEnvironment lists what npm, the installer and Git need to
+// reach the network and their caches. Workflow variables and secrets stay
+// out. Leaving out GIT_* also keeps Git away from the workflow's repository.
 var skillInstallerEnvironment = map[string]bool{
 	"ALL_PROXY": true, "APPDATA": true, "COMSPEC": true, "GIT_SSL_CAINFO": true,
 	"HOME": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "LANG": true,
@@ -221,7 +352,7 @@ func skillInstallerEnv(envs map[string]string, binDir string) []string {
 	return append(env, "PATH="+pathValue, "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1")
 }
 
-func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent string, skill ir.HarnessSkill, envs map[string]string) error {
+func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, installer skillsInstaller, agent string, skill ir.HarnessSkill, envs map[string]string) error {
 	staging, err := os.MkdirTemp("", "dagu-skill-")
 	if err != nil {
 		return err
@@ -248,12 +379,12 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 		installSource = checkout
 	}
 
-	cmd := exec.CommandContext(ctx, npx, "--yes", skillsCLI, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and pinned installer.
+	cmd := exec.CommandContext(ctx, installer.node, installer.cli, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and locked installer.
 	cmd.Dir = staging
-	// npx's directory comes first so its children use the same Node and npm.
-	cmd.Env = skillInstallerEnv(envs, filepath.Dir(npx))
+	cmd.Env = skillInstallerEnv(envs, installer.nodeDir)
 	// ManagedProcess owns cancellation of the whole process group.
 	cmd.Cancel = nil
+	// A host-provided node can be a batch wrapper on Windows.
 	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
 		return resolveBinaryPath(name, workDir, envs)
 	}); err != nil {
@@ -274,7 +405,7 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir, npx, agent 
 		if e.isStopRequested() {
 			return context.Canceled
 		}
-		if err := publishSkill(ctx, workDir, source, root, skill.Name); err != nil {
+		if err := publishSkill(ctx, workDir, source, root, skill.Name, skillOrigin(skill.Source)); err != nil {
 			return err
 		}
 	}
@@ -408,8 +539,8 @@ func stagedSkillRoots(staging, name string) ([]string, error) {
 
 // publishSkill reuses an identical project skill and replaces a copy it
 // published before, unless that copy has changed since. It never replaces
-// any other existing skill.
-func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) error {
+// any other existing skill. origin identifies the installer and source.
+func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -446,12 +577,16 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		return err
 	}
 	dest := filepath.Join(root, name)
-	// The record of the published copy stays outside the discovery root.
-	record := filepath.Join(agents, ".dagu-skill-"+name+".sha256")
+	record := skillRecordPath(agents, name)
+	digest := skillTreeDigest(wanted)
 	replace := false
 	if _, err := os.Lstat(dest); err == nil {
 		existing, err := skillTree(dest)
 		if err == nil && maps.Equal(wanted, existing) {
+			// Note the new origin of Dagu's own copy, never claim another.
+			if recorded, recordedOrigin, _ := readSkillRecord(record); recorded == digest && recordedOrigin != origin {
+				return writeSkillRecord(record, digest, origin)
+			}
 			return nil
 		}
 		if err != nil || !publishedSkill(record, existing) {
@@ -509,7 +644,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name string) 
 		}
 		return err
 	}
-	return fileutil.WriteFileAtomic(record, []byte(skillTreeDigest(wanted)+"\n"), 0o600)
+	return writeSkillRecord(record, digest, origin)
 }
 
 // replaceSkillDirectory moves the old copy aside before moving the new one in,
@@ -548,8 +683,52 @@ func renameSkillDirectory(ctx context.Context, source, target string) error {
 // publishedSkill reports whether tree is the copy named by record: one Dagu
 // published that has not changed since.
 func publishedSkill(record string, tree map[string]skillFile) bool {
-	data, err := fileutil.ReadFile(record)
-	return err == nil && strings.TrimSpace(string(data)) == skillTreeDigest(tree)
+	digest, _, err := readSkillRecord(record)
+	return err == nil && digest == skillTreeDigest(tree)
+}
+
+// publishedPinnedSkill reports whether Dagu's unchanged copy for agent came
+// from the same installer and full commit SHA, so it can be reused offline.
+func publishedPinnedSkill(workDir, agent string, skill ir.HarnessSkill) bool {
+	_, revision, _ := strings.Cut(skill.Source, "@")
+	if !ir.IsHarnessSkillCommitSHA(revision) {
+		return false
+	}
+	root, ok := skillAgentRoots[agent]
+	if !ok {
+		root = ".agents"
+	}
+	agents := filepath.Join(workDir, root)
+	digest, origin, err := readSkillRecord(skillRecordPath(agents, skill.Name))
+	if err != nil || origin != skillOrigin(skill.Source) {
+		return false
+	}
+	tree, err := skillTree(filepath.Join(agents, "skills", skill.Name))
+	return err == nil && skillTreeDigest(tree) == digest
+}
+
+// skillRecordPath names the record of a published copy. It stays outside the
+// discovery root.
+func skillRecordPath(agents, name string) string {
+	return filepath.Join(agents, ".dagu-skill-"+name+".sha256")
+}
+
+func skillOrigin(source string) string {
+	return skillsInstallerID + " " + source
+}
+
+// readSkillRecord returns the digest of the published copy and its origin.
+func readSkillRecord(path string) (digest, origin string, err error) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	digest, origin, _ = strings.Cut(strings.TrimSpace(string(data)), "\n")
+	return strings.TrimSpace(digest), strings.TrimSpace(origin), nil
+}
+
+func writeSkillRecord(path, digest, origin string) error {
+	return fileutil.WriteFileAtomic(path, []byte(digest+"\n"+origin+"\n"), 0o600)
 }
 
 // skillTreeDigest identifies the paths, contents and execute bits of a tree.

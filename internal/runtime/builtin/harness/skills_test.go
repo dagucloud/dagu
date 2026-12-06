@@ -31,17 +31,17 @@ func TestPublishSkill(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(source, "references"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "references", "guide.md"), []byte("guide"), 0o600))
 
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 	dest := filepath.Join(workDir, ".agents", "skills", "implement")
 	data, err := fileutil.ReadFile(filepath.Join(dest, "references", "guide.md"))
 	require.NoError(t, err)
 	require.Equal(t, "guide", string(data))
 
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 
 	// A new revision replaces the copy Dagu published.
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 2"), 0o600))
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 	data, err = fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "revision 2", string(data))
@@ -50,7 +50,7 @@ func TestPublishSkill(t *testing.T) {
 	// A copy edited in the project is no longer Dagu's to replace.
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("edited"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 3"), 0o600))
-	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"), "refusing to overwrite")
+	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"), "refusing to overwrite")
 	data, err = fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "edited", string(data))
@@ -64,7 +64,7 @@ func TestPublishSkillKeepsProjectSkill(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "SKILL.md"), []byte("project"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
 
-	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"), "refusing to overwrite")
+	require.ErrorContains(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"), "refusing to overwrite")
 	data, err := fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "project", string(data))
@@ -78,16 +78,16 @@ func TestPublishSkillIgnoresRuntimeCache(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(source, "scripts"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "scripts", "helper.py"), []byte("pass"), 0o600))
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 
 	dest := filepath.Join(workDir, ".agents", "skills", "implement")
 	cache := filepath.Join(dest, "scripts", "__pycache__")
 	require.NoError(t, os.Mkdir(cache, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(cache, "helper.cpython-312.pyc"), []byte("bytecode"), 0o600))
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("revision 2"), 0o600))
-	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(context.Background(), workDir, source, ".agents", "implement", "owner/repo"))
 	data, err := fileutil.ReadFile(filepath.Join(dest, "SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "revision 2", string(data))
@@ -135,7 +135,7 @@ func TestStagedSkillRoots(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{".agents", ".claude", ".factory"}, roots)
 	for _, root := range roots {
-		require.NoError(t, publishSkill(context.Background(), workDir, filepath.Join(staging, root, "skills", "implement"), root, "implement"))
+		require.NoError(t, publishSkill(context.Background(), workDir, filepath.Join(staging, root, "skills", "implement"), root, "implement", "owner/repo"))
 		require.FileExists(t, filepath.Join(workDir, root, "skills", "implement", "SKILL.md"))
 	}
 	require.NoFileExists(t, filepath.Join(workDir, "skills-lock.json"))
@@ -154,11 +154,11 @@ func TestPublishSkillLockRecovery(t *testing.T) {
 	require.NoError(t, err)
 	blockedCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	require.ErrorIs(t, publishSkill(blockedCtx, workDir, source, ".agents", "implement"), context.DeadlineExceeded)
+	require.ErrorIs(t, publishSkill(blockedCtx, workDir, source, ".agents", "implement", "owner/repo"), context.DeadlineExceeded)
 	require.NoFileExists(t, filepath.Join(root, "skills", "implement", "SKILL.md"))
 	require.NoError(t, lock.Unlock())
-	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement"))
-	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement"))
+	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement", "owner/repo"))
+	require.NoError(t, publishSkill(ctx, workDir, source, ".agents", "implement", "owner/repo"))
 }
 
 func TestPublishSkillRejectsPartialSource(t *testing.T) {
@@ -167,7 +167,7 @@ func TestPublishSkillRejectsPartialSource(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("skill"), 0o600))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.ErrorIs(t, publishSkill(ctx, workDir, source, ".agents", "implement"), context.Canceled)
+	require.ErrorIs(t, publishSkill(ctx, workDir, source, ".agents", "implement", "owner/repo"), context.Canceled)
 	require.NoFileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
 }
 
@@ -225,7 +225,7 @@ func TestPublishSkillConcurrentReuse(t *testing.T) {
 	require.NoError(t, err)
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- publishSkill(ctx, workDir, source, ".agents", "implement") }()
+		go func() { done <- publishSkill(ctx, workDir, source, ".agents", "implement", "owner/repo") }()
 	}
 	select {
 	case err := <-done:
@@ -372,8 +372,8 @@ func TestCheckoutSkillCommit(t *testing.T) {
 }
 
 // Model a flattened Aqua toolset bin and an original Node package directory.
-// The installer must select the original wrapper even when the shim exists.
-func TestResolveSkillInstallerUsesPackageEntrypoint(t *testing.T) {
+// The installer must run from the original package even when the shim exists.
+func TestResolveNodeDirUsesPackageEntrypoint(t *testing.T) {
 	t.Parallel()
 	name := "npx"
 	if goruntime.GOOS == "windows" {
@@ -390,15 +390,15 @@ func TestResolveSkillInstallerUsesPackageEntrypoint(t *testing.T) {
 	data, err := json.Marshal(manifest)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
-	got, err := resolveSkillInstaller(t.TempDir(), map[string]string{
+	got, err := resolveNodeDir(t.TempDir(), map[string]string{
 		"PATH": bin, dagutools.EnvManifest: manifestPath,
 	})
 	require.NoError(t, err)
-	require.Equal(t, target, got)
+	require.Equal(t, pkg, got)
 }
 
-// The installer resolves npm dependencies at run time, so it receives only
-// host and network settings, never workflow variables or secrets.
+// npm and the installer reach the network, so they receive only host and
+// network settings, never workflow variables or secrets.
 func TestSkillInstallerEnv(t *testing.T) {
 	t.Parallel()
 	sep := string(os.PathListSeparator)

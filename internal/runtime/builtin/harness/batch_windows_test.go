@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/assert"
@@ -169,25 +170,30 @@ func decodeArgs(t *testing.T, stdout string) []string {
 	return args
 }
 
-func TestSkillProvisioningUsesOriginalWindowsNpxWrapper(t *testing.T) {
+// npm.cmd runs npm-cli.js from beside itself, and Aqua's flattened bin holds
+// only wrappers. The locked installer must run from the original package.
+func TestSkillProvisioningUsesOriginalWindowsNodePackage(t *testing.T) {
 	nodeDir := nodeDirForTest(t)
 	bin, pkg, workDir := t.TempDir(), t.TempDir(), t.TempDir()
-	shim := filepath.Join(bin, "npx.cmd")
-	target := filepath.Join(pkg, "npx.cmd")
-	// The same wrapper in both locations, but its package files live only
-	// beside the original wrapper, not in Aqua's flattened bin directory.
-	wrapper := []byte("@node \"%~dp0node_modules\\npm\\bin\\npx-cli.js\" %*\r\n")
-	require.NoError(t, os.WriteFile(shim, wrapper, 0o600))
-	require.NoError(t, os.WriteFile(target, wrapper, 0o600))
-	script := filepath.Join(pkg, "node_modules", "npm", "bin", "npx-cli.js")
-	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0o750))
-	require.NoError(t, os.WriteFile(script, []byte(
-		"const fs = require('node:fs');\n"+
-			"fs.mkdirSync('.agents/skills/implement', {recursive:true});\n"+
-			"fs.writeFileSync('.agents/skills/implement/SKILL.md', 'skill');\n"), 0o600))
+	for _, name := range []string{"npx", "npm"} {
+		wrapper := []byte("@node \"%~dp0node_modules\\npm\\bin\\" + name + "-cli.js\" %*\r\n")
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name+".cmd"), wrapper, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(pkg, name+".cmd"), wrapper, 0o600))
+	}
+	// The fake npm ci installs a fake installer that writes the skill.
+	npmCLI := filepath.Join(pkg, "node_modules", "npm", "bin", "npm-cli.js")
+	require.NoError(t, os.MkdirAll(filepath.Dir(npmCLI), 0o750))
+	require.NoError(t, os.WriteFile(npmCLI, []byte(`const fs = require('node:fs');
+if (process.argv[2] !== 'ci' || !fs.existsSync('package-lock.json')) process.exit(3);
+fs.mkdirSync('node_modules/skills/bin', {recursive: true});
+fs.writeFileSync('node_modules/skills/bin/cli.mjs',
+  "import fs from 'node:fs';\n" +
+  "fs.mkdirSync('.agents/skills/implement', {recursive: true});\n" +
+  "fs.writeFileSync('.agents/skills/implement/SKILL.md', 'skill');\n");
+`), 0o600))
 	manifestPath := filepath.Join(t.TempDir(), "manifest.json")
 	data, err := json.Marshal(dagutools.Manifest{Commands: map[string]dagutools.Command{
-		"npx": {Name: "npx", Package: "nodejs/node", Path: shim, TargetPath: target},
+		"npx": {Name: "npx", Package: "nodejs/node", Path: filepath.Join(bin, "npx.cmd"), TargetPath: filepath.Join(pkg, "npx.cmd")},
 	}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
@@ -206,6 +212,7 @@ func TestSkillProvisioningUsesOriginalWindowsNpxWrapper(t *testing.T) {
 	ctx := newHarnessTestContext(t, dag, step,
 		"PATH="+strings.Join([]string{bin, nodeDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
 		dagutools.EnvManifest+"="+manifestPath)
+	ctx = config.WithConfig(ctx, &config.Config{Paths: config.PathsConfig{ToolsDir: t.TempDir()}})
 	var stderr strings.Builder
 	e := &harnessExecutor{
 		step: step, workDir: workDir, stderr: &stderr,
