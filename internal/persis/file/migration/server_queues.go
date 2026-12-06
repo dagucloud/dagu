@@ -334,7 +334,11 @@ func ownerOf(ctx context.Context, queueName string, item queue.QueuedItemData, r
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("find run %s of %s in project %s: %w", ref.ID, ref.Name, owner.name, err)
+			// A run record that cannot be read holds no run to place the
+			// item with; one stale record must not stop the migration.
+			logger.Warn(ctx, "Skipped a run record that cannot be read while placing a queued item",
+				slog.String("project", owner.name), tag.DAG(ref.Name), tag.RunID(ref.ID), tag.Error(err))
+			continue
 		}
 		if holder == nil {
 			holder = owner
