@@ -458,6 +458,17 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	}
 	slot := p.server.hold(queueName, run, p.runEnded)
 	defer slot.settle()
+	// The run's project processor stops after the supervisor, so stopping
+	// the supervisor ends the hand-off's waits itself.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-p.quit:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	dispatcher := pick.processor.newQueueDispatcher()
 	batch := queueDispatchBatch{maxConcurrency: maxConcurrency}
 	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {

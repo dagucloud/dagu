@@ -1783,7 +1783,7 @@ func handoffOutcomeUnknown(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true
 	}
 	var withStatus interface{ GRPCStatus() *status.Status }
@@ -1793,7 +1793,7 @@ func handoffOutcomeUnknown(err error) bool {
 	// A connection lost after the coordinator stored the task also reads
 	// as unavailable.
 	code := withStatus.GRPCStatus().Code()
-	return code == codes.DeadlineExceeded || code == codes.Unknown || code == codes.Unavailable
+	return code == codes.DeadlineExceeded || code == codes.Unknown || code == codes.Unavailable || code == codes.Canceled
 }
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node

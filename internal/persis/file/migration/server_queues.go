@@ -161,7 +161,7 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if project, ok := copied[copyKey(item, *ref)]; ok {
+		if project, ok := copied[copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
 			// Restoring the copy again indexes it, in case the killed
 			// attempt stopped before it did.
 			if _, err := server.Restore(ctx, name, item, project); err != nil {

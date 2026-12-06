@@ -198,3 +198,24 @@ func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1)
 }
+
+// Two projects' stores can hold items of one ID: the same run ID queued
+// at the same instant. Each keeps its own item in the shared store, and
+// restoring either again writes nothing new.
+func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	server := NewServerQueueStore(testutil.NewMemoryBackend().Collection("server"))
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	ref := ir.NewDAGRunRef("etl", "slot-1")
+	item := &queueItem{id: newQueueItemID(queue.QueuePriorityHigh, ref.ID, at), priority: queue.QueuePriorityHigh, queuedAt: at, dagRun: ref}
+
+	for _, project := range []string{"", "p1", "", "p1"} {
+		_, err := server.Restore(ctx, "shared", item, project)
+		require.NoError(t, err)
+	}
+	items, err := server.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	assert.ElementsMatch(t, []string{"", "p1"}, []string{items[0].(*queueItem).project, items[1].(*queueItem).project})
+}

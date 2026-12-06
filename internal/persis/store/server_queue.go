@@ -148,31 +148,68 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 	if !ok || from.dataErr != nil {
 		return false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
 	}
-	itemID := from.id
-	if from.admission != nil {
-		itemID = retryAdmissionItemID(from.priority, from.admission.ID, projectID, from.queuedAt)
-	}
-	data, err := persis.Encode(queueItemPayload{
-		FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
-		Admission: from.admission, Project: projectID,
-	})
-	if err != nil {
-		return false, fmt.Errorf("queue store: encode item: %w", err)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = s.col.Create(ctx, &persis.Record{ID: queueRecordID(name, itemID), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt})
-	created := err == nil
-	if err != nil && !errors.Is(err, persis.ErrConflict) {
-		return false, err
+	// Two stores may hold items of one ID: the same run ID queued at the
+	// same instant. An ID that another run's item holds moves on by a
+	// nanosecond, as Enqueue does, and finding this run's item under one
+	// means an earlier restore wrote it.
+	for attempt := range queueItemIDMaxCollisions {
+		itemID := from.id
+		switch {
+		case from.admission != nil:
+			itemID = retryAdmissionItemID(from.priority, from.admission.ID, projectID, from.queuedAt)
+		case attempt > 0:
+			itemID = newQueueItemID(from.priority, from.dagRun.ID, from.queuedAt.Add(time.Duration(attempt)))
+		}
+		data, err := persis.Encode(queueItemPayload{
+			FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
+			Admission: from.admission, Project: projectID,
+		})
+		if err != nil {
+			return false, fmt.Errorf("queue store: encode item: %w", err)
+		}
+		recordID := queueRecordID(name, itemID)
+		err = s.col.Create(ctx, &persis.Record{ID: recordID, Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt})
+		created := err == nil
+		if err != nil && !errors.Is(err, persis.ErrConflict) {
+			return false, err
+		}
+		if !created {
+			mine, err := s.holdsRestored(ctx, recordID, from, projectID)
+			if err != nil {
+				return false, err
+			}
+			if !mine {
+				if from.admission != nil {
+					return false, fmt.Errorf("queue store: item %s of another run holds the ID of a resumed run's item", itemID)
+				}
+				continue
+			}
+		}
+		// Index the item also when an earlier restore stopped after writing it.
+		if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
+			return idx.append(from.priority, itemID)
+		}); err != nil {
+			return false, fmt.Errorf("queue store: index restored item: %w", err)
+		}
+		return created, nil
 	}
-	// Index the item also when an earlier restore stopped after writing it.
-	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(from.priority, itemID)
-	}); err != nil {
-		return false, fmt.Errorf("queue store: index restored item: %w", err)
+	return false, fmt.Errorf("queue store: could not allocate unique item ID for dag-run %q", from.dagRun.ID)
+}
+
+// holdsRestored reports whether the record recordID is from, restored as a
+// run of the project with the given ID.
+func (s *QueueStore) holdsRestored(ctx context.Context, recordID string, from *queueItem, projectID string) (bool, error) {
+	rec, err := s.col.Get(ctx, recordID)
+	if err != nil {
+		return false, fmt.Errorf("queue store: read item %s: %w", recordID, err)
 	}
-	return created, nil
+	var existing queueItemPayload
+	if err := persis.Decode(rec, &existing); err != nil {
+		return false, fmt.Errorf("queue store: decode item %s: %w", recordID, err)
+	}
+	return existing.Project == projectID && existing.DAGRun == from.dagRun && existing.QueuedAt.Equal(from.queuedAt), nil
 }
 
 // ForProject returns the queues of the project with the given ID ("" for
