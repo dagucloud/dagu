@@ -396,6 +396,9 @@
         // displayedRun is the identity of the run on screen. Stop and Retry act on
         // it, not on a run a later call names before its read succeeds.
         let displayedRun = null;
+        // view counts what the inspector has shown, so a read that ends after
+        // a newer view knows it is stale.
+        let view = 0;
         let busy = false;
         // The run on screen, as runKey gives it, and whether its step list
         // shows every step. Another run starts with the list collapsed.
@@ -609,6 +612,7 @@
         // it, so no control or late read acts on it. The server stays, for a
         // list read from it.
         function leaveRun() {
+          view += 1;
           displayedRun = null;
           latestRun = null;
           runIdentity = runIdentity.server ? { server: runIdentity.server } : {};
@@ -769,6 +773,7 @@
         // renderRun shows run, at address when a read of that address gave it,
         // and otherwise at the address the call names.
         function renderRun(run, address) {
+          view += 1;
           elements.eyebrow.textContent = "Dagu run";
           latestRun = run || {};
           const previous = displayedRun;
@@ -969,9 +974,12 @@
             latestRun = null;
             elements.logsSection.classList.add("hidden");
           }
+          const started = view;
           setBusy(true);
           try {
             const data = await readData(runURIOf(address), server);
+            // A newer view replaced the one this read was for.
+            if (view !== started) return;
             const run = data?.dagRunDetails || data;
             // A root run read as latest shows, and is acted on, by the ID
             // the read resolved.

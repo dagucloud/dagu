@@ -693,6 +693,68 @@ describe('run inspector', () => {
     ).toHaveLength(0);
   });
 
+  // A refresh that ends after a newer result shows does not replace it.
+  it('keeps a newer result over a late refresh', async () => {
+    const infra = `${runURI}?project=infra`;
+    const payments = `${runURI}?project=payments`;
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        later.inspector?.notify('ui/notifications/tool-result', {
+          structuredContent: {
+            target: 'run',
+            uri: payments,
+            data: { ...normalizedRun('failed'), uri: payments, logsUri: undefined },
+          },
+        });
+        return {
+          contents: [
+            {
+              uri: infra,
+              text: JSON.stringify({ dagRunDetails: normalizedRun('running') }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: infra,
+        data: { ...normalizedRun('running'), uri: infra, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('refresh');
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.status()).toBe('failed');
+    later.inspector = undefined;
+    inspector.click('retry');
+    await vi.waitFor(() =>
+      expect(
+        inspector.calls().find((call) => call.params?.name === 'dagu_execute')
+          ?.params
+      ).toEqual({
+        name: 'dagu_execute',
+        arguments: {
+          action: 'retry',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          project: 'payments',
+        },
+      })
+    );
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
