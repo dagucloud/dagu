@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,10 +52,17 @@ type fakeBrowser struct {
 	server      *httptest.Server
 	extensions  []browserhost.Extension
 	commandLine string
+	id          string
 	hung        bool
+	// hangup closes the connection after each command, as a browser that
+	// drops idle DevTools connections does.
+	hangup      bool
 	mu          sync.Mutex
 	methods     []string
+	connections int
 }
+
+var fakeBrowserIDs atomic.Int64
 
 func newFakeBrowser(t *testing.T, extensions ...browserhost.Extension) *fakeBrowser {
 	t.Helper()
@@ -73,12 +81,15 @@ func newHungBrowser(t *testing.T) *fakeBrowser {
 }
 
 func (f *fakeBrowser) start() {
+	if f.id == "" {
+		f.id = fmt.Sprintf("test-%d", fakeBrowserIDs.Add(1))
+	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 }
 
 func (f *fakeBrowser) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/json/version" {
-		wsURL := "ws" + strings.TrimPrefix(f.server.URL, "http") + "/devtools/browser/test"
+		wsURL := "ws" + strings.TrimPrefix(f.server.URL, "http") + "/devtools/browser/" + f.id
 		_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": wsURL, "Browser": fakeProduct, "User-Agent": fakeUserAgent})
 		return
 	}
@@ -87,30 +98,41 @@ func (f *fakeBrowser) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
-	_, data, err := conn.Read(r.Context())
-	if err != nil {
-		return
-	}
-	var request struct {
-		ID     int    `json:"id"`
-		Method string `json:"method"`
-	}
-	_ = json.Unmarshal(data, &request)
 	f.mu.Lock()
-	f.methods = append(f.methods, request.Method)
+	f.connections++
 	f.mu.Unlock()
-	result := map[string]any{}
-	switch request.Method {
-	case "Extensions.getExtensions":
-		result["extensions"] = f.extensions
-	case "SystemInfo.getInfo":
-		result["commandLine"] = f.commandLine
-	}
-	response, _ := json.Marshal(map[string]any{"id": request.ID, "result": result})
-	_ = conn.Write(r.Context(), websocket.MessageText, response)
-	if request.Method == "Browser.close" && !f.hung {
-		// Close waits for this handler to return.
-		go f.server.Close()
+	for {
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		var request struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(data, &request)
+		f.mu.Lock()
+		f.methods = append(f.methods, request.Method)
+		f.mu.Unlock()
+		result := map[string]any{}
+		switch request.Method {
+		case "Extensions.getExtensions":
+			result["extensions"] = f.extensions
+		case "SystemInfo.getInfo":
+			result["commandLine"] = f.commandLine
+		}
+		response, _ := json.Marshal(map[string]any{"id": request.ID, "result": result})
+		_ = conn.Write(r.Context(), websocket.MessageText, response)
+		if f.hangup {
+			return
+		}
+		if request.Method == "Browser.close" {
+			if !f.hung {
+				// Close waits for this handler to return.
+				go f.server.Close()
+			}
+			return
+		}
 	}
 }
 
@@ -118,6 +140,12 @@ func (f *fakeBrowser) calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.methods...)
+}
+
+func (f *fakeBrowser) connectionCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connections
 }
 
 // fakeProduct and fakeUserAgent are what a fakeBrowser says about itself.
@@ -191,6 +219,59 @@ func TestStagehandExtension(t *testing.T) {
 	empty := newFakeBrowser(t)
 	_, err = browserhost.StagehandExtension(context.Background(), empty.server.URL)
 	assert.ErrorIs(t, err, browserhost.ErrExtensionNotFound)
+}
+
+func TestCallsReuseOneConnection(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeBrowser(t,
+		browserhost.Extension{ID: "runtime", Name: browserhost.StagehandExtensionName, Path: "/z", Enabled: true},
+	)
+	for range 3 {
+		_, err := browserhost.StagehandExtension(context.Background(), fake.server.URL)
+		require.NoError(t, err)
+	}
+	_, err := browserhost.UsesProfile(context.Background(), fake.server.URL, "/profile")
+	require.NoError(t, err)
+	require.NoError(t, browserhost.DenyDownloads(context.Background(), fake.server.URL))
+	assert.Equal(t, 1, fake.connectionCount())
+}
+
+func TestCallsReconnectAfterTheBrowserClosesTheConnection(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeBrowser(t,
+		browserhost.Extension{ID: "runtime", Name: browserhost.StagehandExtensionName, Path: "/z", Enabled: true},
+	)
+	fake.hangup = true
+	for range 2 {
+		_, err := browserhost.StagehandExtension(context.Background(), fake.server.URL)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 2, fake.connectionCount())
+}
+
+func TestConcurrentCallsShareOneConnection(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeBrowser(t,
+		browserhost.Extension{ID: "runtime", Name: browserhost.StagehandExtensionName, Path: "/z", Enabled: true},
+	)
+	const calls = 8
+	errs := make(chan error, calls)
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Go(func() {
+			_, err := browserhost.StagehandExtension(context.Background(), fake.server.URL)
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 1, fake.connectionCount())
 }
 
 func TestProbeAndClose(t *testing.T) {
