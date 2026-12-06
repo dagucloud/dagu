@@ -16,5 +16,9 @@ fn main() {
     if arg.as_deref().is_some_and(|arg| arg == service::FLAG) {
         std::process::exit(service::run());
     }
+    #[cfg(target_os = "macos")]
+    if let Some(code) = arg.as_deref().and_then(service::agent::run_command) {
+        std::process::exit(code);
+    }
     window::run(arg.as_deref().is_some_and(|arg| arg == tray::HIDDEN));
 }

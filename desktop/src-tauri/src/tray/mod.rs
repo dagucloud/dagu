@@ -63,6 +63,7 @@ const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
 const SWITCH: &str = "switch";
+const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
 const QUIT: &str = "quit";
 
@@ -149,7 +150,7 @@ pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: 
 /// Shows how the OS service manager runs the host for this app. The login
 /// item then starts an AppImage from the link that registering made, so
 /// that deleting the downloaded image leaves it working.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
     apply_login_item();
     *app.state::<Tray>().registration.lock().unwrap() = registration;
@@ -257,6 +258,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     if let Registration::Other(_) = view.registration {
         item(SWITCH, "Switch to This Installation", true)?;
     }
+    if view.registration == Registration::NeedsApproval {
+        item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
+    }
     separator()?;
     item(OPEN, "Open Dagu", true)?;
     item(OPEN_IN_BROWSER, "Open in Browser", view.url.is_some())?;
@@ -296,12 +300,27 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
             }
             other.as_ref().map(|other| other.url.clone())
         };
+        #[cfg(target_os = "macos")]
+        recheck_approval(&tray.registration);
         let registration = *tray.registration.lock().unwrap();
         let view = observe(&locator, &mut holders, other.as_deref(), registration);
         show_view(app, view);
         if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
         }
+    }
+}
+
+/// Registers the service again once the user allowed it in Login Items, so
+/// that launchd runs its host.
+#[cfg(target_os = "macos")]
+fn recheck_approval(registration: &Mutex<Registration>) {
+    let waiting = *registration.lock().unwrap() == Registration::NeedsApproval;
+    if waiting
+        && !service::agent::needs_approval()
+        && let Ok(registered) = service::agent::register()
+    {
+        *registration.lock().unwrap() = registered;
     }
 }
 
@@ -437,6 +456,8 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
+        #[cfg(target_os = "macos")]
+        ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
         _ => {}
     }
