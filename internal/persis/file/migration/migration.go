@@ -841,7 +841,9 @@ func hasReadableAttempt(ctx context.Context, dir string) bool {
 }
 
 // v2RecordsReader returns a check for a user, API key, or v2 workspace in
-// the stores of cfg. Only a record the store reads counts; a stray or
+// the stores of cfg. Only a record the store reads counts, and an account
+// with a project grant, which only a release with projects gives, does
+// not; a stray or
 // unreadable file, or a store that cannot open, counts as none, so the
 // check never stops migration.
 func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
@@ -850,7 +852,7 @@ func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
 		if cfg.Paths.UsersDir != "" {
 			if users, err := server.UserStore(); err == nil {
 				list, err := users.List(ctx)
-				if err == nil && slices.ContainsFunc(list, func(u *auth.User) bool { return u.ID != "" && u.Username != "" }) {
+				if err == nil && slices.ContainsFunc(list, func(u *auth.User) bool { return u.ID != "" && u.Username != "" && len(u.ProjectGrants) == 0 }) {
 					return true
 				}
 			}
@@ -858,7 +860,7 @@ func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
 		if cfg.Paths.APIKeysDir != "" {
 			if keys, err := server.APIKeyStore(); err == nil {
 				list, err := keys.List(ctx)
-				if err == nil && slices.ContainsFunc(list, func(k *auth.APIKey) bool { return k.ID != "" && k.Name != "" }) {
+				if err == nil && slices.ContainsFunc(list, func(k *auth.APIKey) bool { return k.ID != "" && k.Name != "" && len(k.ProjectGrants) == 0 }) {
 					return true
 				}
 			}

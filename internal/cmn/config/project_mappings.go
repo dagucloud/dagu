@@ -140,7 +140,7 @@ type workspaceAliasing struct {
 	projectDefault bool
 	// projectMappings reports that project_mappings is set, even empty.
 	projectMappings bool
-	warnings       []string
+	warnings        []string
 }
 
 // legacyDefault reports that the default access keeps the meaning v2 gave

@@ -57,6 +57,9 @@ func TestUpgradedFromV2(t *testing.T) {
 		{name: "NestedArchive", records: addNestedArchive, want: false},
 		{name: "UsersOnly", records: addUser, want: true},
 		{name: "APIKeysOnly", records: addAPIKey, want: true},
+		// An account with a project grant comes from a release with
+		// projects, as when a users directory is reused.
+		{name: "ProjectsAccount", records: addProjectsUser, want: false},
 		// A file that is no record, such as a backup that does not decode
 		// or an empty object, is no state.
 		{name: "StrayRecordFiles", files: []string{"data/users/backup.json", "data/apikeys/old.json"}, want: false},
@@ -194,4 +197,13 @@ func TestUpgradedFromV2AfterEarlierProjectsRelease(t *testing.T) {
 	upgraded, err := UpgradedFromV2(cfg)
 	require.NoError(t, err)
 	assert.False(t, upgraded)
+}
+
+func addProjectsUser(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	users, err := persisfile.NewServerStores(cfg).UserStore()
+	require.NoError(t, err)
+	user := auth.NewUser("bob", "hash", auth.RoleViewer)
+	user.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
+	require.NoError(t, users.Create(context.Background(), user))
 }
