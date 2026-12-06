@@ -214,7 +214,9 @@ func (s *QueueStore) restore(ctx context.Context, name string, item queue.Queued
 		// in an item an earlier restore wrote before it stopped. Dropping
 		// it costs one write however many items move, where updating it
 		// would rewrite it whole for each.
-		s.invalidateQueueIndexLocked(ctx, name)
+		if err := s.dropQueueIndexLocked(ctx, name); err != nil {
+			return false, fmt.Errorf("queue store: reindex queue %s: %w", name, err)
+		}
 		return created, nil
 	}
 	return false, fmt.Errorf("queue store: could not allocate unique item ID for dag-run %q", from.dagRun.ID)

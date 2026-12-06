@@ -878,24 +878,34 @@ const (
 )
 
 // adopt records the runs in progress of each queue defined in config.yaml
-// as admitted, those it recorded before included.
+// as admitted, those it recorded before included. A queue it cannot read
+// leaves the others counted.
 func (s *Scheduler) adopt(ctx context.Context, procs aliveLister) error {
+	var errs []error
+	for _, q := range s.config.Queues.Config {
+		if err := s.adoptQueue(ctx, procs, q.Name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// adoptQueue records the runs in progress of the queue name as admitted.
+func (s *Scheduler) adoptQueue(ctx context.Context, procs aliveLister, name string) error {
+	refs, err := procs.ListAlive(ctx, name)
+	if err != nil {
+		return fmt.Errorf("read the runs in progress in queue %s: %w", name, err)
+	}
+	onWorkers, err := s.runsOnWorkers(ctx, name)
+	if err != nil {
+		return fmt.Errorf("read the runs workers run in queue %s: %w", name, err)
+	}
 	// Admitted long ago, the run is read as ended as soon as it is.
 	adoptedAt := time.Unix(0, 0)
-	for _, q := range s.config.Queues.Config {
-		refs, err := procs.ListAlive(ctx, q.Name)
-		if err != nil {
-			return fmt.Errorf("read the runs in progress in queue %s: %w", q.Name, err)
-		}
-		onWorkers, err := s.runsOnWorkers(ctx, q.Name)
-		if err != nil {
-			return fmt.Errorf("read the runs workers run in queue %s: %w", q.Name, err)
-		}
-		for _, ref := range append(refs, onWorkers...) {
-			run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
-			if _, err := s.sharedQueues.Admit(ctx, q.Name, run); err != nil {
-				return fmt.Errorf("count run %s of %s against queue %s: %w", ref.ID, ref.Name, q.Name, err)
-			}
+	for _, ref := range append(refs, onWorkers...) {
+		run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
+		if _, err := s.sharedQueues.Admit(ctx, name, run); err != nil {
+			return fmt.Errorf("count run %s of %s against queue %s: %w", ref.ID, ref.Name, name, err)
 		}
 	}
 	return nil
