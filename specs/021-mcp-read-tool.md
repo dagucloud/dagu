@@ -300,6 +300,50 @@ such as `title` and `description`, may be present.
 | `dagu://wiki` and `dagu://wiki/{workspace}` | `wiki` | `application/json` |
 | `dagu://wiki/{workspace}/{path}` | `wiki_page` | `text/markdown` |
 
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), the
+input takes two more fields, and the tool reads each target as the API path
+it reads does:
+
+| Field | Type | Allowed in mode | Required rule | Meaning |
+| --- | --- | --- | --- | --- |
+| `project` | string | Target mode only. | Optional for every target except `references`, `reference`, `workbook`, `connections`, and `connection`, where it is forbidden. | Project name, matched without regard to case. Defaults to `default`. |
+| `library` | boolean | Target mode only. | Optional for `dags`, `dag`, `dag_spec`, `dag_search`, `runs`, `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | `true` reads the library DAGs that run in the project, and their runs there, apart from the project's own DAGs of the same names. |
+
+Rules:
+
+- A target reads the project `project` names, or the default project. A
+  project the caller cannot see fails with `resource_not_found`, as one that
+  does not exist; a project whose stores are not open fails with
+  `resource_unavailable`. The caller's role in the project decides access.
+- `dags` lists the project's DAGs, or the library's with `library`, as
+  `GET /dags` does; it does not mix library DAGs into a project's list.
+- `dag_search` and `wiki_search` without `project` search every project the
+  caller can see, a few at a time, in project name order, and each result
+  carries `project`. With `project`, they search that project alone. With
+  `library`, `dag_search` searches the library through the project and marks
+  each result `library`. A cursor continues only the search that made it, as
+  Spec 102 "Search" states.
+- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`, and
+  `dag_search`, and the error says to name the project instead. A page of a
+  v2 workspace in the default project is read by its path, such as
+  `ops/runbook`. `connections` and `connection` keep `workspace`.
+- A DAG target for a DAG the project lacks fails with `resource_not_found`,
+  and the message names the projects the caller can see that have a DAG of
+  that name.
+- In URI mode, DAG and run URIs take the `project` and `library` query
+  parameters, and Wiki URIs are `dagu://wiki/{project}` and
+  `dagu://wiki/{project}/{path}`, as Spec 020 "Projects" states. `project`
+  and `library` beside `uri` fail as target-mode fields.
+- Every DAG and run URI in the output, `uri` and the resource link included,
+  carries `project` and `library` as the read named them, and a search
+  result of every project carries its own project. The output echoes
+  `project` and `library` when the input names them.
+
+While `experimental_projects` is off, `project` and `library` are unknown
+fields and fail with `invalid_tool_input`.
+
 ## Errors
 
 Failed tool calls return an MCP tool result with `isError=true`. When the

@@ -167,6 +167,36 @@ Rules:
 - Run log and step log resources may accept query parameters supported by the
   Dagu log reader.
 
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), DAGs,
+runs, and Wiki pages belong to a project, and MCP addresses them as the
+API does:
+
+- Every DAG and run resource takes the `project` query parameter, a project
+  name matched without regard to case, and `library=true` for the library
+  DAGs that run in the project and their runs there. Without `project`, a
+  resource addresses the default project. The parameters select the
+  project; they do not change the identity of the resource inside it.
+- Every DAG and run URI that a tool result or a resource returns carries
+  the `project` and `library` parameters of the call that made it, so it
+  reads back the same project. A result of a search of every project names
+  its own project.
+- Wiki URIs are `dagu://wiki/{project}` for a project's page tree and
+  `dagu://wiki/{project}/{path}` for a page. `dagu://wiki` is the default
+  project's page tree. No workspace narrows a project's Wiki: a page of a
+  v2 workspace in the default project is addressed by its path, such as
+  `ops/runbook`.
+- A resource of a project the caller cannot see is not found, as for a
+  project that does not exist. A resource of a project whose stores are not
+  open fails as unavailable.
+- Reference resources and skills belong to no project.
+- The tool descriptions, the tool reference topics, and the prompts state
+  these rules.
+
+While `experimental_projects` is off, no URI takes `project` or `library`,
+and the first segment of a Wiki URI names a workspace.
+
 ### Skills
 
 Dagu serves the skill embedded in its binary through the MCP Skills extension

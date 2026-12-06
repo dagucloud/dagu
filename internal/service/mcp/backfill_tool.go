@@ -167,7 +167,7 @@ func (svc *Service) executeBackfill(ctx context.Context, input executeInput) (*m
 		if in.OnFailure != "" {
 			body.OnFailure = new(daguapi.BackfillOnFailure(in.OnFailure))
 		}
-		resp, err := svc.api.SubmitBackfill(ctx, daguapi.SubmitBackfillRequestObject{FileName: daguapi.DAGFileName(input.Name), Body: body})
+		resp, err := svc.apiIn(ctx).SubmitBackfill(ctx, daguapi.SubmitBackfillRequestObject{FileName: daguapi.DAGFileName(input.Name), Body: body})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -187,7 +187,7 @@ func (svc *Service) executeBackfill(ctx context.Context, input executeInput) (*m
 		if in.OnFailure != "" {
 			body.OnFailure = new(daguapi.BackfillOnFailure(in.OnFailure))
 		}
-		resp, err := svc.api.ResumeBackfill(ctx, daguapi.ResumeBackfillRequestObject{BackfillId: in.ID, Body: body})
+		resp, err := svc.apiIn(ctx).ResumeBackfill(ctx, daguapi.ResumeBackfillRequestObject{BackfillId: in.ID, Body: body})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -200,7 +200,7 @@ func (svc *Service) executeBackfill(ctx context.Context, input executeInput) (*m
 			return nil, nil, fmt.Errorf("unexpected backfill resume response %T", resp)
 		}
 	case executeActionBackfillCancel:
-		resp, err := svc.api.CancelBackfill(ctx, daguapi.CancelBackfillRequestObject{
+		resp, err := svc.apiIn(ctx).CancelBackfill(ctx, daguapi.CancelBackfillRequestObject{
 			BackfillId: in.ID,
 			Body:       &daguapi.CancelBackfillJSONRequestBody{StopRunning: &in.StopRunning},
 		})
@@ -223,7 +223,7 @@ func (svc *Service) executeBackfill(ctx context.Context, input executeInput) (*m
 // when that is not the DAG named by input.Name, its name or its file name, so
 // a backfill of one DAG is never changed through another.
 func (svc *Service) backfillDAGName(ctx context.Context, input executeInput) (string, error) {
-	resp, err := svc.api.GetBackfill(ctx, daguapi.GetBackfillRequestObject{BackfillId: input.Backfill.ID})
+	resp, err := svc.apiIn(ctx).GetBackfill(ctx, daguapi.GetBackfillRequestObject{BackfillId: input.Backfill.ID})
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +234,7 @@ func (svc *Service) backfillDAGName(ctx context.Context, input executeInput) (st
 	if found.Dag == input.Name {
 		return found.Dag, nil
 	}
-	details, err := svc.api.GetDAGDetails(ctx, daguapi.GetDAGDetailsRequestObject{FileName: daguapi.DAGFileName(input.Name)})
+	details, err := svc.apiIn(ctx).GetDAGDetails(ctx, daguapi.GetDAGDetailsRequestObject{FileName: daguapi.DAGFileName(input.Name)})
 	if err == nil {
 		if named, ok := details.(daguapi.GetDAGDetails200JSONResponse); ok && named.Dag != nil && named.Dag.Name == found.Dag {
 			return found.Dag, nil

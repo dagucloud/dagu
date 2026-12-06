@@ -1,0 +1,241 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// connectMCP opens an MCP session to server as the holder of token.
+func connectMCP(t *testing.T, server test.Server, token string) *mcpsdk.ClientSession {
+	t.Helper()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "project-test", Version: "v0.0.0"}, nil)
+	transport := &mcpsdk.StreamableClientTransport{
+		Endpoint:             fmt.Sprintf("http://%s:%d/mcp", server.Config.Server.Host, server.Config.Server.Port),
+		DisableStandaloneSSE: true,
+		HTTPClient:           &http.Client{Transport: bearer{token: token}},
+	}
+	session, err := client.Connect(t.Context(), transport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if b.token != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// callMCP calls tool with arguments and returns its structured output and
+// whether the call failed.
+func callMCP(t *testing.T, session *mcpsdk.ClientSession, tool string, arguments map[string]any) (map[string]any, bool) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: tool, Arguments: arguments})
+	require.NoError(t, err)
+	data, err := json.Marshal(result.StructuredContent)
+	require.NoError(t, err)
+	var output map[string]any
+	require.NoError(t, json.Unmarshal(data, &output))
+	return output, result.IsError
+}
+
+// readMCP calls dagu_read and requires it to succeed.
+func readMCP(t *testing.T, session *mcpsdk.ClientSession, arguments map[string]any) map[string]any {
+	t.Helper()
+	output, failed := callMCP(t, session, "dagu_read", arguments)
+	require.False(t, failed, output)
+	return output
+}
+
+// mcpDAGNames returns the names of the DAGs a dags read lists.
+func mcpDAGNames(t *testing.T, output map[string]any) []string {
+	t.Helper()
+	data, ok := output["data"].(map[string]any)
+	require.True(t, ok, output)
+	items, _ := data["items"].([]any)
+	var names []string
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		require.True(t, ok)
+		names = append(names, fmt.Sprint(entry["name"]))
+	}
+	return names
+}
+
+// MCP reads address the project they name, the default project without
+// one, and every URI they return reads back the same project (Spec 102
+// "Choosing a Project", MCP).
+func TestProjectParam_MCPReads(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	session := connectMCP(t, server, token)
+
+	assert.ElementsMatch(t, []string{"cleanup"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags"})))
+	assert.ElementsMatch(t, []string{"etl", "report"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags", "project": "Infra"})))
+
+	spec := readMCP(t, session, map[string]any{"target": "dag_spec", "name": "report", "project": "infra"})
+	uri := fmt.Sprint(spec["uri"])
+	assert.Equal(t, "dagu://dags/report/spec?project=infra", uri)
+	again := readMCP(t, session, map[string]any{"uri": uri})
+	assert.Equal(t, spec["data"], again["data"])
+	resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: uri})
+	require.NoError(t, err)
+	require.Len(t, resource.Contents, 1)
+	assert.Contains(t, resource.Contents[0].Text, "echo hello")
+
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
+	require.True(t, failed)
+	assert.Equal(t, "resource_not_found", output["code"])
+	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", output["message"])
+
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "nowhere"})
+	require.True(t, failed)
+	assert.Equal(t, `project "nowhere" not found`, output["message"])
+
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "references", "project": "infra"})
+	require.True(t, failed)
+	assert.Equal(t, "invalid_tool_input", output["code"])
+	assert.Equal(t, "project", output["field"])
+
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	limited := connectMCP(t, server, viewer.Key)
+	assert.ElementsMatch(t, []string{"etl"}, mcpDAGNames(t, readMCP(t, limited, map[string]any{"target": "dags", "project": "payments"})))
+	output, failed = callMCP(t, limited, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
+	require.True(t, failed)
+	assert.Equal(t, `project "infra" not found`, output["message"])
+}
+
+// A DAG search that names no project covers every project the caller can
+// see, and each result links to its project's DAG (Spec 102 "Search").
+func TestProjectParam_MCPSearchAcrossProjects(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	session := connectMCP(t, server, token)
+
+	hits := func(arguments map[string]any) []string {
+		output := readMCP(t, session, arguments)
+		data, ok := output["data"].(map[string]any)
+		require.True(t, ok, output)
+		results, _ := data["results"].([]any)
+		var uris []string
+		for _, result := range results {
+			entry, ok := result.(map[string]any)
+			require.True(t, ok)
+			uris = append(uris, fmt.Sprint(entry["uri"]))
+		}
+		return uris
+	}
+	assert.Equal(t, []string{
+		"dagu://dags/cleanup/spec?project=default",
+		"dagu://dags/etl/spec?project=infra",
+		"dagu://dags/report/spec?project=infra",
+		"dagu://dags/etl/spec?project=payments",
+	}, hits(map[string]any{"target": "dag_search", "search": "hello"}))
+	assert.Equal(t, []string{
+		"dagu://dags/etl/spec?project=infra",
+		"dagu://dags/report/spec?project=infra",
+	}, hits(map[string]any{"target": "dag_search", "search": "hello", "project": "infra"}))
+
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag_search", "search": "hello", "workspace": "ops"})
+	require.True(t, failed)
+	assert.Equal(t, "workspace", output["field"])
+}
+
+// Wiki changes and reads address a project's wiki, and its pages have the
+// URIs dagu://wiki/{project}/{path} (Spec 102 "Choosing a Project", MCP).
+func TestProjectParam_MCPWiki(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	session := connectMCP(t, server, token)
+
+	output, failed := callMCP(t, session, "dagu_change", map[string]any{
+		"mode": "apply", "type": "upsert_wiki_page", "project": "infra", "path": "runbook", "content": "# Runbook\nrestart steps\n",
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, "dagu://wiki/infra/runbook", output["wikiPageUri"])
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(paths.DAGsDir, "wiki", "runbook.md"))
+
+	resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://wiki/infra/runbook"})
+	require.NoError(t, err)
+	assert.Contains(t, resource.Contents[0].Text, "restart steps")
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "wiki_page", "path": "runbook"})
+	require.True(t, failed)
+	assert.Equal(t, "resource_not_found", output["code"])
+
+	search := readMCP(t, session, map[string]any{"target": "wiki_search", "search": "restart"})
+	data, ok := search["data"].(map[string]any)
+	require.True(t, ok)
+	results, _ := data["results"].([]any)
+	require.Len(t, results, 1)
+	assert.Equal(t, "dagu://wiki/infra/runbook", results[0].(map[string]any)["uri"])
+
+	output, failed = callMCP(t, session, "dagu_change", map[string]any{
+		"type": "delete_wiki_page", "workspace": "ops", "path": "runbook",
+	})
+	require.True(t, failed)
+	assert.Equal(t, "workspace", output["field"])
+}
+
+// A run started through MCP in a project runs there, and the run URI the
+// call returns reads it back (Spec 102 "Choosing a Project", MCP).
+func TestProjectParam_MCPStartsRunInProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	session := connectMCP(t, server, token)
+
+	output, failed := callMCP(t, session, "dagu_execute", map[string]any{
+		"action": "start", "name": "report", "project": "infra", "wait": true, "waitTimeoutSeconds": 60,
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, true, output["completed"], output)
+	runURI := fmt.Sprint(output["runUri"])
+	assert.True(t, strings.HasSuffix(runURI, "?project=infra"), runURI)
+
+	run := readMCP(t, session, map[string]any{"uri": runURI})
+	assert.Equal(t, "report", run["data"].(map[string]any)["name"])
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{
+		"target": "run", "name": "report", "dagRunId": fmt.Sprint(output["dagRunId"]),
+	})
+	require.True(t, failed)
+	assert.Equal(t, "resource_not_found", output["code"])
+
+	output, failed = callMCP(t, session, "dagu_execute", map[string]any{
+		"action": "enqueue", "name": "report", "project": "infra", "library": true,
+	})
+	require.True(t, failed)
+	assert.Equal(t, "library", output["field"])
+}
+
+// While projects are off, project is not a field of the tools.
+func TestProjectParam_MCPIgnoredWhileProjectsOff(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dags := server.Config.Paths.DAGsDir
+	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
+	session := connectMCP(t, server, "")
+
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
+	require.True(t, failed)
+	assert.Equal(t, "Unknown field project.", output["message"])
+}
