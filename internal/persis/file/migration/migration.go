@@ -35,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -736,6 +737,8 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error)
 	if m.hasV2Records(ctx) {
 		return true, nil
 	}
+	// Of the state that moves, a run record is v2's mark: a log or
+	// another file a deployment placed is not.
 	for _, mv := range plan.Moves {
 		for _, path := range []string{mv.From, mv.To} {
 			if found, err := holdsFile(path); err != nil || found {
@@ -777,7 +780,7 @@ func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
 // errFileFound stops a walk at the first file.
 var errFileFound = errors.New("file found")
 
-// holdsFile reports whether path is a file that is not hidden, or a
+// holdsFile reports whether path is a run record's status file, or a
 // directory with one somewhere under it. A link counts as what it leads
 // to. A directory that cannot be read, or a dangling link, counts as
 // holding nothing, so the check never stops a migration that would move
@@ -811,7 +814,7 @@ func holdsFileIn(path string, visited map[string]bool) (bool, error) {
 			return nil
 		case info.IsDir():
 			found, _ = holdsFileIn(current, visited)
-		case info.Mode().IsRegular() && !strings.HasPrefix(entry.Name(), "."):
+		case info.Mode().IsRegular() && entry.Name() == filedagrun.JSONLStatusFile:
 			found = true
 		}
 		if found {

@@ -167,13 +167,17 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		if !strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
 			// Each group also gets viewer on the default project, which a
 			// renamed mapping must list itself.
+			roles := "group_mappings role"
+			if prefix == oidcRoleMappingKey {
+				roles = "group_mappings or role_attribute_path role"
+			}
 			aliases.warnings = append(aliases.warnings, fmt.Sprintf(
 				"%s is read as %s until v3.1, gives each group viewer on the default project, and yields "+
-					"to a matched group_mappings role; when renaming it to %s, add {project: default, role: viewer} "+
+					"to a matched %s; when renaming it to %s, add {project: default, role: viewer} "+
 					"to each group, write each workspace as the name of the project migration made of it "+
-					"(dagu project list shows it), and lower each grant above the group_mappings role its users "+
+					"(dagu project list shows it), and lower each grant above the %s its users "+
 					"should keep, since a user then gets the higher of the two",
-				workspaceKey, projectKey, projectKey))
+				workspaceKey, projectKey, roles, projectKey, roles))
 		}
 		return true, nil
 	}
