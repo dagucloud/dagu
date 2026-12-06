@@ -115,8 +115,11 @@ func searchProjects[T any](
 		})
 	}
 
-	var result projectSearchPage[T]
-	for first, last := start, start; first < len(visible); first = last {
+	var (
+		result projectSearchPage[T]
+		last   int
+	)
+	for first := start; first < len(visible); first = last {
 		if len(result.items) == limit {
 			// A full page reads no further project: the next page starts
 			// at this batch, and may be empty.
