@@ -1061,6 +1061,9 @@
               arguments: withServer(args, target.server),
             });
             if (result?.isError) throw new Error(contentText(result));
+            // The run acted on shows its new state, unless another run has
+            // taken the screen meanwhile.
+            if (!sameRun(target, controlledRun())) return;
             if (readPath(target.server)) {
               await loadRunResource();
             } else {
