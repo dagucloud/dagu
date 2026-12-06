@@ -297,8 +297,23 @@ func sharedRunAcrossMigrated(t *testing.T, enabled bool) {
 // the default project's queue moves to the project's own queue.
 func TestServerQueuesPlannerQueuesOff(t *testing.T) {
 	t.Parallel()
+	for _, retired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retired=%v", retired), func(t *testing.T) {
+			t.Parallel()
+			queuesOff(t, retired)
+		})
+	}
+}
+
+// queuesOff runs TestServerQueuesPlannerQueuesOff; with retired, queues
+// are on but config.yaml no longer defines the item's queue.
+func queuesOff(t *testing.T, retired bool) {
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
+	if retired {
+		cfg.Queues.Enabled = true
+		cfg.Queues.Config = nil
+	}
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)
 	require.NoError(t, err)

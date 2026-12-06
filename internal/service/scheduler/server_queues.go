@@ -263,6 +263,13 @@ func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectI
 // runFinished reports whether runs reads ref as gone or ended: neither
 // running nor queued, or running here with no live process in procs.
 func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *persis.ProcRepository, queueName string, ref ir.DAGRunRef) bool {
+	// A live process holds the slot whatever the status reads, as a retry
+	// reads as its earlier attempt until it writes its own status.
+	if procs != nil {
+		if alive, err := procs.IsRunAlive(ctx, queueName, ref); err != nil || alive {
+			return false
+		}
+	}
 	attempt, err := runs.FindAttempt(ctx, ref)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return true
@@ -278,8 +285,8 @@ func runFinished(ctx context.Context, runs *persis.DAGRunRepository, procs *pers
 		return false
 	}
 	if status.Status == ir.Running && procs != nil && localWorker(status.WorkerID) {
-		alive, err := procs.IsRunAlive(ctx, queueName, ref)
-		return err == nil && !alive
+		// Running here, its process, checked above, is gone.
+		return true
 	}
 	return status.Status != ir.Running && status.Status != ir.Queued
 }

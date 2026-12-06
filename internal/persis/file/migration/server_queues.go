@@ -38,7 +38,7 @@ import (
 // where it is, and is logged with its file and why.
 func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		if !cfg.ProjectsEnabled || len(cfg.Queues.Config) == 0 {
+		if !cfg.ProjectsEnabled {
 			return nil, nil
 		}
 		server := persisfile.NewServerStores(cfg)
@@ -51,12 +51,27 @@ func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Con
 		// item of a run ID that projects share goes to one that has none.
 		fromDefault := slices.DeleteFunc(slices.Clone(owners), func(o runOwner) bool { return o.id != "" && !o.migrated })
 		sources := slices.Concat(owners[1:], owners[:1])
+		// Besides the queues config.yaml defines, the default project's
+		// queues may hold items of runs a workspace's migration moved out,
+		// such as those of a queue since removed from config.yaml.
+		names, err := owners[0].queues.QueueList(ctx)
+		if err != nil {
+			return nil, err
+		}
+		inConfig := func(name string) bool {
+			return slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == name })
+		}
 		for _, q := range cfg.Queues.Config {
-			dest := queueDest{shared: cfg.Queues.Enabled, server: server.QueueStore}
+			if !slices.Contains(names, q.Name) {
+				names = append(names, q.Name)
+			}
+		}
+		for _, name := range names {
+			dest := queueDest{shared: cfg.Queues.Enabled && inConfig(name), server: server.QueueStore}
 			// Copies an earlier, killed attempt made; those this attempt
 			// makes are told apart from them.
 			if dest.shared {
-				if dest.copied, err = copiesOf(ctx, server.QueueStore, q.Name); err != nil {
+				if dest.copied, err = copiesOf(ctx, server.QueueStore, name); err != nil {
 					return nil, err
 				}
 			}
@@ -68,8 +83,8 @@ func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Con
 					// Unshared, a project's own items are where they belong.
 					continue
 				}
-				if err := moveServerQueue(ctx, q.Name, from, dest, candidates, held); err != nil {
-					return nil, fmt.Errorf("move the items of queue %s of project %s: %w", q.Name, from.name, err)
+				if err := moveServerQueue(ctx, name, from, dest, candidates, held); err != nil {
+					return nil, fmt.Errorf("move the items of queue %s of project %s: %w", name, from.name, err)
 				}
 			}
 		}
@@ -240,7 +255,7 @@ func moveServerQueue(
 		file := filepath.Join(from.queueDir, name, item.ID()+".json")
 		ref, err := item.Data()
 		if err != nil {
-			logger.Warn(ctx, "Left an unreadable item of a queue defined in config.yaml in its project's own queue; it will not run. Remove the file, and queue the run again if it is still wanted",
+			logger.Warn(ctx, "Left an unreadable queued item in its project's own queue; it will not run. Remove the file, and queue the run again if it is still wanted",
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
@@ -263,7 +278,7 @@ func moveServerQueue(
 			return err
 		}
 		if owner == nil {
-			logger.Warn(ctx, "Left an item of a queue defined in config.yaml in its project's own queue: no project holds its run, so it will not run. Remove the file, and queue the DAG again if it is still wanted",
+			logger.Warn(ctx, "Left a queued item in its project's own queue: no project holds its run, so it will not run. Remove the file, and queue the DAG again if it is still wanted",
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.DAG(ref.Name), tag.RunID(ref.ID))
 			continue
 		}
