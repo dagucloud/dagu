@@ -855,6 +855,7 @@ ExecRepeat: // repeat execution
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
 			}
+			node.resetForAttempt(declaredStep)
 			// Persist the new retry count; both calls accept a nil cont.
 			cont.retried()
 			if cont.reportDue() {

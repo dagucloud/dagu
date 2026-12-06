@@ -7,11 +7,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,4 +141,75 @@ func TestShareUntrustedWebhookPayloadNoOpWithoutIsolation(t *testing.T) {
 		Env:  []string{webhookPayloadFileEnv + "=/etc/passwd"},
 	}, "run-2", "run.log")
 	assert.Empty(t, GetDAGContext(dagOnlyCtx).WebhookPayloadFile)
+}
+
+type retryArgsCaptureExecutor struct {
+	step     ir.Step
+	attempts *[][]string
+}
+
+func (e *retryArgsCaptureExecutor) SetStdout(io.Writer)  {}
+func (e *retryArgsCaptureExecutor) SetStderr(io.Writer)  {}
+func (e *retryArgsCaptureExecutor) Kill(os.Signal) error { return nil }
+func (e *retryArgsCaptureExecutor) Run(context.Context) error {
+	attempt := len(*e.attempts) + 1
+	var args []string
+	if len(e.step.Commands) > 0 {
+		args = append([]string(nil), e.step.Commands[0].Args...)
+	}
+	*e.attempts = append(*e.attempts, args)
+	if attempt == 1 {
+		return errors.New("transient failure")
+	}
+	return nil
+}
+
+// Inline retries must reset cached evaluated command arguments so per-attempt
+// paths created inside StepExecutor (such as DAGU_OUTPUT_FILE or a shared
+// WEBHOOK_PAYLOAD_FILE copy) are re-resolved for the new attempt instead of
+// reusing paths deleted after the failed first attempt.
+func TestInlineRetryResetsEvaluatedAttemptPaths(t *testing.T) {
+	t.Parallel()
+
+	var attempts [][]string
+	execType := "test-retry-webhook-args"
+	runtimeexec.RegisterExecutor(execType, func(_ context.Context, step ir.Step) (runtimeexec.Executor, error) {
+		return &retryArgsCaptureExecutor{step: step, attempts: &attempts}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(execType) })
+
+	const workerPayload = "/tmp/dagu-webhook-retry/payload"
+	step := ir.Step{
+		Name: "webhook-consumer",
+		Commands: []ir.CommandEntry{{
+			Command:     "cat",
+			Args:        []string{"${WEBHOOK_PAYLOAD_FILE}", "${DAGU_OUTPUT_FILE}"},
+			CmdWithArgs: "cat ${WEBHOOK_PAYLOAD_FILE} ${DAGU_OUTPUT_FILE}",
+		}},
+		ExecutorConfig: ir.ExecutorConfig{Type: execType},
+		RetryPolicy: ir.RetryPolicy{
+			Limit:    1,
+			Interval: 1,
+		},
+	}
+	dag := &ir.DAG{Name: "retry-webhook-arg", Steps: []ir.Step{step}}
+	logDir := t.TempDir()
+	r := New(&Config{LogDir: logDir})
+	plan, err := NewPlan(step)
+	require.NoError(t, err)
+
+	ctx := NewContext(context.Background(), dag, "run-retry", logDir+"/run.log",
+		WithEnvVars(webhookPayloadFileEnv+"="+workerPayload),
+		WithWebhookPayloadFile(workerPayload),
+	)
+
+	require.NoError(t, r.Run(ctx, plan, nil))
+	require.Len(t, attempts, 2)
+	require.Len(t, attempts[0], 2)
+	require.Len(t, attempts[1], 2)
+	assert.Equal(t, workerPayload, attempts[0][0])
+	assert.Equal(t, workerPayload, attempts[1][0])
+	assert.NotEmpty(t, attempts[0][1])
+	assert.NotEmpty(t, attempts[1][1])
+	assert.NotEqual(t, attempts[0][1], attempts[1][1], "retry must re-evaluate command arguments against the new attempt's paths")
 }
