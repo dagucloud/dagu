@@ -461,7 +461,8 @@ token to a server it has not identified through the OS.
 
 - Phase 0 adds one resolver in `internal/cmn/config` for the server and the
   CLI. A binary uses the desktop profile when its folder holds a
-  `desktop-profile` marker; it then selects folders by flags
+  `desktop-profile` marker, and `start-all --lifeline=stdin` uses it on any
+  binary; it then selects folders by flags
   (`--dagu-home`, `--config`), else the desktop profile, else today's
   defaults. Ambient `DAGU_*` path variables do not move the desktop CLI to
   another store; it warns when they disagree with the desktop profile, so
