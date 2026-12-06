@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -321,6 +322,29 @@ func TestHandoffOutcomeUnknown(t *testing.T) {
 	assert.True(t, handoffOutcomeUnknown(status.Error(codes.DeadlineExceeded, "timeout")))
 	assert.True(t, handoffOutcomeUnknown(fmt.Errorf("dispatch: %w", context.DeadlineExceeded)))
 	assert.False(t, handoffOutcomeUnknown(status.Error(codes.FailedPrecondition, "refused")))
-	assert.False(t, handoffOutcomeUnknown(status.Error(codes.Unavailable, "connection refused")))
+	assert.True(t, handoffOutcomeUnknown(status.Error(codes.Unavailable, "connection reset")),
+		"a connection lost after the coordinator stored the task reads as unavailable")
 	assert.False(t, handoffOutcomeUnknown(nil))
+}
+
+// The supervisor admits no run until every project's unit has started and
+// counted the runs it found in progress.
+func TestServerQueuesWaitForUnits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counting := &countingQueueListStore{}
+		q := &serverQueues{
+			processor: NewQueueProcessor(counting, nil, nil, nil, config.Queues{}),
+			store:     store.NewServerQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "server"))),
+			quit:      make(chan struct{}),
+		}
+		ready := make(chan struct{})
+		q.start(t.Context(), ready)
+		defer q.stop(context.Background())
+		synctest.Wait()
+		require.Zero(t, counting.lists.Load(), "no pass before the units are ready")
+
+		close(ready)
+		synctest.Wait()
+		require.Equal(t, int32(1), counting.lists.Load())
+	})
 }

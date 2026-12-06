@@ -491,8 +491,12 @@ type serverQueues struct {
 
 	mu      sync.Mutex
 	watcher queuedomain.QueueWatcher
+	waiting bool
 	started bool
 	stopped bool
+	// quit ends the wait for the units; wg waits for that wait.
+	quit chan struct{}
+	wg   sync.WaitGroup
 }
 
 // newServerQueues builds the supervisor's processor of s, the scheduler of
@@ -506,7 +510,7 @@ func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Depende
 	processor.server = &serverAdmission{
 		store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext, runsOf: s.projectRuns,
 	}
-	return &serverQueues{processor: processor, store: queues}
+	return &serverQueues{processor: processor, store: queues, quit: make(chan struct{})}
 }
 
 // queueProcessorOf returns the queue processor of the project with the
@@ -571,25 +575,42 @@ func (s *Scheduler) projectContext(ctx context.Context, projectID string) contex
 	return ctx
 }
 
-// start starts the processor until stop. It does nothing on a nil q.
-func (q *serverQueues) start(ctx context.Context) error {
+// start starts the processor once ready closes, until stop. Each project's
+// unit counts the runs it finds in progress before ready closes, so none
+// is admitted past them. It does nothing on a nil q.
+func (q *serverQueues) start(ctx context.Context, ready <-chan struct{}) {
 	if q == nil {
-		return nil
+		return
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.stopped {
-		return nil
+	if q.stopped || q.waiting {
+		return
 	}
-	watcher := q.store.QueueWatcher(ctx)
-	notifyCh, err := watcher.Start(ctx)
-	if err != nil {
-		return err
-	}
-	q.watcher = watcher
-	q.processor.Start(ctx, notifyCh)
-	q.started = true
-	return nil
+	q.waiting = true
+	q.wg.Go(func() {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return
+		case <-q.quit:
+			return
+		}
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.stopped {
+			return
+		}
+		watcher := q.store.QueueWatcher(ctx)
+		notifyCh, err := watcher.Start(ctx)
+		if err != nil {
+			logger.Error(ctx, "Failed to watch the queues defined in config.yaml; their runs are admitted on each fallback pass", tag.Error(err))
+		} else {
+			q.watcher = watcher
+		}
+		q.processor.Start(ctx, notifyCh)
+		q.started = true
+	})
 }
 
 // stop stops the processor and waits for it. It does nothing on a nil q.
@@ -598,14 +619,22 @@ func (q *serverQueues) stop(ctx context.Context) {
 		return
 	}
 	q.mu.Lock()
+	if !q.stopped {
+		q.stopped = true
+		close(q.quit)
+	}
+	q.mu.Unlock()
+	q.wg.Wait()
+	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.stopped = true
 	if !q.started {
 		return
 	}
 	q.started = false
 	q.processor.Stop()
-	q.watcher.Stop(ctx)
+	if q.watcher != nil {
+		q.watcher.Stop(ctx)
+	}
 }
 
 // queueSettler moves a project's queued items to the store their queue now
@@ -656,6 +685,7 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 				tag.Queue(q.Name), tag.Error(err))
 			continue
 		}
+		refs = append(refs, s.runsOnWorkers(ctx, q.Name)...)
 		for _, ref := range refs {
 			run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
 			if _, err := s.sharedQueues.Admit(ctx, q.Name, run); err != nil {
@@ -664,6 +694,30 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// runsOnWorkers returns the runs of the scheduler's project that workers
+// run in the queue, by their fresh leases.
+func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) []ir.DAGRunRef {
+	p := s.queueProcessor
+	if p == nil || p.dagRunLeaseStore == nil {
+		return nil
+	}
+	leases, err := p.dagRunLeaseStore.ListByQueue(ctx, queueName)
+	if err != nil {
+		logger.Error(ctx, "Failed to read the runs workers run in a queue; they hold no slot of it until they end",
+			tag.Queue(queueName), tag.Error(err))
+		return nil
+	}
+	now := time.Now().UTC()
+	var refs []ir.DAGRunRef
+	for _, lease := range leases {
+		root := lease.Root.Name == "" || lease.Root == lease.DAGRun
+		if root && !lease.Project.Library && lease.IsFresh(now, p.leaseStaleThresholdOrDefault()) {
+			refs = append(refs, lease.DAGRun)
+		}
+	}
+	return refs
 }
 
 // itemProject returns the ID of the project of an item of the server store.

@@ -966,8 +966,8 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	if err := s.units.start(ctx, &wg); err != nil {
 		return fmt.Errorf("start the project units: %w", err)
 	}
-	if err := s.serverQueues.start(ctx); err != nil {
-		return fmt.Errorf("start the queues defined in config.yaml: %w", err)
+	if s.units != nil {
+		s.serverQueues.start(ctx, s.units.ready)
 	}
 
 	// A hold a previous process left behind would pause this one for nobody.
