@@ -173,7 +173,7 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	if err != nil {
 		return nil, err
 	}
-	cursor, bind, err := a.projectSearchCursor(ctx, dagSearchScope(request.Params, query), valueOf(request.Params.Cursor))
+	cursor, bind, err := a.projectSearchCursor(ctx, dagSearchScope(ctx, request.Params, query), valueOf(request.Params.Cursor))
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +202,9 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {
 			response.Results[i].Project = ptrOf(scope.Project.Name)
+			if inLibraryScope(ctx) {
+				response.Results[i].Library = ptrOf(true)
+			}
 		}
 	}
 	return api.SearchDAGFeed200JSONResponse(response), nil
@@ -211,7 +214,7 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 // can see.
 func (a *API) searchDAGFeedInProjects(ctx context.Context, request api.SearchDAGFeedRequestObject, query string) (api.SearchDAGFeedResponseObject, error) {
 	page, err := searchProjects(ctx, a,
-		dagSearchScope(request.Params, query),
+		dagSearchScope(ctx, request.Params, query),
 		valueOf(request.Params.Cursor),
 		normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultLimit),
 		func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[api.DAGSearchPageItem], error) {
@@ -335,10 +338,15 @@ func (a *API) searchWikiPageFeedInProjects(ctx context.Context, request api.Sear
 	}, nil
 }
 
-// dagSearchScope names a DAG search by its query and filters, so a cursor
-// resumes only the search that made it.
-func dagSearchScope(params api.SearchDAGFeedParams, query string) string {
-	return strings.Join([]string{"dag", query, valueOf(params.Labels), string(valueOf(params.Workspace))}, "\x00")
+// dagSearchScope names a DAG search by its query and filters, and by
+// whether it searches the library, so a cursor resumes only the search
+// that made it.
+func dagSearchScope(ctx context.Context, params api.SearchDAGFeedParams, query string) string {
+	kind := "dag"
+	if inLibraryScope(ctx) {
+		kind = "library"
+	}
+	return strings.Join([]string{kind, query, valueOf(params.Labels), string(valueOf(params.Workspace))}, "\x00")
 }
 
 // wikiSearchScope names a Wiki page search by its query and filters.

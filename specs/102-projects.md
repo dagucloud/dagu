@@ -609,7 +609,9 @@ Rules:
   project the caller can see, in the order of their names, and each result
   names its project. A search that names a project covers that project
   alone. A page of results may end inside a project; its cursor resumes
-  there.
+  there. A cursor resumes only the search that made it.
+- A DAG search with `library=true` covers the library's DAGs alone, through
+  the project it names, and marks each result as a library DAG.
 - Search runs only when a caller asks. No server-wide index copies the
   projects' indexes.
 

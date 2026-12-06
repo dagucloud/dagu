@@ -2952,6 +2952,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSearchSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "q"
           in: "query"
@@ -3048,6 +3049,7 @@ paths:
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - name: "q"
           in: "query"
           required: true
@@ -23007,6 +23009,9 @@ components:
         project:
           type: string
           description: "Project the result belongs to. Set only while projects are on."
+        library:
+          type: boolean
+          description: "True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it."
         hasMoreMatches:
           type: boolean
           description: "Whether additional snippets are available beyond the preview"

@@ -68,6 +68,19 @@ func TestProjectParam_LibraryRuns(t *testing.T) {
 	assert.NotContains(t, spec("/api/v1/dags/etl/spec?project=infra"), "from_library")
 	assert.Equal(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?project=payments&library=true"))
 
+	// A search with library=true covers the library alone, and marks its
+	// results.
+	var found api.DAGSearchFeedResponse
+	server.Client().Get("/api/v1/search/dags?q=from_library&project=infra&library=true").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &found)
+	require.Len(t, found.Results, 1)
+	assert.Equal(t, "etl", found.Results[0].FileName)
+	require.NotNil(t, found.Results[0].Library)
+	assert.True(t, *found.Results[0].Library)
+	server.Client().Get("/api/v1/search/dags?q=from_library&project=infra").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &found)
+	assert.Empty(t, found.Results)
+
 	server.Client().Get("/api/v1/dag-runs/etl/lib-1?project=infra&library=true").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
 	for _, path := range []string{
