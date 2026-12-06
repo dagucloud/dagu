@@ -269,6 +269,12 @@ func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*
 		for _, dir := range a.config.DAGDiscovery.SkipDirs {
 			skip[filepath.Join(root, dir)] = true
 		}
+		// A DAG root inside the library holds no library DAG.
+		for _, dir := range []string{a.config.Paths.DAGsDir, a.config.Paths.ProjectsDir} {
+			if resolved, err := filepath.EvalSymlinks(dir); dir != "" && err == nil {
+				skip[resolved] = true
+			}
+		}
 		err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 			switch {
 			case err != nil:

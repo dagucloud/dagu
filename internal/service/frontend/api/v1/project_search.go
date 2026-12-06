@@ -46,6 +46,9 @@ type projectSearchCursor struct {
 	Version int    `json:"v"`
 	Scope   string `json:"s"`
 	Project string `json:"p"`
+	// ProjectID tells the project apart from one created again under its
+	// name.
+	ProjectID string `json:"i,omitempty"`
 	// One reports a search of the project alone, which names it.
 	One    bool   `json:"o,omitempty"`
 	Cursor string `json:"c,omitempty"`
@@ -104,10 +107,11 @@ func searchProjects[T any](
 	}
 	nextCursor := func(i int, next string) string {
 		return pagination.EncodeSearchCursor(projectSearchCursor{
-			Version: projectSearchCursorVersion,
-			Scope:   scope,
-			Project: visible[i].Project.Name,
-			Cursor:  next,
+			Version:   projectSearchCursorVersion,
+			Scope:     scope,
+			Project:   visible[i].Project.Name,
+			ProjectID: visible[i].Project.ID,
+			Cursor:    next,
 		})
 	}
 
@@ -181,7 +185,7 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 		}
 	}
 	for i, access := range visible {
-		if strings.EqualFold(access.Project.Name, cursor.Project) {
+		if strings.EqualFold(access.Project.Name, cursor.Project) && access.Project.ID == cursor.ProjectID {
 			return i, cursor.Cursor, nil
 		}
 	}
@@ -224,11 +228,12 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 			return next
 		}
 		return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
-			Version: projectSearchCursorVersion,
-			Scope:   scope,
-			Project: access.Project.Name,
-			One:     true,
-			Cursor:  *next,
+			Version:   projectSearchCursorVersion,
+			Scope:     scope,
+			Project:   access.Project.Name,
+			ProjectID: access.Project.ID,
+			One:       true,
+			Cursor:    *next,
 		}))
 	}
 	if raw == "" {
@@ -245,15 +250,34 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 			Message:    "this cursor continues a search of every project you can see: send the request without project, or start the search again without cursor",
 		}
 	}
-	if !strings.EqualFold(cursor.Project, access.Project.Name) {
-		return "", nil, &Error{
-			HTTPStatus: http.StatusBadRequest,
-			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("this cursor continues a search of project %s: send project=%s, or start the search again without cursor",
-				cursor.Project, cursor.Project),
-		}
+	if err := cursorProjectMismatch(cursor, access, "a search"); err != nil {
+		return "", nil, err
 	}
 	return cursor.Cursor, bind, nil
+}
+
+// cursorProjectMismatch refuses cursor, made in what, unless it names the
+// project of access, the same project and not one created again under its
+// name.
+func cursorProjectMismatch(cursor projectSearchCursor, access projectaccess.Access, what string) error {
+	switch {
+	case !strings.EqualFold(cursor.Project, access.Project.Name):
+		return &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("this cursor continues %s of project %s: send project=%s, or start again without cursor",
+				what, cursor.Project, cursor.Project),
+		}
+	case cursor.ProjectID != access.Project.ID:
+		return &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("project %s was created again since this cursor was made: start again without cursor",
+				cursor.Project),
+		}
+	default:
+		return nil
+	}
 }
 
 // searchProjectBatch searches each project of batch at once, from the
@@ -328,11 +352,12 @@ func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string)
 		return next
 	}
 	return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
-		Version: projectSearchCursorVersion,
-		Scope:   scope,
-		Project: access.Project.Name,
-		One:     true,
-		Cursor:  *next,
+		Version:   projectSearchCursorVersion,
+		Scope:     scope,
+		Project:   access.Project.Name,
+		ProjectID: access.Project.ID,
+		One:       true,
+		Cursor:    *next,
 	}))
 }
 
@@ -347,13 +372,8 @@ func (a *API) matchesCursor(ctx context.Context, scope, raw string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if !strings.EqualFold(cursor.Project, access.Project.Name) {
-		return "", &Error{
-			HTTPStatus: http.StatusBadRequest,
-			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("this cursor continues the matches of a result of project %s: send project=%s, or request the matches again without cursor",
-				cursor.Project, cursor.Project),
-		}
+	if err := cursorProjectMismatch(cursor, access, "the matches of a result"); err != nil {
+		return "", err
 	}
 	return cursor.Cursor, nil
 }

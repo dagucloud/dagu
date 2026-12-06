@@ -1971,6 +1971,10 @@ func (a *API) startPreparedDAGRunWithOptions(
 	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
 	if opts.boundWorker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		if inLibraryScope(ctx) {
+			// The DAG as dispatched decides, whatever an earlier check saw.
+			return nil, errLibraryOnWorker(dag.Name)
+		}
 		if dag.Type == ir.TypeBuild {
 			return nil, buildRequiresLocalAPIError()
 		}
