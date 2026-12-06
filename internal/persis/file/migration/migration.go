@@ -223,6 +223,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 	// file system.
 	m.planMoves = versionPlanner(cfg,
 		func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) },
+		func() bool { return m.fromV2 != nil && *m.fromV2 },
 		func() error {
 			if m.held == nil {
 				return fmt.Errorf("plan the migration: %w", dirlock.ErrLockNotHeld)

@@ -74,6 +74,9 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		if err != nil {
 			return false, err
 		}
+		if err := scope.refuseUnsettled(ctx, target, owner); err != nil {
+			return false, err
+		}
 		if owner.Library || owner.Is(scope.name) {
 			return true, nil
 		}
@@ -129,6 +132,11 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		owner, err := scope.owners.OfIn(ctx, scope.name, file)
 		if err != nil {
 			return ResolvedFile{}, err
+		}
+		if exists {
+			if err := scope.refuseUnsettled(ctx, target, owner); err != nil {
+				return ResolvedFile{}, err
+			}
 		}
 		if exists && (owner.Library || owner.Is(scope.name)) {
 			resolved, ok, err := resolveTargetFile(file)

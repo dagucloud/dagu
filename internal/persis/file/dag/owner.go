@@ -48,6 +48,14 @@ type Owner struct {
 	Project string
 	// Library reports a library DAG.
 	Library bool
+	// UnsettledLabel is the workspace label for which migration recorded
+	// the default project's file as unsettled, or "" when it did not. Such
+	// a file does not load, unless hideOnly is set.
+	UnsettledLabel string
+	// hideOnly reports that the file of UnsettledLabel loads, and is hidden
+	// only from a caller whose role in the default project is a Fallback
+	// grant alone.
+	hideOnly bool
 }
 
 // NewOwners returns the Owners of the DAG roots in dirs. The registry names
@@ -129,7 +137,11 @@ func (o *Owners) of(ctx context.Context, path string) (Owner, bool, error) {
 	case inner.kind == ownedByLibrary:
 		return Owner{Library: true}, true, nil
 	case inner.kind == ownedByDefault:
-		return Owner{Project: project.DefaultName}, true, nil
+		owner := Owner{Project: project.DefaultName}
+		if o.inPlace != nil {
+			owner.UnsettledLabel, owner.hideOnly, err = o.inPlace.UnsettledLabel(ctx, real)
+		}
+		return owner, true, err
 	default:
 		owner, err := o.projectIn(ctx, inner.dir, rel)
 		return owner, true, err

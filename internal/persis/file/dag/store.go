@@ -418,8 +418,19 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 		Items:  make([]persis.DAGListItem, 0, len(catalog.entries)),
 		Issues: append([]string(nil), catalog.errors...),
 	}
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
-		result.Items = append(result.Items, store.listItem(entry))
+		item := store.listItem(entry)
+		leftOut, issue, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return persis.DAGCatalog{}, err
+		}
+		if issue != "" {
+			result.Issues = append(result.Issues, issue)
+		}
+		if !leftOut {
+			result.Items = append(result.Items, item)
+		}
 	}
 	return result, nil
 }
@@ -639,9 +650,13 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("failed to read DAGs directory %s: %w", store.baseDir, err)
 		}
+		unsettled := unsettledFilter{store: store}
 		for _, id := range ids {
 			if entry, ok := catalog.byStem[id]; ok {
 				dag := dagindex.DAGFromEntry(entry, store.baseDir)
+				if leftOut, _, err := unsettled.check(ctx, dag); err != nil || leftOut {
+					continue
+				}
 				spec.BindScheduleCalendars(dag.Schedule, store.calendars)
 				dags[id] = dag
 			}

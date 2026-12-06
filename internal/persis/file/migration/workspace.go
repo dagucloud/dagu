@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
@@ -45,7 +49,17 @@ type scannedDAG struct {
 	// workspace is the v2 workspace whose label the file's first document
 	// carries, or "" when the file is the default project's.
 	workspace string
+	// label is the workspace label of the file's first document as written,
+	// such as "workspace=ops", or "" when it has none.
+	label string
+	// labelName is the workspace name the label gives, or "" when it gives
+	// no valid name.
+	labelName string
 }
+
+// workspaceLabel is the key of the label that placed a DAG in a v2
+// workspace.
+const workspaceLabel = "workspace"
 
 // workspaceMovePlanner returns the planner that makes each v2 workspace a
 // project and moves the state of the workspace's DAGs from the default
@@ -54,11 +68,30 @@ type scannedDAG struct {
 // registered by an earlier attempt keeps its ID and name and gets the
 // records of the current files, so a resumed plan places state in the same
 // projects.
-func workspaceMovePlanner(cfg *config.Config, sameFileSystem func(a, b string) (bool, error)) func(context.Context) ([]move, error) {
+//
+// It also records each DAG file in paths.dags_dir with an unsettled
+// workspace label. With workspaces, such a file does not load. Without
+// workspaces, on a data directory that fromV2 reports v2 left, it loads
+// and is hidden from a caller whose role in the default project is the
+// Fallback grant alone, as v2 showed such a file to no user limited to
+// workspaces.
+func workspaceMovePlanner(
+	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), fromV2 func() bool, held func() error,
+) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
 		workspaces, err := v2Workspaces(ctx, cfg)
-		if err != nil || len(workspaces) == 0 {
+		if err != nil {
 			return nil, err
+		}
+		if len(workspaces) == 0 {
+			if !fromV2() {
+				return nil, nil
+			}
+			dags, err := scanDAGs(ctx, cfg, nil)
+			if err != nil {
+				return nil, err
+			}
+			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags, nil), true, held)
 		}
 		dags, err := scanDAGs(ctx, cfg, workspaces)
 		if err != nil {
@@ -68,8 +101,58 @@ func workspaceMovePlanner(cfg *config.Config, sameFileSystem func(a, b string) (
 		if err != nil {
 			return nil, err
 		}
+		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags, names), false, held); err != nil {
+			return nil, err
+		}
 		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
 	}
+}
+
+// unsettledFiles returns, by path, the label of each of dags whose workspace
+// label places it in no project: a label that names neither a workspace of
+// names, which maps each workspace to its project's name, nor one of those
+// projects. A label that names a project in another case is left to the
+// check that refuses a default-project DAG labelled for a migrated project.
+func unsettledFiles(dags []scannedDAG, names map[string]string) map[string]string {
+	placed := make(map[string]bool, 2*len(names))
+	for ws, name := range names {
+		placed[strings.ToLower(ws)] = true
+		placed[strings.ToLower(name)] = true
+	}
+	files := make(map[string]string)
+	for _, dag := range dags {
+		if dag.label == "" || dag.workspace != "" || (dag.labelName != "" && placed[strings.ToLower(dag.labelName)]) {
+			continue
+		}
+		files[dag.path] = dag.label
+	}
+	return files
+}
+
+// recordUnsettled records files in the registry, replacing the records of
+// an earlier attempt, and logs each with how to settle it.
+func recordUnsettled(
+	ctx context.Context, cfg *config.Config, files map[string]string, hideOnly bool, held func() error,
+) error {
+	if err := held(); err != nil {
+		return err
+	}
+	if err := projectregistry.New(cfg.Paths.DataDir).RecordUnsettled(ctx, files, hideOnly); err != nil {
+		return fmt.Errorf("record the DAG files with an unsettled workspace label: %w", err)
+	}
+	settle := "remove the workspace label from the file's first document, or move the file into <paths.projects_dir>/<project>/"
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if hideOnly {
+			logger.Warn(ctx, "DAG file whose workspace label names no workspace is hidden from users whose only role in "+
+				"the default project is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
+				tag.File(path), slog.String("label", files[path]))
+			continue
+		}
+		logger.Warn(ctx, "DAG file whose workspace label names no workspace that became a project does not load; "+
+			"to load it, "+settle,
+			tag.File(path), slog.String("label", files[path]))
+	}
+	return nil
 }
 
 // v2Workspaces returns the names of the v2 workspaces, sorted.
@@ -133,8 +216,14 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			path:     path,
 			queue:    dag.Queue,
 		}
-		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok && slices.Contains(workspaces, ws) {
-			scanned.workspace = ws
+		if values := dag.Labels.Get(workspaceLabel); len(values) > 0 {
+			scanned.label = workspaceLabel + "=" + strings.Join(values, ",")
+		}
+		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
+			scanned.labelName = ws
+			if slices.Contains(workspaces, ws) {
+				scanned.workspace = ws
+			}
 		}
 		dags = append(dags, scanned)
 	}

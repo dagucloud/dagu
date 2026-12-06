@@ -207,12 +207,68 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.ErrorIs(t, killed.Run(context.Background()), errKilled)
 	before, err := projectregistry.New(in.cfg.Paths.DataDir).List(context.Background())
 	require.NoError(t, err)
+	before = slices.DeleteFunc(before, func(p project.Project) bool { return p.Name == project.DefaultName })
 
 	resumed := newStateMigrator(t, in.cfg)
 	resumed.planMoves = refusePlanOf(t, 3, resumed.planMoves)
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))
+}
+
+// A DAG whose workspace label names no workspace is recorded: on an install
+// with workspaces, so that it does not load; on a v2 install without any,
+// so that it loads hidden from fallback-only users. An install created
+// with projects on records nothing.
+func TestRunRecordsUnsettledLabels(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	unsettled := func(cfg *config.Config, name string) (string, bool) {
+		t.Helper()
+		path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
+		require.NoError(t, err)
+		label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).UnsettledLabel(ctx, path)
+		require.NoError(t, err)
+		return label, hideOnly
+	}
+
+	t.Run("WithWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "typo")
+		assert.Equal(t, "workspace=nowhere", label)
+		assert.False(t, hideOnly)
+		for _, settled := range []string{"invoices", "cleanup"} {
+			label, _ := unsettled(in.cfg, settled)
+			assert.Empty(t, label, settled)
+		}
+	})
+
+	t.Run("WithoutWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "gone", "deleted")
+		in.writeDAG(t, "cleanup", "")
+		addRun(t, in.cfg)
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "gone")
+		assert.Equal(t, "workspace=deleted", label)
+		assert.True(t, hideOnly)
+		label, _ = unsettled(in.cfg, "cleanup")
+		assert.Empty(t, label)
+	})
+
+	t.Run("CreatedWithProjects", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "labelled", "ops")
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, _ := unsettled(in.cfg, "labelled")
+		assert.Empty(t, label)
+	})
 }
 
 // samePathOnDisk reports whether a and b name one existing file.

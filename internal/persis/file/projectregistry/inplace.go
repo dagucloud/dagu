@@ -109,6 +109,23 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 	return found, nil
 }
 
+func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+	entries, err := rec.load()
+	if err != nil {
+		return "", false, err
+	}
+	i := indexByName(entries, project.DefaultName)
+	if i < 0 {
+		return "", false, nil
+	}
+	for _, file := range entries[i].unsettled {
+		if samePath(file.path, path) {
+			return file.label, file.hideOnly, nil
+		}
+	}
+	return "", false, nil
+}
+
 // live returns the files of the records of e that have not ended, and
 // stores the end of the others.
 func (rec *inPlaceRecords) live(ctx context.Context, e entry) ([]string, error) {

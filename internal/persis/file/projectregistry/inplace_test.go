@@ -90,6 +90,36 @@ func TestInPlaceRecords(t *testing.T) {
 
 // Registering a workspace's project again keeps its ID and name and
 // replaces its records with the new ones.
+// The records of the files with an unsettled workspace label say whether a
+// file loads, survive a reload of the registry, and are replaced as a
+// whole by a later record of migration.
+func TestUnsettledRecords(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	typo, gone := filepath.Join(root, "dags", "typo.yaml"), filepath.Join(root, "dags", "gone.yaml")
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, false))
+
+	records := projectregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "projects"))
+	label, hideOnly, err := records.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=nowhere", label)
+	require.False(t, hideOnly)
+	label, _, err = records.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Empty(t, label)
+
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{gone: "workspace=gone"}, true))
+	label, hideOnly, err = records.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=gone", label)
+	require.True(t, hideOnly)
+	label, _, err = records.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Empty(t, label, "a later record replaces the earlier one")
+}
+
 func TestRegisterMigrated(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
