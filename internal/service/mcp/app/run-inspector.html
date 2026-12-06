@@ -606,18 +606,20 @@
         // withScope adds the project and library of the run to the arguments
         // of a call that names the run by name and ID.
         function withScope(args) {
+          const run = displayedRun || runIdentity;
           const scoped = { ...args };
-          if (runIdentity.project) scoped.project = runIdentity.project;
-          if (runIdentity.library) scoped.library = true;
-          return withServer(scoped);
+          if (run.project) scoped.project = run.project;
+          if (run.library) scoped.library = true;
+          if (run.server) scoped.server = run.server;
+          return scoped;
         }
 
         // scopedURI returns a run URI that names the project and library of
         // the run.
-        function scopedURI(base) {
+        function scopedURI(base, run = runIdentity) {
           const query = new URLSearchParams();
-          if (runIdentity.project) query.set("project", runIdentity.project);
-          if (runIdentity.library) query.set("library", "true");
+          if (run.project) query.set("project", run.project);
+          if (run.library) query.set("library", "true");
           const value = query.toString();
           return value ? `${base}?${value}` : base;
         }
@@ -651,9 +653,9 @@
           return resourceJSON(await request("resources/read", { uri }));
         }
 
-        function stepLogResourceURI(stepName) {
-          if (!runIdentity.name || !runIdentity.dagRunId || !stepName) return "";
-          return scopedURI(`dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}/steps/${encodeURIComponent(stepName)}/logs`);
+        function stepLogResourceURI(run, stepName) {
+          if (!run.name || !run.dagRunId || !stepName) return "";
+          return scopedURI(`dagu://runs/${encodeURIComponent(run.name)}/${encodeURIComponent(run.dagRunId)}/steps/${encodeURIComponent(stepName)}/logs`, run);
         }
 
         function setControls(run) {
@@ -890,7 +892,9 @@
           try {
             const data = await readData(reading.runUri);
             renderRun(data?.dagRunDetails || data);
-            displayedRun = { ...displayedRun, ...reading };
+            // The run keeps its resolved ID; only the scope comes from the read.
+            const { project, library, childRun, server } = reading;
+            displayedRun = { ...displayedRun, project, library, childRun, server };
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
           } finally {
@@ -911,7 +915,9 @@
         }
 
         async function loadStepLogs(stepName) {
-          if (!runIdentity.name || !runIdentity.dagRunId || !stepName) return;
+          // Step logs belong to the run on screen.
+          const run = displayedRun || runIdentity;
+          if (!run.name || !run.dagRunId || !stepName) return;
           setBusy(true);
           try {
             let data;
@@ -920,8 +926,8 @@
                 name: "dagu_read",
                 arguments: withScope({
                   target: "step_log",
-                  name: runIdentity.name,
-                  dagRunId: runIdentity.dagRunId,
+                  name: run.name,
+                  dagRunId: run.dagRunId,
                   stepName,
                 }),
               });
@@ -930,7 +936,7 @@
             } else if (readPath() === "resource") {
               data = resourceJSON(
                 await request("resources/read", {
-                  uri: stepLogResourceURI(stepName),
+                  uri: stepLogResourceURI(run, stepName),
                 }),
               );
             } else {
