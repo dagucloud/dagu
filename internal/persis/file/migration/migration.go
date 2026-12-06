@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -771,19 +772,33 @@ func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error)
 var runLayout = []string{"*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix + "*"}
 
 // hasRun reports whether root holds, at layout below it, a run with an
-// attempt whose status reads. A directory that cannot be read holds none,
-// so the check never stops a migration.
+// attempt whose status reads. It stops at the first such run, skips a
+// directory that cannot be read, so the check never stops a migration,
+// and stops when ctx ends.
 func hasRun(ctx context.Context, root string, layout []string) bool {
-	runs, err := matchDirs(root, layout)
+	if ctx.Err() != nil {
+		return false
+	}
+	if len(layout) == 0 {
+		statuses, err := attemptStatuses(ctx, root)
+		return err == nil && slices.ContainsFunc(statuses, func(st *ir.DAGRunStatus) bool { return st.DAGRunID != "" })
+	}
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return false
 	}
-	for _, run := range runs {
-		if ctx.Err() != nil {
-			return false
+	for _, entry := range entries {
+		if ok, err := filepath.Match(layout[0], entry.Name()); err != nil || !ok {
+			continue
 		}
-		statuses, err := attemptStatuses(ctx, run)
-		if err == nil && slices.ContainsFunc(statuses, func(st *ir.DAGRunStatus) bool { return st.DAGRunID != "" }) {
+		path := filepath.Join(root, entry.Name())
+		// A link to a directory counts as the directory.
+		if !entry.IsDir() {
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if hasRun(ctx, path, layout[1:]) {
 			return true
 		}
 	}

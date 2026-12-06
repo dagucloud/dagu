@@ -86,3 +86,27 @@ func TestRunWithUnreadableLinkedWorkspaces(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 }
+
+// A run beside a DAG directory that cannot be read still marks the upgrade.
+func TestUpgradedFromV2BesideUnreadableDirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permissions")
+	}
+	root := t.TempDir()
+	cfg := v2Install(root)
+	writeV2Run(t, cfg.Paths.DAGRunsDir)
+	locked := filepath.Join(cfg.Paths.DAGRunsDir, "aaa-locked")
+	require.NoError(t, os.MkdirAll(locked, 0o750))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs", "aaa-locked"), 0o750)
+		_ = os.Chmod(locked, 0o750)
+	})
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.True(t, upgraded)
+}
