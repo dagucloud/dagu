@@ -146,7 +146,7 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	running := f.writeRun("weather", "run-1", ir.Running)
-	f.liveProcess("weather", running)
+	process := f.liveProcess("weather", running)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -158,6 +158,7 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 	require.Len(t, f.admitted(), 1)
 
 	f.setStatus("weather", running, ir.Succeeded)
+	require.NoError(t, process.Stop(f.ctx))
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	// The executable cannot launch, so the admitted run fails at once and
 	// frees its slot.
@@ -429,4 +430,22 @@ func TestServerQueueReturnsUnsharedItems(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, own, 1)
 	assert.Equal(t, ir.Queued, f.status("weather", ref), "the supervisor ran nothing")
+}
+
+// A retry with a live process holds its slot though its status still
+// reads as its earlier, ended attempt.
+func TestServerQueueKeepsSlotOfLiveRetry(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	retry := f.writeRun("weather", "run-1", ir.Failed)
+	f.liveProcess("weather", retry)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
+		ProjectID: "weather", DAGRun: retry, AdmittedAt: time.Now().Add(-time.Hour),
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	holding, err := f.supervisor.server.occupied(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Len(t, holding, 1)
 }

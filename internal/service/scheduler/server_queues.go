@@ -166,6 +166,16 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 			"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
 		return false
 	}
+	// A run with a live process holds its slot whatever its status reads:
+	// a retry reads as its earlier attempt until it writes its own status.
+	if processor.procRepository != nil {
+		if alive, err := processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun); err != nil || alive {
+			if err != nil {
+				a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
+			}
+			return false
+		}
+	}
 	attempt, err := processor.dagRunRepository.FindAttempt(ctx, run.DAGRun)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return true
@@ -190,8 +200,10 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	if status.Status == ir.Running {
 		// A run whose process died keeps reading as running until the
 		// zombie detector fails it, which a scheduler may not run. With no
-		// live process and no fresh worker lease, it holds no slot.
-		return !a.runLive(ctx, processor, queueName, run, attempt, status)
+		// live process, checked above, and no fresh worker lease, it holds
+		// no slot.
+		leased, err := processor.newQueueDispatcher().hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
+		return err == nil && !leased
 	}
 	// A run a worker claimed reads as not started until the worker starts
 	// it; it waits for a worker as a queued run does.
@@ -208,13 +220,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	if time.Since(graceFrom) < d.leaseStaleThresholdOrDefault() {
 		return false
 	}
-	pending, err := false, error(nil)
-	if processor.procRepository != nil {
-		pending, err = processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
-	}
-	if err == nil && !pending {
-		pending, err = d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
-	}
+	pending, err := d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
 	if err == nil && !pending {
 		pending, err = d.hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
 	}
@@ -223,26 +229,6 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	}
 	return !pending
-}
-
-// runLive reports whether run, which reads as running, has a live process
-// or a fresh worker lease. A check that fails counts as live.
-func (a *serverAdmission) runLive(
-	ctx context.Context,
-	processor *QueueProcessor,
-	queueName string,
-	run queuedomain.AdmittedRun,
-	attempt dagrun.Attempt,
-	status *ir.DAGRunStatus,
-) bool {
-	if processor.procRepository != nil {
-		alive, err := processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
-		if err != nil || alive {
-			return true
-		}
-	}
-	leased, err := processor.newQueueDispatcher().hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
-	return err != nil || leased
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither
