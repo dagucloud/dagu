@@ -147,8 +147,30 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
 		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
-		require.Contains(t, cfg.Warnings, prefix+"default_workspace_access is read as "+prefix+"default_project_access until v3.1; rename it")
+		require.Contains(t, cfg.Warnings, prefix+"default_workspace_access is read as "+prefix+"default_project_access until v3.1, "+
+			"and its none gives a user no mapping matches viewer on the default project, as on v2; "+
+			prefix+"default_project_access: none gives no role")
 	}
+}
+
+// Proxy authentication with workspace mappings and no default access key
+// keeps v2's built-in none, which gave an unmatched user viewer on the DAGs
+// without a workspace.
+func TestLoad_ProxyWorkspaceMappingsKeepBuiltInDefault(t *testing.T) {
+	cfg := loadFromYAML(t, projectsOn+`
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers: {user: X-User, groups: X-Groups}
+    role_mapping:
+      workspace_mappings:
+        Team:
+          - {workspace: payments, role: developer}
+`)
+	proxy := cfg.Server.Auth.Proxy.RoleMapping
+	require.Equal(t, projectAccessNone, proxy.DefaultProjectAccess)
+	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {

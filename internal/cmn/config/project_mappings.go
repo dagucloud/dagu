@@ -71,8 +71,8 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	}
 	if aliases.defaultAccess {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
-		proxy.DefaultAccessFromWorkspaceKey = true
 	}
+	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault()
 	return nil
 }
 
@@ -91,8 +91,8 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	}
 	if aliases.defaultAccess {
 		mapping.DefaultProjectAccess = mapping.DefaultWorkspaceAccess
-		mapping.DefaultAccessFromWorkspaceKey = true
 	}
+	mapping.DefaultAccessFromWorkspaceKey = aliases.legacyDefault()
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
@@ -104,7 +104,16 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 type workspaceAliasing struct {
 	mappings      bool
 	defaultAccess bool
-	warnings      []string
+	// projectDefault reports that default_project_access is set.
+	projectDefault bool
+	warnings       []string
+}
+
+// legacyDefault reports that the default access keeps the meaning v2 gave
+// it: it was read from default_workspace_access, or is the built-in default
+// beside workspace mappings that v2 applied it to.
+func (a workspaceAliasing) legacyDefault() bool {
+	return a.defaultAccess || (a.mappings && !a.projectDefault)
 }
 
 // workspaceAliases reports whether the project mappings and the default
@@ -120,7 +129,12 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		if isSet(projectKey) {
 			return false, fmt.Errorf("%s and %s are both set; remove %s", workspaceKey, projectKey, workspaceKey)
 		}
-		aliases.warnings = append(aliases.warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
+		warning := fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey)
+		if strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
+			warning = fmt.Sprintf("%s is read as %s until v3.1, and its none gives a user no mapping matches "+
+				"viewer on the default project, as on v2; %s: none gives no role", workspaceKey, projectKey, projectKey)
+		}
+		aliases.warnings = append(aliases.warnings, warning)
 		return true, nil
 	}
 	var err error
@@ -130,6 +144,7 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 	if aliases.defaultAccess, err = read(defaultWorkspaceAccessKey, defaultProjectAccessKey); err != nil {
 		return workspaceAliasing{}, err
 	}
+	aliases.projectDefault = isSet(prefix + defaultProjectAccessKey)
 	return aliases, nil
 }
 
