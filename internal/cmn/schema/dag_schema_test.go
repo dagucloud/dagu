@@ -3359,7 +3359,8 @@ steps:
 
 // A chat.completion step names a model connection under with, in a model
 // entry, or through the DAG-level llm block, never beside provider,
-// base_url, or api_key_name. Another action takes no connection.
+// base_url, api_key_name, or a model list. Another action takes no
+// connection, in its llm block or in a model entry.
 func TestDAGSchemaChatConnection(t *testing.T) {
 	t.Parallel()
 
@@ -3421,6 +3422,37 @@ steps:
       do:
         - act: Sign in
 `},
+		"other action entry": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {model: [{connection: anthropic-main, name: m}]}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"step model list": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      connection: anthropic-main
+      prompt: Hi.
+      model: [{connection: openai-team, name: gpt-4o}]
+`},
+		"legacy step model list": {doc: `
+steps:
+  - type: chat
+    llm:
+      connection: anthropic-main
+      model: [{connection: openai-team, name: gpt-4o}]
+    messages: [{role: user, content: Hi.}]
+`},
+		"legacy step": {doc: `
+steps:
+  - type: chat
+    llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+    messages: [{role: user, content: Hi.}]
+`, valid: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

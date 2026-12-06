@@ -2534,7 +2534,10 @@
           "description": "Legacy alias for 'with'. Use 'with' for new DAGs."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "allOf": [
+            { "$ref": "#/definitions/standardLLMConfig" },
+            { "$ref": "#/definitions/chatConnectionRules" }
+          ],
           "deprecated": true,
           "description": "Deprecated LLM configuration for type-based chat steps. Use action: chat.completion with with."
         },
@@ -3307,6 +3310,17 @@
             "required": ["with"],
             "properties": {
               "with": { "$ref": "#/definitions/chatCompletionActionConfig" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["llm"],
+            "not": { "properties": { "type": { "const": "chat" } }, "required": ["type"] }
+          },
+          "then": {
+            "properties": {
+              "llm": { "$ref": "#/definitions/actionLLMConfig" }
             }
           }
         },
@@ -7480,11 +7494,32 @@
       },
       "description": "A schema in the output_schema of an agent.run step. An object schema in it sets additionalProperties: false."
     },
+    "chatConnectionRules": {
+      "if": { "required": ["connection"] },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["provider"] },
+            { "required": ["base_url"] },
+            { "required": ["api_key_name"] }
+          ]
+        },
+        "properties": { "model": { "type": "string" } }
+      },
+      "description": "A chat.completion step with connection sets no provider, base_url, or api_key_name, and names one model, not a model list."
+    },
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
         { "not": { "required": ["skills"] } },
-        { "not": { "required": ["connection"] } }
+        { "not": { "required": ["connection"] } },
+        {
+          "properties": {
+            "model": {
+              "not": { "type": "array", "contains": { "type": "object", "required": ["connection"] } }
+            }
+          }
+        }
       ],
       "description": "LLM configuration of an action other than chat.completion, which offers no skills and takes no connection."
     },
@@ -8757,20 +8792,7 @@
           "$ref": "#/definitions/llmConfig/properties/connection"
         }
       },
-      "allOf": [
-        {
-          "if": { "required": ["connection"] },
-          "then": {
-            "not": {
-              "anyOf": [
-                { "required": ["provider"] },
-                { "required": ["base_url"] },
-                { "required": ["api_key_name"] }
-              ]
-            }
-          }
-        }
-      ],
+      "allOf": [{ "$ref": "#/definitions/chatConnectionRules" }],
       "description": "Configuration for action: chat.completion."
     },
     "modelFiles": {
