@@ -230,6 +230,14 @@ func TestEditorChatConnectionIssues(t *testing.T) {
 			message:   `step "summarize": connection "api": a model step needs a model connection, not a oauth2 connection (chat.completion)`,
 		},
 		{
+			// The step names the DAG's connection itself, so the warning
+			// points at the step.
+			name:      "StepNamesDAGConnection",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep + "      connection: openai-responses\n",
+			fieldPath: "steps[0].with.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+		{
 			name:      "DAGDefault",
 			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep,
 			fieldPath: "llm.connection",
