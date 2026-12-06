@@ -250,6 +250,13 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				stepName: step.Name, stepPath: stepPath, fieldPath: path + ".with.connection",
 			})
 		}
+		for _, use := range spec.ChatConnections(*step) {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ConsumerChatCompletion,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: chatConnectionPath(dag, step, path, use),
+			})
+		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				visit(&step.Foreach.Steps[i], stepPath, fmt.Sprintf("%s.foreach.steps[%d]", path, i))
@@ -290,6 +297,19 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 		})
 	}
 	return fields
+}
+
+// chatConnectionPath returns the field that names use for the chat step at
+// path: a key of the DAG-level llm block when the step inherits that block,
+// or has no model list and uses the connection it names, and a key of the
+// step's with block otherwise.
+func chatConnectionPath(dag *ir.DAG, step *ir.Step, path string, use spec.ChatModelConnection) string {
+	inherited := dag.LLM != nil && (step.LLM == dag.LLM ||
+		len(step.LLM.Models) == 0 && use.Name == dag.LLM.Connection)
+	if inherited {
+		return "llm." + use.Key
+	}
+	return path + ".with." + use.Key
 }
 
 // jsonQuote returns s as a JSON string, the form a field path gives a key
