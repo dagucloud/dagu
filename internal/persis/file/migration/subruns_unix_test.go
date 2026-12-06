@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,4 +54,38 @@ func TestRunRetriesUnreadableSubRun(t *testing.T) {
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing", "logs", "cleanup", "dag-run_sub_c", "run.log"))
+}
+
+// A secret record the disk fails to read stops the migration, so the
+// project never gets the global secret of the ref in its place; the next
+// start moves the workspace's own.
+func TestRunRetriesUnreadableSecret(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions")
+	}
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2 := newV2Settings(t, in.cfg)
+	v2.putSecret(t, "", "db/pass", "global-pass")
+	own := v2.putSecret(t, "billing", "db/pass", "billing-pass")
+	record := filepath.Join(in.cfg.Paths.DataDir, "secrets", own+".json")
+	require.FileExists(t, record)
+	require.NoError(t, os.Chmod(record, 0))
+
+	errRun := newStateMigrator(t, in.cfg).Run(ctx)
+	moved := filepath.Join(in.cfg.Paths.DataDir, "projects", "default", "settings", "secrets", own+".json")
+	require.NoError(t, os.Chmod(moved, 0o600))
+	require.Error(t, errRun)
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	settings, err := persisfile.NewProjectSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
+	require.NoError(t, err)
+	secrets := settings.SecretStore(ctx)
+	require.NotNil(t, secrets)
+	sec, err := secrets.GetByRef(ctx, "", "db/pass")
+	require.NoError(t, err)
+	value, _, err := secrets.ResolveValue(ctx, sec.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "billing-pass", value)
 }

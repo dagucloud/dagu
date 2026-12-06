@@ -683,8 +683,34 @@ func removeWorkspaceSettings(
 	return nil
 }
 
-// listRecords returns every record of col.
+// recordIDsCollection is a collection that lists its record IDs without
+// reading the records.
+type recordIDsCollection interface {
+	RecordIDs(ctx context.Context, prefix string) ([]string, error)
+}
+
+// listRecords returns every record of col. A record that is gone or cannot
+// be decoded is left out; one the disk fails to read fails the listing, so
+// the next start plans again instead of migrating without it.
 func listRecords(ctx context.Context, col persis.Collection) ([]*persis.Record, error) {
+	if ids, ok := col.(recordIDsCollection); ok {
+		list, err := ids.RecordIDs(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		records := make([]*persis.Record, 0, len(list))
+		for _, id := range list {
+			rec, err := col.Get(ctx, id)
+			switch {
+			case err == nil:
+				records = append(records, rec)
+			case errors.Is(err, persis.ErrNotFound) || errors.Is(err, persis.ErrCorrupt):
+			default:
+				return nil, fmt.Errorf("read record %s: %w", id, err)
+			}
+		}
+		return records, nil
+	}
 	var all []*persis.Record
 	q := persis.ListQuery{}
 	for {
