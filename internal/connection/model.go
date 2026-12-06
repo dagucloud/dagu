@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -249,20 +250,39 @@ func (c *Connection) admitConsumers(consumers []string) error {
 }
 
 // AdmitOnWorker reports why a run on a worker may not use c: a model
-// connection whose base URL is a loopback address, which names the Dagu
-// host and not the worker (Spec 093 "Binding"). It checks only what Admit
-// leaves out.
+// connection with a base URL that is local to the host that dials it,
+// which for a run on a worker is the Dagu host and not the worker (Spec
+// 093 "Binding"). It checks only what Admit leaves out.
 func (c *Connection) AdmitOnWorker() error {
 	if c.Model == nil {
 		return nil
 	}
 	for _, protocol := range slices.Sorted(maps.Keys(c.Model.Protocols)) {
 		origin := c.Model.Protocols[protocol].Origin
-		if u, err := url.Parse(origin); err == nil && isLoopback(u.Hostname()) {
-			return fmt.Errorf("connection %q: the base URL of %s, %s, is a loopback address, which a run on a worker cannot use", c.Name, protocol, origin)
+		if u, err := url.Parse(origin); err == nil && dialsLocalHost(u.Hostname()) {
+			return fmt.Errorf("connection %q: the base URL of %s, %s, is local to the host that dials it, so a run on a worker cannot use it", c.Name, protocol, origin)
 		}
 	}
 	return nil
+}
+
+// dialsLocalHost reports whether host is local to the host that dials it:
+// localhost in any form (any case, a trailing dot, or a name under it, as
+// RFC 6761 reserves them), a loopback address, or the unspecified address.
+// isLoopback grants plain http, where a missed spelling fails closed; this
+// check refuses, where a missed spelling would fail open, so it takes
+// every spelling.
+func dialsLocalHost(host string) bool {
+	host = normalizeHost(host)
+	if host == localhostName || strings.HasSuffix(host, "."+localhostName) {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified()
 }
 
 // validateModel reports whether c fits the provider model: it has the grant

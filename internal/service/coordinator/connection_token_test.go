@@ -242,8 +242,8 @@ func TestResolveConnectionTokenCheckFails(t *testing.T) {
 
 // A model connection's key stays with the coordinator: a worker gets no
 // token, and a check-only request passes only for model steps, answering
-// the provider alone. A loopback base URL names the coordinator's host, so
-// a run on a worker cannot use it.
+// the provider alone. A localhost base URL names the coordinator's host,
+// so a run on a worker cannot use it.
 func TestResolveConnectionTokenModel(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -289,7 +289,7 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	require.NoError(t, err)
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is a loopback address, which a run on a worker cannot use`)
+	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
 }
 
 // A connection that needs reconnecting fails with a detail that a pending

@@ -239,21 +239,27 @@ func TestProtocolForErrors(t *testing.T) {
 	assert.ErrorIs(t, err, connection.ErrNotModelConnection)
 }
 
-// A run on a worker cannot use a model connection whose base URL is a
-// loopback address, since that names the Dagu host.
+// A run on a worker cannot use a model connection whose base URL is local
+// to the host that dials it: localhost in any spelling, a loopback
+// address, or the unspecified address, since each names the Dagu host.
 func TestAdmitOnWorker(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		origin   string
-		loopback bool
+		origin string
+		local  bool
 	}{
 		{origin: "https://api.anthropic.com"},
 		{origin: "http://ollama.internal:11434"},
-		{origin: "http://localhost:11434", loopback: true},
-		{origin: "http://LOCALHOST", loopback: true},
-		{origin: "http://127.0.0.1:11434", loopback: true},
-		{origin: "http://127.1.2.3", loopback: true},
-		{origin: "http://[::1]:11434", loopback: true},
+		{origin: "http://localhost:11434", local: true},
+		{origin: "http://LOCALHOST", local: true},
+		{origin: "http://127.0.0.1:11434", local: true},
+		{origin: "http://127.1.2.3", local: true},
+		{origin: "http://[::1]:11434", local: true},
+		{origin: "http://localhost.:11434", local: true},
+		{origin: "http://models.localhost:11434", local: true},
+		{origin: "http://0.0.0.0:11434", local: true},
+		{origin: "http://[::]:11434", local: true},
+		{origin: "http://[::ffff:127.0.0.1]:11434", local: true},
 	}
 	for _, tt := range tests {
 		conn := &connection.Connection{Name: "local", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
@@ -263,11 +269,11 @@ func TestAdmitOnWorker(t *testing.T) {
 			},
 		}}
 		err := conn.AdmitOnWorker()
-		if !tt.loopback {
+		if !tt.local {
 			assert.NoError(t, err, tt.origin)
 			continue
 		}
-		assert.ErrorContains(t, err, fmt.Sprintf(`connection "local": the base URL of openai-chat, %s, is a loopback address`, tt.origin))
+		assert.ErrorContains(t, err, fmt.Sprintf(`connection "local": the base URL of openai-chat, %s, is local to the host that dials it`, tt.origin))
 	}
 	assert.NoError(t, (&connection.Connection{Name: "work", Provider: connection.ProviderGoogle}).AdmitOnWorker())
 }
