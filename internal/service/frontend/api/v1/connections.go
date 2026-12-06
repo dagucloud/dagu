@@ -132,6 +132,12 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	if body.Provider != nil {
+		return a.createModel(ctx, ws, body)
+	}
+	if hasModelFields(body) {
+		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+	}
 	grant := connection.GrantAuthorizationCode
 	if body.Grant != nil {
 		grant = connection.Grant(*body.Grant)
@@ -276,9 +282,14 @@ func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateC
 	if err := validateConnectionFields(conn); err != nil {
 		return nil, err
 	}
+	return a.storeConnection(ctx, conn)
+}
+
+// storeConnection stores conn, a new connection, refusing a taken name.
+func (a *API) storeConnection(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
 	created, err := a.connectionStore.Create(ctx, conn)
 	if errors.Is(err, connection.ErrAlreadyExists) {
-		return nil, errConnectionExists(body.Name)
+		return nil, errConnectionExists(conn.Name)
 	}
 	if err != nil {
 		return nil, connectionWriteError("create connection", err)
@@ -340,6 +351,16 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	body := request.Body
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
+	}
+	if conn.Provider.HoldsModelKey() {
+		resp, err := a.updateModelConnection(ctx, conn, body)
+		if err != nil {
+			return nil, err
+		}
+		return api.UpdateConnection200JSONResponse(resp), nil
+	}
+	if body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, allowedModels, and key are taken only for a model connection")
 	}
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
@@ -638,6 +659,7 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	for i, svc := range conn.Services {
 		resp.Services[i] = api.ConnectionService{Name: svc.Name, Access: api.ConnectionAccess(svc.Access), MissingScopes: []string{}}
 	}
+	setModelFields(&resp, conn, state)
 	if state == nil {
 		return resp
 	}
@@ -714,6 +736,8 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		}
 	case connection.GrantServiceAccount:
 		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
+	case connection.GrantAPIKey, connection.GrantNone:
+		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
@@ -800,7 +824,7 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 	for i, svc := range conn.Services {
 		services[i] = svc.Name + ":" + string(svc.Access)
 	}
-	return map[string]any{
+	details := map[string]any{
 		"workspace":          connectionWorkspaceToAPI(conn.Workspace),
 		"name":               conn.Name,
 		"id":                 conn.ID,
@@ -813,4 +837,10 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 		"resource":           conn.Resource,
 		"allow_token_export": conn.AllowTokenExport,
 	}
+	if m := conn.Model; m != nil {
+		details["preset"] = m.Preset
+		details["origins"] = modelOrigins(conn)
+		details["allowed_models"] = nonNil(m.AllowedModels)
+	}
+	return details
 }

@@ -443,6 +443,53 @@ func TestTokenStateRoundTrip(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+// A model connection's record keeps its preset, origins, auth forms, and
+// allowed models; its key and full base URLs are stored only encrypted.
+func TestModelConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	const (
+		key     = "sk-or-key-marker"
+		baseURL = "https://openrouter.ai/api/v1/path-marker"
+	)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{
+			Preset: "openrouter",
+			Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolOpenAIChat: {Origin: "https://openrouter.ai", Auth: connection.AuthBearer},
+			},
+			AllowedModels: []string{"anthropic/claude-sonnet-4.6"},
+		},
+	})
+	require.NoError(t, err)
+	got, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, conn, got)
+
+	want, err := f.store.UpdateTokenState(ctx, conn, func(state *connection.TokenState) error {
+		state.Status = connection.TokenStatusConnected
+		state.ModelCredential = &connection.ModelCredential{
+			Key:          key,
+			Endpoints:    map[connection.Protocol]connection.ModelEndpoint{connection.ProtocolOpenAIChat: {BaseURL: baseURL, Auth: connection.AuthBearer}},
+			KeyUpdatedAt: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC),
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, want, state)
+
+	for _, col := range []persis.Collection{f.conns, f.tokens} {
+		rec, err := col.Get(ctx, "ops/router")
+		require.NoError(t, err)
+		assert.NotContains(t, string(rec.Data), "key-marker")
+		assert.NotContains(t, string(rec.Data), "path-marker")
+	}
+}
+
 func TestConnectionUpdateKeepsKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -172,3 +172,26 @@ func TestAdmitMCPConnection(t *testing.T) {
 	err = connection.Admit(ctx, store, "ops", "tracker", []string{"gmail"}, nil)
 	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
 }
+
+// A model connection's key goes only to model steps, so every consumer
+// that admission checks is refused, with or without a server or URL.
+func TestAdmitModelConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := admissionStore(t)
+	_, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+
+	for _, origins := range [][]string{nil, {"https://api.anthropic.com"}} {
+		err = connection.Admit(ctx, store, "ops", "anthropic-main", nil, origins)
+		require.ErrorIs(t, err, connection.ErrModelConnection)
+		assert.ErrorContains(t, err, `connection "anthropic-main": a model connection serves only model steps`)
+	}
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"gmail"}, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+}

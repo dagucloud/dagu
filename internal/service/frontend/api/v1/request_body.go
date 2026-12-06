@@ -21,13 +21,17 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// The routes of the skills (Spec 096) check each body against the OpenAPI
-// document, also when server.strict_validation is off: a body is bounded, and a
-// field that the schema does not have is refused. A typo then gives a 400, not a
+// The routes of the skills (Spec 096), and the create and change of a
+// connection (Spec 093), check each body against the OpenAPI document, also
+// when server.strict_validation is off: a body is bounded, and a field that
+// the schema does not have is refused. A typo then gives a 400, not a
 // request that silently does less. The check does not depend on the
 // Content-Type: the generated handlers decode JSON whatever the header says, so
 // a body with another type, or with none, is refused instead.
-const maxSkillsRequestBodyBytes = 8 << 20
+const (
+	maxSkillsRequestBodyBytes     = 8 << 20
+	maxConnectionRequestBodyBytes = 1 << 20
+)
 
 // closedBodyMiddleware applies the rule above. The error has the shape of each
 // other error of the API, and never quotes a value of the body: a value can be a
@@ -144,5 +148,19 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
 	}
+	if isConnectionWrite(r.Method, relative) {
+		return maxConnectionRequestBodyBytes, true
+	}
 	return 0, false
+}
+
+// isConnectionWrite reports whether a request of method to relative creates
+// a connection, POST /connections, or changes one, PATCH
+// /connections/{name}. A key travels only in these bodies.
+func isConnectionWrite(method, relative string) bool {
+	if relative == "connections" {
+		return method == http.MethodPost
+	}
+	name, ok := strings.CutPrefix(relative, "connections/")
+	return ok && method == http.MethodPatch && name != "" && !strings.Contains(name, "/")
 }

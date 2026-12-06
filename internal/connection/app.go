@@ -73,6 +73,9 @@ const (
 	ProviderMicrosoft Provider = "microsoft"
 	ProviderOAuth2    Provider = "oauth2"
 	ProviderMCP       Provider = "mcp"
+	// ProviderModel is a model API. Its connections hold their own key and
+	// have no app.
+	ProviderModel Provider = "model"
 )
 
 // TokenAuth is how a client sends its secret to a token endpoint, named as
@@ -128,6 +131,9 @@ func (a *App) Validate() error {
 	}
 	if err := validateProvider(a.Provider); err != nil {
 		return err
+	}
+	if a.Provider.HoldsModelKey() {
+		return invalidf("a %s app is a shared key, which is not supported yet", a.Provider)
 	}
 	switch a.Kind {
 	case AppKindBYO, AppKindCIMD, AppKindDCR:

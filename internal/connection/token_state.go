@@ -28,6 +28,8 @@ type TokenState struct {
 	// refresh token the import was given, which stays held after the
 	// provider rotates it.
 	ImportHash string
+	// ModelCredential is set only for a model connection.
+	ModelCredential *ModelCredential
 }
 
 // RefreshError tells the processes that waited on a refresh that it

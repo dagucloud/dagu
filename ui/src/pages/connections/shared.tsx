@@ -55,6 +55,7 @@ export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.microsoft]: 'Microsoft 365',
   [ConnectionProviderName.oauth2]: 'OAuth2',
   [ConnectionProviderName.mcp]: 'MCP server',
+  [ConnectionProviderName.model]: 'Model API',
 };
 
 const STATUS_BADGES: Record<
