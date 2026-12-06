@@ -116,6 +116,8 @@ auth:
 		"team": {{Project: "default", Role: "viewer"}},
 	}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
+	require.False(t, oidc.DefaultAccessFromWorkspaceKey)
+	require.False(t, proxy.DefaultAccessFromWorkspaceKey)
 	require.Empty(t, cfg.Warnings)
 }
 
@@ -141,6 +143,8 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 		{Project: "payments", Role: "developer"}, {Project: "Payments", Role: "viewer"}, {Project: "default", Role: "viewer"},
 	}}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
+	require.True(t, oidc.DefaultAccessFromWorkspaceKey)
+	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
 		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
 		require.Contains(t, cfg.Warnings, prefix+"default_workspace_access is read as "+prefix+"default_project_access until v3.1; rename it")
@@ -295,6 +299,7 @@ auth:
 		{Project: "payments", Role: "developer"}, {Project: "default", Role: "viewer"},
 	}}, policy.RoleMapping.ProjectMappings)
 	require.Equal(t, projectAccessNone, policy.RoleMapping.DefaultProjectAccess)
+	require.False(t, policy.RoleMapping.DefaultAccessFromWorkspaceKey, "default_project_access is the project key")
 
 	// While projects are off, the workspace rules apply and the project key
 	// does not stand in for default_workspace_access.

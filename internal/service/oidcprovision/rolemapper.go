@@ -45,6 +45,10 @@ type RoleMapperConfig struct {
 	Projects             project.Registry
 	ProjectMappings      map[string][]authmapping.ProjectGrantConfig
 	DefaultProjectAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // RoleMapper maps OIDC claims to Dagu authorization.
@@ -104,6 +108,8 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		Projects:               config.Projects,
 		ProjectMappings:        config.ProjectMappings,
 		DefaultProjectAccess:   config.DefaultProjectAccess,
+
+		DefaultAccessFromWorkspaceKey: config.DefaultAccessFromWorkspaceKey,
 	})
 	if err != nil {
 		return nil, err

@@ -39,8 +39,8 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	oidc := &cfg.Server.Auth.OIDC.RoleMapping
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
 	if !cfg.ProjectsEnabled {
-		oidc.ProjectMappings, oidc.DefaultProjectAccess = nil, ""
-		proxy.ProjectMappings, proxy.DefaultProjectAccess = nil, ""
+		oidc.ProjectMappings, oidc.DefaultProjectAccess, oidc.DefaultAccessFromWorkspaceKey = nil, "", false
+		proxy.ProjectMappings, proxy.DefaultProjectAccess, proxy.DefaultAccessFromWorkspaceKey = nil, "", false
 		return nil
 	}
 
@@ -71,6 +71,7 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	}
 	if aliases.defaultAccess {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
+		proxy.DefaultAccessFromWorkspaceKey = true
 	}
 	return nil
 }
@@ -90,6 +91,7 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	}
 	if aliases.defaultAccess {
 		mapping.DefaultProjectAccess = mapping.DefaultWorkspaceAccess
+		mapping.DefaultAccessFromWorkspaceKey = true
 	}
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll

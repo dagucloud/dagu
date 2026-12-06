@@ -56,6 +56,10 @@ type Config struct {
 	Projects             project.Registry
 	ProjectMappings      map[string][]ProjectGrantConfig
 	DefaultProjectAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // Result is the authorization selected for a set of groups.
@@ -78,7 +82,10 @@ type Mapper struct {
 	workspaceMappings map[string][]auth.WorkspaceGrant
 	// workspaceNames reports that the project mappings were read from
 	// workspace_mappings, whose names are v2 workspace names.
-	workspaceNames  bool
+	workspaceNames bool
+	// legacyDefault reports that the default access was read from
+	// default_workspace_access.
+	legacyDefault   bool
 	projects        project.Registry
 	projectMappings map[string][]ProjectGrantConfig
 	// defaultAccess is the default workspace access, or the default project
@@ -112,6 +119,7 @@ func New(config Config) (*Mapper, error) {
 		// The workspace keys and the project keys are never both set, so
 		// workspace mappings beside project mapping are their source.
 		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
+		mapper.legacyDefault = config.DefaultAccessFromWorkspaceKey
 	} else {
 		mapper.workspaceMappings, err = compileWorkspaceMappings(config.WorkspaceMappings)
 	}
@@ -280,7 +288,7 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
 	}
-	if m.workspaceNames && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
+	if m.legacyDefault && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
 		// v2 limited such a user to no workspace, which still showed it
 		// the DAGs without a workspace.
 		named = map[string]ProjectGrantConfig{project.DefaultName: {Project: project.DefaultName, Role: auth.RoleViewer}}

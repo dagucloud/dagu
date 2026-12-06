@@ -133,3 +133,32 @@ func TestProcessLogin_KeepsProjectGrantsWhileProjectsOff(t *testing.T) {
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "payments", Role: auth.RoleOperator}}}, user.WorkspaceAccess)
 	assert.Equal(t, grants, user.ProjectGrants)
 }
+
+// default_workspace_access: none keeps v2's meaning at login: a user no
+// group matches keeps viewer on the default project, which migration gave
+// it, instead of losing all access.
+func TestProcessLogin_WorkspaceKeyNoneKeepsDefaultViewer(t *testing.T) {
+	ctx := context.Background()
+	registry := projectregistry.New(t.TempDir())
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	store := newMockUserStore()
+	svc, err := New(store, Config{
+		Issuer:      "https://issuer.example.com",
+		AutoSignup:  true,
+		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{
+			DefaultRole:                   auth.RoleViewer,
+			Projects:                      registry,
+			DefaultProjectAccess:          authmapping.DefaultWorkspaceAccessNone,
+			DefaultAccessFromWorkspaceKey: true,
+		},
+	})
+	require.NoError(t, err)
+
+	user, _, err := svc.ProcessLogin(ctx, OIDCClaims{
+		Subject: "subject", Email: "user@example.com", RawClaims: map[string]any{"groups": []any{"other"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}, user.ProjectGrants)
+}
