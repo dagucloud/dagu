@@ -5499,7 +5499,7 @@ export interface paths {
         put?: never;
         /**
          * Create a connection
-         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials.
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -5538,7 +5538,7 @@ export interface paths {
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -11188,10 +11188,28 @@ export interface components {
             /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. */
             workspace: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app. */
+            /** @description The ID of the OAuth app. Empty for a model connection. */
             app: string;
-            /** @enum {string} */
+            /**
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model.
+             * @enum {string}
+             */
             grant: ConnectionGrant;
+            /** @description model only: the preset ID, or custom. */
+            preset?: string;
+            /** @description model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocol"];
+            };
+            /** @description model only: the model IDs that requests may name. Empty allows every model. */
+            allowedModels?: string[];
+            /** @description model only: whether the connection holds a key. No response holds the key or a value derived from it. */
+            keySet?: boolean;
+            /**
+             * Format: date-time
+             * @description model only: when the key was set.
+             */
+            keyUpdatedAt?: string;
             services: components["schemas"]["ConnectionService"][];
             /** @description Scopes asked for beyond those of the services. */
             scopes: string[];
@@ -11217,6 +11235,21 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /**
+         * @description The header that carries a model connection's key: x-api-key, or Authorization with bearer.
+         * @enum {string}
+         */
+        ModelAuth: ModelAuth;
+        ModelProtocol: {
+            /** @description The scheme and host of the base URL. */
+            origin: string;
+            auth: components["schemas"]["ModelAuth"];
+        };
+        ModelProtocolRequest: {
+            /** @description Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http. */
+            baseUrl?: string;
+            auth?: components["schemas"]["ModelAuth"];
         };
         ConnectionAttention: {
             /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
@@ -11257,7 +11290,22 @@ export interface components {
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            /**
+             * @description Only model, which makes a model connection with no app. Other connections take the provider of their app.
+             * @enum {string}
+             */
+            provider?: CreateConnectionRequestProvider;
+            /** @description model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes. */
+            preset?: string;
+            /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            /** @description model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character. */
+            allowedModels?: string[];
+            /** @description model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character. */
+            key?: string;
+            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
             /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
             resource?: string;
@@ -11267,12 +11315,12 @@ export interface components {
              */
             client?: CreateConnectionRequestClient;
             /**
-             * @description Defaults to authorization_code. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
+             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
-            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none. */
-            services: components["schemas"]["ConnectionServiceRequest"][];
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp or model connection has none. */
+            services?: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
             boundHosts?: string[];
@@ -11299,6 +11347,14 @@ export interface components {
             duplicates: string[];
         };
         UpdateConnectionRequest: {
+            /** @description model only: the protocols the connection serves from now on, as on create. A new or changed base URL of a connection that holds a key needs key in the same request. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            /** @description model only: replaces the allowed model IDs. Empty allows every model. */
+            allowedModels?: string[];
+            /** @description model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key. */
+            key?: string;
             services?: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             boundHosts?: string[];
@@ -32873,7 +32929,8 @@ export enum ConnectionProviderName {
     google = "google",
     microsoft = "microsoft",
     oauth2 = "oauth2",
-    mcp = "mcp"
+    mcp = "mcp",
+    model = "model"
 }
 export enum OAuthClientType {
     web = "web",
@@ -32908,13 +32965,19 @@ export enum ConnectionGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
     client_credentials = "client_credentials",
-    service_account = "service_account"
+    service_account = "service_account",
+    api_key = "api_key",
+    none = "none"
 }
 export enum ConnectionStatus {
     pending = "pending",
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum ModelAuth {
+    x_api_key = "x-api-key",
+    bearer = "bearer"
 }
 export enum ConnectionAttentionNotificationConnection {
     needs_reconnect = "needs_reconnect",
@@ -32924,6 +32987,9 @@ export enum CreateNotificationConnectionRequestGrant {
     authorization_code = "authorization_code",
     client_credentials = "client_credentials"
 }
+export enum CreateConnectionRequestProvider {
+    model = "model"
+}
 export enum CreateConnectionRequestClient {
     cimd = "cimd",
     dcr = "dcr"
@@ -32931,7 +32997,9 @@ export enum CreateConnectionRequestClient {
 export enum CreateConnectionRequestGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
-    client_credentials = "client_credentials"
+    client_credentials = "client_credentials",
+    api_key = "api_key",
+    none = "none"
 }
 export enum ImportConnectionRequestGrant {
     authorization_code = "authorization_code",

@@ -15348,7 +15348,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create a connection"
-      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials."
+      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413."
       operationId: "createConnection"
       tags:
         - "connections"
@@ -15393,7 +15393,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
       operationId: "updateConnection"
       tags:
         - "connections"
@@ -26296,6 +26296,7 @@ components:
         - microsoft
         - oauth2
         - mcp
+        - model
 
     OAuthClientType:
       type: string
@@ -26544,14 +26545,37 @@ components:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
           type: string
-          description: "The ID of the OAuth app."
+          description: "The ID of the OAuth app. Empty for a model connection."
         grant:
           type: string
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model."
           enum:
             - authorization_code
             - device_code
             - client_credentials
             - service_account
+            - api_key
+            - none
+        preset:
+          type: string
+          description: "model only: the preset ID, or custom."
+        protocols:
+          type: object
+          description: "model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocol"
+        allowedModels:
+          type: array
+          description: "model only: the model IDs that requests may name. Empty allows every model."
+          items:
+            type: string
+        keySet:
+          type: boolean
+          description: "model only: whether the connection holds a key. No response holds the key or a value derived from it."
+        keyUpdatedAt:
+          type: string
+          format: date-time
+          description: "model only: when the key was set."
         services:
           type: array
           items:
@@ -26601,6 +26625,35 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ModelAuth:
+      type: string
+      description: "The header that carries a model connection's key: x-api-key, or Authorization with bearer."
+      enum:
+        - x-api-key
+        - bearer
+
+    ModelProtocol:
+      type: object
+      required:
+        - origin
+        - auth
+      properties:
+        origin:
+          type: string
+          description: "The scheme and host of the base URL."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
+
+    ModelProtocolRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        baseUrl:
+          type: string
+          description: "Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
 
     ConnectionAttention:
       type: object
@@ -26690,14 +26743,35 @@ components:
       additionalProperties: false
       required:
         - name
-        - services
       properties:
         name:
           type: string
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
+        provider:
+          type: string
+          description: "Only model, which makes a model connection with no app. Other connections take the provider of their app."
+          enum:
+            - model
+        preset:
+          type: string
+          description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
+        protocols:
+          type: object
+          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        allowedModels:
+          type: array
+          description: "model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character."
+          items:
+            type: string
+        key:
+          type: string
+          writeOnly: true
+          description: "model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character."
         app:
           type: string
-          description: "The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
+          description: "The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
         resource:
           type: string
           description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs."
@@ -26709,14 +26783,18 @@ components:
             - dcr
         grant:
           type: string
-          description: "Defaults to authorization_code. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin."
+          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key."
           enum:
             - authorization_code
             - device_code
             - client_credentials
+            - api_key
+            - none
         services:
           type: array
-          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none."
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp or model connection has none."
           items:
             $ref: "#/components/schemas/ConnectionServiceRequest"
         scopes:
@@ -26782,6 +26860,20 @@ components:
       type: object
       additionalProperties: false
       properties:
+        protocols:
+          type: object
+          description: "model only: the protocols the connection serves from now on, as on create. A new or changed base URL of a connection that holds a key needs key in the same request."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        allowedModels:
+          type: array
+          description: "model only: replaces the allowed model IDs. Empty allows every model."
+          items:
+            type: string
+        key:
+          type: string
+          writeOnly: true
+          description: "model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key."
         services:
           type: array
           items:
