@@ -827,6 +827,7 @@ message ConnectionBinding {
   string resource = 4;             // Canonical server URL of an MCP connection
   bool allow_token_export = 5;     // A connection secret may export the token
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
+  repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
 }
 
 message RelayClientMessage {

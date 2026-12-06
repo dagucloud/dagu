@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,7 +135,9 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		if err := conn.AdmitOnWorker(); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
-		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{Provider: string(conn.Provider)}}, nil
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{
+			Provider: string(conn.Provider), ModelProtocols: modelProtocols(conn),
+		}}, nil
 	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {
@@ -298,6 +301,20 @@ func connectionBinding(conn *connection.Connection) *coordinatorv1.ConnectionBin
 		binding.Services = append(binding.Services, &coordinatorv1.ConnectionService{Name: svc.Name, Access: string(svc.Access)})
 	}
 	return binding
+}
+
+// modelProtocols returns the names of the protocols that the model
+// connection conn serves, sorted.
+func modelProtocols(conn *connection.Connection) []string {
+	if conn.Model == nil {
+		return nil
+	}
+	protocols := make([]string, 0, len(conn.Model.Protocols))
+	for protocol := range conn.Model.Protocols {
+		protocols = append(protocols, string(protocol))
+	}
+	slices.Sort(protocols)
+	return protocols
 }
 
 // expiresInSeconds rounds up, and answers 1 for a token already past its

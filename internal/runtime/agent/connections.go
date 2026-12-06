@@ -222,19 +222,27 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 	return s.checker.tokens, nil
 }
 
-// modelGatewaySource is the part of a ConnectionChecker that gives a local
-// run the model gateway of its process (Spec 094 "Local Mode"). Only a
-// checker over the connection store hands out model keys, so a checker
-// without it, such as a worker's, gives its runs no gateway.
-type modelGatewaySource interface {
-	modelGateway() *aigateway.Gateway
+// ModelGatewaySource is the part of a ConnectionChecker that gives a run
+// the gateway of its model requests (Spec 094 "Where the Gateway Runs"). A
+// checker without it gives its runs no gateway, so a step that names a model
+// connection fails before any request.
+type ModelGatewaySource interface {
+	// ModelGateway returns the gateway of the run runID of dagName, or nil
+	// when the checker has none.
+	ModelGateway(runID, dagName string) runtime.ModelGateway
 }
 
-var _ modelGatewaySource = (*storeConnectionChecker)(nil)
+var _ ModelGatewaySource = (*storeConnectionChecker)(nil)
 
 // processStreams counts the open model streams of the process, so the limits
 // of Spec 094 hold across every gateway of the process and for each run.
 var processStreams = aigateway.NewStreams(aigateway.Limits{})
+
+// ModelGateway returns the gateway of a local run, in its own process (Spec
+// 094 "Local Mode").
+func (c *storeConnectionChecker) ModelGateway(runID, dagName string) runtime.ModelGateway {
+	return localModelGateway{local: aigateway.NewLocal(c.modelGateway(), runID, dagName)}
+}
 
 // modelGateway returns the gateway that the checker's runs share.
 func (c *storeConnectionChecker) modelGateway() *aigateway.Gateway {
@@ -290,13 +298,13 @@ func (g localModelGateway) Transport(step string, conn *connection.Connection, p
 }
 
 // newModelGateway returns the gateway of the run's model requests, or nil
-// when its checker hands out no model key.
+// when its checker has none.
 func (a *Agent) newModelGateway() runtime.ModelGateway {
-	source, ok := a.connectionChecker.(modelGatewaySource)
+	source, ok := a.connectionChecker.(ModelGatewaySource)
 	if !ok {
 		return nil
 	}
-	return localModelGateway{local: aigateway.NewLocal(source.modelGateway(), a.dagRunID, a.dag.Name)}
+	return source.ModelGateway(a.dagRunID, a.dag.Name)
 }
 
 // runConnections returns where the run gets its connections, or nil when

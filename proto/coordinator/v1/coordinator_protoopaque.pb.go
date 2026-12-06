@@ -8514,6 +8514,7 @@ type ConnectionBinding struct {
 	xxx_hidden_Resource         string                 `protobuf:"bytes,4,opt,name=resource,proto3"`
 	xxx_hidden_AllowTokenExport bool                   `protobuf:"varint,5,opt,name=allow_token_export,json=allowTokenExport,proto3"`
 	xxx_hidden_Account          string                 `protobuf:"bytes,6,opt,name=account,proto3"`
+	xxx_hidden_ModelProtocols   []string               `protobuf:"bytes,7,rep,name=model_protocols,json=modelProtocols,proto3"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -8587,6 +8588,13 @@ func (x *ConnectionBinding) GetAccount() string {
 	return ""
 }
 
+func (x *ConnectionBinding) GetModelProtocols() []string {
+	if x != nil {
+		return x.xxx_hidden_ModelProtocols
+	}
+	return nil
+}
+
 func (x *ConnectionBinding) SetProvider(v string) {
 	x.xxx_hidden_Provider = v
 }
@@ -8611,6 +8619,10 @@ func (x *ConnectionBinding) SetAccount(v string) {
 	x.xxx_hidden_Account = v
 }
 
+func (x *ConnectionBinding) SetModelProtocols(v []string) {
+	x.xxx_hidden_ModelProtocols = v
+}
+
 type ConnectionBinding_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -8620,6 +8632,7 @@ type ConnectionBinding_builder struct {
 	Resource         string
 	AllowTokenExport bool
 	Account          string
+	ModelProtocols   []string
 }
 
 func (b0 ConnectionBinding_builder) Build() *ConnectionBinding {
@@ -8632,6 +8645,7 @@ func (b0 ConnectionBinding_builder) Build() *ConnectionBinding {
 	x.xxx_hidden_Resource = b.Resource
 	x.xxx_hidden_AllowTokenExport = b.AllowTokenExport
 	x.xxx_hidden_Account = b.Account
+	x.xxx_hidden_ModelProtocols = b.ModelProtocols
 	return m0
 }
 
@@ -12399,7 +12413,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1eResolveConnectionTokenResponse\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12,\n" +
 	"\x12expires_in_seconds\x18\x02 \x01(\x03R\x10expiresInSeconds\x12;\n" +
-	"\abinding\x18\x03 \x01(\v2!.coordinator.v1.ConnectionBindingR\abinding\"\xf3\x01\n" +
+	"\abinding\x18\x03 \x01(\v2!.coordinator.v1.ConnectionBindingR\abinding\"\x9c\x02\n" +
 	"\x11ConnectionBinding\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12=\n" +
 	"\bservices\x18\x02 \x03(\v2!.coordinator.v1.ConnectionServiceR\bservices\x12\x1f\n" +
@@ -12407,7 +12421,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"boundHosts\x12\x1a\n" +
 	"\bresource\x18\x04 \x01(\tR\bresource\x12,\n" +
 	"\x12allow_token_export\x18\x05 \x01(\bR\x10allowTokenExport\x12\x18\n" +
-	"\aaccount\x18\x06 \x01(\tR\aaccount\"\xb5\x01\n" +
+	"\aaccount\x18\x06 \x01(\tR\aaccount\x12'\n" +
+	"\x0fmodel_protocols\x18\a \x03(\tR\x0emodelProtocols\"\xb5\x01\n" +
 	"\x12RelayClientMessage\x12/\n" +
 	"\x04open\x18\x01 \x01(\v2\x19.coordinator.v1.RelayOpenH\x00R\x04open\x12/\n" +
 	"\x04body\x18\x02 \x01(\v2\x19.coordinator.v1.RelayBodyH\x00R\x04body\x125\n" +
