@@ -85,6 +85,8 @@ var (
 	WithDefaultEnvVars = runctx.WithDefaultEnvVars
 	// WithEnvVars sets additional execution-scoped environment variables.
 	WithEnvVars = runctx.WithEnvVars
+	// WithWebhookPayloadFile records the worker-created webhook payload file path.
+	WithWebhookPayloadFile = runctx.WithWebhookPayloadFile
 	// WithInheritedEnvs sets environment entries a child run inherits from the
 	// parent run scope.
 	WithInheritedEnvs = runctx.WithInheritedEnvs

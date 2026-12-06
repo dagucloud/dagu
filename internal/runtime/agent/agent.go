@@ -999,6 +999,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if payload.fileEnv != "" {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(payload.fileEnv))
+		if path, ok := strings.CutPrefix(payload.fileEnv, webhookPayloadFile+"="); ok && path != "" {
+			contextOpts = append(contextOpts, runtime.WithWebhookPayloadFile(path))
+		}
 	}
 	if payload.paramsJSON != nil {
 		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))

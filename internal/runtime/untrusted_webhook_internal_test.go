@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,55 +20,70 @@ import (
 func TestRemapUntrustedWebhookPayloadEnv(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RemapsDAGAndStepPayloadPaths", func(t *testing.T) {
+	const workerPayload = "/tmp/dagu-webhook-1/payload"
+
+	t.Run("RemapsBoundWorkerPayloadPath", func(t *testing.T) {
 		t.Parallel()
 
-		for name, source := range map[string]cmnvalue.EnvSource{
-			"dag":  cmnvalue.EnvSourceDAGEnv,
-			"step": cmnvalue.EnvSourceStepEnv,
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				scope := cmnvalue.NewEnvScope(nil, false).
-					WithEntry("WEBHOOK_PAYLOAD_FILE", "/tmp/dagu-webhook-1/payload", source).
-					WithEntry("OTHER", "kept", cmnvalue.EnvSourceDAGEnv)
+		scope := cmnvalue.NewEnvScope(nil, false).
+			WithEntry(webhookPayloadFileEnv, workerPayload, cmnvalue.EnvSourceDAGEnv).
+			WithEntry("OTHER", "kept", cmnvalue.EnvSourceDAGEnv)
 
-				var gotName, gotPath string
-				updated, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: scope}, func(name, path string) (string, error) {
-					gotName, gotPath = name, path
-					return "/tmp/dagu-untrusted-1/webhook-payload", nil
-				})
-				require.NoError(t, err)
-				assert.True(t, changed)
-				assert.Equal(t, webhookPayloadCopyName, gotName)
-				assert.Equal(t, "/tmp/dagu-webhook-1/payload", gotPath)
+		var gotName, gotPath string
+		updated, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: scope}, workerPayload, func(name, path string) (string, error) {
+			gotName, gotPath = name, path
+			return "/tmp/dagu-untrusted-1/webhook-payload", nil
+		})
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, webhookPayloadCopyName, gotName)
+		assert.Equal(t, workerPayload, gotPath)
 
-				got, ok := updated.Scope.Get(webhookPayloadFileEnv)
-				require.True(t, ok)
-				assert.Equal(t, "/tmp/dagu-untrusted-1/webhook-payload", got)
-				assert.Contains(t, updated.AllEnvs(), "WEBHOOK_PAYLOAD_FILE=/tmp/dagu-untrusted-1/webhook-payload")
-				assert.Contains(t, updated.AllEnvs(), "OTHER=kept")
-			})
-		}
+		got, ok := updated.Scope.Get(webhookPayloadFileEnv)
+		require.True(t, ok)
+		assert.Equal(t, "/tmp/dagu-untrusted-1/webhook-payload", got)
+		assert.Contains(t, updated.AllEnvs(), "WEBHOOK_PAYLOAD_FILE=/tmp/dagu-untrusted-1/webhook-payload")
+		assert.NotContains(t, updated.AllEnvs(), "WEBHOOK_PAYLOAD_FILE="+workerPayload)
+		assert.Contains(t, updated.AllEnvs(), "OTHER=kept")
 	})
 
-	t.Run("SkipsUnsetOrNonWorkflowSources", func(t *testing.T) {
+	t.Run("RejectsUnboundOrOverriddenPaths", func(t *testing.T) {
 		t.Parallel()
 
 		failIfCalled := func(_, _ string) (string, error) {
 			return "", errors.New("should not share")
 		}
 
-		for name, scope := range map[string]*cmnvalue.EnvScope{
-			"nil scope":   nil,
-			"missing":     cmnvalue.NewEnvScope(nil, false),
-			"empty":       cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "", cmnvalue.EnvSourceDAGEnv),
-			"os env":      cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/host/file", cmnvalue.EnvSourceOS),
-			"step output": cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/etc/passwd", cmnvalue.EnvSourceOutput),
-		} {
+		cases := map[string]struct {
+			scope      *cmnvalue.EnvScope
+			workerPath string
+		}{
+			"nil scope": {scope: nil, workerPath: workerPayload},
+			"no worker binding": {
+				scope:      cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/etc/passwd", cmnvalue.EnvSourceStepEnv),
+				workerPath: "",
+			},
+			"step env spoofing with worker binding": {
+				scope:      cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/etc/passwd", cmnvalue.EnvSourceStepEnv),
+				workerPath: workerPayload,
+			},
+			"dag env mismatch": {
+				scope:      cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/home/worker/.ssh/id_rsa", cmnvalue.EnvSourceDAGEnv),
+				workerPath: workerPayload,
+			},
+			"step output override": {
+				scope:      cmnvalue.NewEnvScope(nil, false).WithEntry(webhookPayloadFileEnv, "/etc/passwd", cmnvalue.EnvSourceOutput),
+				workerPath: workerPayload,
+			},
+			"missing env entry": {
+				scope:      cmnvalue.NewEnvScope(nil, false),
+				workerPath: workerPayload,
+			},
+		}
+		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				_, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: scope}, failIfCalled)
+				_, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: tc.scope}, tc.workerPath, failIfCalled)
 				require.NoError(t, err)
 				assert.False(t, changed)
 			})
@@ -78,16 +94,16 @@ func TestRemapUntrustedWebhookPayloadEnv(t *testing.T) {
 		t.Parallel()
 
 		scope := cmnvalue.NewEnvScope(nil, false).
-			WithEntry(webhookPayloadFileEnv, "/tmp/dagu-webhook-1/payload", cmnvalue.EnvSourceDAGEnv)
+			WithEntry(webhookPayloadFileEnv, workerPayload, cmnvalue.EnvSourceDAGEnv)
 		shareErr := errors.New("copy failed")
 
-		updated, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: scope}, func(_, _ string) (string, error) {
+		updated, changed, err := remapUntrustedWebhookPayloadEnv(Env{Scope: scope}, workerPayload, func(_, _ string) (string, error) {
 			return "", shareErr
 		})
 		require.ErrorIs(t, err, shareErr)
 		assert.False(t, changed)
 		got, _ := updated.Scope.Get(webhookPayloadFileEnv)
-		assert.Equal(t, "/tmp/dagu-webhook-1/payload", got)
+		assert.Equal(t, workerPayload, got)
 	})
 }
 
@@ -102,13 +118,24 @@ func TestShareUntrustedWebhookPayloadNoOpWithoutIsolation(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = session.End(context.Background()) }()
 
-	scope := cmnvalue.NewEnvScope(nil, false).
-		WithEntry(webhookPayloadFileEnv, "/tmp/dagu-webhook-1/payload", cmnvalue.EnvSourceDAGEnv)
-	ctx := WithEnv(context.Background(), Env{Scope: scope})
+	const workerPayload = "/tmp/dagu-webhook-1/payload"
+	ctx := NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "run.log",
+		WithEnvVars(webhookPayloadFileEnv+"="+workerPayload),
+		WithWebhookPayloadFile(workerPayload),
+	)
+	require.Equal(t, workerPayload, GetDAGContext(ctx).WebhookPayloadFile)
+	ctx = WithEnv(ctx, NewEnv(ctx, ir.Step{Name: "verify"}))
 
 	gotCtx, err := shareUntrustedWebhookPayload(ctx, session)
 	require.NoError(t, err)
 	got, ok := GetEnv(gotCtx).Scope.Get(webhookPayloadFileEnv)
 	require.True(t, ok)
-	assert.Equal(t, "/tmp/dagu-webhook-1/payload", got)
+	assert.Equal(t, workerPayload, got)
+
+	// DAG-level WEBHOOK_PAYLOAD_FILE env alone does not bind WebhookPayloadFile.
+	dagOnlyCtx := NewContext(context.Background(), &ir.DAG{
+		Name: "dag-env-only",
+		Env:  []string{webhookPayloadFileEnv + "=/etc/passwd"},
+	}, "run-2", "run.log")
+	assert.Empty(t, GetDAGContext(dagOnlyCtx).WebhookPayloadFile)
 }

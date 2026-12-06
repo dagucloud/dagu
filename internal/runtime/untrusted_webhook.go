@@ -20,11 +20,15 @@ func shareUntrustedWebhookPayload(ctx context.Context, session *untrusted.Step) 
 	if !session.Isolated() {
 		return ctx, nil
 	}
+	workerPath := GetDAGContext(ctx).WebhookPayloadFile
+	if workerPath == "" {
+		return ctx, nil
+	}
 	env, ok := LookupEnv(ctx)
 	if !ok {
 		return ctx, nil
 	}
-	updated, changed, err := remapUntrustedWebhookPayloadEnv(env, session.ShareReadOnlyCopy)
+	updated, changed, err := remapUntrustedWebhookPayloadEnv(env, workerPath, session.ShareReadOnlyCopy)
 	if err != nil {
 		return ctx, errors.Join(err, session.End(ctx))
 	}
@@ -36,25 +40,24 @@ func shareUntrustedWebhookPayload(ctx context.Context, session *untrusted.Step) 
 
 func remapUntrustedWebhookPayloadEnv(
 	env Env,
+	workerPath string,
 	shareCopy func(name, path string) (string, error),
 ) (Env, bool, error) {
-	if env.Scope == nil {
+	if workerPath == "" || env.Scope == nil {
 		return env, false, nil
 	}
-	entry, ok := env.Scope.GetEntry(webhookPayloadFileEnv)
-	if !ok || entry.Value == "" {
+	// Bind sharing strictly to the worker-created WebhookPayloadFile path from
+	// the run context so workflow env vars or untrusted step outputs cannot
+	// point WEBHOOK_PAYLOAD_FILE at another worker file.
+	current, ok := env.Scope.Get(webhookPayloadFileEnv)
+	if !ok || current != workerPath {
 		return env, false, nil
 	}
-	// Only share payload paths supplied via DAG or step configuration (such as
-	// agent webhook triggers), not inherited host env or untrusted step outputs.
-	if entry.Source != cmnvalue.EnvSourceDAGEnv && entry.Source != cmnvalue.EnvSourceStepEnv {
-		return env, false, nil
-	}
-	copied, err := shareCopy(webhookPayloadCopyName, entry.Value)
+	copied, err := shareCopy(webhookPayloadCopyName, workerPath)
 	if err != nil {
 		return env, false, err
 	}
-	if copied == "" || copied == entry.Value {
+	if copied == "" || copied == workerPath {
 		return env, false, nil
 	}
 	env.Scope = env.Scope.WithEntry(webhookPayloadFileEnv, copied, cmnvalue.EnvSourceStepEnv)

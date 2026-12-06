@@ -94,6 +94,9 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// WebhookPayloadFile is the worker-created webhook payload path for the
+	// run (WEBHOOK_PAYLOAD_FILE). Unlike the variable, a step cannot change it.
+	WebhookPayloadFile string
 	// HasUntrustedStep reports whether a step of DAG is untrusted.
 	HasUntrustedStep bool
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
@@ -266,6 +269,7 @@ type contextOptions struct {
 	profileSelected    []string
 	profileSelectedSec []string
 	workDir            string
+	webhookPayloadFile string
 	artifactDir        string
 }
 
@@ -646,6 +650,14 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithWebhookPayloadFile records the worker-created webhook payload file path
+// for the run so isolated steps only expose that file.
+func WithWebhookPayloadFile(path string) ContextOption {
+	return func(o *contextOptions) {
+		o.webhookPayloadFile = path
+	}
+}
+
 // WithArtifactDir sets the per-DAG-run artifacts directory path.
 func WithArtifactDir(dir string) ContextOption {
 	return func(o *contextOptions) {
@@ -781,6 +793,7 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
+	options.WebhookPayloadFile = options.webhookPayloadFile
 	options.HasUntrustedStep = hasUntrustedStep
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()
