@@ -5,8 +5,10 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	osexec "os/exec"
 	"strings"
@@ -850,6 +852,19 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	conditionStage := d.newQueuedConditionStage(runRef, queueName, item.ID(), attempt, status)
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
+		// A definition that is gone or cannot be decoded never reads, so
+		// the run fails rather than holding the head of its queue for good.
+		// Any other read error may pass, and the run waits for it.
+		if dagSnapshotBroken(err) {
+			failure := fmt.Errorf("the run's DAG definition, saved with the run when it was queued, cannot be read, so the run cannot start; queue the DAG again: %w", err)
+			logger.Error(ctx, "Queued DAG run cannot start; marking it failed", tag.Error(failure), tag.DAG(runRef.Name))
+			conditionStage.observe(dagSnapshotUnavailableConditionDefs...)
+			if failErr := d.failQueuedRunBeforeStartup(ctx, queueName, runRef, failure, conditionStage); failErr != nil {
+				logger.Error(ctx, "Failed to mark a queued DAG run whose definition cannot be read as failed", tag.Error(failErr))
+				conditionStage.flush(ctx)
+			}
+			return false
+		}
 		logger.Error(ctx, "Failed to read DAG", tag.Error(err), tag.DAG(runRef.Name))
 		conditionStage.observe(dagSnapshotUnavailableConditionDefs...)
 		conditionStage.flush(ctx)
@@ -1322,6 +1337,14 @@ func (d *queueDispatcher) failQueuedRunBeforeStartup(
 		return fmt.Errorf("delete failed DAG run queue item: %w", err)
 	}
 	return nil
+}
+
+// dagSnapshotBroken reports a DAG snapshot read error that no retry fixes:
+// the snapshot is gone, or it does not decode.
+func dagSnapshotBroken(err error) bool {
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	return errors.Is(err, fs.ErrNotExist) || errors.As(err, &syntax) || errors.As(err, &typ)
 }
 
 func shouldRecordStartupCondition(err error) bool {

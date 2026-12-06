@@ -6,6 +6,8 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -30,6 +32,7 @@ import (
 type serverQueueProject struct {
 	id        string
 	runs      *persis.DAGRunRepository
+	runsDir   string
 	procs     *persis.ProcRepository
 	processor *QueueProcessor
 }
@@ -64,14 +67,15 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 	}
 	for _, id := range []string{"", "weather"} {
 		dir := filepath.Join(root, "project-"+id)
-		runs := testutil.NewFileDAGRunRepository(filepath.Join(dir, "runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+		runsDir := filepath.Join(dir, "runs")
+		runs := testutil.NewFileDAGRunRepository(runsDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 		view := f.server.ForProject(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
 		procs := newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil)
 		processor := NewQueueProcessor(view, runs, procs,
 			localDAGExecutor(unlaunchableExecutable(t)), queues,
 			WithBackoffConfig(BackoffConfig{InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, MaxRetries: 2}))
 		processor.sharedElsewhere = true
-		f.projects[id] = &serverQueueProject{id: id, runs: runs, procs: procs, processor: processor}
+		f.projects[id] = &serverQueueProject{id: id, runs: runs, runsDir: runsDir, procs: procs, processor: processor}
 	}
 	f.supervisor = NewQueueProcessor(f.server, nil, nil, nil, queues)
 	f.supervisor.server = &serverAdmission{store: f.server, processorOf: func(id string) (*QueueProcessor, unitPresence) {
@@ -453,4 +457,40 @@ func TestServerQueueKeepsSlotOfLiveRetry(t *testing.T) {
 	holding, err := f.supervisor.server.occupied(f.ctx, sharedQueue)
 	require.NoError(t, err)
 	assert.Len(t, holding, 1)
+}
+
+// A run whose saved DAG definition is gone can never start. It fails,
+// naming why, and leaves the queue, so the runs behind it get the slot
+// rather than waiting behind it for good.
+func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	broken := f.writeRun("weather", "run-1", ir.Queued)
+	require.NoError(t, f.projects["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, broken))
+	next := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, next))
+	removed := 0
+	require.NoError(t, filepath.WalkDir(f.projects["weather"].runsDir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "dag.json" {
+			removed++
+			return os.Remove(path)
+		}
+		return err
+	}))
+	require.Equal(t, 1, removed)
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+
+	attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, broken)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Failed, status.Status)
+	assert.Contains(t, status.Error, "DAG definition")
+	assert.Contains(t, status.Error, "cannot be read")
+	assert.Equal(t, ir.Failed, f.status("", next), "the run behind it got the slot")
+	left, err := f.server.List(f.ctx, sharedQueue)
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }
