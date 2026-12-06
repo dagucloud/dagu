@@ -5,7 +5,10 @@ package spec093_model_connections_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,17 +27,23 @@ const modelKey = "sk-ant-conformance-key"
 // on.
 func modelHome(t *testing.T) []string {
 	t.Helper()
+	return modelHomeWith(t, "anthropic", map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+	})
+}
+
+// modelHomeWith is modelHome with the connection on preset, serving
+// endpoints.
+func modelHomeWith(t *testing.T, preset string, endpoints map[connection.Protocol]connection.ModelEndpoint) []string {
+	t.Helper()
 	ctx := context.Background()
 	home := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	endpoints := map[connection.Protocol]connection.ModelEndpoint{
-		connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
-	}
 	conn, err := store.Create(ctx, &connection.Connection{
 		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: connection.ModelProtocols(endpoints)},
+		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -63,4 +72,68 @@ func TestModelConnectionRefusedElsewhere(t *testing.T) {
 			dagu.ExpectNoFile("executed.txt")
 		})
 	}
+}
+
+// dagu validate accepts a chat.completion step that names a model
+// connection, under with or in a model entry, and rejects one that also
+// sets provider (Spec 093 §Keys, §Errors).
+func TestChatConnectionValidate(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("validate", "chat.yaml", "chat_fallback.yaml").ExpectExitCode(0)
+
+	result := dagu.Run("validate", "chat_provider.yaml")
+	result.ExpectExitCode(1)
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		`a model on connection "anthropic-main" takes no provider, base_url, or api_key_name`)
+}
+
+// A chat.completion step that names a model connection passes admission,
+// so the first step runs, and in a local run then fails before any model
+// request, naming the step and the connection: this version has no model
+// gateway (Spec 094 §Local Mode). The step uses neither the connection's
+// base URL, nor another model entry, nor the provider, base_url, and key
+// that the DAG's llm block holds beside the connection it inherits.
+func TestChatConnectionRefused(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"chat.yaml", "chat_fallback.yaml", "chat_inherited.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				http.Error(w, "unexpected model request", http.StatusTeapot)
+			}))
+			t.Cleanup(srv.Close)
+			env := modelHomeWith(t, "custom", map[connection.Protocol]connection.ModelEndpoint{
+				connection.ProtocolAnthropicMessages: {BaseURL: srv.URL, Auth: connection.AuthXAPIKey},
+			})
+			env = append(env, "LLM_BASE_URL="+srv.URL, "ANTHROPIC_API_KEY=sk-ant-environment-key")
+
+			dagu := harness.NewRunner(t)
+			result := dagu.RunWithEnv(env, "start", file)
+			srv.Close()
+			require.Zero(t, requests.Load(), "the step sent a model request")
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(),
+				`step "summarize": connection "anthropic-main": the model gateway is not available in this version of Dagu`)
+			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
+			dagu.ExpectTextFileContent("executed.txt", "executed\n")
+		})
+	}
+}
+
+// A chat.completion step on a model connection that serves none of its
+// protocols fails admission before the first step with protocol_mismatch
+// (Spec 093 §Choosing the Protocol).
+func TestChatConnectionProtocolMismatch(t *testing.T) {
+	t.Parallel()
+	env := modelHomeWith(t, "openai", map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIResponses: {BaseURL: "https://api.openai.com/v1", Auth: connection.AuthBearer},
+	})
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(env, "start", "chat.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`chat.completion cannot use connection "anthropic-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
+	dagu.ExpectNoFile("executed.txt")
 }

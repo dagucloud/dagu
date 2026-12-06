@@ -23,8 +23,9 @@ Implemented so far:
 
 - [Declared Connections](#declared-connections) for `mcp.call`'s
   `connection` and `server`, `http.request`'s `connection` with the
-  origins of its literal URLs, and `secrets` entries with
-  `provider: connection`.
+  origins of its literal URLs, `secrets` entries with
+  `provider: connection`, and the model connections of `chat.completion`,
+  as the Status of [Spec 093](093-model-connections.md#status) states.
 - The `connection` secret provider
   ([Rules per Consumer](#rules-per-consumer)), on a local run and on a run
   on a worker. Its `options.service` must name one of the connection's

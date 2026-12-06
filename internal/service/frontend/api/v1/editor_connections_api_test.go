@@ -177,3 +177,93 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 		})
 	}
 }
+
+// The editor checks the model connections of a chat.completion step as a run
+// does: a model connection that serves a protocol of chat.completion passes,
+// one that serves none fails with protocol_mismatch, and a connection of
+// another provider fails. Each warning points at the key that names the
+// connection, in the step or in the DAG-level llm block it inherits.
+func TestEditorChatConnectionIssues(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
+	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
+	require.NoError(t, err)
+	modelConnection := func(name, preset string, protocol connection.Protocol, origin string) *connection.Connection {
+		return &connection.Connection{
+			Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Model: &connection.ModelSettings{Preset: preset, Protocols: map[connection.Protocol]connection.ModelProtocol{
+				protocol: {Origin: origin, Auth: connection.AuthBearer},
+			}},
+		}
+	}
+	for _, conn := range []*connection.Connection{
+		modelConnection("anthropic-main", "anthropic", connection.ProtocolAnthropicMessages, "https://api.anthropic.com"),
+		modelConnection("openai-responses", "openai", connection.ProtocolOpenAIResponses, "https://api.openai.com"),
+		{
+			Name: "api", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+			Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
+		},
+	} {
+		conn.Workspace = secret.GlobalWorkspace
+		_, err := store.Create(server.Context, conn)
+		require.NoError(t, err)
+	}
+
+	const chatStep = "steps:\n  - name: summarize\n    action: chat.completion\n    with:\n      prompt: Hi.\n"
+	for _, tt := range []struct {
+		name      string
+		spec      string
+		fieldPath string
+		message   string
+	}{
+		{name: "ModelConnection", spec: chatStep + "      connection: anthropic-main\n      model: claude-sonnet-4-6\n"},
+		{
+			name:      "ProtocolMismatch",
+			spec:      chatStep + "      connection: openai-responses\n      model: gpt-5\n",
+			fieldPath: "steps[0].with.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+		{
+			name:      "NotModelConnection",
+			spec:      chatStep + "      model:\n        - {provider: openai, name: gpt-4o}\n        - {connection: api, name: gpt-4o}\n",
+			fieldPath: "steps[0].with.model[1].connection",
+			message:   `step "summarize": connection "api": a model step needs a model connection, not a oauth2 connection (chat.completion)`,
+		},
+		{
+			// The step names the DAG's connection itself, so the warning
+			// points at the step.
+			name:      "StepNamesDAGConnection",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep + "      connection: openai-responses\n",
+			fieldPath: "steps[0].with.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+		{
+			// The step sets only its model and takes the DAG's connection.
+			name:      "StepModelDAGConnection",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep + "      model: gpt-5-mini\n",
+			fieldPath: "llm.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+		{
+			name:      "DAGDefault",
+			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + chatStep,
+			fieldPath: "llm.connection",
+			message:   `step "summarize": chat.completion cannot use connection "openai-responses": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := validateIssues(t, server, tt.spec)
+			require.True(t, body.Valid, body.Errors)
+			issues := connectionIssues(body)
+			if tt.message == "" {
+				assert.Empty(t, issues)
+				return
+			}
+			require.Len(t, issues, 1)
+			assert.Equal(t, tt.message, issues[0].Message)
+			require.NotNil(t, issues[0].FieldPath)
+			assert.Equal(t, tt.fieldPath, *issues[0].FieldPath)
+		})
+	}
+}

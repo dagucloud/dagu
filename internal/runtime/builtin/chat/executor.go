@@ -136,6 +136,9 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	if err := validateStep(step); err != nil {
 		return nil, err
 	}
+	if err := refuseModelConnection(step); err != nil {
+		return nil, err
+	}
 
 	cfg := step.LLM
 
@@ -219,6 +222,22 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	}
 
 	return e, nil
+}
+
+// errNoModelGateway refuses a model connection: its requests go only
+// through the model gateway of Spec 094, which this version does not run.
+var errNoModelGateway = errors.New("the model gateway is not available in this version of Dagu, so a chat.completion step cannot use a model connection yet")
+
+// refuseModelConnection fails a step that uses a model connection for any of
+// its models, before any model request, so that it never falls back to
+// another credential.
+func refuseModelConnection(step ir.Step) error {
+	for _, model := range step.LLM.GetModels() {
+		if model.Connection != "" {
+			return fmt.Errorf("step %q: connection %q: %w", step.Name, model.Connection, errNoModelGateway)
+		}
+	}
+	return nil
 }
 
 // SetStdout sets the stdout writer.
