@@ -255,6 +255,11 @@ func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID
 		value := daguapi.Tail(tail)
 		request.Params.Tail = &value
 	}
+	// The child run is read through its root, as its details and step logs
+	// are, so the caller must see the root run too.
+	if _, err := svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, name+"/"+dagRunID+"/"+subRunID); err != nil {
+		return nil, err
+	}
 	resp, err := svc.apiIn(ctx).GetSubDAGRunLog(ctx, request)
 	if err != nil {
 		return nil, err
