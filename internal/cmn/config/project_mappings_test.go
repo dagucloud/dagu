@@ -177,6 +177,9 @@ auth:
 	require.Equal(t, projectAccessNone, proxy.DefaultProjectAccess)
 	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 	require.False(t, proxy.DefaultAccessBuiltIn)
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings keeps v2's built-in default, "+
+		"which gives a user no mapping matches viewer on the default project; when renaming it to "+
+		"auth.proxy.role_mapping.project_mappings, also set auth.proxy.role_mapping.default_workspace_access: none")
 }
 
 // Proxy authentication that sets no default access key and no mappings

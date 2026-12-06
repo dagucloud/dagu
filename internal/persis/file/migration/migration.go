@@ -752,8 +752,8 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 // errFileFound stops a walk at the first file.
 var errFileFound = errors.New("file found")
 
-// holdsFile reports whether path is a file, or a directory with a file
-// somewhere under it. A link counts as what it leads to. A directory that
+// holdsFile reports whether path is a file that is not hidden, or a
+// directory with one somewhere under it. A link counts as what it leads to. A directory that
 // cannot be read, or a dangling link, counts as holding nothing, so the
 // check never stops a migration that would move them.
 func holdsFile(path string) (bool, error) {
@@ -782,7 +782,8 @@ func holdsFileIn(path string, visited map[string]bool) (bool, error) {
 			if found, err = holdsFileIn(current, visited); err != nil || found {
 				return errFileFound
 			}
-		case !entry.IsDir():
+		case !entry.IsDir() && !strings.HasPrefix(entry.Name(), "."):
+			// A hidden file, such as a .gitkeep, is no record.
 			found = true
 			return errFileFound
 		}

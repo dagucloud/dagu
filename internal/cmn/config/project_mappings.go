@@ -68,6 +68,14 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if aliases.defaultAccess {
 		l.warnings = append(l.warnings, defaultAccessWarning(proxyRoleMappingKey, proxy.DefaultWorkspaceAccess))
 	}
+	if !aliases.defaultAccess && !aliases.projectDefault && len(proxy.WorkspaceMappings) > 0 {
+		// The built-in default keeps v2's meaning only beside
+		// workspace_mappings, so renaming them alone would drop it.
+		l.warnings = append(l.warnings, fmt.Sprintf("%s keeps v2's built-in default, which gives a user no mapping "+
+			"matches viewer on the default project; when renaming it to %s, also set %s: none",
+			proxyRoleMappingKey+workspaceMappingsKey, proxyRoleMappingKey+projectMappingsKey,
+			proxyRoleMappingKey+defaultWorkspaceAccessKey))
+	}
 	if aliases.mappings {
 		proxy.ProjectMappings = projectMappingsFrom(proxy.WorkspaceMappings, func(grant TrustedProxyWorkspaceGrant) (string, string) {
 			return grant.Workspace, grant.Role
