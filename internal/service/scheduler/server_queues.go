@@ -690,7 +690,7 @@ func (q *serverQueues) unitStarted() {
 // handedOffRun reports whether the server-wide dispatch store holds a task
 // of the run, or a worker holds a fresh lease of it, reading by the run's
 // attempt key, which names its project. A check that fails counts as held.
-func (s *Scheduler) handedOffRun(ctx context.Context, queueName string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool {
+func (s *Scheduler) handedOffRun(ctx context.Context, _ string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool {
 	p := s.queueProcessor
 	key := queueAttemptKey(ref, attempt, status)
 	if key == "" {
