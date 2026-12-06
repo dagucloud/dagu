@@ -267,10 +267,9 @@ function CursorSearchFeed<T extends SearchPageResult>({
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
             ...workspaceQuery,
             // The DAG and Wiki pages open the default project's items, so
-            // the page searches that project alone. Servers with projects
-            // off ignore the parameter. A remote node may predate it, so
-            // it goes only to the local server.
-            ...(remoteNode === 'local' ? { project: 'default' } : {}),
+            // the page searches that project alone, on this server and on
+            // remote nodes. Servers with projects off ignore the parameter.
+            project: 'default',
           },
         },
       };

@@ -126,7 +126,7 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 		TriggerActor:  seedStatus.TriggerActor,
 		QueueDispatch: true,
 	})
-	if err := libraryRetryTarget(ctx, &retrySpec, prepared); err != nil {
+	if err := a.libraryRetryTarget(ctx, &retrySpec, prepared); err != nil {
 		return false, err
 	}
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)

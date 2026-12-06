@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -77,8 +78,9 @@ func (a *API) checkLibraryRetry(ctx context.Context, name string, queued, toWork
 // libraryRetryTarget makes spec, the command of a retry of a run of dag in
 // the library, name the DAG by its library file, since the retry process
 // reads a library DAG's runs only when given its file and the project's
-// DAG of the name otherwise.
-func libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, dag *ir.DAG) error {
+// DAG of the name otherwise. The file must still be the library's and
+// define the DAG of the run, so the retry reaches that run.
+func (a *API) libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, dag *ir.DAG) error {
 	if !inLibraryScope(ctx) {
 		return nil
 	}
@@ -90,9 +92,46 @@ func libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, dag *ir.DAG
 				dag.Name, dag.Location),
 		}
 	}
+	current, err := a.loadLibraryFile(ctx, dag.Location)
+	if err != nil {
+		return &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("the file %s of library DAG %s no longer loads from the library (%v): "+
+				"restore it in the library to retry its runs", dag.Location, dag.Name, err),
+		}
+	}
+	if current.Name != dag.Name {
+		return &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("the file %s of library DAG %s now defines DAG %s, so a retry would not reach this run: "+
+				"start a new run of %s instead", dag.Location, dag.Name, current.Name, current.Name),
+		}
+	}
 	// The DAG is the command's last argument.
 	spec.Args[len(spec.Args)-1] = dag.Location
 	return nil
+}
+
+// loadLibraryFile loads the library DAG file at path, a file in the
+// library once symbolic links resolve.
+func (a *API) loadLibraryFile(ctx context.Context, path string) (*ir.DAG, error) {
+	library, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(library, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s is outside the library %s", path, a.config.Paths.AltDAGsDir)
+	}
+	// A path relative to the library names the file, whatever discovery
+	// lists.
+	return a.dagRepository.GetDetails(ctx, "./"+filepath.ToSlash(rel), persis.DAGLoadOptions{AllowBuildErrors: true})
 }
 
 // errLibraryRename refuses a start of the library DAG called name under
@@ -126,14 +165,13 @@ func (a *API) libraryDAGByFile(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == dag.Name {
 		return dag, nil
 	}
-	name := fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location))
-	byFile, err := a.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
-	if err != nil || !sameDAGFile(byFile.Location, dag.Location) {
+	byFile, err := a.loadLibraryFile(ctx, dag.Location)
+	if err != nil {
 		return nil, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("library DAG %s links to %s, which the library does not list as DAG %s: "+
-				"start the DAG by the name of the file it links to", dag.Name, dag.Location, name),
+			Message: fmt.Sprintf("library DAG %s links to %s, which does not load from the library (%v): "+
+				"point the link at a DAG file in the library", dag.Name, dag.Location, err),
 		}
 	}
 	return byFile, nil

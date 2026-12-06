@@ -130,8 +130,12 @@ func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
 		cfg.DAGDiscovery.Symlinks = true
 		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "etl.yaml"), []byte(libraryTestDAG), 0o600))
-		if err := os.Symlink(filepath.Join(cfg.Paths.AltDAGsDir, "etl.yaml"), filepath.Join(cfg.Paths.AltDAGsDir, "alias.yaml")); err != nil {
+		// The link's file lies in a directory that discovery that is not
+		// recursive does not list.
+		nested := filepath.Join(cfg.Paths.AltDAGsDir, "shared", "nested.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
+		require.NoError(t, os.WriteFile(nested, []byte(libraryTestDAG), 0o600))
+		if err := os.Symlink(nested, filepath.Join(cfg.Paths.AltDAGsDir, "alias.yaml")); err != nil {
 			t.Skipf("symlinks are unavailable: %v", err)
 		}
 	})
@@ -140,7 +144,7 @@ func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var started api.ExecuteDAG200JSONResponse
 	resp.Unmarshal(t, &started)
-	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, func(details api.DAGRunDetails) bool {
+	waitProjectRun(t, server, token, "default&library=true", "nested", started.DagRunId, func(details api.DAGRunDetails) bool {
 		return details.Status == api.Status(ir.Succeeded)
 	})
 }

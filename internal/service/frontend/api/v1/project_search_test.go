@@ -69,7 +69,7 @@ func TestProjectParam_SearchAcrossProjects(t *testing.T) {
 	matches := infraFirst.Results[0].NextMatchesCursor
 	require.NotNil(t, matches)
 	path := "/api/v1/search/dags/" + infraFirst.Results[0].FileName + "/matches?q=hello&cursor=" + url.QueryEscape(*matches)
-	server.Client().Get(path+"&project=infra").WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get(path + "&project=infra").WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 	resp = projectGet(t, server, adminToken, path+"&project=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "a result of project infra")
