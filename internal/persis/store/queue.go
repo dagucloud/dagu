@@ -205,7 +205,12 @@ func (s *QueueStore) dequeueRun(ctx context.Context, name string, dagRun ir.DAGR
 		if item.dataErr != nil || item.dagRun != dagRun || !accepts(item) {
 			continue
 		}
-		deleted, err := s.deleteQueueRecord(ctx, item.recordID)
+		// The record deleted is the one matched, so an item that took the
+		// ID meanwhile stays.
+		deleted, err := s.deleteQueueRecordIf(ctx, item.recordID, func(rec *persis.Record) bool {
+			current, err := queueItemFromRecord(rec)
+			return err == nil && current.dataErr == nil && current.dagRun == dagRun && accepts(current)
+		})
 		if err != nil {
 			return nil, err
 		}
