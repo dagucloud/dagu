@@ -89,3 +89,25 @@ func TestRunRetriesUnreadableSecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "billing-pass", value)
 }
+
+// A DAG's run directory that is a link, as for history kept on another
+// disk, is read through the link, so its sub-DAG runs' logs still follow
+// their records.
+func TestRunMovesSubRunLogsThroughLink(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	logs := in.cfg.Paths.LogDir
+	in.writeSubRun(t, runs, "invoices", "root_l", ir.DAGRunStatus{
+		Name: "cleanup", DAGRunID: "sub_l", Status: ir.Succeeded,
+		Log: filepath.Join(logs, "cleanup", "dag-run_sub_l", "run.log"),
+	})
+	writeFile(t, filepath.Join(logs, "cleanup", "dag-run_sub_l", "run.log"))
+	elsewhere := filepath.Join(t.TempDir(), "invoices")
+	require.NoError(t, os.Rename(filepath.Join(runs, "invoices"), elsewhere))
+	require.NoError(t, os.Symlink(elsewhere, filepath.Join(runs, "invoices")))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing", "logs", "cleanup", "dag-run_sub_l", "run.log"))
+}

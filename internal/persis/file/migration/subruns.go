@@ -132,9 +132,6 @@ func matchDirs(dir string, patterns []string) ([]string, error) {
 	}
 	var dirs []string
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		ok, err := filepath.Match(patterns[0], entry.Name())
 		if err != nil {
 			return nil, err
@@ -142,7 +139,25 @@ func matchDirs(dir string, patterns []string) ([]string, error) {
 		if !ok {
 			continue
 		}
-		found, err := matchDirs(filepath.Join(dir, entry.Name()), patterns[1:])
+		path := filepath.Join(dir, entry.Name())
+		// A link to a directory, as migration leaves for state kept on
+		// another disk, counts as the directory.
+		if !entry.IsDir() {
+			if entry.Type()&fs.ModeSymlink == 0 {
+				continue
+			}
+			info, err := os.Stat(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !info.IsDir() {
+				continue
+			}
+		}
+		found, err := matchDirs(path, patterns[1:])
 		if err != nil {
 			return nil, err
 		}
