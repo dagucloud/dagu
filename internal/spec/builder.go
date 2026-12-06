@@ -34,6 +34,9 @@ type buildContext struct {
 	// baseDefaults contains decoded step defaults inherited from base config.
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults
+	// baseSkippedEvalParams names base-config params overridden by the child
+	// DAG so base evals are skipped when deferring unused work.
+	baseSkippedEvalParams map[string]struct{}
 
 	// envScope is a shared state pointer for thread-safe environment variable handling.
 	// It holds accumulated env vars (OS + DAG env) and is used by transformers
@@ -89,6 +92,14 @@ func (c buildContext) WithCustomStepTypes(registry *customStepTypeRegistry) buil
 	copy := c
 	copy.customStepTypes = registry
 	return copy
+}
+
+func (c buildContext) isBaseSkippedEvalParam(name string) bool {
+	if name == "" || len(c.baseSkippedEvalParams) == 0 {
+		return false
+	}
+	_, ok := c.baseSkippedEvalParams[name]
+	return ok
 }
 
 // buildFlag represents a bitmask option that influences DAG building behaviour.

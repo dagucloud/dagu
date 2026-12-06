@@ -915,4 +915,102 @@ steps:
 		assert.Equal(t, "manual", dag.Queue)
 		assert.Contains(t, dag.DeferredParams, "region")
 	})
+
+	t.Run("CallerOverrideSkipsBaseFailingEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-caller-override
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams("region=eu"), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-eu", dag.Queue)
+	})
+
+	t.Run("ChildParamOverrideSkipsBaseFailingEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-param-override
+params:
+  - name: region
+    default: eu
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-eu", dag.Queue)
+	})
+
+	t.Run("UnusedBaseFailingEvalSkippedForChildDynamicQueue", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: unused
+    eval: "`+"`exit 3`"+`"
+`)
+		child := []byte(`
+name: child-own-param
+params:
+  - name: device
+    default: dev-1
+queue: "bench-${params.device}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-dev-1", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "unused")
+	})
+
+	t.Run("MixedBaseParamsSkipsOverriddenAndEvaluatesNeeded", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "`+"`exit 3`"+`"
+  - name: tier
+    eval: "gold"
+`)
+		callerChild := []byte(`
+name: child-mixed-caller
+queue: "${params.region}-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), callerChild, WithBaseConfig(basePath), WithParams("region=eu"), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "eu-gold", dag.Queue)
+
+		declaredChild := []byte(`
+name: child-mixed-declared
+params:
+  - name: region
+    default: eu
+queue: "${params.region}-${params.tier}"
+steps:
+  - run: "true"
+`)
+		dag, err = LoadYAML(context.Background(), declaredChild, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "eu-gold", dag.Queue)
+	})
 }

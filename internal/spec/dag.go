@@ -997,15 +997,15 @@ func (s *dagBuildState) resolveWorkerSelector() {
 }
 
 func (s *dagBuildState) resolveQueue() {
-	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferQueue) {
-		return
-	}
-	if override := s.ctx.opts.QueueOverride; override != "" {
+	if override := s.ctx.opts.QueueOverride; override != "" && !s.ctx.opts.Has(buildFlagBaseDefinition) {
 		if err := ir.ValidateQueueName(override); err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("queue", override, err))
 			return
 		}
 		s.result.Queue = override
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferQueue) {
 		return
 	}
 	if s.result.Queue == "" ||

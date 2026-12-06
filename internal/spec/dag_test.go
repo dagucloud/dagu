@@ -4144,6 +4144,24 @@ func TestResolveQueue(t *testing.T) {
 				opts:    []LoadOption{WithQueue("../bad")},
 				wantErr: ir.ErrQueueNameInvalidChars,
 			},
+			{
+				name: "WithQueueAppliesUnderWithoutEval",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithoutEval(), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name: "WithQueueAppliesUnderDeferAllParamEvals",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{DeferAllParamEvals(), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name:    "WithQueueRejectsInvalidOverrideUnderWithoutEval",
+				yaml:    "queue: default\n",
+				opts:    []LoadOption{WithoutEval(), WithQueue("../bad")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dag, err := LoadYAML(context.Background(), []byte(tc.yaml), tc.opts...)

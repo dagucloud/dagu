@@ -1976,7 +1976,16 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 		}
 	}
 
-	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, opts.params)
+	dispatchParams := opts.params
+	if opts.fromRunID == "" {
+		var err error
+		dispatchParams, err = freezeEvaluatedParams(dag, opts.params)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, dispatchParams)
 }
 
 func (a *API) startPreparedDAGRunWithOptions(
@@ -2281,6 +2290,17 @@ func hasEvaluatedParam(dag *ir.DAG) bool {
 	return false
 }
 
+func freezeEvaluatedParams(dag *ir.DAG, rawParams string) (string, error) {
+	if !hasEvaluatedParam(dag) {
+		return rawParams, nil
+	}
+	frozen := strings.Join(spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+	if err := launchParamsError(frozen); err != nil {
+		return "", err
+	}
+	return frozen, nil
+}
+
 func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest) error {
 	params, dagRunID := req.params, req.dagRunID
 	if err := launchParamsError(params); err != nil {
@@ -2331,12 +2351,9 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 	if req.triggerType != ir.TriggerTypeUnknown {
 		triggerTypeStr = req.triggerType.String()
 	}
-	enqueueParams := params
-	if hasEvaluatedParam(dag) {
-		enqueueParams = strings.Join(spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
-		if err := launchParamsError(enqueueParams); err != nil {
-			return err
-		}
+	enqueueParams, err := freezeEvaluatedParams(dag, params)
+	if err != nil {
+		return err
 	}
 	opts := launcher.EnqueueOptions{
 		Params:         enqueueParams,

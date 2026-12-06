@@ -178,6 +178,10 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 		}
 	}
 
+	launchParams, err := freezeEvaluatedParams(planned.dag, req.params)
+	if err != nil {
+		return nil, err
+	}
 	_, err = a.launchSeededDAGRun(ctx, seededRun{
 		dag:          planned.dag,
 		dagRunID:     req.dagRunID,
@@ -185,7 +189,7 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 		reused:       planned.plan.Reused,
 		skipHandlers: skipHandlers,
 		source:       planned.source,
-		params:       req.params,
+		params:       launchParams,
 		profileName:  req.profileName,
 		labels:       req.labels,
 		noReuse:      req.noReuse,

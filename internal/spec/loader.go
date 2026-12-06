@@ -1065,18 +1065,19 @@ func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
 	buildOpts := ctx.opts
 	buildOpts.Parameters = ""
 	buildOpts.ParametersList = nil
+	buildOpts.QueueOverride = ""
 	buildOpts.Flags &^= buildFlagBaseQueueReadsValues
 	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
-	if effectiveQueueReadsValues(ctx, baseDef, childSpec) {
-		buildOpts.Flags |= buildFlagBaseQueueReadsValues
-	}
+	skippedBaseEvalParams := configureBaseQueueParamEval(ctx, baseDef, childSpec, &buildOpts)
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {
 		return nil, err
 	}
 
-	baseDAG, err := baseDef.build(ctx.WithOpts(buildOpts).WithCustomStepTypes(customStepTypes))
+	baseCtx := ctx.WithOpts(buildOpts).WithCustomStepTypes(customStepTypes)
+	baseCtx.baseSkippedEvalParams = skippedBaseEvalParams
+	baseDAG, err := baseDef.build(baseCtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build base ir.DAG: %w", err)
 	}

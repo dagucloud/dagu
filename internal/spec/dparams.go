@@ -180,19 +180,132 @@ func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
 	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
 }
 
-func effectiveQueueReadsValues(ctx buildContext, baseDef, childSpec *dag) bool {
+func effectiveQueueTemplate(ctx buildContext, baseDef, childSpec *dag) string {
 	if ctx.opts.QueueOverride != "" {
-		return false
+		return ""
 	}
 	if childSpec != nil && childSpec.Queue != nil {
 		own, err := buildQueue(ctx, childSpec)
-		return err == nil && cmnvalue.HasAnyReference(own)
+		if err == nil {
+			return own
+		}
+		return ""
 	}
 	if baseDef != nil && baseDef.Queue != nil {
 		baseQueue, err := buildQueue(ctx, baseDef)
-		return err == nil && cmnvalue.HasAnyReference(baseQueue)
+		if err == nil {
+			return baseQueue
+		}
+		return ""
 	}
-	return false
+	return ""
+}
+
+func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buildOpts *buildOpts) map[string]struct{} {
+	if !ctx.opts.Has(buildFlagDeferParamEval) || ctx.opts.Has(buildFlagDeferAllParamEvals) || ctx.opts.Has(buildFlagNoEval) {
+		return nil
+	}
+	effectiveQueue := effectiveQueueTemplate(ctx, baseDef, childSpec)
+	if !cmnvalue.HasAnyReference(effectiveQueue) || baseDef == nil {
+		return nil
+	}
+	basePlan, err := buildDAGParamPlan(ctx, baseDef)
+	if err != nil || len(basePlan.entries) == 0 {
+		return nil
+	}
+
+	baseDeclared := make(map[string]struct{}, len(basePlan.entries))
+	for _, entry := range basePlan.entries {
+		if entry.Name != "" && !isPositionalName(entry.Name) {
+			baseDeclared[entry.Name] = struct{}{}
+		}
+	}
+
+	childDeclared := make(map[string]struct{})
+	childEvalTexts := []string{effectiveQueue}
+	if childSpec != nil {
+		if childPlan, childErr := buildDAGParamPlan(ctx, childSpec); childErr == nil {
+			for _, entry := range childPlan.entries {
+				if entry.Name != "" && !isPositionalName(entry.Name) {
+					childDeclared[entry.Name] = struct{}{}
+				}
+				if trimmed := strings.TrimSpace(entry.Eval); trimmed != "" {
+					childEvalTexts = append(childEvalTexts, trimmed)
+				}
+			}
+			for _, def := range childPlan.paramDefs {
+				if def.Name != "" && !isPositionalName(def.Name) {
+					childDeclared[def.Name] = struct{}{}
+				}
+			}
+			for name := range childPlan.schemaProperties {
+				if name != "" && !isPositionalName(name) {
+					childDeclared[name] = struct{}{}
+				}
+			}
+		}
+	}
+
+	callerPairs, _ := parseOverridePairs(ctx.opts.Parameters, ctx.opts.ParametersList)
+	callerOverridden := make(map[string]struct{}, len(callerPairs))
+	var matchingCallerParams []string
+	for _, pair := range callerPairs {
+		if pair.Name == "" || isPositionalName(pair.Name) {
+			continue
+		}
+		if _, inBase := baseDeclared[pair.Name]; !inBase {
+			continue
+		}
+		if _, inChild := childDeclared[pair.Name]; inChild {
+			continue
+		}
+		callerOverridden[pair.Name] = struct{}{}
+		matchingCallerParams = append(matchingCallerParams, pair.String())
+	}
+
+	skipped := make(map[string]struct{})
+	var unoverriddenEvalNames []string
+	for _, entry := range basePlan.entries {
+		if strings.TrimSpace(entry.Eval) == "" || entry.Name == "" || isPositionalName(entry.Name) {
+			continue
+		}
+		if _, inChild := childDeclared[entry.Name]; inChild {
+			skipped[entry.Name] = struct{}{}
+			continue
+		}
+		if _, inCaller := callerOverridden[entry.Name]; !inCaller {
+			unoverriddenEvalNames = append(unoverriddenEvalNames, entry.Name)
+		}
+	}
+	if len(unoverriddenEvalNames) == 0 {
+		return nil
+	}
+
+	needsBaseEval := false
+	for _, text := range childEvalTexts {
+		if len(cmnvalue.EnvReferenceNames(text)) > 0 {
+			needsBaseEval = true
+			break
+		}
+		for _, name := range unoverriddenEvalNames {
+			if cmnvalue.HasReferenceToPath(text, "params."+name) {
+				needsBaseEval = true
+				break
+			}
+		}
+		if needsBaseEval {
+			break
+		}
+	}
+	if !needsBaseEval {
+		return nil
+	}
+
+	buildOpts.Flags |= buildFlagBaseQueueReadsValues
+	if len(matchingCallerParams) > 0 {
+		buildOpts.ParametersList = QuoteRuntimeParams(matchingCallerParams, nil)
+	}
+	return skipped
 }
 
 func queueReadsValues(ctx buildContext, d *dag) bool {

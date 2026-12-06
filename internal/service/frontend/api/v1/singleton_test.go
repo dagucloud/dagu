@@ -441,4 +441,42 @@ steps:
 		})
 		require.Contains(t, status.ParamsList, "ID=dev-1")
 	})
+
+	t.Run("EvaluatedQueueParamFrozenForStart", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses a POSIX shell snippet")
+		}
+		countFile := filepath.Join(t.TempDir(), "eval-count")
+		evalCmd := fmt.Sprintf("`sh -c 'f=%q; n=0; [ -f \"$f\" ] && n=$(cat \"$f\"); n=$((n+1)); printf %%s $n > \"$f\"; printf dev-%%s $n'`", countFile)
+		evalSpec := fmt.Sprintf(`dates:
+  target_day: -1d
+queue: "bench-${params.ID}"
+params:
+  - name: ID
+    eval: %q
+  - name: DAY
+    eval: "${dates.target_day}"
+steps:
+  - name: s1
+    run: "true"
+`, evalCmd)
+		const evalStartDag = "dyn_q_eval_start_freeze"
+		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: evalStartDag, Spec: &evalSpec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+
+		startSingleton := true
+		resp := server.Client().Post("/api/v1/dags/"+evalStartDag+"/start", api.ExecuteDAGJSONRequestBody{
+			Singleton: &startSingleton,
+		}).ExpectStatus(http.StatusOK).Send(t)
+		var execResp api.ExecuteDAG200JSONResponse
+		resp.Unmarshal(t, &execResp)
+
+		status := waitForDAGRunStatus(t, server, evalStartDag, execResp.DagRunId, 10*time.Second, func(s *ir.DAGRunStatus) bool {
+			return s.Status == ir.Succeeded
+		})
+		countBytes, err := os.ReadFile(countFile)
+		require.NoError(t, err)
+		require.Equal(t, "1", string(countBytes))
+		require.Contains(t, status.ParamsList, "ID=dev-1")
+	})
 }
