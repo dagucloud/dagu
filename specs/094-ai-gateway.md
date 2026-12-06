@@ -2,7 +2,11 @@
 
 ## Status
 
-Not implemented.
+Not implemented, except the dispatch rule of
+[Version Check](#version-check): a DAG that uses a model connection needs
+the consumer `model`, which no worker reports yet, so no worker gets such
+a run. A local run fails the step that uses one, as the Status of
+[Spec 093](093-model-connections.md#status) states.
 
 This spec describes planned behavior. No version of Dagu runs the gateway
 yet, as [Spec 093](093-model-connections.md#status) states for model

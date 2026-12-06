@@ -29,8 +29,17 @@ Implemented so far:
   protocol order or with `protocol_mismatch`; a model step on a
   connection of another provider, and a reference that mixes a model step
   with another consumer, fail; a run on a worker fails with a loopback
-  base URL ([Binding](#binding)). No step names a model connection yet,
-  so no DAG reaches these checks until the step keys land.
+  base URL ([Binding](#binding)).
+- The [Keys](#keys) of `chat.completion`: `with.connection`, a model
+  entry's `connection` and `name`, and `llm.connection` of the DAG, in the
+  order that Keys gives, with the [Errors](#errors) of `dagu validate`
+  for `chat.completion`. Each connection that a chat step uses is a
+  declared connection of Spec 107 with the consumer `chat.completion`, so
+  admission and the editor check it, and the DAG uses the consumer `model`
+  of Spec 094 [Version Check](094-ai-gateway.md#version-check), which no
+  worker reports yet, so no worker gets such a run. A local run fails the
+  step before any model request, naming the step and the connection,
+  since the gateway is not implemented. The step uses no other credential.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts, and fails with
@@ -40,7 +49,8 @@ Implemented so far:
   "Key rejected" and points to Rotate. No gateway reports a 401 yet.
 
 Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the step keys of [Steps](#steps),
+[Models List](#models-list), the step keys of `agent.run` and
+`harness.run`, model requests of a step through its connection,
 [Adapters](#adapters), [Policy](#policy), the gateway of Spec 094,
 `GET /model-choices`, the `ai` [Configuration](#configuration), the CLI,
 and the [User Interface](#user-interface).
@@ -839,5 +849,10 @@ steps:
 `conformance/spec093_model_connections` runs the real binary. It asserts
 that an `http.request` step and a `secrets` entry that name a model
 connection fail admission before the first step, with an error that
-names the connection and holds no key. Each change that implements a
+names the connection and holds no key. It also asserts that `dagu
+validate` takes a `chat.completion` step that names a model connection
+and rejects one that also sets `provider`, that such a step fails
+admission with `protocol_mismatch` on a connection that serves none of
+its protocols, and that in a local run it passes admission and then
+fails before any model request. Each change that implements a
 part of this spec adds its tests here and updates [Status](#status).
