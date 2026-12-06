@@ -467,6 +467,8 @@ type connectionsFixture struct {
 	tokens     *failingTokens
 	audit      *recordingAuditStore
 	dataDir    string
+	// states is the connect engine's store.
+	states *failingStates
 }
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
@@ -495,9 +497,10 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	f := &connectionsFixture{
 		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
+		states: &failingStates{Store: store},
 	}
 	engine, err := connect.New(connect.Config{
-		Store:     store,
+		Store:     f.states,
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
@@ -615,6 +618,21 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 		return "", 0, s.err
 	}
 	return s.Source.Token(ctx, conn, resource, minTTL)
+}
+
+// failingStates is the connection store, whose next token state write
+// fails with err once it is set.
+type failingStates struct {
+	connection.Store
+	err error
+}
+
+func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
+	if err := s.err; err != nil {
+		s.err = nil
+		return nil, err
+	}
+	return s.Store.UpdateTokenState(ctx, conn, fn)
 }
 
 // fakeGoogle is the Google provider with a consent, an identity, probes,

@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -89,7 +90,8 @@ func TestCreateModelConnection(t *testing.T) {
 	requireForbidden(t, err)
 
 	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
-	assert.Contains(t, mustJSON(t, f.audit.entries), "https://gateway.example.com")
+	assert.Contains(t, f.audit.entries[0].Details, `"key_set":true`)
+	assert.Contains(t, f.audit.entries[0].Details, `"origins":{"openai-chat":"https://gateway.example.com"}`)
 	for _, payload := range []string{mustJSON(t, []any{created, got, list}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
 		assert.NotContains(t, payload, testModelPath)
@@ -132,6 +134,9 @@ func TestModelConnectionRefusals(t *testing.T) {
 		Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 	}})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
+	f.createConnection(t, f.admin(), "ops", "google", app.Id)
+	_, err = f.updateModel(manager, "google", &apigen.UpdateConnectionRequest{Key: new(testModelKey)})
+	requireStatus(t, http.StatusBadRequest, err)
 
 	local, err := f.createModel(manager, &apigen.CreateConnectionRequest{Name: "local", Preset: new("ollama"), Grant: new(apigen.CreateConnectionRequestGrantNone)})
 	require.NoError(t, err)
@@ -170,6 +175,7 @@ func TestUpdateModelConnection(t *testing.T) {
 	assert.Equal(t, []string{"anthropic/claude-sonnet-4.6"}, valueOf(kept.AllowedModels))
 	assert.Equal(t, created.KeyUpdatedAt, kept.KeyUpdatedAt)
 	assert.Equal(t, testModelKey, f.storedState(t, "router").ModelCredential.Key)
+	assert.Contains(t, f.audit.entries[len(f.audit.entries)-1].Details, `"key_set":false`)
 
 	moved := &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new("https://proxy.example.com" + testModelPath)}}
 	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: moved})
@@ -194,9 +200,37 @@ func TestUpdateModelConnection(t *testing.T) {
 	assert.Equal(t, "connection_update", last.Action)
 	assert.Contains(t, last.Details, `"previous_origins":{"anthropic-messages":"https://openrouter.ai"`)
 	assert.Contains(t, last.Details, `"origins":{"openai-chat":"https://proxy.example.com"}`)
-	for _, payload := range []string{mustJSON(t, []any{kept, rotated}), mustJSON(t, f.audit.entries)} {
+	assert.Contains(t, last.Details, `"key_set":true`)
+
+	// An empty map resets the connection to every protocol of its preset,
+	// whose base URLs are new to the stored key, so it needs the key again.
+	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: &map[string]apigen.ModelProtocolRequest{}})
+	requireStatus(t, http.StatusBadRequest, err)
+	reset, err := f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: &map[string]apigen.ModelProtocolRequest{}, Key: new(testModelKey2)})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]apigen.ModelProtocol{
+		"anthropic-messages": {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+		"openai-chat":        {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+		"openai-responses":   {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+	}, valueOf(reset.Protocols))
+	for _, payload := range []string{mustJSON(t, []any{kept, rotated, reset}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
 		assert.NotContains(t, payload, testModelKey2)
 		assert.NotContains(t, payload, testModelPath)
 	}
+}
+
+// A create whose key cannot be saved removes the record again, so no
+// connection is left without its key, and records no create.
+func TestCreateModelConnectionRollsBack(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	f.states.err = errors.New("disk full")
+
+	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
+	require.ErrorContains(t, err, "disk full")
+	assert.NotContains(t, err.Error(), testModelKey)
+	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "main"})
+	require.ErrorIs(t, err, connection.ErrNotFound)
+	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
 }
