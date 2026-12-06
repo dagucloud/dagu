@@ -75,9 +75,32 @@ func (s *ServerQueueStore) Admit(ctx context.Context, name string, run queue.Adm
 }
 
 // Release frees the slot run holds in the named queue. Releasing a run that
-// holds none does nothing.
+// holds none does nothing, and so does releasing a run admitted at another
+// time than run.AdmittedAt, unless that is zero: the run was admitted
+// again since.
 func (s *ServerQueueStore) Release(ctx context.Context, name string, run queue.AdmittedRun) error {
-	if _, err := s.deleteQueueRecord(ctx, admittedRecordID(name, run)); err != nil {
+	recordID := admittedRecordID(name, run)
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.col.Get(ctx, recordID)
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !run.AdmittedAt.IsZero() {
+			var payload admittedPayload
+			if err := persis.Decode(rec, &payload); err == nil && !payload.AdmittedAt.Equal(run.AdmittedAt) {
+				return nil
+			}
+		}
+		err = s.col.CompareAndDelete(ctx, rec)
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
 		return fmt.Errorf("queue store: release run %s of %s: %w", run.DAGRun.ID, run.DAGRun.Name, err)
 	}
 	return nil

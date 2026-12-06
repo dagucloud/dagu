@@ -371,6 +371,10 @@ func (p *QueueProcessor) processServerQueue(
 	workerSnapshot *workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
+	if !q.isGlobalQueue() {
+		p.returnUnshared(ctx, queueName)
+		return
+	}
 	holding, err := p.server.occupied(ctx, queueName)
 	occupied := len(holding)
 	if err != nil {
@@ -821,6 +825,35 @@ func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) ([]ir.D
 		}
 	}
 	return refs, nil
+}
+
+// returnUnshared moves the items of a queue config.yaml no longer defines,
+// which a process with an older config.yaml wrote, to their projects' own
+// queues, whose processors take them; the supervisor runs none of them.
+func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
+	items, err := p.queueStore.List(ctx, queueName)
+	if err != nil {
+		logger.Error(ctx, "Failed to read a queue that config.yaml no longer defines", tag.Error(err))
+		return
+	}
+	settled := make(map[string]bool)
+	for _, item := range items {
+		id := itemProject(item)
+		if settled[id] {
+			continue
+		}
+		settled[id] = true
+		processor, presence := p.server.processorOf(id)
+		if presence != unitRunning {
+			continue
+		}
+		if settler, ok := processor.queueStore.(queueSettler); ok {
+			if _, err := settler.SettleQueues(ctx); err != nil {
+				logger.Error(ctx, "Failed to move runs of a queue that config.yaml no longer defines to their project's own queue",
+					slog.String("project", projectLabel(id)), tag.Error(err))
+			}
+		}
+	}
 }
 
 // itemProject returns the ID of the project of an item of the server store.

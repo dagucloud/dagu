@@ -397,3 +397,26 @@ func TestServerQueueFreesSlotOfDeadRun(t *testing.T) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the dead run's slot is free")
 }
+
+// Runs of a queue config.yaml no longer defines, which a process with an
+// older config.yaml wrote to the shared store, go back to their project's
+// own queue rather than being admitted by the supervisor.
+func TestServerQueueReturnsUnsharedItems(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	ref := f.writeRun("weather", "run-1", ir.Queued)
+	// The old config.yaml shared "retired"; this one does not.
+	old := f.server.ForProject("weather", store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "old"))), []string{"retired"})
+	require.NoError(t, old.Enqueue(f.ctx, "retired", queuedomain.QueuePriorityHigh, ref))
+
+	// The supervisor's loop tracks each queue it finds in the shared store.
+	f.supervisor.queues.Store("retired", &queue{maxConcurrency: 1})
+	f.supervisor.ProcessQueueItems(f.ctx, "retired")
+	left, err := f.server.List(f.ctx, "retired")
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	own, err := f.projects["weather"].processor.queueStore.List(f.ctx, "retired")
+	require.NoError(t, err)
+	assert.Len(t, own, 1)
+	assert.Equal(t, ir.Queued, f.status("weather", ref), "the supervisor ran nothing")
+}

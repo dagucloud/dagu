@@ -211,3 +211,23 @@ func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	require.Len(t, shared, 1)
 	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).ProjectID())
 }
+
+// Releasing a run frees only the admission it holds: once the run is
+// admitted again, a late release of the earlier admission keeps the new one.
+func TestServerQueueReleaseKeepsNewerAdmission(t *testing.T) {
+	ctx := context.Background()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "server")))
+	first := queue.AdmittedRun{DAGRun: ir.NewDAGRunRef("etl", "run-1"), AdmittedAt: time.Now().Add(-time.Minute)}
+	_, err := server.Admit(ctx, "shared", first)
+	require.NoError(t, err)
+	require.NoError(t, server.Release(ctx, "shared", first))
+	second := first
+	second.AdmittedAt = time.Now()
+	_, err = server.Admit(ctx, "shared", second)
+	require.NoError(t, err)
+
+	require.NoError(t, server.Release(ctx, "shared", first))
+	admitted, err := server.Admitted(ctx, "shared")
+	require.NoError(t, err)
+	assert.Len(t, admitted, 1, "a late release keeps the newer admission")
+}
