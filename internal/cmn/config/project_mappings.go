@@ -175,8 +175,8 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 				"%s is read as %s until v3.1, gives each group viewer on the default project, and yields "+
 					"to a matched %s; when renaming it to %s, add {project: default, role: viewer} "+
 					"to each group, write each workspace as the name of the project migration made of it "+
-					"(dagu project list shows it), and first check each user in both a mapped group and a group "+
-					"with a %s, since that user then gets the higher of the two",
+					"(dagu project list shows it), and first check each user in a mapped group who also gets a "+
+					"%s, since that user then gets the higher of the two",
 				workspaceKey, projectKey, roles, projectKey, roles))
 		}
 		return true, nil

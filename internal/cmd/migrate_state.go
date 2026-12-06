@@ -111,7 +111,7 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 // in the default project. A fresh install keeps the project default.
 func keepV2ProxyDefault(cfg *config.Config) error {
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
-	if !proxy.DefaultAccessBuiltIn || proxy.DefaultAccessFromWorkspaceKey {
+	if !cfg.Server.Auth.Proxy.Enabled || !proxy.DefaultAccessBuiltIn || proxy.DefaultAccessFromWorkspaceKey {
 		return nil
 	}
 	upgraded, err := migration.UpgradedFromV2(cfg)

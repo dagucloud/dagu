@@ -157,6 +157,7 @@ func TestKeepV2ProxyDefault(t *testing.T) {
 			if tc.v2 {
 				writeRunningV2Run(t, cfg)
 			}
+			cfg.Server.Auth.Proxy.Enabled = true
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn = true
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess = "none"
 			ctx := context.Background()

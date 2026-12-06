@@ -153,7 +153,7 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 			"gives each group viewer on the default project, and yields to a matched "+roles+"; "+
 			"when renaming it to "+prefix+"project_mappings, add {project: default, role: viewer} to each group, "+
 			"write each workspace as the name of the project migration made of it (dagu project list shows it), "+
-			"and first check each user in both a mapped group and a group with a "+roles+", "+
+			"and first check each user in a mapped group who also gets a "+roles+", "+
 			"since that user then gets the higher of the two")
 	}
 	// none keeps a meaning default_project_access: none lacks, so the

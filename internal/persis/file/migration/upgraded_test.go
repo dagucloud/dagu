@@ -54,6 +54,7 @@ func TestUpgradedFromV2(t *testing.T) {
 		// A file that is no record, such as a backup that does not decode
 		// or an empty object, is no state.
 		{name: "StrayRecordFiles", files: []string{"data/users/backup.json", "data/apikeys/old.json"}, want: false},
+		{name: "WorkspaceWithoutID", records: addWorkspaceWithoutID, want: false},
 		// A file placed among the logs is no run record.
 		{name: "LogsOnly", files: []string{"logs/README.md", "logs/etl/status.jsonl"}, want: false},
 		// A placeholder a deployment adds is no record.
@@ -138,4 +139,13 @@ func addWorkspace(t *testing.T, cfg *config.Config) {
 	workspaces, err := persisfile.NewServerStores(cfg).WorkspaceStore()
 	require.NoError(t, err)
 	require.NoError(t, workspaces.Create(context.Background(), workspace.NewWorkspace("billing", "")))
+}
+
+// addWorkspaceWithoutID writes a workspace record with a name and no ID,
+// as a hand-made backup might hold.
+func addWorkspaceWithoutID(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	path := filepath.Join(cfg.Paths.WorkspacesDir, "backup.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{"name":"billing"}`), 0o600))
 }
