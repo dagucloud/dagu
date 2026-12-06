@@ -121,9 +121,9 @@ func TestProjectParam_LibraryStart(t *testing.T) {
 	})
 }
 
-// A library DAG listed through a file symlink inside the library starts,
-// and its run is named after the file, as a library run started from the
-// CLI is.
+// A library DAG listed through a file symlink inside the library starts
+// under the link's name, so its history lists the run and a retry records
+// a new attempt of it.
 func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
@@ -144,8 +144,20 @@ func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var started api.ExecuteDAG200JSONResponse
 	resp.Unmarshal(t, &started)
-	waitProjectRun(t, server, token, "default&library=true", "nested", started.DagRunId, func(details api.DAGRunDetails) bool {
-		return details.Status == api.Status(ir.Succeeded)
+	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
+	first := waitProjectRun(t, server, token, "default&library=true", "alias", started.DagRunId, succeeded)
+	require.NotNil(t, first.AttemptId)
+
+	var history api.GetDAGDAGRunHistory200JSONResponse
+	server.Client().Get("/api/v1/dags/alias/dag-runs?library=true").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &history)
+	require.Len(t, history.DagRuns, 1)
+	assert.Equal(t, started.DagRunId, history.DagRuns[0].DagRunId)
+
+	server.Client().Post("/api/v1/dag-runs/alias/"+started.DagRunId+"/retry?library=true", api.RetryDAGRunJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	waitProjectRun(t, server, token, "default&library=true", "alias", started.DagRunId, func(details api.DAGRunDetails) bool {
+		return succeeded(details) && details.AttemptId != nil && *details.AttemptId != *first.AttemptId
 	})
 }
 

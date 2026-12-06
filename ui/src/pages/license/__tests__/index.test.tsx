@@ -1280,7 +1280,9 @@ describe('LicensePage', () => {
       expect(del).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
       });
-      expect(connectButton()).toBeVisible();
+      // The offer returns once the cancel's response arrives, after the
+      // click resolves.
+      await waitFor(() => expect(connectButton()).toBeVisible());
     });
 
     it('keeps waiting when the cancel does not reach the server', async () => {

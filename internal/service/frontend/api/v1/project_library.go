@@ -34,8 +34,10 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 	}
 	scope, _ := projectScopeFrom(ctx)
 	if dags, ok := a.projectDAGs(scope.Project); ok {
+		// The project's lookup falls back to the library, whose files are
+		// no project DAG.
 		own, err := dags.GetMetadata(ctx, name)
-		if err == nil && !sameDAGFile(own.Location, dag.Location) {
+		if err == nil && !sameDAGFile(own.Location, dag.Location) && !a.inLibraryDir(own.Location) {
 			return &Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
@@ -115,23 +117,39 @@ func (a *API) libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, da
 }
 
 // loadLibraryFile loads the library DAG file at path, a file in the
-// library once symbolic links resolve.
+// library once the symbolic links of its directories resolve. A file
+// symlink keeps its own name, as a run process names the DAG after it.
 func (a *API) loadLibraryFile(ctx context.Context, path string) (*ir.DAG, error) {
 	library, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	rel, err := filepath.Rel(library, resolved)
+	rel, err := filepath.Rel(library, filepath.Join(dir, filepath.Base(path)))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, fmt.Errorf("%s is outside the library %s", path, a.config.Paths.AltDAGsDir)
 	}
 	// A path relative to the library names the file, whatever discovery
 	// lists.
 	return a.dagRepository.GetDetails(ctx, "./"+filepath.ToSlash(rel), persis.DAGLoadOptions{AllowBuildErrors: true})
+}
+
+// inLibraryDir reports whether the file at path lies in the library once
+// symbolic links resolve.
+func (a *API) inLibraryDir(path string) bool {
+	library, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
+	if err != nil {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(library, resolved)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // errLibraryRename refuses a start of the library DAG called name under
@@ -156,25 +174,37 @@ func errLibraryOnWorker(name string) *Error {
 	}
 }
 
-// libraryDAGByFile returns dag, a library DAG, as its file loads by path.
-// A library DAG reached through a file symlink is named after the link,
-// while a library run, started or retried, loads the file the link names
-// and takes its name from it; the API addresses the run by that name.
-func (a *API) libraryDAGByFile(ctx context.Context, dag *ir.DAG) (*ir.DAG, error) {
+// libraryDAGByLink returns dag, a library DAG, located at the file symlink
+// in the library that it is listed by, when it is listed by one. A run
+// process names a DAG after the path it is given, so a library run started
+// from the link keeps the name the library lists, and its retries, which
+// read the run's location, reach it.
+func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error) {
 	if !inLibraryScope(ctx) || dag.Location == "" ||
 		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == dag.Name {
 		return dag, nil
 	}
-	byFile, err := a.loadLibraryFile(ctx, dag.Location)
-	if err != nil {
-		return nil, &Error{
-			HTTPStatus: http.StatusConflict,
-			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("library DAG %s links to %s, which does not load from the library (%v): "+
-				"point the link at a DAG file in the library", dag.Name, dag.Location, err),
+	var link string
+	err := filepath.WalkDir(a.config.Paths.AltDAGsDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || link != "" || entry.Type()&os.ModeSymlink == 0 ||
+			fileutil.TrimYAMLFileExtension(entry.Name()) != dag.Name || !fileutil.IsYAMLFile(path) {
+			return nil
 		}
+		if sameDAGFile(path, dag.Location) {
+			link = path
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
 	}
-	return byFile, nil
+	if link == "" {
+		// The file names the DAG itself, by a name field.
+		return dag, nil
+	}
+	linked := *dag
+	linked.Location = link
+	return &linked, nil
 }
 
 // sameDAGFile reports whether two DAG file paths name one file.
