@@ -6,6 +6,7 @@ package connection
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
@@ -43,10 +44,38 @@ const (
 	maxModelIDBytes = 256
 )
 
-// ErrModelConnection refuses a model connection to every consumer but a
-// model step: no step, secrets entry, mail account, or route receives its
-// key or a token of it.
-var ErrModelConnection = errors.New("a model connection serves only model steps")
+// The model consumers of Spec 093 "Choosing the Protocol": the steps and
+// CLIs that send model requests through a model connection.
+const (
+	ConsumerChatCompletion = "chat.completion"
+	ConsumerClaude         = "claude"
+	ConsumerCodex          = "codex"
+	ConsumerOpenCode       = "opencode"
+	ConsumerPi             = "pi"
+)
+
+// consumerProtocols are the protocols that each model consumer accepts, in
+// the order it prefers them.
+var consumerProtocols = map[string][]Protocol{
+	ConsumerChatCompletion: {ProtocolAnthropicMessages, ProtocolOpenAIChat},
+	ConsumerClaude:         {ProtocolAnthropicMessages},
+	ConsumerCodex:          {ProtocolOpenAIResponses},
+	ConsumerOpenCode:       {ProtocolAnthropicMessages, ProtocolOpenAIChat},
+	ConsumerPi:             {ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChat},
+}
+
+var (
+	// ErrModelConnection refuses a model connection to every consumer but a
+	// model step: no step, secrets entry, mail account, or route receives
+	// its key or a token of it.
+	ErrModelConnection = errors.New("a model connection serves only model steps")
+	// ErrNotModelConnection refuses a connection of another provider to a
+	// model consumer.
+	ErrNotModelConnection = errors.New("a model step needs a model connection")
+	// ErrProtocolMismatch reports a model connection that serves none of
+	// its consumer's protocols: protocol_mismatch.
+	ErrProtocolMismatch = errors.New("protocol_mismatch")
+)
 
 // ModelSettings are the fields of a model connection that its record
 // holds. Its key and full base URLs are in its ModelCredential.
@@ -154,6 +183,86 @@ func ModelProtocols(endpoints map[Protocol]ModelEndpoint) map[Protocol]ModelProt
 		protocols[protocol] = ModelProtocol{Origin: urlOrigin(e.BaseURL), Auth: e.Auth}
 	}
 	return protocols
+}
+
+// ProtocolFor returns the protocol that consumer, a model consumer, uses on
+// c: the first of the consumer's protocols that c serves (Spec 093
+// "Choosing the Protocol"). It fails with ErrNotModelConnection when c is
+// not a model connection, and with ErrProtocolMismatch when c serves none
+// of the consumer's protocols.
+func (c *Connection) ProtocolFor(consumer string) (Protocol, error) {
+	accepted, ok := consumerProtocols[consumer]
+	if !ok {
+		return "", fmt.Errorf("connection %q: %s is not a model consumer", c.Name, consumer)
+	}
+	if !c.Provider.HoldsModelKey() || c.Model == nil {
+		return "", fmt.Errorf("connection %q: %w, not a %s connection (%s)", c.Name, ErrNotModelConnection, c.Provider, consumer)
+	}
+	for _, protocol := range accepted {
+		if _, ok := c.Model.Protocols[protocol]; ok {
+			return protocol, nil
+		}
+	}
+	served := slices.Sorted(maps.Keys(c.Model.Protocols))
+	return "", &protocolMismatchError{text: fmt.Sprintf("%s cannot use connection %q: it serves %s, and %s needs %s",
+		consumer, c.Name, joinProtocols(served, " and "), consumer, joinProtocols(accepted, " or "))}
+}
+
+// protocolMismatchError is an ErrProtocolMismatch with the text of Spec
+// 093 "Errors".
+type protocolMismatchError struct{ text string }
+
+func (e *protocolMismatchError) Error() string { return e.text }
+
+func (e *protocolMismatchError) Is(target error) bool { return target == ErrProtocolMismatch }
+
+func joinProtocols(protocols []Protocol, sep string) string {
+	names := make([]string, len(protocols))
+	for i, protocol := range protocols {
+		names[i] = string(protocol)
+	}
+	return strings.Join(names, sep)
+}
+
+// admitConsumers reports why consumers may not use c. A model connection
+// takes only model consumers, at least one, each of which needs a
+// protocol that c serves. A connection of another provider takes no model
+// consumer. So a reference that mixes a model consumer with another one
+// fails on every connection.
+func (c *Connection) admitConsumers(consumers []string) error {
+	model := c.Provider.HoldsModelKey()
+	if model && len(consumers) == 0 {
+		return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
+	}
+	for _, consumer := range consumers {
+		_, modelConsumer := consumerProtocols[consumer]
+		switch {
+		case model && !modelConsumer:
+			return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
+		case modelConsumer:
+			if _, err := c.ProtocolFor(consumer); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AdmitOnWorker reports why a run on a worker may not use c: a model
+// connection whose base URL is a loopback address, which names the Dagu
+// host and not the worker (Spec 093 "Binding"). It checks only what Admit
+// leaves out.
+func (c *Connection) AdmitOnWorker() error {
+	if c.Model == nil {
+		return nil
+	}
+	for _, protocol := range slices.Sorted(maps.Keys(c.Model.Protocols)) {
+		origin := c.Model.Protocols[protocol].Origin
+		if u, err := url.Parse(origin); err == nil && isLoopback(u.Hostname()) {
+			return fmt.Errorf("connection %q: the base URL of %s, %s, is a loopback address, which a run on a worker cannot use", c.Name, protocol, origin)
+		}
+	}
+	return nil
 }
 
 // validateModel reports whether c fits the provider model: it has the grant

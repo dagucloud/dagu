@@ -93,7 +93,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		if field.consumer == spec.ConnectionConsumerMail {
 			continue
 		}
-		if err := conn.Admit(ctx, a.connectionStore, field.ref.Servers, field.ref.Origins); err != nil {
+		if err := conn.Admit(ctx, a.connectionStore, []string{field.consumer}, field.ref.Servers, field.ref.Origins); err != nil {
 			issues = append(issues, connectionIssue(&field, err.Error()))
 		}
 	}
