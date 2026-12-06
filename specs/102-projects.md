@@ -738,6 +738,8 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 - Library DAGs are not listed among a project's DAGs and are not scheduled.
   Validation warns when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every project.
+  Through the API, the request names a project the caller can see, since
+  a project the caller cannot see gets `404` on every path.
 - Only admins change library DAGs through Dagu.
 
 ### Lifecycle

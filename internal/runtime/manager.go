@@ -574,8 +574,8 @@ func (m *Manager) currentStatusAt(dagRunID string, addrs ...string) (*ir.DAGRunS
 // own, then those of earlier versions, which named no data directory.
 func (m *Manager) dagSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []string {
 	addrs := []string{m.SocketAddr(dagRun)}
-	// Earlier versions served the default project only.
-	if m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
+	// Earlier versions served the default project's own runs only.
+	if m.library || m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
 		return addrs
 	}
 	addrs = append(addrs, sock.LegacyAddr(dagRun.Name, dagRun.ID))

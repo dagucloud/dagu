@@ -235,6 +235,17 @@ func TestManager(t *testing.T) {
 			require.Error(t, err, "the project's Manager does not reach the library run of %s", name)
 			stopSocket()
 		}
+
+		// No earlier version kept library runs apart, so a library Manager
+		// never falls back to the address of one, which another install's
+		// run may hold.
+		library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+			runtime.WithManagerProject("default"), runtime.WithManagerLibrary())
+		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
+		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
+		defer stopLegacy()
+		_, err := library.GetCurrentStatus(ctx, dag.DAG, dagRunID)
+		require.Error(t, err, "a library Manager does not reach an earlier version's address")
 	})
 	t.Run("GetCurrentStatusSkipsStaleCanonicalSocket", func(t *testing.T) {
 		t.Parallel()
