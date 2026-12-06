@@ -113,20 +113,23 @@ func searchProjects[T any](
 	for first := start; first < len(visible); first += projectSearchBatch {
 		last := min(first+projectSearchBatch, len(visible))
 		batchLimit := max(limit-len(result.items), 1)
-		pages, err := searchProjectBatch(ctx, a, visible[first:last], func(j int) string { return cursorOf(first + j) }, batchLimit, search)
-		if err != nil {
-			return projectSearchPage[T]{}, err
-		}
+		pages, errs := searchProjectBatch(ctx, a, visible[first:last], func(j int) string { return cursorOf(first + j) }, batchLimit, search)
 		for j, page := range pages {
 			i := first + j
 			room := limit - len(result.items)
 			if room == 0 {
-				if len(page.items) > 0 {
+				// A full page ends before this project. The next page starts
+				// in it and reports its failure, if it fails again.
+				if len(page.items) > 0 || errs[j] != nil {
 					result.hasMore, result.next = true, nextCursor(i, cursorOf(i))
 					return result, nil
 				}
 				continue
 			}
+			if errs[j] != nil {
+				return projectSearchPage[T]{}, errs[j]
+			}
+			var err error
 			if len(page.items) > room {
 				// Read the project again for exactly room results, so
 				// that its own cursor resumes after the last one kept.
@@ -170,7 +173,8 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 }
 
 // searchProjectBatch searches each project of batch at once, from the
-// cursor that cursorOf gives for its index in batch.
+// cursor that cursorOf gives for its index in batch, and returns each
+// project's page and error at its index.
 func searchProjectBatch[T any](
 	ctx context.Context,
 	a *API,
@@ -178,7 +182,7 @@ func searchProjectBatch[T any](
 	cursorOf func(int) string,
 	limit int,
 	search projectSearch[T],
-) ([]projectSearchPage[T], error) {
+) ([]projectSearchPage[T], []error) {
 	pages := make([]projectSearchPage[T], len(batch))
 	errs := make([]error, len(batch))
 	var wg sync.WaitGroup
@@ -188,12 +192,7 @@ func searchProjectBatch[T any](
 		})
 	}
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
-	}
-	return pages, nil
+	return pages, errs
 }
 
 // searchProject searches the project of access. A project being deleted,
