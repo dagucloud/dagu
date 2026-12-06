@@ -97,6 +97,19 @@ func (f *serverQueueFixture) writeRun(id, runID string, status ir.Status) ir.DAG
 	return ir.NewDAGRunRef(f.dag.Name, runID)
 }
 
+// liveProcess gives the run of project id a live process heartbeat until
+// the test ends or the returned handle stops.
+func (f *serverQueueFixture) liveProcess(id string, ref ir.DAGRunRef) proc.ProcHandle {
+	f.t.Helper()
+	handle, err := f.projects[id].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1",
+		RootName: ref.Name, RootDAGRunID: ref.ID,
+	})
+	require.NoError(f.t, err)
+	f.t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	return handle
+}
+
 func (f *serverQueueFixture) setStatus(id string, ref ir.DAGRunRef, status ir.Status) {
 	f.t.Helper()
 	attempt, err := f.projects[id].runs.FindAttempt(f.ctx, ref)
@@ -133,6 +146,7 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	running := f.writeRun("weather", "run-1", ir.Running)
+	f.liveProcess("weather", running)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -188,11 +202,7 @@ func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
-	handle, err := f.projects["weather"].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
-		StartedAt: time.Now().Unix(), Name: launching.Name, DAGRunID: launching.ID, AttemptID: "attempt-1",
-		RootName: launching.Name, RootDAGRunID: launching.ID,
-	})
-	require.NoError(t, err)
+	handle := f.liveProcess("weather", launching)
 	waiting := f.writeRun("", "run-2", ir.Queued)
 	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
@@ -295,12 +305,7 @@ func TestSchedulerAdoptsRunningRuns(t *testing.T) {
 	f := newServerQueueFixture(t, 1)
 	weather := f.projects["weather"]
 	ref := f.writeRun("weather", "run-1", ir.Running)
-	handle, err := weather.procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
-		StartedAt: time.Now().Unix(), Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1",
-		RootName: ref.Name, RootDAGRunID: ref.ID,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	f.liveProcess("weather", ref)
 	s := &Scheduler{
 		procRepository: weather.procs,
 		sharedQueues:   f.server,
@@ -374,4 +379,20 @@ func TestServerQueueHoldsHandedOffSlot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, holding, "a run that ended frees its slot at once")
 	assert.Empty(t, f.admitted())
+}
+
+// A run that reads as running with no live process and no worker lease,
+// whose process died with no zombie detector to fail it, holds no slot.
+func TestServerQueueFreesSlotOfDeadRun(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	dead := f.writeRun("weather", "run-1", ir.Running)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: dead})
+	require.NoError(t, err)
+	require.True(t, ok)
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Failed, f.status("", waiting), "the dead run's slot is free")
 }

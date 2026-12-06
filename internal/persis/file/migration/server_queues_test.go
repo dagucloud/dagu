@@ -273,3 +273,42 @@ func TestServerQueuesPlannerSharedRunAcrossMigrated(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{created[0].ID, created[1].ID}, projects)
 }
+
+// With queues off, no queue is shared: a migrated project's item left in
+// the default project's queue moves to the project's own queue.
+func TestServerQueuesPlannerQueuesOff(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	billing, err := registry.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	server := persisfile.NewServerStores(cfg)
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, billing, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	dag := &ir.DAG{Name: "invoices", Queue: "shared"}
+	run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, run.Open(ctx))
+	st := ir.InitialStatus(dag)
+	st.Status, st.DAGRunID = ir.Queued, "run-1"
+	require.NoError(t, run.Write(ctx, st))
+	require.NoError(t, run.Close(ctx))
+	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	require.NoError(t, err)
+	local := store.NewQueueStore(persisfile.NewProjectBackend(paths).Collection(persis.CollectionQueue))
+	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("invoices", "run-1")))
+
+	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, mustItems(t, local))
+	billingPaths, err := persisfile.ProjectStorePaths(cfg, billing.Name)
+	require.NoError(t, err)
+	billingQueues := store.NewQueueStore(persisfile.NewProjectBackend(billingPaths).Collection(persis.CollectionQueue))
+	assert.Len(t, mustItems(t, billingQueues), 1)
+	shared, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	assert.Empty(t, shared)
+}

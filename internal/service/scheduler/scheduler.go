@@ -175,6 +175,9 @@ type Scheduler struct {
 	// sharedQueues holds the queues defined in config.yaml, which every
 	// project shares; nil while projects are off.
 	sharedQueues *store.ServerQueueStore
+	// stopRetries, in a unit, closes when the units stop, which ends the
+	// retries of a unit that is still starting.
+	stopRetries <-chan struct{}
 	// dirless reports a unit built for a project found with no DAG
 	// directory, which therefore reads no DAG.
 	dirless bool

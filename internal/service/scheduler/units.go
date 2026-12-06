@@ -122,6 +122,9 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.SetAdmission(s.admission)
 	unit.queueProcessor.sharedElsewhere = s.serverQueues != nil
 	unit.sharedQueues = s.sharedQueues
+	if s.units != nil {
+		unit.stopRetries = s.units.quit
+	}
 	return unit, nil
 }
 

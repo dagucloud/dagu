@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -29,14 +30,15 @@ import (
 // queues defined in config.yaml from each project's own queues, where
 // earlier versions left them, into the server-wide store, each as a run of
 // the project that holds its run. The default project's items may be runs
-// that a workspace's migration moved into another project. It writes while planning, each write
-// after held confirms the lock, and removes an item only once the server
-// store has it, so a killed attempt resumes with the same result. An item
-// whose run no project holds stays where it is, and is logged with its
-// file and why.
+// that a workspace's migration moved into another project; with queues
+// off, no queue is shared, and those move to that project's own queue. It
+// writes while planning, each write after held confirms the lock, and
+// removes an item only once its destination has it, so a killed attempt
+// resumes with the same result. An item whose run no project holds stays
+// where it is, and is logged with its file and why.
 func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		if !cfg.ProjectsEnabled || !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
+		if !cfg.ProjectsEnabled || len(cfg.Queues.Config) == 0 {
 			return nil, nil
 		}
 		server := persisfile.NewServerStores(cfg)
@@ -49,13 +51,24 @@ func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Con
 		// item of a run ID that projects share goes to one that has none.
 		fromDefault := slices.DeleteFunc(slices.Clone(owners), func(o runOwner) bool { return o.id != "" && !o.migrated })
 		sources := slices.Concat(owners[1:], owners[:1])
-		for _, from := range sources {
-			candidates := []runOwner{from}
-			if from.id == "" {
-				candidates = fromDefault
+		for _, q := range cfg.Queues.Config {
+			dest := queueDest{shared: cfg.Queues.Enabled, server: server.QueueStore}
+			// Copies an earlier, killed attempt made; those this attempt
+			// makes are told apart from them.
+			if dest.shared {
+				if dest.copied, err = copiesOf(ctx, server.QueueStore, q.Name); err != nil {
+					return nil, err
+				}
 			}
-			for _, q := range cfg.Queues.Config {
-				if err := moveServerQueue(ctx, q.Name, from, server.QueueStore, candidates, held); err != nil {
+			for _, from := range sources {
+				candidates := []runOwner{from}
+				if from.id == "" {
+					candidates = fromDefault
+				} else if !dest.shared {
+					// Unshared, a project's own items are where they belong.
+					continue
+				}
+				if err := moveServerQueue(ctx, q.Name, from, dest, candidates, held); err != nil {
 					return nil, fmt.Errorf("move the items of queue %s of project %s: %w", q.Name, from.name, err)
 				}
 			}
@@ -71,13 +84,55 @@ type runOwner struct {
 	id       string
 	name     string
 	migrated bool
-	runs     *persis.DAGRunRepository
+	// runs opens the project's run store, once, when an item's run is
+	// looked up, so a migration with no item to move opens none.
+	runs func() (*persis.DAGRunRepository, error)
+	// own holds the project's own queues; queues is its QueueStore.
+	own      *store.ServerQueueStore
 	queues   *store.QueueStore
 	queueDir string
 }
 
-// openRunOwners opens the run stores and own queues of every project, the
-// default project first.
+// queueDest is where the items of a queue move.
+type queueDest struct {
+	// shared reports that queues are on, so the items move to server, each
+	// recording its project; else each moves to its project's own queue.
+	shared bool
+	server *store.ServerQueueStore
+	// copied holds, by copyKey, the project of each copy in server that an
+	// earlier attempt made.
+	copied map[string]string
+}
+
+// to returns the store an item of owner's run moves to and the project it
+// records there, or false when the item is there already.
+func (d queueDest) to(from, owner *runOwner) (*store.ServerQueueStore, string, bool) {
+	if d.shared {
+		return d.server, owner.id, true
+	}
+	return owner.own, "", owner.id != from.id
+}
+
+// copiesOf returns, by copyKey, the project of each item in the queue name
+// of server.
+func copiesOf(ctx context.Context, server *store.ServerQueueStore, name string) (map[string]string, error) {
+	items, err := server.List(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	copied := make(map[string]string, len(items))
+	for _, item := range items {
+		ref, err := item.Data()
+		p, ok := item.(queue.ProjectItem)
+		if err == nil && ok {
+			copied[copyKey(item, *ref)] = p.ProjectID()
+		}
+	}
+	return copied, nil
+}
+
+// openRunOwners opens the own queues of every project, the default project
+// first.
 func openRunOwners(ctx context.Context, cfg *config.Config, server *persisfile.ServerStores) ([]runOwner, error) {
 	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
@@ -92,14 +147,21 @@ func openRunOwners(ctx context.Context, cfg *config.Config, server *persisfile.S
 			continue
 		}
 		isDefault := strings.EqualFold(p.Name, project.DefaultName)
-		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+		paths, err := persisfile.ProjectStorePaths(cfg, p.Name)
 		if err != nil {
-			return nil, fmt.Errorf("open the runs of project %s: %w", p.Name, err)
+			return nil, fmt.Errorf("find the queues of project %s: %w", p.Name, err)
 		}
+		own := store.NewServerQueueStore(persisfile.NewProjectBackend(paths).Collection(persis.CollectionQueue))
 		owner := runOwner{
-			id: p.ID, name: p.Name, migrated: p.MigratedFrom != "", runs: stores.DAGRunRepository,
-			queues:   store.NewQueueStore(persisfile.NewProjectBackend(stores.Paths).Collection(persis.CollectionQueue)),
-			queueDir: stores.Paths.QueueDir,
+			id: p.ID, name: p.Name, migrated: p.MigratedFrom != "",
+			runs: sync.OnceValues(func() (*persis.DAGRunRepository, error) {
+				stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+				if err != nil {
+					return nil, fmt.Errorf("open the runs of project %s: %w", p.Name, err)
+				}
+				return stores.DAGRunRepository, nil
+			}),
+			own: own, queues: own.QueueStore, queueDir: paths.QueueDir,
 		}
 		if isDefault {
 			owner.id = ""
@@ -119,14 +181,15 @@ func openRunOwners(ctx context.Context, cfg *config.Config, server *persisfile.S
 }
 
 // moveServerQueue moves the items of the queue name in from's own queues,
-// oldest first, each to the candidate that holds its run. A run that more
-// than one candidate holds queued, which a migrated project's shared run
-// IDs allow, gives its items to those projects in turn.
+// oldest first, each to where dest puts the candidate that holds its run.
+// A run that more than one candidate holds queued, which a migrated
+// project's shared run IDs allow, gives its items to those projects in
+// turn.
 func moveServerQueue(
 	ctx context.Context,
 	name string,
 	from runOwner,
-	server *store.ServerQueueStore,
+	dest queueDest,
 	candidates []runOwner,
 	held func() error,
 ) error {
@@ -134,27 +197,25 @@ func moveServerQueue(
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	// The items an earlier, killed attempt moved count as given, so a
-	// resumed attempt gives a shared run's next item to the next project,
-	// and an item it copied but did not remove is only removed.
+	// The items already moved count as given, so a shared run's next item
+	// goes to the next project.
 	given := make(map[ir.DAGRunRef]map[string]bool)
-	// copied holds, by copyKey, the project of each item's copy.
-	copied := make(map[string]string)
-	moved, err := server.List(ctx, name)
-	if err != nil {
-		return err
-	}
-	for _, item := range moved {
-		ref, err := item.Data()
-		p, ok := item.(queue.ProjectItem)
-		if err != nil || !ok {
-			continue
+	if dest.shared {
+		moved, err := dest.server.List(ctx, name)
+		if err != nil {
+			return err
 		}
-		if given[*ref] == nil {
-			given[*ref] = make(map[string]bool)
+		for _, item := range moved {
+			ref, err := item.Data()
+			p, ok := item.(queue.ProjectItem)
+			if err != nil || !ok {
+				continue
+			}
+			if given[*ref] == nil {
+				given[*ref] = make(map[string]bool)
+			}
+			given[*ref][p.ProjectID()] = true
 		}
-		given[*ref][p.ProjectID()] = true
-		copied[copyKey(item, *ref)] = p.ProjectID()
 	}
 	for _, item := range items {
 		file := filepath.Join(from.queueDir, name, item.ID()+".json")
@@ -164,10 +225,13 @@ func moveServerQueue(
 				tag.Queue(name), slog.String("project", from.name), tag.File(file), tag.Error(err))
 			continue
 		}
-		if project, ok := copied[copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
-			// Restoring the copy again indexes it, in case the killed
-			// attempt stopped before it did.
-			if _, err := server.Restore(ctx, name, item, project); err != nil {
+		if project, ok := dest.copied[copyKey(item, *ref)]; ok && slices.ContainsFunc(candidates, func(o runOwner) bool { return o.id == project }) {
+			// An earlier attempt copied it; restoring the copy again
+			// indexes it, in case that attempt stopped before it did.
+			if err := held(); err != nil {
+				return err
+			}
+			if _, err := dest.server.Restore(ctx, name, item, project); err != nil {
 				return fmt.Errorf("move %s: %w", file, err)
 			}
 			if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
@@ -188,10 +252,14 @@ func moveServerQueue(
 			given[*ref] = make(map[string]bool)
 		}
 		given[*ref][owner.id] = true
+		to, project, move := dest.to(&from, owner)
+		if !move {
+			continue
+		}
 		if err := held(); err != nil {
 			return err
 		}
-		if _, err := server.Restore(ctx, name, item, owner.id); err != nil {
+		if _, err := to.Restore(ctx, name, item, project); err != nil {
 			return fmt.Errorf("move %s: %w", file, err)
 		}
 		if _, err := from.queues.DeleteByItemIDs(ctx, name, []string{item.ID()}); err != nil {
@@ -221,7 +289,11 @@ func ownerOf(ctx context.Context, queueName string, item queue.QueuedItemData, r
 	var holder *runOwner
 	for i := range owners {
 		owner := &owners[i]
-		attempt, err := owner.runs.FindAttempt(ctx, ref)
+		runs, err := owner.runs()
+		if err != nil {
+			return nil, err
+		}
+		attempt, err := runs.FindAttempt(ctx, ref)
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 			continue
 		}

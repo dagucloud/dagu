@@ -178,7 +178,10 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	}
 	if status.Status == ir.Running {
-		return false
+		// A run whose process died keeps reading as running until the
+		// zombie detector fails it, which a scheduler may not run. With no
+		// live process and no fresh worker lease, it holds no slot.
+		return !a.runLive(ctx, processor, queueName, run, attempt, status)
 	}
 	if status.Status != ir.Queued {
 		return true
@@ -208,6 +211,26 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	}
 	return !pending
+}
+
+// runLive reports whether run, which reads as running, has a live process
+// or a fresh worker lease. A check that fails counts as live.
+func (a *serverAdmission) runLive(
+	ctx context.Context,
+	processor *QueueProcessor,
+	queueName string,
+	run queuedomain.AdmittedRun,
+	attempt dagrun.Attempt,
+	status *ir.DAGRunStatus,
+) bool {
+	if processor.procRepository != nil {
+		alive, err := processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
+		if err != nil || alive {
+			return true
+		}
+	}
+	leased, err := processor.newQueueDispatcher().hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
+	return err != nil || leased
 }
 
 // runFinished reports whether runs reads ref as gone or ended: neither
@@ -729,6 +752,8 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.quit:
+			return
+		case <-s.stopRetries:
 			return
 		case <-time.After(wait):
 		}
