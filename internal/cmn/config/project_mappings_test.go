@@ -146,7 +146,9 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 	require.True(t, oidc.DefaultAccessFromWorkspaceKey)
 	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
-		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
+		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1, "+
+			"and gives each group viewer on the default project; when renaming it to "+prefix+"project_mappings, "+
+			"add {project: default, role: viewer} to each group")
 	}
 	// none keeps a meaning default_project_access: none lacks, so the
 	// warning says to keep it; another value is renamed as it is.

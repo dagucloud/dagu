@@ -165,8 +165,12 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		// The default access key's warning depends on its value; the
 		// caller adds it.
 		if !strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
-			aliases.warnings = append(aliases.warnings,
-				fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
+			// Each group also gets viewer on the default project, which a
+			// renamed mapping must list itself.
+			aliases.warnings = append(aliases.warnings, fmt.Sprintf(
+				"%s is read as %s until v3.1, and gives each group viewer on the default project; "+
+					"when renaming it to %s, add {project: default, role: viewer} to each group",
+				workspaceKey, projectKey, projectKey))
 		}
 		return true, nil
 	}

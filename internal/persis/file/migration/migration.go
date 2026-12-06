@@ -730,32 +730,43 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 // workspace, which a fresh install creates only after migration. An empty
 // directory is no state.
 func (m *Migrator) heldV2State(plan planFile) (bool, error) {
-	dirs := slices.Clone(m.recordDirs)
-	for _, mv := range plan.Moves {
-		dirs = append(dirs, mv.From, mv.To)
-	}
-	for _, dir := range dirs {
+	for _, dir := range m.recordDirs {
 		if dir == "" {
 			continue
 		}
-		found, err := holdsFile(dir)
+		// A record is a JSON file; anything else a deployment put there,
+		// such as a README, is not.
+		records, err := filepath.Glob(filepath.Join(globEscape(dir), "*.json"))
 		if err != nil {
-			return false, fmt.Errorf("check for v2 state in %s: %w", dir, err)
+			return false, err
 		}
-		if found {
+		if slices.ContainsFunc(records, func(path string) bool { return !strings.HasPrefix(filepath.Base(path), ".") }) {
 			return true, nil
 		}
 	}
+	for _, mv := range plan.Moves {
+		for _, path := range []string{mv.From, mv.To} {
+			if found, err := holdsFile(path); err != nil || found {
+				return found, err
+			}
+		}
+	}
 	return false, nil
+}
+
+// globEscape returns path as a pattern that matches path alone.
+func globEscape(path string) string {
+	return strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]").Replace(path)
 }
 
 // errFileFound stops a walk at the first file.
 var errFileFound = errors.New("file found")
 
 // holdsFile reports whether path is a file that is not hidden, or a
-// directory with one somewhere under it. A link counts as what it leads to. A directory that
-// cannot be read, or a dangling link, counts as holding nothing, so the
-// check never stops a migration that would move them.
+// directory with one somewhere under it. A link counts as what it leads
+// to. A directory that cannot be read, or a dangling link, counts as
+// holding nothing, so the check never stops a migration that would move
+// them.
 func holdsFile(path string) (bool, error) {
 	return holdsFileIn(path, make(map[string]bool))
 }
