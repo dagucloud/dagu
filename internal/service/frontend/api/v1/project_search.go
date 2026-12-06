@@ -46,7 +46,9 @@ type projectSearchCursor struct {
 	Version int    `json:"v"`
 	Scope   string `json:"s"`
 	Project string `json:"p"`
-	Cursor  string `json:"c,omitempty"`
+	// One reports a search of the project alone, which names it.
+	One    bool   `json:"o,omitempty"`
+	Cursor string `json:"c,omitempty"`
 }
 
 // projectSearchPage is one page of search results.
@@ -159,6 +161,14 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 	if err != nil {
 		return 0, "", err
 	}
+	if cursor.One {
+		return 0, "", &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("this cursor continues a search of project %s alone: send project=%s, or start the search again without cursor",
+				cursor.Project, cursor.Project),
+		}
+	}
 	for i, access := range visible {
 		if strings.EqualFold(access.Project.Name, cursor.Project) {
 			return i, cursor.Cursor, nil
@@ -206,6 +216,7 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 			Version: projectSearchCursorVersion,
 			Scope:   scope,
 			Project: access.Project.Name,
+			One:     true,
 			Cursor:  *next,
 		}))
 	}
@@ -215,6 +226,13 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 	cursor, err := decodeProjectSearchCursor(scope, raw)
 	if err != nil {
 		return "", nil, err
+	}
+	if !cursor.One {
+		return "", nil, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "this cursor continues a search of every project you can see: send the request without project, or start the search again without cursor",
+		}
 	}
 	if !strings.EqualFold(cursor.Project, access.Project.Name) {
 		return "", nil, &Error{

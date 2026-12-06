@@ -3560,6 +3560,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		RetryPath:           retryPath,
 		TriggerActor:        triggerActorFromContext(ctx),
 	})
+	if err := libraryRetryTarget(ctx, &spec, prepared); err != nil {
+		return retryDAGRunResult{}, err
+	}
 	spec.Env = append(spec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
 	if err := launcher.Start(ctx, spec); err != nil {
 		return retryDAGRunResult{}, fmt.Errorf("error retrying DAG: %w", err)

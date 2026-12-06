@@ -64,6 +64,12 @@ func TestProjectParam_SearchAcrossProjects(t *testing.T) {
 	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=payments&cursor="+url.QueryEscape(*infraFirst.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "continues a search of project infra")
+	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&cursor="+url.QueryEscape(*infraFirst.NextCursor))
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "search of project infra alone")
+	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=default&cursor="+url.QueryEscape(*first.NextCursor))
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "every project you can see")
 
 	hits, _ = dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&project=infra")
 	assert.Equal(t, []string{"infra/etl", "infra/report"}, hits)

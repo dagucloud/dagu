@@ -1198,6 +1198,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
+	if dag, err = a.libraryDAGByFile(ctx, dag); err != nil {
+		return nil, err
+	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}

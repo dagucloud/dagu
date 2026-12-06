@@ -108,13 +108,41 @@ func TestProjectParam_LibraryStart(t *testing.T) {
 	var started api.ExecuteDAG200JSONResponse
 	resp.Unmarshal(t, &started)
 	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
-	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, succeeded)
+	first := waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, succeeded)
+	require.NotNil(t, first.AttemptId)
 	assert.Equal(t, http.StatusNotFound,
 		projectGet(t, server, token, "/api/v1/dag-runs/etl/"+started.DagRunId).Response.StatusCode())
 
+	// The retry records a new attempt of the library run.
 	server.Client().Post("/api/v1/dag-runs/etl/"+started.DagRunId+"/retry?library=true", api.RetryDAGRunJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, succeeded)
+	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, func(details api.DAGRunDetails) bool {
+		return succeeded(details) && details.AttemptId != nil && *details.AttemptId != *first.AttemptId
+	})
+}
+
+// A library DAG listed through a file symlink inside the library starts,
+// and its run is named after the file, as a library run started from the
+// CLI is.
+func TestProjectParam_LibraryStartThroughLink(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.DAGDiscovery.Symlinks = true
+		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
+		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "etl.yaml"), []byte(libraryTestDAG), 0o600))
+		if err := os.Symlink(filepath.Join(cfg.Paths.AltDAGsDir, "etl.yaml"), filepath.Join(cfg.Paths.AltDAGsDir, "alias.yaml")); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+	})
+
+	resp := server.Client().Post("/api/v1/dags/alias/start?library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	resp.Unmarshal(t, &started)
+	waitProjectRun(t, server, token, "default&library=true", "etl", started.DagRunId, func(details api.DAGRunDetails) bool {
+		return details.Status == api.Status(ir.Succeeded)
+	})
 }
 
 // library is refused where it is not taken, and a caller with no role in
