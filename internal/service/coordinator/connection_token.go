@@ -124,6 +124,11 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
 	}
+	// A model connection's key stays with the coordinator, so no worker
+	// gets a token or a binding of one.
+	if conn.Provider.HoldsModelKey() {
+		return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrModelConnection)
+	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {
 		return resp, nil
