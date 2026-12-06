@@ -74,7 +74,7 @@ func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u
 	if err != nil {
 		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	updated, previous, err = e.writeModelRecord(ctx, conn, u)
+	updated, previous, err = e.writeModelRecord(ctx, conn, lock, u)
 	if err != nil {
 		if written {
 			err = errors.Join(err, e.restoreCredential(ctx, conn, lock, replaced))
@@ -131,9 +131,13 @@ func (e *Engine) writeCredential(ctx context.Context, conn *connection.Connectio
 // writeModelRecord applies u to conn's record and returns the record as
 // stored and the one it replaced. A record that u leaves as it is is not
 // written.
-func (e *Engine) writeModelRecord(ctx context.Context, conn *connection.Connection, u ModelUpdate) (updated, previous *connection.Connection, err error) {
+func (e *Engine) writeModelRecord(ctx context.Context, conn *connection.Connection, lock connection.Lock, u ModelUpdate) (updated, previous *connection.Connection, err error) {
 	var unchanged *connection.Connection
 	updated, err = e.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		// A holder that lost the lock may race the next one's write.
+		if err := lock.Held(); err != nil {
+			return err
+		}
 		if c.ID != conn.ID {
 			return connection.ErrNotFound
 		}
