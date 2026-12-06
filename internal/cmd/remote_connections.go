@@ -86,6 +86,14 @@ func (c *remoteClient) createConnection(ctx context.Context, workspace string, b
 	return &out, nil
 }
 
+func (c *remoteClient) updateConnection(ctx context.Context, workspace, name string, body api.UpdateConnectionRequest) (*api.Connection, error) {
+	var out api.Connection
+	if err := c.do(ctx, http.MethodPatch, connectionPath(name, ""), body, &out, workspaceQuery(workspace)); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *remoteClient) deleteConnection(ctx context.Context, workspace, name string) error {
 	return c.do(ctx, http.MethodDelete, connectionPath(name, ""), nil, nil, workspaceQuery(workspace))
 }

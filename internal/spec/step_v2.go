@@ -967,9 +967,6 @@ func normalizeRouterAction(normalized map[string]any, with map[string]any) error
 }
 
 func normalizeChatAction(normalized map[string]any, with map[string]any) error {
-	if err := normalizeChatEndpoint(with); err != nil {
-		return err
-	}
 	messages, ok, err := actionMessages(with)
 	if err != nil {
 		return err

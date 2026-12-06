@@ -6,7 +6,6 @@ package ir
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 )
 
 // LLMRole represents the role of a message sender in a session.
@@ -82,6 +81,9 @@ type ThinkingConfig struct {
 type ModelEntry struct {
 	// Provider is the LLM provider for this model.
 	Provider string `json:"provider"`
+	// Connection is the model connection that serves this model. A chat
+	// step uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Name is the model name (e.g., gpt-4o, claude-sonnet-4-6).
 	Name string `json:"name"`
 	// Temperature overrides the shared temperature for this model.
@@ -94,10 +96,6 @@ type ModelEntry struct {
 	BaseURL string `json:"baseURL,omitempty"`
 	// APIKeyName overrides the API key environment variable for this model.
 	APIKeyName string `json:"apiKeyName,omitempty"`
-	// Endpoint is the name of the AI endpoint of this model (Spec 094). An entry
-	// with an endpoint has no provider, base URL or key name: the endpoint gives
-	// them.
-	Endpoint string `json:"endpoint,omitempty"`
 	// ProviderOrder overrides the shared providerOrder for this model.
 	ProviderOrder []string `json:"providerOrder,omitempty"`
 }
@@ -110,6 +108,9 @@ type LLMConfig struct {
 	// Model is the model to use (e.g., gpt-4o, claude-sonnet-4-6).
 	// Used for single model config (backward compatible).
 	Model string `json:"model,omitempty"`
+	// Connection is the model connection that serves Model. A chat step
+	// uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Models is an array of models for fallback support.
 	// First model is primary, rest are tried in order if primary fails.
 	// When set, Provider/Model fields are ignored.
@@ -127,9 +128,6 @@ type LLMConfig struct {
 	// APIKeyName is the name of the environment variable containing the API key.
 	// If not specified, the default environment variable for the provider is used.
 	APIKeyName string `json:"apiKeyName,omitempty"`
-	// Endpoint is the name of the AI endpoint of the step (Spec 094). The step then
-	// has one model and no model list. Only a chat.completion step has it.
-	Endpoint string `json:"endpoint,omitempty"`
 	// ProviderOrder names the upstream providers OpenRouter tries first, in
 	// order. Only the openrouter provider accepts it.
 	ProviderOrder []string `json:"providerOrder,omitempty"`
@@ -265,22 +263,10 @@ func (c *LLMConfig) GetModels() []ModelEntry {
 	}
 	// Backward compatibility: single model from Provider/Model fields
 	return []ModelEntry{{
-		Provider: c.Provider,
-		Name:     c.Model,
-		Endpoint: c.Endpoint,
+		Provider:   c.Provider,
+		Name:       c.Model,
+		Connection: c.Connection,
 	}}
-}
-
-// Endpoints returns the names of the AI endpoints that the models use, in the
-// order of the models, with no repeat.
-func (c *LLMConfig) Endpoints() []string {
-	var names []string
-	for _, model := range c.GetModels() {
-		if model.Endpoint != "" && !slices.Contains(names, model.Endpoint) {
-			names = append(names, model.Endpoint)
-		}
-	}
-	return names
 }
 
 // HasFallback returns true if there are multiple models configured.

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -250,6 +251,13 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				stepName: step.Name, stepPath: stepPath, fieldPath: path + ".with.connection",
 			})
 		}
+		for _, use := range spec.ChatConnections(*step) {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ConsumerChatCompletion,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: chatConnectionPath(doc, path, use),
+			})
+		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				visit(&step.Foreach.Steps[i], stepPath, fmt.Sprintf("%s.foreach.steps[%d]", path, i))
@@ -290,6 +298,47 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 		})
 	}
 	return fields
+}
+
+// chatConnectionPath returns the field that names use for the chat step at
+// path: a key of the step in doc, the DAG's first YAML document, when the
+// step's own block names it, and otherwise a key of the DAG-level llm
+// block, which the step inherits.
+func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConnection) string {
+	step := docStep(doc, path)
+	// An action step writes its keys under with, a type: chat step under llm.
+	for _, key := range []string{"with", "llm"} {
+		block, _ := step[key].(map[string]any)
+		if _, own := block[use.Key]; own {
+			return path + "." + key + "." + use.Key
+		}
+		// The entries of a model list name their own connections.
+		if _, list := block["model"].([]any); list && strings.HasPrefix(use.Key, "model[") {
+			return path + "." + key + "." + use.Key
+		}
+	}
+	return "llm." + use.Key
+}
+
+// docStep returns the mapping of doc at path, such as steps[0],
+// steps[0].foreach.steps[1], or handler_on.failure, or nil.
+func docStep(doc map[string]any, path string) map[string]any {
+	var node any = doc
+	for segment := range strings.SplitSeq(path, ".") {
+		name, index, indexed := strings.Cut(strings.TrimSuffix(segment, "]"), "[")
+		m, _ := node.(map[string]any)
+		node = m[name]
+		if indexed {
+			i, err := strconv.Atoi(index)
+			list, _ := node.([]any)
+			if err != nil || i < 0 || i >= len(list) {
+				return nil
+			}
+			node = list[i]
+		}
+	}
+	m, _ := node.(map[string]any)
+	return m
 }
 
 // jsonQuote returns s as a JSON string, the form a field path gives a key

@@ -32,9 +32,9 @@ type AIRelayStep struct {
 // run the DAG: the capability of the AI relay for a step that names an
 // endpoint or a MCP server entry, in the steps, in the handler steps and in the
 // body of a foreach step. An
-// agent.run step names an endpoint with with.endpoint.name. A chat.completion step
-// names one with with.endpoint or with the endpoint of a model entry. Both name a
-// MCP server entry with an entry of tools.mcp that has no url. A step of a
+// agent.run step names an endpoint with with.endpoint.name. It and a
+// chat.completion step name a MCP server entry with an entry of tools.mcp that
+// has no url. A step of a
 // sub-DAG does not count.
 func (d *DAG) RequiredCapabilities() []string {
 	if len(d.AIRelaySteps()) == 0 {

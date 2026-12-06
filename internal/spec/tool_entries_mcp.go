@@ -146,3 +146,33 @@ func parseMCPEntry(item any, path string) (ir.ToolEntry, error) {
 	}
 	return ir.ToolEntry{Kind: ir.ToolEntryMCP, Name: name, MCP: source}, nil
 }
+
+// rejectNamedMCP refuses an mcp entry with no url in an llm block that does not
+// belong to a chat.completion step: the llm block of the DAG, which an agent DAG
+// uses for its decisions, or the llm block of another action.
+func rejectNamedMCP(field string, cfg *llmConfig) error {
+	if cfg.usesNamedMCP() {
+		return ir.NewValidationError(field+".tools.mcp", nil,
+			fmt.Errorf("an mcp entry with no url names a MCP server entry of the AI page; only the actions chat.completion and agent.run can use it, and the llm block of a DAG or of another action cannot"))
+	}
+	return nil
+}
+
+// usesNamedMCP reports whether the tool map of the llm block has an mcp entry with
+// no url (Spec 095, "The key tools.mcp"). The tool map is checked later: this reads
+// the raw value only.
+func (c *llmConfig) usesNamedMCP() bool {
+	tools, ok := c.Tools.(map[string]any)
+	if !ok {
+		return false
+	}
+	entries, _ := tools[toolCategoryMCP].([]any)
+	for _, item := range entries {
+		if entry, ok := item.(map[string]any); ok {
+			if _, hasURL := entry["url"]; !hasURL {
+				return true
+			}
+		}
+	}
+	return false
+}

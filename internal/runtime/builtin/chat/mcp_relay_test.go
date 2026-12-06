@@ -4,10 +4,14 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +33,199 @@ import (
 // server. The server records the headers that it received.
 
 const mcpRealToken = "mcp-token-THE-REAL-TOKEN-0123456789"
+
+// theRealKey is the key that only the gateway reads and only the fake provider
+// receives. The step never gets it.
+const theRealKey = "sk-real-0123456789-THE-KEY-OF-THE-ENDPOINT"
+
+// recorded is one request that the fake provider received.
+type recorded struct {
+	Path   string
+	Header http.Header
+	Body   string
+}
+
+// fakeProvider is a provider API. Its handler answers the requests in order.
+type fakeProvider struct {
+	server   *httptest.Server
+	mu       sync.Mutex
+	requests []recorded
+	handler  func(n int, w http.ResponseWriter, body map[string]any)
+}
+
+func newFakeProvider(t *testing.T, handler func(n int, w http.ResponseWriter, body map[string]any)) *fakeProvider {
+	t.Helper()
+	p := &fakeProvider{handler: handler}
+	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		p.mu.Lock()
+		p.requests = append(p.requests, recorded{Path: r.URL.Path, Header: r.Header.Clone(), Body: string(raw)})
+		n := len(p.requests)
+		p.mu.Unlock()
+		p.handler(n, w, body)
+	}))
+	t.Cleanup(p.server.Close)
+	return p
+}
+
+func (p *fakeProvider) all() []recorded {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]recorded(nil), p.requests...)
+}
+
+// endpointSource is the store of the gateway: a few endpoints and their keys.
+type endpointSource struct {
+	mu        sync.Mutex
+	endpoints map[string]aiendpoint.Endpoint
+	keys      map[string]string
+	forbidden map[string]bool
+	// resolveLimit makes the source answer endpoint_unknown after this number of
+	// calls, as a deleted endpoint does. Zero means no limit.
+	resolveLimit int
+	resolves     int
+	// lists holds the models list of an endpoint. An endpoint with no list has no
+	// model check, as an endpoint whose list no read made.
+	lists map[string][]string
+	// modelChecks records the model of each check.
+	modelChecks []string
+}
+
+// CheckModel implements aigateway.ModelChecker with a fixed list.
+func (s *endpointSource) CheckModel(_ context.Context, ep aiendpoint.Endpoint, _, model string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modelChecks = append(s.modelChecks, ep.Name+"/"+model)
+	list, ok := s.lists[ep.Name]
+	if !ok || slices.Contains(list, model) {
+		return nil
+	}
+	return &aiendpoint.Error{Reason: aiendpoint.ReasonModelUnknown, Name: ep.Name, Detail: fmt.Sprintf(
+		"the model %q is not in the models list of the endpoint (read at 2026-11-04T08:00:00Z); reload the list on the AI page, or fix the model", model)}
+}
+
+func (s *endpointSource) ResolveEndpoint(_ context.Context, name, dagName, _ string) (aiendpoint.Endpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resolves++
+	if s.resolveLimit > 0 && s.resolves > s.resolveLimit {
+		return aiendpoint.Endpoint{}, &aiendpoint.Error{Reason: aiendpoint.ReasonUnknown, Name: name, Detail: "the endpoint was deleted"}
+	}
+	ep, ok := s.endpoints[name]
+	if !ok {
+		return aiendpoint.Endpoint{}, &aiendpoint.Error{Reason: aiendpoint.ReasonUnknown, Name: name,
+			Detail: "no endpoint of this name is visible to the DAG"}
+	}
+	if s.forbidden[name] {
+		return aiendpoint.Endpoint{}, &aiendpoint.Error{Reason: aiendpoint.ReasonForbidden, Name: name,
+			Detail: fmt.Sprintf("the DAG %q is not in the allow list", dagName)}
+	}
+	return ep, nil
+}
+
+func (s *endpointSource) ReadKey(_ context.Context, ep aiendpoint.Endpoint) (string, error) {
+	return s.keys[ep.Name], nil
+}
+
+// add registers an endpoint that calls the fake provider. The path is the path of
+// the base URL, as a preset has it.
+func (s *endpointSource) add(name, preset string, protocol aiendpoint.Protocol, auth aiendpoint.Auth, base string, key string) {
+	if s.endpoints == nil {
+		s.endpoints = map[string]aiendpoint.Endpoint{}
+		s.keys = map[string]string{}
+		s.forbidden = map[string]bool{}
+	}
+	ep := aiendpoint.Endpoint{Name: name, Preset: preset, Protocol: protocol, BaseURL: base, Auth: auth}
+	if key != "" {
+		ep.SecretID = "secret-" + name
+		ep.KeyFingerprint = "0123456789ab"
+		s.keys[name] = key
+	}
+	s.endpoints[name] = ep
+}
+
+// syncBuffer is a buffer that the step writes and the test reads at the same time.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// chatRun is a chat step on a gateway.
+type chatRun struct {
+	t        *testing.T
+	executor *Executor
+	stdout   syncBuffer
+	stderr   syncBuffer
+	ctx      context.Context
+}
+
+func (r *chatRun) run() error { return r.executor.Run(r.ctx) }
+
+func userStep(llm *ir.LLMConfig) ir.Step {
+	return ir.Step{
+		Name:     "ask",
+		LLM:      llm,
+		Messages: []ir.PromptMessage{{Role: ir.LLMRoleUser, Content: "Classify this note."}},
+	}
+}
+
+// chatWire writes the answers of one protocol.
+type chatWire struct {
+	// path is the path that the client calls after the base URL.
+	path string
+	// text writes a final answer as JSON.
+	text func(content string) string
+	// stream writes a final answer as server-sent events.
+	stream func(parts ...string) string
+	// toolCall writes the answer of a model that calls a tool.
+	toolCall func(id, name, arguments string) string
+	// credential reads the credential that the provider received.
+	credential func(h http.Header) string
+}
+
+var openaiWire = chatWire{
+	path: "/chat/completions",
+	text: func(content string) string {
+		return `{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":` + quote(content) + `},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
+	},
+	stream: func(parts ...string) string {
+		var sb strings.Builder
+		for _, part := range parts {
+			sb.WriteString(`data: {"choices":[{"delta":{"content":` + quote(part) + `}}]}` + "\n\n")
+		}
+		sb.WriteString("data: [DONE]\n\n")
+		return sb.String()
+	},
+	toolCall: func(id, name, arguments string) string {
+		return `{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":` + quote(id) +
+			`,"type":"function","function":{"name":` + quote(name) + `,"arguments":` + quote(arguments) + `}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
+	},
+	credential: func(h http.Header) string { return h.Get("Authorization") },
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func writeJSON(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, body)
+}
 
 // mcpSource is the MCP store of the gateway: one entry and its token.
 type mcpSource struct {
@@ -139,7 +336,7 @@ func newMCPChatRun(t *testing.T, step ir.Step, endpoints *endpointSource, mcp *m
 func namedMCPStep(allow ...string) ir.Step {
 	stream := false
 	step := userStep(&ir.LLMConfig{
-		Model: "model-x", Endpoint: "cle1", Stream: &stream,
+		Model: "model-x", Stream: &stream,
 		ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryMCP, Name: "docs", MCP: &ir.MCPToolSource{Allow: allow}}},
 	})
 	step.ExecutorConfig.Type = ir.ExecutorTypeChat

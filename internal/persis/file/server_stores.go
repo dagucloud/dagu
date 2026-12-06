@@ -51,6 +51,9 @@ type ServerStores struct {
 	// Calendars is the one source of business calendars for every
 	// project's DAGs.
 	Calendars *spec.CalendarSource
+	// QueueStore holds the queues defined in config.yaml, which every
+	// project shares. It is nil while projects are off.
+	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config
 	backend *Backend
@@ -77,7 +80,12 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	projects := projectregistry.New(cfg.Paths.DataDir)
 	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
+	var queues *store.ServerQueueStore
+	if cfg.ProjectsEnabled {
+		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
+	}
 	return &ServerStores{
+		QueueStore:      queues,
 		ServiceRegistry: registry,
 		ProjectReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(

@@ -95,6 +95,24 @@ type QueuedItemData interface {
 	Data() (*ir.DAGRunRef, error)
 }
 
+// ProjectItem is a queued item of a store that holds the runs of every
+// project: the queues defined in config.yaml while projects are on.
+type ProjectItem interface {
+	// ProjectID returns the ID of the project whose run the item queues, or
+	// "" for the default project.
+	ProjectID() string
+}
+
+// AdmittedRun is a run admitted to a queue defined in config.yaml, which
+// holds one of the queue's slots until it is released.
+type AdmittedRun struct {
+	// ProjectID is the ID of the run's project, or "" for the default
+	// project.
+	ProjectID  string
+	DAGRun     ir.DAGRunRef
+	AdmittedAt time.Time
+}
+
 // RetryAdmissionIdentity binds a queue item to one persisted checkpoint and
 // retry generation. Legacy items do not carry this identity.
 type RetryAdmissionIdentity struct {

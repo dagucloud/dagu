@@ -119,8 +119,11 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 			idPrefixes: notificationChannelIDPrefixes,
 			indented:   true,
 		},
-		persis.CollectionOAuthApps:        {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
-		persis.CollectionPublicWebhooks:   {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		persis.CollectionOAuthApps:      {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
+		persis.CollectionPublicWebhooks: {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		// The queues defined in config.yaml, which every project shares
+		// while projects are on.
+		persis.CollectionQueue:            {dir: filepath.Join(paths.DataDir, "server", "queues")},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},

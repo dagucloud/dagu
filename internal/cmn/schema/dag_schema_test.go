@@ -3357,6 +3357,120 @@ steps:
 	}
 }
 
+// A chat.completion step names a model connection under with, in a model
+// entry, or through the DAG-level llm block, never beside provider,
+// base_url, api_key_name, or a model list. Another action takes no
+// connection, in its llm block or in a model entry.
+func TestDAGSchemaChatConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+`, valid: true},
+		"entry": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model:
+        - {provider: openai, name: gpt-4o}
+        - {connection: anthropic-main, name: claude-sonnet-4-6}
+`, valid: true},
+		"dag default": {doc: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, valid: true},
+		"step provider": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, provider: anthropic, model: m, prompt: Hi.}
+`},
+		"entry base url": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{connection: anthropic-main, base_url: "https://api.example.com", name: m}]
+`},
+		"entry without provider": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{name: m}]
+`},
+		"reference": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: "${CONN}", model: m, prompt: Hi.}
+`},
+		"other action": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {connection: anthropic-main, model: m}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"other action entry": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {model: [{connection: anthropic-main, name: m}]}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"step model list": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      connection: anthropic-main
+      prompt: Hi.
+      model: [{connection: openai-team, name: gpt-4o}]
+`},
+		"step provider list": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: [{provider: openai, name: m}], prompt: Hi.}
+`},
+		"legacy step model list": {doc: `
+steps:
+  - type: chat
+    llm:
+      connection: anthropic-main
+      model: [{connection: openai-team, name: gpt-4o}]
+    messages: [{role: user, content: Hi.}]
+`},
+		"legacy step": {doc: `
+steps:
+  - type: chat
+    llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+    messages: [{role: user, content: Hi.}]
+`, valid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestDAGSchemaLocalRegistry(t *testing.T) {
 	resolved := mustResolveDAGSchema(t)
 	for _, tc := range []struct {

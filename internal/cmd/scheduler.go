@@ -116,6 +116,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	addPublicWebhooks(ctx, &deps)
 	if projects != nil {
 		deps.Projects = projects
+		deps.ServerQueues = ctx.serverStores.QueueStore
 		// Every unit shares the process's notification broker, so the
 		// process keeps one cache of the notification connection's tokens.
 		notificationConnections := deps.NotificationConnections

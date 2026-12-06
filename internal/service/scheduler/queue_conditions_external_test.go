@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -304,7 +305,8 @@ func TestQueueProcessorRecordsDAGSnapshotUnavailableCondition(t *testing.T) {
 
 	f := newQueueConditionFixture(t, config.ExecutionModeDistributed, nil)
 	f.enqueueRun("waiting-run", nil)
-	f.dagRunRepository.failReadDAG("waiting-run", errors.New("snapshot read failed"))
+	// A read error of the file system may pass, so the run waits.
+	f.dagRunRepository.failReadDAG("waiting-run", &fs.PathError{Op: "read", Path: "dag.json", Err: errors.New("snapshot read failed")})
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -445,6 +447,33 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 			require.Zero(t, dispatcher.callCount.Load())
 		})
 	}
+}
+
+// A run of a DAG whose chat.completion step uses a model connection waits
+// even for a worker that runs every consumer of this version, since no
+// worker serves the model gateway yet (Spec 094 "Version Check").
+func TestQueueProcessorHoldsModelConnectionRun(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &queueConditionDispatcher{}
+	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+		scheduler.WithWorkerHeartbeatStore(heartbeats))
+	f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
+	f.dag.Steps[0].LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+	f.dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+	f.enqueueRun("waiting-run", nil)
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	}))
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	requireQueuedConditions(t, f.readStatus("waiting-run"),
+		expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+		expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+	)
+	require.Zero(t, dispatcher.callCount.Load())
 }
 
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {

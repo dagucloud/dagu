@@ -117,9 +117,6 @@ type relayOptions struct {
 	// mcpAllowDAGs is the use rule of the entry docs. The default is fix-bug.
 	mcpAllowDAGs []string
 	mcpHandler   http.HandlerFunc
-	// chatStep makes the step code a chat.completion step. Its models name the
-	// endpoint endpointStep, or cle1.
-	chatStep bool
 	// withModels gives the endpoint cle1 a models URL on the fake provider and gives
 	// the service a models store. The body of the list is modelsBody.
 	withModels bool
@@ -242,16 +239,6 @@ func startRelayFixture(t *testing.T, opts relayOptions) *relayFixture {
 			{Name: "inner", AgentRun: &ir.AgentRun{Provider: "claude", Connection: "cle1"}},
 			{Name: "code", AgentRun: &ir.AgentRun{Provider: "claude"}},
 		}}})
-	}
-	if opts.chatStep {
-		dag.Steps[0] = ir.Step{
-			Name:           "code",
-			ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat},
-			LLM: &ir.LLMConfig{Models: []ir.ModelEntry{
-				{Provider: "openai", Name: "old-method-model"},
-				{Name: "m", Endpoint: stepEndpoint},
-			}},
-		}
 	}
 	attempt, err := runs.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
 	require.NoError(t, err)

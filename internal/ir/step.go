@@ -279,17 +279,14 @@ func (s *Step) AllDepends() []string {
 }
 
 // AIEndpoints returns the names of the AI endpoints that the step uses
-// (Spec 094): the endpoint of an agent.run step, or the endpoints of the models
-// of a chat.completion step. It returns nil for another step.
+// (Spec 094): the endpoint of an agent.run step. It returns nil for another
+// step.
 func (s *Step) AIEndpoints() []string {
 	if s == nil {
 		return nil
 	}
 	if s.AgentRun != nil && s.AgentRun.Connection != "" {
 		return []string{s.AgentRun.Connection}
-	}
-	if s.ExecutorConfig.Type == ExecutorTypeChat && s.LLM != nil {
-		return s.LLM.Endpoints()
 	}
 	return nil
 }

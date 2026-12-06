@@ -1389,13 +1389,6 @@ func extractRawDefaults(cm map[string]any) map[string]any {
 // types. It converts raw map[string]any values to the appropriate typed values.
 func typedUnionDecodeHook() mapstructure.DecodeHookFunc {
 	return func(_ reflect.Type, to reflect.Type, data any) (any, error) {
-		if to == reflect.TypeFor[*chatEndpoint]() || to == reflect.TypeFor[chatEndpoint]() {
-			switch data.(type) {
-			case *chatEndpoint, chatEndpoint:
-				return data, nil
-			}
-			return nil, errLLMEndpoint
-		}
 		if to == reflect.TypeFor[toolsConfig]() {
 			return decodeViaYAML[toolsConfig](data)
 		}

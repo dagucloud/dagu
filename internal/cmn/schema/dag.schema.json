@@ -2534,7 +2534,10 @@
           "description": "Legacy alias for 'with'. Use 'with' for new DAGs."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "allOf": [
+            { "$ref": "#/definitions/standardLLMConfig" },
+            { "$ref": "#/definitions/chatConnectionRules" }
+          ],
           "deprecated": true,
           "description": "Deprecated LLM configuration for type-based chat steps. Use action: chat.completion with with."
         },
@@ -3307,6 +3310,17 @@
             "required": ["with"],
             "properties": {
               "with": { "$ref": "#/definitions/chatCompletionActionConfig" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["llm"],
+            "not": { "properties": { "type": { "const": "chat" } }, "required": ["type"] }
+          },
+          "then": {
+            "properties": {
+              "llm": { "$ref": "#/definitions/actionLLMConfig" }
             }
           }
         },
@@ -7152,9 +7166,24 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["provider", "name"],
+                "required": ["name"],
+                "if": { "required": ["connection"] },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      { "required": ["provider"] },
+                      { "required": ["base_url"] },
+                      { "required": ["api_key_name"] }
+                    ]
+                  }
+                },
+                "else": { "required": ["provider"] },
                 "properties": {
                   "provider": { "$ref": "#/definitions/llmProvider" },
+                  "connection": {
+                    "$ref": "#/definitions/connectionName",
+                    "description": "Experimental: needs experimental_connections: true in the Dagu configuration. Name of the model connection that serves this model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only."
+                  },
                   "name": { "type": "string" },
                   "temperature": { "type": "number" },
                   "max_tokens": { "type": "integer" },
@@ -7167,6 +7196,10 @@
             }
           ],
           "description": "Model name (string) or array of model objects for fallback."
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -7461,12 +7494,34 @@
       },
       "description": "A schema in the output_schema of an agent.run step. An object schema in it sets additionalProperties: false."
     },
+    "chatConnectionRules": {
+      "if": { "required": ["connection"] },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["provider"] },
+            { "required": ["base_url"] },
+            { "required": ["api_key_name"] }
+          ]
+        },
+        "properties": { "model": { "type": "string" } }
+      },
+      "description": "A chat.completion step with connection sets no provider, base_url, or api_key_name, and names one model, not a model list."
+    },
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
-        { "not": { "required": ["skills"] } }
+        { "not": { "required": ["skills"] } },
+        { "not": { "required": ["connection"] } },
+        {
+          "properties": {
+            "model": {
+              "not": { "type": "array", "contains": { "type": "object", "required": ["connection"] } }
+            }
+          }
+        }
       ],
-      "description": "LLM configuration of an action other than chat.completion, which offers no skills."
+      "description": "LLM configuration of an action other than chat.completion, which offers no skills and takes no connection."
     },
     "toolParams": {
       "type": "object",
@@ -8711,81 +8766,15 @@
       },
       "description": "Configuration for action: decision.evaluate. Responses are captured as JSON automatically unless output capture is explicitly configured."
     },
-    "aiEndpointName": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{0,63}$",
-      "description": "Name of an AI endpoint (Spec 094). An administrator adds the endpoint with its key on the AI page, and chooses which DAGs may use it. The step never sees the key. The value is a name, not a reference. Dagu checks that the endpoint exists and that the DAG may use it when the step starts, not when it loads the DAG."
-    },
-    "chatModelEntry": {
-      "type": "object",
-      "required": ["name"],
-      "properties": {
-        "name": { "type": "string" },
-        "endpoint": {
-          "$ref": "#/definitions/aiEndpointName",
-          "description": "AI endpoint of this model. The provider type comes from the endpoint. Not valid with provider, base_url or api_key_name in the same entry."
-        },
-        "provider": { "$ref": "#/definitions/llmProvider" },
-        "temperature": { "type": "number" },
-        "max_tokens": { "type": "integer" },
-        "top_p": { "type": "number" },
-        "base_url": { "type": "string" },
-        "api_key_name": { "type": "string" }
-      },
-      "allOf": [
-        { "not": { "required": ["endpoint", "api_key_name"] } },
-        { "not": { "required": ["endpoint", "base_url"] } },
-        { "not": { "required": ["endpoint", "provider"] } }
-      ]
-    },
     "chatCompletionActionConfig": {
       "type": "object",
       "anyOf": [
         { "required": ["prompt"] },
         { "required": ["messages"] }
       ],
-      "allOf": [
-        { "not": { "required": ["endpoint", "api_key_name"] } },
-        { "not": { "required": ["endpoint", "base_url"] } },
-        { "not": { "required": ["endpoint", "provider"] } },
-        { "not": { "required": ["endpoint", "model"] } },
-        { "not": { "required": ["endpoint", "thinking"] } }
-      ],
       "not": { "required": ["dags", "tools"] },
       "additionalProperties": true,
       "properties": {
-        "endpoint": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["name", "model"],
-          "properties": {
-            "name": {
-              "$ref": "#/definitions/aiEndpointName"
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Model of the endpoint. Choose a model that the endpoint lists. Dagu checks the model when the step starts. The value can be a reference."
-            },
-            "effort": {
-              "type": "string",
-              "enum": ["low", "medium", "high", "xhigh", "max"],
-              "description": "Level of effort of the model. The step turns thinking on with this effort. The value is a literal level, not a reference."
-            }
-          },
-          "description": "The AI endpoint and the model of the step, as one block. The provider type comes from the endpoint. The block replaces the keys provider, base_url, api_key_name, model and thinking: they are not valid in the same with. A step that needs a model list keeps the key model, and each entry names its own endpoint."
-        },
-        "model": {
-          "oneOf": [
-            { "type": "string" },
-            {
-              "type": "array",
-              "minItems": 1,
-              "items": { "$ref": "#/definitions/chatModelEntry" }
-            }
-          ],
-          "description": "Model name (string) or array of model objects for fallback. Each object can name its own endpoint. Not valid with the block endpoint, which gives the model."
-        },
         "prompt": {
           "type": "string",
           "minLength": 1,
@@ -8824,8 +8813,15 @@
         },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
+        },
+        "model": {
+          "$ref": "#/definitions/llmConfig/properties/model"
+        },
+        "connection": {
+          "$ref": "#/definitions/llmConfig/properties/connection"
         }
       },
+      "allOf": [{ "$ref": "#/definitions/chatConnectionRules" }],
       "description": "Configuration for action: chat.completion."
     },
     "modelFiles": {

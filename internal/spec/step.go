@@ -318,6 +318,9 @@ type llmConfig struct {
 	// String example: "gpt-4o"
 	// Array example: [{provider: openai, name: gpt-4o}, {provider: anthropic, name: claude-sonnet-4-6}]
 	Model types.ModelValue `yaml:"model,omitempty"`
+	// Connection is the model connection that serves Model, in place of
+	// Provider, BaseURL, and APIKeyName. Only chat.completion takes it.
+	Connection string `yaml:"connection,omitempty"`
 	// System is the default system prompt for sessions.
 	System string `yaml:"system,omitempty"`
 	// Temperature controls randomness (0.0-2.0).
@@ -331,9 +334,6 @@ type llmConfig struct {
 	// APIKeyName is the name of the environment variable containing the API key.
 	// If not specified, the default environment variable for the provider is used.
 	APIKeyName string `yaml:"api_key_name,omitempty"`
-	// Endpoint is the AI endpoint of a chat.completion step (Spec 094). Only the
-	// block endpoint of its with sets it: see normalizeChatEndpoint.
-	Endpoint *chatEndpoint `yaml:"endpoint,omitempty"`
 	// ProviderOrder names the upstream providers OpenRouter tries first, in
 	// order. Only the openrouter provider accepts it.
 	ProviderOrder []string `yaml:"provider_order,omitempty"`
@@ -2141,11 +2141,19 @@ func validateLLM(result *ir.Step) error {
 
 	// When Models array is used, Provider/Model fields are derived from the first entry
 	hasModels := len(result.LLM.Models) > 0
+	// A chat step on a connection, its own or the DAG's, needs no provider
+	// (Spec 093 "Keys").
+	connection := ""
+	if result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		connection = result.LLM.Connection
+	}
 
 	if !hasModels {
-		// Single model config (legacy): require both provider and model. An
-		// endpoint gives the provider type (Spec 094).
-		if result.LLM.Provider == "" && result.LLM.Endpoint == "" {
+		if connection != "" && result.LLM.Model == "" {
+			return ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		}
+		// Single model config (legacy): require both provider and model
+		if connection == "" && result.LLM.Provider == "" {
 			return ir.NewValidationError(
 				"llm.provider",
 				result.LLM.Provider,
@@ -2790,6 +2798,11 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 		return ir.NewValidationError("llm.skills", nil,
 			fmt.Errorf("skills work only on a chat.completion step"))
 	}
+	if s.LLM != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		if err := rejectLLMConnection(s.LLM); err != nil {
+			return err
+		}
+	}
 
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
@@ -2798,21 +2811,35 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 	// If step has no LLM config, inherit from DAG
 	if s.LLM == nil {
-		if ctx.dag != nil && ctx.dag.LLM != nil {
-			result.LLM = ctx.dag.LLM
+		if ctx.dag == nil || ctx.dag.LLM == nil {
+			return nil
 		}
+		if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+			result.LLM = ctx.dag.LLM
+			return nil
+		}
+		llm, err := inheritChatLLM(ctx.dag.LLM)
+		if err != nil {
+			return err
+		}
+		result.LLM = llm
 		return nil
 	}
 
-	// An endpoint belongs to a chat.completion step.
+	// A named MCP entry belongs to a chat.completion step.
 	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
-		if err := rejectLLMEndpoint("llm", s.LLM); err != nil {
+		if err := rejectNamedMCP("llm", s.LLM); err != nil {
 			return err
 		}
 	}
 
-	// Step has explicit llm: config - use it (full override of DAG-level)
-	cfg, err := llmConfigOf(ctx.buildContext, s.LLM)
+	// Step has explicit llm: config - use it (full override of DAG-level),
+	// except for the connection and model a chat step falls back on.
+	var dagLLM *ir.LLMConfig
+	if ctx.dag != nil && result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		dagLLM = ctx.dag.LLM
+	}
+	cfg, err := llmConfigOf(ctx.buildContext, s.LLM, dagLLM)
 	if err != nil {
 		return err
 	}
@@ -2827,27 +2854,26 @@ func ParseLLMConfig(data []byte) (*ir.LLMConfig, error) {
 	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("llm: %w", err)
 	}
-	if err := rejectLLMEndpoint("llm", &cfg); err != nil {
+	if err := rejectLLMConnection(&cfg); err != nil {
 		return nil, err
 	}
-	return llmConfigOf(buildContext{}, &cfg)
+	if err := rejectNamedMCP("llm", &cfg); err != nil {
+		return nil, err
+	}
+	return llmConfigOf(buildContext{}, &cfg, nil)
 }
 
 // llmConfigOf checks an llm block and returns the configuration it gives.
-func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
+// dagLLM is the DAG-level llm block that a chat.completion step falls back
+// on for its connection and model, and nil for any other block.
+func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LLMConfig, error) {
 	// Validate provider if specified (for single model config)
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
-
-	if err := validateLLMEndpoints(cfg); err != nil {
+	connection, err := chatConnection(cfg, dagLLM)
+	if err != nil {
 		return nil, err
-	}
-
-	// Model is required when llm config is provided
-	if cfg.Model.IsZero() {
-		return nil, ir.NewValidationError("llm.model", nil,
-			fmt.Errorf("model must be specified when llm config is provided"))
 	}
 
 	// Get model string or entries from the parsed value
@@ -2855,14 +2881,25 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	var models []ir.ModelEntry
 
 	if cfg.Model.IsArray() {
-		var err error
 		models, err = convertModelEntries(cfg.Model.Entries())
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		modelString = cfg.Model.String()
-		if modelString == "" {
+		// A step on a connection takes llm.model when it is one model and
+		// llm.connection names the same connection (Spec 093 "Keys").
+		if modelString == "" && connection != "" && dagLLM != nil && dagLLM.Connection == connection {
+			if len(dagLLM.Models) > 0 {
+				return nil, ir.NewValidationError("llm.model", nil, connectionBesideList(connection))
+			}
+			modelString = dagLLM.Model
+		}
+		switch {
+		case modelString != "":
+		case connection != "":
+			return nil, ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		default:
 			return nil, ir.NewValidationError("llm.model", cfg.Model.Value(),
 				fmt.Errorf("model must be specified when llm config is provided"))
 		}
@@ -2929,27 +2966,28 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	}
 
 	return &ir.LLMConfig{
-		Provider:           cfg.Provider,
-		Model:              modelString,
-		Models:             models,
-		System:             cfg.System,
-		Temperature:        cfg.Temperature,
-		MaxTokens:          cfg.MaxTokens,
-		TopP:               cfg.TopP,
-		BaseURL:            cfg.BaseURL,
-		APIKeyName:         cfg.APIKeyName,
-		Endpoint:           cfg.Endpoint.String(),
-		ProviderOrder:      cfg.ProviderOrder,
-		Stream:             cfg.Stream,
-		Thinking:           thinking,
-		ToolEntries:        toolEntries,
-		Skills:             skills,
+		Provider:          cfg.Provider,
+		Model:             modelString,
+		Models:            models,
+		Connection:        connection,
+		System:            cfg.System,
+		Temperature:       cfg.Temperature,
+		MaxTokens:         cfg.MaxTokens,
+		TopP:              cfg.TopP,
+		BaseURL:           cfg.BaseURL,
+		APIKeyName:        cfg.APIKeyName,
+		ProviderOrder:     cfg.ProviderOrder,
+		Stream:            cfg.Stream,
+		Thinking:          thinking,
+		ToolEntries:       toolEntries,
+		Skills:            skills,
+		MaxToolIterations: cfg.MaxToolIterations,
+		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
+		Files:             cfg.Files.Values(),
+		MaxFileChars:      cfg.MaxFileChars,
+
 		MaxTools:           cfg.MaxTools,
 		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
-		MaxToolIterations:  cfg.MaxToolIterations,
-		WebSearch:          buildWebSearchConfig(cfg.WebSearch),
-		Files:              cfg.Files.Values(),
-		MaxFileChars:       cfg.MaxFileChars,
 	}, nil
 }
 
@@ -3057,27 +3095,25 @@ func requireOpenRouter(path string, order []string, provider string) error {
 		fmt.Errorf("provider_order is only supported by the openrouter provider, not %q", provider))
 }
 
-// convertModelEntries converts types.ModelEntry slice to ir.ModelEntry slice with
-// validation. An entry needs a provider or an endpoint of its own (Spec 094).
+// convertModelEntries converts types.ModelEntry slice to ir.ModelEntry slice with validation.
 func convertModelEntries(entries []types.ModelEntry) ([]ir.ModelEntry, error) {
 	models := make([]ir.ModelEntry, len(entries))
 	for i, e := range entries {
-		if e.Provider == "" && e.Endpoint == "" {
-			return nil, ir.NewValidationError(fmt.Sprintf("llm.model[%d].provider", i), nil,
-				fmt.Errorf("model[%d].provider: required, unless the model names an endpoint", i))
-		}
 		if err := validateLLMProvider(e.Provider); err != nil {
 			return nil, ir.NewValidationError(fmt.Sprintf("llm.model[%d].provider", i), e.Provider, err)
 		}
+		if err := checkModelEntryConnection(e, i); err != nil {
+			return nil, err
+		}
 		models[i] = ir.ModelEntry{
 			Provider:      e.Provider,
+			Connection:    e.Connection,
 			Name:          e.Name,
 			Temperature:   e.Temperature,
 			MaxTokens:     e.MaxTokens,
 			TopP:          e.TopP,
 			BaseURL:       e.BaseURL,
 			APIKeyName:    e.APIKeyName,
-			Endpoint:      e.Endpoint,
 			ProviderOrder: e.ProviderOrder,
 		}
 	}

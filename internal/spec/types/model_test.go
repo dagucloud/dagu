@@ -87,49 +87,12 @@ func TestModelValue_UnmarshalYAML(t *testing.T) {
 			errContains: "must be string or array",
 		},
 		{
-			// The loader checks the provider, because the entry can name an endpoint instead.
-			name: "MissingProviderIsLeftToTheLoader",
+			name: "MissingProvider",
 			input: `
 - name: gpt-4o
 `,
-			wantIsArray: true,
-			wantLen:     1,
-		},
-		{
-			name: "EntryWithEndpoint",
-			input: `
-- name: claude-sonnet-4-6
-  endpoint: cle1
-`,
-			wantIsArray: true,
-			wantLen:     1,
-		},
-		{
-			name: "EndpointNotAString",
-			input: `
-- name: claude-sonnet-4-6
-  endpoint: 3
-`,
 			wantErr:     true,
-			errContains: "model[0].endpoint: must be a non-empty string",
-		},
-		{
-			name: "EmptyEndpoint",
-			input: `
-- name: claude-sonnet-4-6
-  endpoint: ""
-`,
-			wantErr:     true,
-			errContains: "model[0].endpoint: must be a non-empty string",
-		},
-		{
-			name: "ProviderNotAString",
-			input: `
-- name: gpt-4o
-  provider: 3
-`,
-			wantErr:     true,
-			errContains: "model[0].provider: must be a string",
+			errContains: "provider: required",
 		},
 		{
 			name: "MissingName",
@@ -138,6 +101,27 @@ func TestModelValue_UnmarshalYAML(t *testing.T) {
 `,
 			wantErr:     true,
 			errContains: "name: required",
+		},
+		{
+			name: "ConnectionEntry",
+			input: `
+- connection: anthropic-main
+  name: claude-sonnet-4-6
+`,
+			wantIsArray: true,
+			wantLen:     1,
+		},
+		{
+			// A provider that is not a string fails also beside a
+			// connection.
+			name: "NonStringProviderBesideConnection",
+			input: `
+- connection: anthropic-main
+  provider: 123
+  name: m
+`,
+			wantErr:     true,
+			errContains: "model[0].provider: must be a string",
 		},
 		{
 			name: "InvalidEntryType",

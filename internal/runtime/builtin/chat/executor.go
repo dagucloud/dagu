@@ -43,11 +43,6 @@ var _ executor.SkillDefinitionProvider = (*Executor)(nil)
 // providerFactory builds a provider for one resolved model configuration.
 type providerFactory func(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error)
 
-// relayProviderFactory builds the provider of a model that uses an AI endpoint:
-// the provider type of the endpoint, the address of the relay and the secret of
-// the relay.
-type relayProviderFactory func(providerType llmpkg.ProviderType, baseURL, secret string) (llmpkg.Provider, error)
-
 // retryingChatProvider turns an empty final answer into a retryable error for
 // the logical request helper. Tool-call turns are valid even when their text
 // content is empty when the request offered tools.
@@ -86,8 +81,6 @@ type Executor struct {
 	stderr            io.Writer
 	step              ir.Step
 	newProvider       providerFactory
-	newRelayProvider  relayProviderFactory
-	routes            map[string]endpointRoute
 	providerType      llmpkg.ProviderType
 	apiKeyEnvVar      string
 	messages          []ir.LLMMessage
@@ -148,6 +141,9 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	if err := validateStep(step); err != nil {
 		return nil, err
 	}
+	if err := refuseModelConnection(step); err != nil {
+		return nil, err
+	}
 
 	cfg := step.LLM
 
@@ -160,10 +156,9 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Parse provider type. A provider carrying a value reference only has a final
 	// value once the step runs, so leave it unparsed here and let
-	// createProviderForModel reject an unsupported value after resolution. A model
-	// with an endpoint has no provider: the endpoint gives the type.
+	// createProviderForModel reject an unsupported value after resolution.
 	var providerType llmpkg.ProviderType
-	if models[0].Endpoint == "" && !cmnvalue.HasValueReference(primaryProvider) {
+	if !cmnvalue.HasValueReference(primaryProvider) {
 		var err error
 		providerType, err = llmpkg.ParseProviderType(primaryProvider)
 		if err != nil {
@@ -208,8 +203,6 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 		providerType: providerType,
 		apiKeyEnvVar: apiKeyEnvVar,
 		messages:     messages,
-
-		newRelayProvider: runtime.NewRelayProvider,
 	}
 
 	// Initialize tool registry if tools are configured
@@ -258,6 +251,22 @@ func (e *Executor) Close() error {
 		return nil
 	}
 	return e.mcpRelay.Close()
+}
+
+// errNoModelGateway refuses a model connection: its requests go only
+// through the model gateway of Spec 094, which this version does not run.
+var errNoModelGateway = errors.New("the model gateway is not available in this version of Dagu, so a chat.completion step cannot use a model connection yet")
+
+// refuseModelConnection fails a step that uses a model connection for any of
+// its models, before any model request, so that it never falls back to
+// another credential.
+func refuseModelConnection(step ir.Step) error {
+	for _, model := range step.LLM.GetModels() {
+		if model.Connection != "" {
+			return fmt.Errorf("step %q: connection %q: %w", step.Name, model.Connection, errNoModelGateway)
+		}
+	}
+	return nil
 }
 
 // SetStdout sets the stdout writer.
@@ -510,12 +519,6 @@ func (e *Executor) Run(ctx context.Context) error {
 		return err
 	}
 
-	// Spec 094, "Start checks": the step fails before the first request.
-	e.routes, err = e.checkEndpoints(ctx, models)
-	if err != nil {
-		return err
-	}
-
 	// If only one model, use simple path (no fallback)
 	if len(models) == 1 {
 		return e.nameFilesText(e.runWithModel(ctx, models[0], allMessages))
@@ -530,7 +533,6 @@ func (e *Executor) Run(ctx context.Context) error {
 
 		logger.Info(ctx, "Attempting LLM request",
 			slog.String("provider", model.Provider),
-			slog.String("endpoint", model.Endpoint),
 			slog.String("model", model.Name),
 			slog.Int("attemptIndex", i))
 
@@ -542,7 +544,6 @@ func (e *Executor) Run(ctx context.Context) error {
 		lastErr = err
 		logger.Warn(ctx, "LLM request failed",
 			slog.String("provider", model.Provider),
-			slog.String("endpoint", model.Endpoint),
 			slog.String("model", model.Name),
 			tag.Error(err))
 
@@ -575,29 +576,12 @@ func (e *Executor) runWithModel(ctx context.Context, model ir.ModelEntry, allMes
 		effectiveCfg.Stream = new(false)
 	}
 
-	// A model with an endpoint calls the relay of this attempt, and the relay
-	// ends with the attempt.
-	if model.Endpoint != "" {
-		route := e.routes[model.Endpoint]
-		provider, relay, err := e.startRelay(ctx, model.Endpoint, route)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = relay.Close() }()
-		effectiveCfg.Provider = string(route.chatType)
-		return withRefusal(e.runModel(ctx, provider, allMessages, effectiveCfg), model.Endpoint, relay)
-	}
-
 	// Create provider for this model
 	provider, err := e.createProviderForModel(ctx, model, effectiveCfg)
 	if err != nil {
 		return err
 	}
-	return e.runModel(ctx, provider, allMessages, effectiveCfg)
-}
 
-// runModel runs the request of one model with its provider.
-func (e *Executor) runModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, effectiveCfg *ir.LLMConfig) error {
 	// A structured answer is never streamed.
 	if e.answer != nil {
 		return e.runStructuredForModel(ctx, provider, allMessages, effectiveCfg)

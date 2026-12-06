@@ -5,7 +5,6 @@ package coordinator_test
 
 import (
 	"context"
-	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,8 +12,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/aiendpoint"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Spec 093, "Use in a step". These tests make the model check over gRPC with mutual
@@ -103,29 +100,6 @@ func TestAIRelay_ModelCheckSkippedWithoutList(t *testing.T) {
 	require.NoError(t, g.checkModel("claude", "anything"), "a list that no read made")
 	h := startRelayFixture(t, relayOptions{withModels: true, modelsBody: `{"data":[]}`})
 	require.NoError(t, h.checkModel("claude", "anything"), "an empty list")
-}
-
-// A chat step on a worker fails at start with model_unknown, before any request.
-// Each entry of the model list is checked.
-func TestAIRelay_ChatStepModelCheck(t *testing.T) {
-	t.Parallel()
-	f := startModelsFixture(t, relayOptions{chatStep: true})
-	run := func(llm *ir.LLMConfig) error {
-		exec, err := executor.NewExecutor(chatStepContext(t, f.good()), chatStep(llm))
-		require.NoError(t, err)
-		exec.SetStdout(io.Discard)
-		exec.SetStderr(io.Discard)
-		return exec.Run(chatStepContext(t, f.good()))
-	}
-
-	err := run(&ir.LLMConfig{Model: "claude-ghost", Endpoint: "cle1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `step "code": endpoint "cle1": model_unknown: the model "claude-ghost" is not in the models list of the endpoint (read at `)
-
-	err = run(&ir.LLMConfig{Models: []ir.ModelEntry{{Name: "claude-a", Endpoint: "cle1"}, {Name: "claude-ghost", Endpoint: "cle1"}}})
-	require.Error(t, err, "the second entry fails the step at start")
-	assert.Contains(t, err.Error(), `model_unknown: the model "claude-ghost"`)
-	assert.Empty(t, f.upstreamHeaders(), "no request reaches the chat route")
 }
 
 // An endpoint that the step names and that does not exist fails with
