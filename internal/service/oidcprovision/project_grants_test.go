@@ -162,3 +162,32 @@ func TestProcessLogin_WorkspaceKeyNoneKeepsDefaultViewer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}, user.ProjectGrants)
 }
+
+// A role from role_attribute_path matches the user, so the workspace key's
+// none gives it no extra grant on the default project.
+func TestProcessLogin_RoleAttributeSkipsDefaultViewer(t *testing.T) {
+	ctx := context.Background()
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	svc, err := New(newMockUserStore(), Config{
+		Issuer:      "https://issuer.example.com",
+		AutoSignup:  true,
+		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{
+			DefaultRole:                   auth.RoleViewer,
+			RoleAttributePath:             ".dagu_role",
+			Projects:                      registry,
+			DefaultProjectAccess:          authmapping.DefaultWorkspaceAccessNone,
+			DefaultAccessFromWorkspaceKey: true,
+		},
+	})
+	require.NoError(t, err)
+
+	user, _, err := svc.ProcessLogin(ctx, OIDCClaims{
+		Subject: "subject", Email: "admin@example.com", RawClaims: map[string]any{"dagu_role": "admin"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, user.Role)
+	assert.Empty(t, user.ProjectGrants)
+}

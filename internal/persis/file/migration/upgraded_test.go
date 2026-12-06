@@ -49,6 +49,9 @@ func TestUpgradedFromV2(t *testing.T) {
 		// A file named as a status file that holds no run's status is no
 		// run record.
 		{name: "StrayStatusFile", files: []string{"data/dag-runs/archive/status.jsonl"}, want: false},
+		// A run copied out of the run store's layout, as a backup, is not
+		// a run the store finds.
+		{name: "ArchivedRun", records: addArchivedRun, want: false},
 		{name: "UsersOnly", records: addUser, want: true},
 		{name: "APIKeysOnly", records: addAPIKey, want: true},
 		// A file that is no record, such as a backup that does not decode
@@ -148,4 +151,18 @@ func addWorkspaceWithoutID(t *testing.T, cfg *config.Config) {
 	path := filepath.Join(cfg.Paths.WorkspacesDir, "backup.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(`{"name":"billing"}`), 0o600))
+}
+
+// addArchivedRun places a run's record under the run directory outside the
+// layout the run store reads.
+func addArchivedRun(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	tmp := t.TempDir()
+	writeV2Run(t, tmp)
+	runs, err := filepath.Glob(filepath.Join(tmp, "etl", "dag-runs", "*", "*", "*", "dag-run_*"))
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	archive := filepath.Join(cfg.Paths.DAGRunsDir, "archive", "snapshot")
+	require.NoError(t, os.MkdirAll(archive, 0o750))
+	require.NoError(t, os.Rename(runs[0], filepath.Join(archive, filepath.Base(runs[0]))))
 }

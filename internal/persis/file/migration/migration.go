@@ -794,8 +794,15 @@ func v2RunsDirs(cfg *config.Config) []string {
 }
 
 // isRunStatus reports whether the status file at path holds a run's
-// status, read as a run record reads it.
+// status, read as a run record reads it, in the layout the run store
+// finds runs in: <DAG>/dag-runs/YYYY/MM/DD/dag-run_.../<attempt>/.
 func isRunStatus(path string) bool {
+	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
+	n := len(parts)
+	if n < 8 || parts[n-7] != "dag-runs" || !strings.HasPrefix(parts[n-3], filedagrun.DAGRunDirPrefix) ||
+		!filedagrun.IsAttemptDirName(parts[n-2]) {
+		return false
+	}
 	attempt := filepath.Dir(path)
 	run, err := filedagrun.NewDAGRun(filepath.Dir(attempt))
 	if err != nil {
