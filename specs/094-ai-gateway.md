@@ -38,7 +38,13 @@ Implemented so far:
   release. A worker under a coordinator without the RPC fails such a step
   with `relay_unavailable` before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
-  it runs in, and passes the check 4 when that DAG names it as written.
+  it runs in, and passes the check 4 when that DAG names it as written. A
+  `harness.run` step that uses a model connection goes to such a worker
+  too, and fails at set-up there as in a local run.
+- For the [Open Items](#open-items) entry of a `harness.run` step whose
+  `provider` is a reference: the DAG needs the consumer `model` when the
+  step would take `llm.connection`, and the step finds its connection at
+  set-up, after the reference resolves, and fails there.
 
 Not implemented yet: the operations of `openai-responses`, the relay and
 its secret for a CLI, the `ai.relay` keys of

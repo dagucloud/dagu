@@ -449,42 +449,63 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 	}
 }
 
-// A run of a DAG whose chat.completion step uses a model connection waits
-// while only a worker of an older release, which runs every other consumer
-// but not model, is ready, and goes to a worker of this release (Spec 094
-// "Version Check").
+// A run of a DAG whose chat.completion or harness.run step uses a model
+// connection waits while only a worker of an older release, which runs
+// every other consumer but not model, is ready, and goes to a worker of
+// this release (Spec 094 "Version Check"). An untrusted harness step takes
+// the DAG's llm.connection, which a provider that is a reference does only
+// when it resolves, so its DAG declares no connection.
 func TestQueueProcessorModelConnectionRun(t *testing.T) {
 	t.Parallel()
 
-	dispatcher := &queueConditionDispatcher{}
-	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
-	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
-		scheduler.WithWorkerHeartbeatStore(heartbeats))
-	f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
-	f.dag.Steps[0].LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
-	f.dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
-	f.enqueueRun("waiting-run", nil)
-	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
-		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
-		ConnectionTokens: true,
-		ConnectionConsumers: []string{
-			spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret,
+	untrustedHarness := func(dag *ir.DAG, provider string) {
+		dag.LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+		dag.Steps[0].Untrusted = true
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+	}
+	for name, useConnection := range map[string]func(*ir.DAG){
+		"Chat": func(dag *ir.DAG) {
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
+			dag.Steps[0].LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
 		},
-	}))
+		"Harness": func(dag *ir.DAG) {
+			untrustedHarness(dag, "claude")
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+		},
+		"HarnessProviderReference": func(dag *ir.DAG) { untrustedHarness(dag, "${CLI}") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			useConnection(f.dag)
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true,
+				ConnectionConsumers: []string{
+					spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret,
+				},
+			}))
 
-	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
-	requireQueuedConditions(t, f.readStatus("waiting-run"),
-		expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
-		expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
-	)
-	require.Zero(t, dispatcher.callCount.Load())
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
 
-	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
-		WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
-		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
-	}))
-	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
-	require.Equal(t, int32(1), dispatcher.callCount.Load())
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+			}))
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			require.Equal(t, int32(1), dispatcher.callCount.Load())
+		})
+	}
 }
 
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {

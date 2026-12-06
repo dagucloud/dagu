@@ -194,7 +194,7 @@ func remoteHarness(dag *ir.DAG, step *ir.Step) string {
 	if step.ExecutorConfig.Type != "harness" {
 		return ""
 	}
-	for _, attempt := range harnessAttempts(step.ExecutorConfig.Config) {
+	for _, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
 		name := harnessProviderName(attempt)
 		if def := dag.Harnesses[name]; def != nil && def.IsRemote() {
 			return name
@@ -857,7 +857,7 @@ func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, sh
 			continue
 		}
 		scope := dag.SecretScopeOf(*step)
-		for _, attempt := range harnessAttempts(step.ExecutorConfig.Config) {
+		for _, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
 			provider := harnessProviderName(attempt)
 			def := dag.Harnesses[provider]
 			if def == nil || !def.IsRemote() {
