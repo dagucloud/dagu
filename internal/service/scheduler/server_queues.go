@@ -610,7 +610,9 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {
 		return
 	}
-	if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{pick.item.ID()}); err != nil {
+	// Through the project's own view, which deletes only its item, so an
+	// item of another project that took the ID meanwhile stays.
+	if _, err := pick.processor.queueStore.DeleteByItemIDs(ctx, queueName, []string{pick.item.ID()}); err != nil {
 		logger.Error(ctx, "Failed to delete processed queue item", tag.Error(err))
 	}
 }

@@ -860,8 +860,14 @@ func (d *queueDispatcher) dispatchQueuedItem(
 			logger.Error(ctx, "Queued DAG run cannot start; marking it failed", tag.Error(failure), tag.DAG(runRef.Name))
 			conditionStage.observe(dagSnapshotUnavailableConditionDefs...)
 			if failErr := d.failQueuedRunBeforeStartup(ctx, queueName, runRef, failure, conditionStage); failErr != nil {
-				logger.Error(ctx, "Failed to mark a queued DAG run whose definition cannot be read as failed", tag.Error(failErr))
-				conditionStage.flush(ctx)
+				// A definition that does not decode also blocks writing the
+				// run's status. The run still leaves the queue, so it holds
+				// no queue's head; its record keeps reading as queued.
+				logger.Error(ctx, "Removed a queued DAG run whose definition cannot be read from its queue; its status could not be marked failed and still reads as queued. Remove the run's record or queue the DAG again",
+					tag.Error(errors.Join(failure, failErr)), tag.DAG(runRef.Name), tag.RunID(runRef.ID))
+				if _, err := d.queueStore.DeleteByItemIDs(ctx, queueName, []string{item.ID()}); err != nil {
+					logger.Error(ctx, "Failed to remove a queued DAG run whose definition cannot be read from its queue", tag.Error(err))
+				}
 			}
 			return false
 		}

@@ -465,6 +465,17 @@ func TestServerQueueKeepsSlotOfLiveRetry(t *testing.T) {
 // rather than waiting behind it for good.
 func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
 	t.Parallel()
+	// Gone, and present but not decodable, which also blocks writing the
+	// run's status.
+	for _, malformed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("malformed=%v", malformed), func(t *testing.T) {
+			t.Parallel()
+			failsRunWithBrokenDefinition(t, malformed)
+		})
+	}
+}
+
+func failsRunWithBrokenDefinition(t *testing.T, malformed bool) {
 	f := newServerQueueFixture(t, 1)
 	broken := f.writeRun("weather", "run-1", ir.Queued)
 	require.NoError(t, f.projects["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, broken))
@@ -474,6 +485,9 @@ func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
 	require.NoError(t, filepath.WalkDir(f.projects["weather"].runsDir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && d.Name() == "dag.json" {
 			removed++
+			if malformed {
+				return os.WriteFile(path, []byte("{"), 0o600)
+			}
 			return os.Remove(path)
 		}
 		return err
@@ -483,13 +497,15 @@ func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 
-	attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, broken)
-	require.NoError(t, err)
-	status, err := attempt.ReadStatus(f.ctx)
-	require.NoError(t, err)
-	assert.Equal(t, ir.Failed, status.Status)
-	assert.Contains(t, status.Error, "DAG definition")
-	assert.Contains(t, status.Error, "cannot be read")
+	if !malformed {
+		attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, broken)
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(f.ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Failed, status.Status)
+		assert.Contains(t, status.Error, "DAG definition")
+		assert.Contains(t, status.Error, "cannot be read")
+	}
 	assert.Equal(t, ir.Failed, f.status("", next), "the run behind it got the slot")
 	left, err := f.server.List(f.ctx, sharedQueue)
 	require.NoError(t, err)
