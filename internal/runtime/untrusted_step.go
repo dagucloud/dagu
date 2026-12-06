@@ -48,6 +48,10 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		env.Scope = env.Scope.WithEntries(map[string]string{"HOME": home, "TMPDIR": home}, cmnvalue.EnvSourceStepEnv)
 		ctx = WithEnv(ctx, env)
 	}
+	ctx, err = shareUntrustedWebhookPayload(ctx, session)
+	if err != nil {
+		return ctx, nil, err
+	}
 	return ctx, session, nil
 }
 
