@@ -307,3 +307,42 @@ func searchProject[T any](
 		}
 	}
 }
+
+// bindMatchesCursor returns next, a cursor of more snippets of one search
+// result, naming the project of the request while projects are on, so the
+// snippets resume only in that project.
+func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string) *string {
+	access, ok := projectScopeFrom(ctx)
+	if !ok || a.projectRequests == nil || next == nil || *next == "" {
+		return next
+	}
+	return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
+		Version: projectSearchCursorVersion,
+		Scope:   scope,
+		Project: access.Project.Name,
+		One:     true,
+		Cursor:  *next,
+	}))
+}
+
+// matchesCursor returns the store's cursor of raw, a cursor that
+// bindMatchesCursor made, and refuses one of another project.
+func (a *API) matchesCursor(ctx context.Context, scope, raw string) (string, error) {
+	access, ok := projectScopeFrom(ctx)
+	if !ok || a.projectRequests == nil || raw == "" {
+		return raw, nil
+	}
+	cursor, err := decodeProjectSearchCursor(scope, raw)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(cursor.Project, access.Project.Name) {
+		return "", &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message: fmt.Sprintf("this cursor continues the matches of a result of project %s: send project=%s, or request the matches again without cursor",
+				cursor.Project, cursor.Project),
+		}
+	}
+	return cursor.Cursor, nil
+}

@@ -194,6 +194,26 @@ func libraryRequested(query url.Values) (requested, named bool, err error) {
 	return library, true, nil
 }
 
+// refuseRemoteLibrary refuses a request that sets library and names a
+// remote node. A node that does not keep library runs apart ignores library
+// and would act on its own run of the same name.
+func refuseRemoteLibrary(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		node := query.Get("remoteNode")
+		if _, ok := query[libraryParam]; ok && node != "" && node != "local" {
+			WriteErrorResponse(w, &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Code:       api.ErrorCodeBadRequest,
+				Message: fmt.Sprintf("the %s parameter is not served through remote nodes: send the request to the API of node %s itself",
+					libraryParam, node),
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // errNoLibrary answers a request for the library while no library is
 // configured.
 var errNoLibrary = &Error{

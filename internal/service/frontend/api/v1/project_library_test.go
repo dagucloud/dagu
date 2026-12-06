@@ -176,6 +176,13 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
 	assert.Contains(t, errorMessage(t, resp), "which has a DAG named etl")
 
+	// A library run keeps its file's name, which its retries read.
+	rename := "renamed"
+	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{DagName: &rename}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "dagName cannot rename")
+
 	// A remote node may not keep library runs apart, so library never
 	// reaches one.
 	resp = projectGet(t, server, adminToken, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true&remoteNode=other")

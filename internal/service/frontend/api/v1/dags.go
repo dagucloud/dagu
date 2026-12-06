@@ -1231,6 +1231,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		return nil, err
 	}
 
+	if nameOverride != "" && inLibraryScope(ctx) {
+		return nil, errLibraryRename(request.FileName)
+	}
 	if nameOverride != "" {
 		if err := ir.ValidateDAGName(nameOverride); err != nil {
 			return nil, &Error{

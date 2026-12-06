@@ -56,16 +56,6 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 				})
 				return
 			}
-			// A node that does not keep library runs apart ignores library
-			// and would act on its own run of the same name.
-			if _, ok := r.URL.Query()[libraryParam]; ok {
-				WriteErrorResponse(w, &Error{
-					HTTPStatus: http.StatusBadRequest,
-					Code:       api.ErrorCodeBadRequest,
-					Message:    fmt.Sprintf("the %s parameter is not served through remote nodes: send the request to the API of node %s itself", libraryParam, remoteNodeName),
-				})
-				return
-			}
 
 			if resolver == nil {
 				WriteErrorResponse(w, &Error{

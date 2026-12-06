@@ -64,6 +64,16 @@ func TestProjectParam_SearchAcrossProjects(t *testing.T) {
 	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=payments&cursor="+url.QueryEscape(*infraFirst.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "continues a search of project infra")
+	// The snippets of a result resume only in its project.
+	require.NotEmpty(t, infraFirst.Results)
+	matches := infraFirst.Results[0].NextMatchesCursor
+	require.NotNil(t, matches)
+	path := "/api/v1/search/dags/" + infraFirst.Results[0].FileName + "/matches?q=hello&cursor=" + url.QueryEscape(*matches)
+	server.Client().Get(path+"&project=infra").WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	resp = projectGet(t, server, adminToken, path+"&project=payments")
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "a result of project infra")
+
 	resp = projectGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&cursor="+url.QueryEscape(*infraFirst.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "search of project infra alone")

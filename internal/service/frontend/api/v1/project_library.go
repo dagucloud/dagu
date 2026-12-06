@@ -65,7 +65,7 @@ func (a *API) checkLibraryRetry(ctx context.Context, name string, queued, toWork
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message: fmt.Sprintf("library DAG %s uses a queue defined in config.yaml, and no scheduler reads a project's library queues: "+
-				"retry one step with stepName, or move the DAG into the project to retry it through its queue", name),
+				"retry from one step with stepName, which skips the queue, or move the DAG into the project to run it through its queue", name),
 		}
 	}
 	if toWorker {
@@ -93,6 +93,17 @@ func libraryRetryTarget(ctx context.Context, spec *launcher.CmdSpec, dag *ir.DAG
 	// The DAG is the command's last argument.
 	spec.Args[len(spec.Args)-1] = dag.Location
 	return nil
+}
+
+// errLibraryRename refuses a start of the library DAG called name under
+// another name: a library run is retried from its file, which names it.
+func errLibraryRename(name string) *Error {
+	return &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Code:       api.ErrorCodeBadRequest,
+		Message: fmt.Sprintf("dagName cannot rename a run of library DAG %s, since a library run keeps the name its file gives it: "+
+			"start it without dagName", name),
+	}
 }
 
 // errLibraryOnWorker refuses a run of the library DAG called name on a

@@ -201,6 +201,9 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	response.NextCursor = bind(response.NextCursor)
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {
+			item := &response.Results[i]
+			item.NextMatchesCursor = a.bindMatchesCursor(ctx,
+				dagMatchesScope(ctx, item.FileName, query, valueOf(request.Params.Labels)), item.NextMatchesCursor)
 			response.Results[i].Project = ptrOf(scope.Project.Name)
 			if inLibraryScope(ctx) {
 				response.Results[i].Library = ptrOf(true)
@@ -302,6 +305,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 	response.NextCursor = bind(response.NextCursor)
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {
+			response.Results[i].NextMatchesCursor = a.bindMatchesCursor(ctx, wikiMatchesScope(query), response.Results[i].NextMatchesCursor)
 			response.Results[i].Project = ptrOf(scope.Project.Name)
 		}
 	}
@@ -355,6 +359,21 @@ func wikiSearchScope(params api.SearchWikiPageFeedParams, query string) string {
 	return strings.Join(append(scope, valueOf(params.Tags)...), "\x00")
 }
 
+// dagMatchesScope names the snippets of one DAG result, so a cursor of
+// them resumes only those.
+func dagMatchesScope(ctx context.Context, fileName, query, labels string) string {
+	kind := "dag-matches"
+	if inLibraryScope(ctx) {
+		kind = "library-matches"
+	}
+	return strings.Join([]string{kind, fileName, query, labels}, "\x00")
+}
+
+// wikiMatchesScope names the snippets of a Wiki page result.
+func wikiMatchesScope(query string) string {
+	return "wiki-matches\x00" + query
+}
+
 // SearchDagMatches returns cursor-based snippets for one DAG result.
 func (a *API) SearchDagMatches(ctx context.Context, request api.SearchDagMatchesRequestObject) (api.SearchDagMatchesResponseObject, error) {
 	query, err := validateSearchQuery(request.Params.Q)
@@ -369,9 +388,14 @@ func (a *API) SearchDagMatches(ctx context.Context, request api.SearchDagMatches
 	if err != nil {
 		return nil, err
 	}
+	scope := dagMatchesScope(ctx, request.FileName, query, valueOf(request.Params.Labels))
+	cursor, err := a.matchesCursor(ctx, scope, valueOf(request.Params.Cursor))
+	if err != nil {
+		return nil, err
+	}
 
 	result, err := a.dagRepository.SearchMatches(ctx, request.FileName, persis.DAGMatchSearchOptions{
-		Cursor:          valueOf(request.Params.Cursor),
+		Cursor:          cursor,
 		Limit:           normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultMatchLimit),
 		Query:           query,
 		Labels:          labels,
@@ -393,7 +417,9 @@ func (a *API) SearchDagMatches(ctx context.Context, request api.SearchDagMatches
 		}
 	}
 
-	return api.SearchDagMatches200JSONResponse(toSearchMatchesResponse(result)), nil
+	response := toSearchMatchesResponse(result)
+	response.NextCursor = a.bindMatchesCursor(ctx, scope, response.NextCursor)
+	return api.SearchDagMatches200JSONResponse(response), nil
 }
 
 // SearchWikiPageMatches returns cursor-based snippets for one Wiki page result.
@@ -421,7 +447,11 @@ func (a *API) SearchWikiPageMatches(ctx context.Context, request api.SearchWikiP
 		return nil, err
 	}
 
-	cursor := valueOf(request.Params.Cursor)
+	scope := wikiMatchesScope(query)
+	cursor, err := a.matchesCursor(ctx, scope, valueOf(request.Params.Cursor))
+	if err != nil {
+		return nil, err
+	}
 	matchOpts := wiki.SearchPageMatchesOptions{
 		Cursor:     cursor,
 		Limit:      normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultMatchLimit),
@@ -437,7 +467,9 @@ func (a *API) SearchWikiPageMatches(ctx context.Context, request api.SearchWikiP
 			aggregateOpts := matchOpts
 			aggregateOpts.PathPrefix = ""
 			if aggregateResult, aggregateErr := a.wikiStore.SearchMatches(ctx, aggregatePath, aggregateOpts); aggregateErr == nil {
-				return api.SearchWikiPageMatches200JSONResponse(toSearchMatchesResponse(aggregateResult)), nil
+				response := toSearchMatchesResponse(aggregateResult)
+				response.NextCursor = a.bindMatchesCursor(ctx, scope, response.NextCursor)
+				return api.SearchWikiPageMatches200JSONResponse(response), nil
 			}
 		}
 	}
@@ -453,5 +485,7 @@ func (a *API) SearchWikiPageMatches(ctx context.Context, request api.SearchWikiP
 		}
 	}
 
-	return api.SearchWikiPageMatches200JSONResponse(toSearchMatchesResponse(result)), nil
+	response := toSearchMatchesResponse(result)
+	response.NextCursor = a.bindMatchesCursor(ctx, scope, response.NextCursor)
+	return api.SearchWikiPageMatches200JSONResponse(response), nil
 }
