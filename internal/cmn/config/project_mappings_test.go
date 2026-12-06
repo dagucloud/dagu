@@ -218,6 +218,8 @@ auth:
 	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
 	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings maps no group; "+
+		"remove it rather than renaming it to auth.proxy.role_mapping.project_mappings")
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {

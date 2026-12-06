@@ -64,7 +64,8 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	l.warnings = append(l.warnings, aliases.warnings...)
+	l.warnings = append(l.warnings, emptyMappingsWarnings(aliases.warnings, proxyRoleMappingKey, aliases.mappings &&
+		len(proxy.WorkspaceMappings) == 0)...)
 	if aliases.defaultAccess {
 		l.warnings = append(l.warnings, defaultAccessWarning(proxyRoleMappingKey, proxy.DefaultWorkspaceAccess))
 	}
@@ -110,11 +111,26 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
-	warnings := aliases.warnings
+	warnings := emptyMappingsWarnings(aliases.warnings, oidcRoleMappingKey, aliases.mappings &&
+		len(mapping.WorkspaceMappings) == 0)
 	if aliases.defaultAccess {
 		warnings = append(warnings, defaultAccessWarning(oidcRoleMappingKey, mapping.DefaultWorkspaceAccess))
 	}
 	return warnings, nil
+}
+
+// emptyMappingsWarnings returns warnings with the one for workspace_mappings
+// under prefix replaced, when empty reports that it maps no group: an empty
+// project_mappings would make the default access the project key's, so the
+// key is removed rather than renamed.
+func emptyMappingsWarnings(warnings []string, prefix string, empty bool) []string {
+	if !empty {
+		return warnings
+	}
+	workspaceKey := prefix + workspaceMappingsKey
+	out := slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return strings.HasPrefix(w, workspaceKey+" ") })
+	return append(out, fmt.Sprintf("%s maps no group; remove it rather than renaming it to %s", workspaceKey,
+		prefix+projectMappingsKey))
 }
 
 // defaultAccessWarning tells how to replace default_workspace_access under
