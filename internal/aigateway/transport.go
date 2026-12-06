@@ -78,10 +78,12 @@ var _ http.RoundTripper = (*Transport)(nil)
 // Failure returns the refusal or the failure of the latest request, or the
 // reason that its answer gave the attempt, or nil.
 func (t *Transport) Failure() error {
-	if f := t.last.Load(); f != nil {
-		return f
+	f := t.last.Load()
+	if f == nil {
+		// A nil *Failure would be a non-nil error.
+		return nil
 	}
-	return nil
+	return f
 }
 
 // RoundTrip returns the answer once its head arrives, and streams its body.
