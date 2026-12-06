@@ -286,6 +286,134 @@ steps:
 	}
 }
 
+// TestHarnessSkillsValidation covers dagu validate for with.skills. Installing
+// a skill needs the network, so only the load-time checks are covered here.
+func TestHarnessSkillsValidation(t *testing.T) {
+	t.Parallel()
+
+	const skill = `
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+`
+	step := func(with string) string {
+		return "working_dir: .\nsteps:\n  - id: implement\n    action: harness.run\n" + with
+	}
+
+	t.Run("supported providers and fallbacks pass validate", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("skills.yaml", step(`    with:
+      provider: claude
+      fallback:
+        - provider: codex
+      prompt: Implement the plan.
+      skills:`+skill))
+		dagu.Run("validate", "skills.yaml").ExpectExitCode(0)
+	})
+
+	invalidCases := []struct {
+		name       string
+		definition string
+		wantStderr string
+	}{
+		{
+			name: "source is not GitHub owner/repo",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      skills:
+        - source: https://github.com/obra/superpowers
+          name: test-driven-development
+`),
+			wantStderr: "skills[0].source must be GitHub owner/repo",
+		},
+		{
+			name: "abbreviated commit",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      skills:
+        - source: obra/superpowers@22f0b46
+          name: test-driven-development
+`),
+			wantStderr: "skills[0].source must be GitHub owner/repo",
+		},
+		{
+			name: "custom harnesses provider",
+			definition: `working_dir: .
+harnesses:
+  mycli:
+    binary: mycli
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: mycli
+      prompt: hi
+      skills:` + skill,
+			wantStderr: `harness skills are not supported for provider "mycli"`,
+		},
+		{
+			name: "skills on a fallback provider",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      fallback:
+        - provider: codex
+          skills:
+            - source: obra/superpowers
+              name: test-driven-development
+`),
+			wantStderr: "declare skills on the step",
+		},
+		{
+			name: "containerized step",
+			definition: step(`    container: {image: alpine, working_dir: /repo}
+    with:
+      provider: claude
+      prompt: hi
+      skills:` + skill),
+			wantStderr: "skills require host-local harness execution",
+		},
+		{
+			name: "managed OpenCode",
+			definition: step(`    with:
+      provider: opencode
+      managed: true
+      prompt: hi
+      skills:` + skill),
+			wantStderr: "harness skills do not support managed OpenCode",
+		},
+		{
+			name: "DAG-level harness defaults",
+			definition: `working_dir: .
+harness:
+  provider: claude
+  skills:
+    - source: obra/superpowers
+      name: test-driven-development
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      prompt: hi
+`,
+			wantStderr: "declare skills on each harness.run step with with.skills",
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			dagu.WriteFile("skills.yaml", tc.definition)
+			result := dagu.Run("validate", "skills.yaml")
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.wantStderr)
+		})
+	}
+}
+
 func TestHarnessPromptFiles(t *testing.T) {
 	t.Parallel()
 
