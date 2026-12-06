@@ -59,6 +59,13 @@ func (m *Manager) SetSecret(ctx context.Context, p *Profile, key, value, actor s
 	}
 
 	now := time.Now().UTC()
+	// An entry keeps its own secret, which may hold another ref than the
+	// one SecretRefForProfileName gives.
+	if entry, ok := profileEntry(p, key); ok && entry.Kind == EntryKindSecret && entry.SecretID != "" {
+		if _, err := m.secretStore.GetByID(ctx, entry.SecretID); err == nil {
+			return m.setExistingSecret(ctx, p, key, value, entry.SecretID, actor, now)
+		}
+	}
 	ref := SecretRefForProfileName(p.Name, key)
 	sec, err := m.secretStore.GetByRef(ctx, "", ref)
 	if err == nil {

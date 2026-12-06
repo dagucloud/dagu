@@ -33,6 +33,8 @@ auth:
         Team:
           - workspace: payments
             role: developer
+          - workspace: Payments
+            role: viewer
       default_workspace_access: all
 `
 
@@ -124,13 +126,20 @@ func TestLoad_ProjectAccessDefaults(t *testing.T) {
 	require.Equal(t, projectAccessNone, cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess)
 }
 
+// Each workspace mapping reads as a project mapping that also gives viewer
+// on the default project, which v2 showed to every user limited to
+// workspaces. Workspace names differing in case only are two workspaces.
 func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 	cfg := loadFromYAML(t, projectsOn+workspaceAccessYAML)
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "operator"}}}, oidc.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "operator"}, {Project: "default", Role: "viewer"},
+	}}, oidc.ProjectMappings)
 	require.Equal(t, projectAccessNone, oidc.DefaultProjectAccess)
-	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {{Project: "payments", Role: "developer"}}}, proxy.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {
+		{Project: "payments", Role: "developer"}, {Project: "Payments", Role: "viewer"}, {Project: "default", Role: "viewer"},
+	}}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
 	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
 		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
@@ -147,7 +156,9 @@ func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {
 	})
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "viewer"}}}, oidc.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "viewer"}, {Project: "default", Role: "viewer"},
+	}}, oidc.ProjectMappings)
 	require.Equal(t, projectAccessNone, oidc.DefaultProjectAccess)
 	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {{Project: "payments", Role: "manager"}}}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
@@ -221,9 +232,9 @@ auth:
       project_mappings:
         Team:
           - {project: payments, role: viewer}
-          - {project: Payments, role: operator}
+          - {project: payments, role: operator}
 `,
-			wantErr: `auth.proxy.role_mapping.project_mappings["Team"] contains duplicate project "Payments"`,
+			wantErr: `auth.proxy.role_mapping.project_mappings["Team"] contains duplicate project "payments"`,
 		},
 		{
 			name: "InvalidProjectName",
@@ -280,7 +291,9 @@ auth:
 
 	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
 	require.NoError(t, err)
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "developer"}}}, policy.RoleMapping.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "developer"}, {Project: "default", Role: "viewer"},
+	}}, policy.RoleMapping.ProjectMappings)
 	require.Equal(t, projectAccessNone, policy.RoleMapping.DefaultProjectAccess)
 
 	// While projects are off, the workspace rules apply and the project key
