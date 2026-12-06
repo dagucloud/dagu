@@ -251,7 +251,10 @@ function CursorSearchFeed<T extends SearchPageResult>({
   const sentinelRef = useRef<HTMLDivElement>(null);
   // A node of an earlier version with projects on refuses the project
   // parameter on search; it searches its default project without it.
-  const [projectRefused, setProjectRefused] = React.useState(false);
+  const [refusingNode, setRefusingNode] = React.useState<string | null>(
+    null
+  );
+  const projectRefused = refusingNode === remoteNode;
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
     endpoint,
     (pageIndex, previousPage: SearchFeedPage | null) => {
@@ -293,9 +296,9 @@ function CursorSearchFeed<T extends SearchPageResult>({
         'does not take the project parameter'
       )
     ) {
-      setProjectRefused(true);
+      setRefusingNode(remoteNode);
     }
-  }, [error, projectRefused]);
+  }, [error, projectRefused, remoteNode]);
 
   const pages = (data ?? []) as SearchFeedPage[];
   const results = pages.flatMap((page) => page.results ?? []) as T[];

@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // checkLibraryStart refuses an explicit start of the library DAG called
@@ -156,6 +157,27 @@ func (a *API) loadLibraryFile(ctx context.Context, path string) (*ir.DAG, error)
 	return a.dagRepository.GetDetails(ctx, "./"+filepath.ToSlash(rel), persis.DAGLoadOptions{AllowBuildErrors: true})
 }
 
+// checkProjectDAGRun refuses a run, started or queued without library, of
+// the DAG called name when the project's lookup found it in the library:
+// a library run is recorded apart, and only a request with library=true
+// starts one.
+func (a *API) checkProjectDAGRun(ctx context.Context, name string, dag *ir.DAG) error {
+	if a.projectRequests == nil || inLibraryScope(ctx) || a.config.Paths.AltDAGsDir == "" ||
+		dag.Location == "" || !a.inLibraryDir(dag.Location) {
+		return nil
+	}
+	projectName := project.DefaultName
+	if scope, ok := projectScopeFrom(ctx); ok {
+		projectName = scope.Project.Name
+	}
+	return &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Code:       api.ErrorCodeBadRequest,
+		Message: fmt.Sprintf("%s is a library DAG, not a DAG of project %s: start it with library=true; library runs cannot be queued",
+			name, projectName),
+	}
+}
+
 // inLibraryDir reports whether the file at path lies in the library once
 // symbolic links resolve.
 func (a *API) inLibraryDir(path string) bool {
@@ -193,21 +215,21 @@ func errLibraryOnWorker(name string) *Error {
 	}
 }
 
-// libraryDAGByLink returns dag, a library DAG, located at the file symlink
-// in the library that it is listed by, when it is listed by one. A run
+// libraryDAGByLink returns dag, the library DAG listed as name, located at
+// the file symlink of that name, when a link lists it. A run
 // process names a DAG after the path it is given, so a library run started
 // from the link keeps the name the library lists, and its retries, which
 // read the run's location, reach it.
-func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error) {
+func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*ir.DAG, error) {
 	if !inLibraryScope(ctx) || dag.Location == "" ||
-		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == dag.Name {
+		fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location)) == name {
 		return dag, nil
 	}
 	// The walk starts at the library's real directory, since a walk does
 	// not enter a root that is a link.
 	root, err := filepath.EvalSymlinks(a.config.Paths.AltDAGsDir)
 	if err != nil {
-		return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
+		return nil, fmt.Errorf("find the link of library DAG %s: %w", name, err)
 	}
 	isLink := func(path string) bool {
 		info, err := os.Lstat(path)
@@ -220,7 +242,7 @@ func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 	if entries, err := os.ReadDir(root); err == nil {
 		for _, entry := range entries {
 			path := filepath.Join(root, entry.Name())
-			if fileutil.IsYAMLFile(path) && fileutil.TrimYAMLFileExtension(entry.Name()) == dag.Name && isLink(path) {
+			if fileutil.IsYAMLFile(path) && fileutil.TrimYAMLFileExtension(entry.Name()) == name && isLink(path) {
 				link = path
 				break
 			}
@@ -238,14 +260,14 @@ func (a *API) libraryDAGByLink(ctx context.Context, dag *ir.DAG) (*ir.DAG, error
 			case entry.IsDir() && skip[path]:
 				return filepath.SkipDir
 			case entry.Type()&os.ModeSymlink == 0 || !fileutil.IsYAMLFile(path) ||
-				fileutil.TrimYAMLFileExtension(entry.Name()) != dag.Name || !isLink(path):
+				fileutil.TrimYAMLFileExtension(entry.Name()) != name || !isLink(path):
 				return nil
 			}
 			link = path
 			return filepath.SkipAll
 		})
 		if err != nil {
-			return nil, fmt.Errorf("find the link of library DAG %s: %w", dag.Name, err)
+			return nil, fmt.Errorf("find the link of library DAG %s: %w", name, err)
 		}
 	}
 	if link == "" {
