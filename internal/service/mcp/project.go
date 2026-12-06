@@ -30,6 +30,9 @@ import (
 const (
 	fieldProject = "project"
 	fieldLibrary = "library"
+	// childRunLogTail is how many last lines of a child run's log a read
+	// gives without tail, as for a root run.
+	childRunLogTail = 500
 )
 
 // projectRef names the project a call addresses while projects are on.
@@ -247,14 +250,16 @@ func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID
 		DagRunId:    daguapi.DAGRunId(dagRunID),
 		SubDAGRunId: subRunID,
 	}
+	// As a root run's logs, the log ends with its last lines, where a
+	// failure shows.
+	tail := childRunLogTail
 	if values, err := url.ParseQuery(query); err == nil && values.Get("tail") != "" {
-		tail, err := strconv.Atoi(values.Get("tail"))
-		if err != nil {
+		if tail, err = strconv.Atoi(values.Get("tail")); err != nil {
 			return nil, err
 		}
-		value := daguapi.Tail(tail)
-		request.Params.Tail = &value
 	}
+	value := daguapi.Tail(tail)
+	request.Params.Tail = &value
 	// The child run is read through its root, as its details and step logs
 	// are, so the caller must see the root run too.
 	if _, err := svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, name+"/"+dagRunID+"/"+subRunID); err != nil {
