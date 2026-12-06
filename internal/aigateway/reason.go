@@ -167,7 +167,7 @@ func failureOf(err error) *Failure {
 // refusal: its status, its headers, and a body in the error format of the
 // protocol's API, whose message holds the reason.
 func refusal(protocol connection.Protocol, f *Failure) (int, http.Header, []byte) {
-	contentType, body := ErrorBody(protocol, f)
+	contentType, body := errorBody(protocol, f)
 	status := f.Reason.Status()
 	header := http.Header{
 		"Content-Type":  {contentType},
@@ -182,10 +182,10 @@ func refusal(protocol connection.Protocol, f *Failure) (int, http.Header, []byte
 	return status, header, body
 }
 
-// ErrorBody returns the content type and the body that a client of the protocol
+// errorBody returns the content type and the body that a client of the protocol
 // gets for a failure, in the error format of its API. The message holds the name
 // of the reason.
-func ErrorBody(protocol connection.Protocol, f *Failure) (string, []byte) {
+func errorBody(protocol connection.Protocol, f *Failure) (string, []byte) {
 	message := f.Error()
 	var body any
 	switch protocol {

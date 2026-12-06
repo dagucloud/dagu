@@ -112,7 +112,7 @@ func testLimits() aigateway.Limits {
 
 func newGateway(t *testing.T, src *fakeSource, limits aigateway.Limits, audit aigateway.AuditFunc) *aigateway.Gateway {
 	t.Helper()
-	g, err := aigateway.New(aigateway.Config{Keys: src, Limits: limits, Audit: audit})
+	g, err := aigateway.NewWithAudit(aigateway.Config{Keys: src, Limits: limits}, audit)
 	require.NoError(t, err)
 	return g
 }

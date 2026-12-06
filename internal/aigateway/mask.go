@@ -4,6 +4,7 @@
 package aigateway
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -205,7 +206,7 @@ func maskBody(src io.Reader, m *masker) io.Reader {
 	if m.empty() {
 		return src
 	}
-	return &maskReader{src: src, m: m, chunk: make([]byte, ChunkBytes)}
+	return &maskReader{src: src, m: m, chunk: make([]byte, chunkBytes)}
 }
 
 func (r *maskReader) Read(p []byte) (int, error) {
@@ -225,6 +226,12 @@ func (r *maskReader) Read(p []byte) (int, error) {
 		n, err := r.src.Read(r.chunk)
 		r.pending = append(r.pending, r.chunk[:n]...)
 		r.err = err
-		r.ready = r.m.mask(r.pending, err == nil)
+		broken := err != nil && !errors.Is(err, io.EOF)
+		r.ready = r.m.mask(r.pending, err == nil || broken)
+		if broken {
+			// The held-back bytes could start a copy that the broken stream
+			// never completes, so they are dropped, not sent in clear.
+			r.pending = r.pending[:r.ready]
+		}
 	}
 }

@@ -159,7 +159,8 @@ func (t *Transport) response(req *http.Request, head responseHead, body io.ReadC
 
 // record keeps the reason of a request, and writes it to the step log.
 func (t *Transport) record(req *http.Request, answer Reason, failure *Failure) {
-	if failure == nil && answer != "" {
+	// A client that stops reading an answer keeps the answer's reason.
+	if answer != "" && (failure == nil || failure.Reason == ReasonCanceled) {
 		failure = &Failure{Reason: answer, Message: answerText[answer]}
 	}
 	if failure == nil || failure.Reason == ReasonCanceled {

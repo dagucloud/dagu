@@ -16,23 +16,22 @@ import (
 // the list of the protocol.
 
 const (
-	// MaxQueryBytes is the longest query of a request.
-	MaxQueryBytes = 2048
+	// maxQueryBytes is the longest query of a request.
+	maxQueryBytes = 2048
 	// maxModelIDChars is the longest {id} of a path.
 	maxModelIDChars = 200
 )
 
 // Route names, as the audit line writes them.
 const (
-	RouteMessages        = "messages"
-	RouteCountTokens     = "count_tokens"
-	RouteChatCompletions = "chat_completions"
-	RouteResponses       = "responses"
-	RouteModels          = "models"
+	routeMessages        = "messages"
+	routeCountTokens     = "count_tokens"
+	routeChatCompletions = "chat_completions"
+	routeModels          = "models"
 )
 
-// Route is an allowed request.
-type Route struct {
+// allowedRoute is an allowed request.
+type allowedRoute struct {
 	// Name is the name of the route, for the audit line.
 	Name string
 	// Path is the path of the request, after the check.
@@ -62,45 +61,45 @@ type routeTable struct {
 // the gateway appends to the protocol's base URL.
 var protocolRoutes = map[connection.Protocol]routeTable{
 	connection.ProtocolAnthropicMessages: {models: "/v1/models", rules: map[string]routeRule{
-		"/v1/messages":              {http.MethodPost, RouteMessages, []string{"beta"}},
-		"/v1/messages/count_tokens": {http.MethodPost, RouteCountTokens, []string{"beta"}},
-		"/v1/models":                {http.MethodGet, RouteModels, []string{"limit", "after_id", "before_id"}},
+		"/v1/messages":              {http.MethodPost, routeMessages, []string{"beta"}},
+		"/v1/messages/count_tokens": {http.MethodPost, routeCountTokens, []string{"beta"}},
+		"/v1/models":                {http.MethodGet, routeModels, []string{"limit", "after_id", "before_id"}},
 	}},
 	connection.ProtocolOpenAIChat: {models: "/models", rules: map[string]routeRule{
-		"/chat/completions": {http.MethodPost, RouteChatCompletions, nil},
-		"/models":           {http.MethodGet, RouteModels, nil},
+		"/chat/completions": {http.MethodPost, routeChatCompletions, nil},
+		"/models":           {http.MethodGet, routeModels, nil},
 	}},
 }
 
-// Allow checks a request of a client against the list of the protocol. It
+// allow checks a request of a client against the list of the protocol. It
 // returns the route, or a failure with the reason path_not_allowed (the path or
 // the query is not in the list) or method_not_allowed (the method is not in the
 // list of the path). A protocol that the gateway does not serve yet gives
 // protocol_mismatch.
-func Allow(protocol connection.Protocol, method, path, rawQuery string) (Route, *Failure) {
+func allow(protocol connection.Protocol, method, path, rawQuery string) (allowedRoute, *Failure) {
 	table, ok := protocolRoutes[protocol]
 	if !ok {
-		return Route{}, Fail(ReasonProtocolMismatch, "the gateway serves no operation of %s yet", protocol)
+		return allowedRoute{}, Fail(ReasonProtocolMismatch, "the gateway serves no operation of %s yet", protocol)
 	}
 	rule, ok := table.rules[path]
 	oneModel := false
 	if id, isModel := strings.CutPrefix(path, table.models+"/"); !ok && isModel {
 		if !validModelID(id) {
-			return Route{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
+			return allowedRoute{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
 		}
 		rule, ok, oneModel = table.rules[table.models], true, true
 	}
 	if !ok {
-		return Route{}, Fail(ReasonPathNotAllowed, "%s %s is not an operation of %s", method, path, protocol)
+		return allowedRoute{}, Fail(ReasonPathNotAllowed, "%s %s is not an operation of %s", method, path, protocol)
 	}
 	if method != rule.method {
-		return Route{}, Fail(ReasonMethodNotAllowed, "the method %s is not allowed for %s", method, path)
+		return allowedRoute{}, Fail(ReasonMethodNotAllowed, "the method %s is not allowed for %s", method, path)
 	}
 	query, failure := checkQuery(rawQuery, rule.queryKeys)
 	if failure != nil {
-		return Route{}, failure
+		return allowedRoute{}, failure
 	}
-	return Route{Name: rule.name, Path: path, Query: query, OneModel: oneModel}, nil
+	return allowedRoute{Name: rule.name, Path: path, Query: query, OneModel: oneModel}, nil
 }
 
 // validModelID checks the {id} of the path of a model: at most 200 characters
@@ -128,8 +127,8 @@ func checkQuery(raw string, allowed []string) (string, *Failure) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) > MaxQueryBytes {
-		return "", Fail(ReasonPathNotAllowed, "the query has more than %d bytes", MaxQueryBytes)
+	if len(raw) > maxQueryBytes {
+		return "", Fail(ReasonPathNotAllowed, "the query has more than %d bytes", maxQueryBytes)
 	}
 	values, err := url.ParseQuery(raw)
 	if err != nil {
@@ -143,9 +142,9 @@ func checkQuery(raw string, allowed []string) (string, *Failure) {
 	return values.Encode(), nil
 }
 
-// UpstreamPath returns the path of the call to the provider: the path of the
+// upstreamPath returns the path of the call to the provider: the path of the
 // request appended to basePath, the path of the base URL.
-func UpstreamPath(basePath, requestPath string) string {
+func upstreamPath(basePath, requestPath string) string {
 	return strings.TrimSuffix(basePath, "/") + requestPath
 }
 
@@ -155,10 +154,10 @@ var allowedRequestHeaders = []string{
 	"Content-Type", "Accept", "User-Agent", "Anthropic-Version", "Anthropic-Beta", "Openai-Beta",
 }
 
-// FilterRequestHeaders returns the headers of the allowed list. A request with
+// filterRequestHeaders returns the headers of the allowed list. A request with
 // content-encoding gives a failure. It returns the size of the kept headers,
 // names and values, for the limit.
-func FilterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
+func filterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
 	if in.Get("Content-Encoding") != "" {
 		return nil, 0, Fail(ReasonRequestNotAllowed, "a request with content-encoding is not allowed")
 	}
@@ -179,10 +178,10 @@ var hopByHop = []string{
 	"Transfer-Encoding", "Upgrade", "Set-Cookie",
 }
 
-// FilterResponseHeaders returns the response headers that reach the client: all
+// filterResponseHeaders returns the response headers that reach the client: all
 // but the hop-by-hop headers, the headers that connection names, set-cookie and
 // the headers that start with proxy-.
-func FilterResponseHeaders(in http.Header) http.Header {
+func filterResponseHeaders(in http.Header) http.Header {
 	named := map[string]bool{}
 	for _, value := range in.Values("Connection") {
 		for token := range strings.SplitSeq(value, ",") {

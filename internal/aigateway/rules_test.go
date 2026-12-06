@@ -4,8 +4,10 @@
 package aigateway_test
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
@@ -57,7 +60,7 @@ func TestMaskAnswer(t *testing.T) {
 	forms := map[string]string{
 		"raw":            slashKey,
 		"escaped slash":  `sk-ab\/cd+EF`,
-		"unicode":        `sk-ab/cd+EF`,
+		"unicode":        `\u0073k-ab\u002Fcd\u002bEF`,
 		"nested escapes": `sk-ab\\\/cd\\u002bEF`,
 	}
 	for name, form := range forms {
@@ -84,36 +87,138 @@ func TestMaskAnswer(t *testing.T) {
 }
 
 // The path of a base URL past its origin can hold a secret, so an answer
-// never shows it. The path of a preset's own base URL is public.
+// never shows it, bare or inside a URL. A path that a preset publishes as its
+// default, such as /v1, is public for every connection, so model output that
+// holds it stays intact.
 func TestMaskBaseURL(t *testing.T) {
 	t.Parallel()
-	const secretPath = "/proxy/tenant-0123456789"
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"url":"`+strings.ReplaceAll(r.URL.Path, "/", `\/`)+`"}`)
-	}))
-	defer upstream.Close()
-	src := sourceFor(upstream.URL+secretPath, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	sink := &recSink{}
-	require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)))
-	assert.NotContains(t, sink.body(), "tenant-0123456789")
-	assert.Contains(t, sink.body(), `\/v1\/messages`)
+	const echo = `{"a":"https://api.example.com/v1/users","b":"/v1/users","c":"/gw/tok-9f2e/x","d":"https://api.example.com/gw/tok-9f2e/y"}`
+	masked := strings.ReplaceAll(echo, "/gw/tok-9f2e", strings.Repeat("*", len("/gw/tok-9f2e")))
+	tests := map[string]struct{ path, want string }{
+		"preset path":                 {"/v1", echo},
+		"preset path, trailing slash": {"/v1/", echo},
+		"token path":                  {"/gw/tok-9f2e", masked},
+		"token path, trailing slash":  {"/gw/tok-9f2e/", masked},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, echo)
+			}))
+			defer upstream.Close()
+			src := sourceFor(upstream.URL+tc.path, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+			sink := &recSink{}
+			require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)))
+			assert.Equal(t, tc.want, sink.body())
+		})
+	}
+}
+
+// A failed call to the provider leaves no path of the base URL in the log
+// line or in the failure: only its origin and a fixed cause.
+func TestUpstreamErrorHidesThePath(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	origin := "http://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	buf := &syncBuffer{b: &bytes.Buffer{}}
+	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
+	src := sourceFor(origin+"/gw/tok-9f2e", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(ctx, request("/v1/messages", `{}`), &recSink{}))
+	require.NotNil(t, failure)
+	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
+	assert.Equal(t, "upstream_error: the upstream refused the connection", failure.Error())
+
+	buf.mu.Lock()
+	line := buf.b.String()
+	buf.mu.Unlock()
+	assert.Contains(t, line, `"origin":"`+origin+`"`)
+	assert.NotContains(t, line, "tok-9f2e")
+	assert.NotContains(t, line, "/v1/messages")
 }
 
 // An answer with a content encoding fails, since masking reads the bytes as
-// sent.
+// sent: on any header line, and without the value in the failure. The status
+// still gives its reason, so a compressed 401 marks the key rejected.
 func TestEncodedAnswer(t *testing.T) {
 	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Content-Encoding", "identity")
+		w.Header().Add("Content-Encoding", "x-secret-coding")
+		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, "compressed")
+	}))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	sink := &recSink{}
+	answer, failure := newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)
+	require.NotNil(t, failure)
+	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
+	assert.NotContains(t, failure.Error(), "x-secret-coding")
+	assert.Zero(t, sink.status, "no head is sent")
+	assert.Equal(t, aigateway.ReasonKeyRejected, answer)
+	assert.Equal(t, []int64{testGeneration}, src.rejected)
+}
+
+// A stream that breaks while bytes are held back drops them: the start of
+// an echoed key never reaches the client in clear.
+func TestBrokenStreamDropsHeldBytes(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The body ends before its declared length, so the read fails.
+		w.Header().Set("Content-Length", "1000")
+		_, _ = io.WriteString(w, `{"text":"`+realKey[:10])
 	}))
 	defer upstream.Close()
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	sink := &recSink{}
 	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink))
 	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
-	assert.Zero(t, sink.status, "no head is sent")
+	assert.Equal(t, `{"text":"`, sink.body())
+}
+
+// Two gateways of one process share its stream limit.
+func TestSharedStreams(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "x")
+		w.(http.Flusher).Flush()
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	limits := testLimits()
+	limits.MaxStreams = 1
+	streams := aigateway.NewStreams(limits)
+	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	gateways := make([]*aigateway.Gateway, 2)
+	for i := range gateways {
+		g, err := aigateway.New(aigateway.Config{Keys: src, Limits: limits, Streams: streams})
+		require.NoError(t, err)
+		gateways[i] = g
+	}
+
+	opened := make(chan struct{})
+	done := make(chan *aigateway.Failure, 1)
+	go func() {
+		req := request("/v1/messages", `{}`)
+		req.AttemptKey = "run-a"
+		done <- failureOnly(gateways[0].Do(context.Background(), req, &recSink{onChnk: func(int) { close(opened) }}))
+	}()
+	<-opened
+	req := request("/v1/messages", `{}`)
+	req.AttemptKey = "run-b"
+	failure := failureOnly(gateways[1].Do(context.Background(), req, &recSink{}))
+	require.NotNil(t, failure)
+	assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason)
+	close(hold)
+	assert.Nil(t, <-done)
 }
 
 // With allowed_models, a POST body passes only with a top-level model in the
@@ -129,7 +234,7 @@ func TestAllowedModels(t *testing.T) {
 		"no model":           `{"max_tokens":1}`,
 		"model not string":   `{"model":["claude-sonnet-4-6"]}`,
 		"repeated model":     `{"model":"claude-sonnet-4-6","model":"claude-opus-4-6"}`,
-		"escaped repeat":     `{"model":"claude-sonnet-4-6","model":"claude-opus-4-6"}`,
+		"escaped repeat":     `{"model":"claude-sonnet-4-6","mod\u0065l":"claude-opus-4-6"}`,
 		"case variant":       `{"model":"claude-sonnet-4-6","Model":"claude-opus-4-6"}`,
 		"models":             `{"model":"claude-sonnet-4-6","models":["claude-opus-4-6"]}`,
 		"fallbacks":          `{"model":"claude-sonnet-4-6","fallbacks":["claude-opus-4-6"]}`,

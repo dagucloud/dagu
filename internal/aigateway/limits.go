@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	// ChunkBytes is the largest chunk of a request body or of a response body in
+	// chunkBytes is the largest chunk of a request body or of a response body in
 	// one message of the stream (Spec 094, "Limits and timeouts").
-	ChunkBytes = 65536
+	chunkBytes = 65536
 )
 
 // Limits are the limits and the timeouts of the gateway.
@@ -40,6 +40,23 @@ func defaultLimits() Limits {
 		IdleTimeout:           300 * time.Second,
 		TotalTimeout:          3600 * time.Second,
 	}
+}
+
+// Streams counts the open streams of a process and of each of its runs.
+// Every gateway of a process shares one, so the limit of open streams holds
+// for the process, and the limit of a run for each run (Spec 094, "Limits and
+// Timeouts").
+type Streams struct {
+	counter *streamCounter
+}
+
+// NewStreams returns a count of open streams under the stream limits of
+// limits. The zero value takes the defaults of Spec 094.
+func NewStreams(limits Limits) *Streams {
+	if limits == (Limits{}) {
+		limits = defaultLimits()
+	}
+	return &Streams{counter: newStreamCounter(limits.MaxStreams, limits.MaxStreamsPerRun)}
 }
 
 // streamCounter counts the open streams of the coordinator and of each run.

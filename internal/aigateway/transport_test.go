@@ -6,6 +6,7 @@ package aigateway_test
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -128,4 +129,25 @@ func TestTransportStream(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the call to the provider kept running after the body was closed")
 	}
+}
+
+// A client that stops reading a 401 keeps its reason, key_rejected, as a
+// provider client does with a long error answer.
+func TestTransportKeepsAnswerReason(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
+	}))
+	defer upstream.Close()
+	client, transport, _ := stepClient(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey))
+
+	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	_, err = resp.Body.Read(make([]byte, 16))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Eventually(t, func() bool {
+		return errors.Is(transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonKeyRejected})
+	}, 3*time.Second, 10*time.Millisecond)
 }

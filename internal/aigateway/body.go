@@ -93,7 +93,7 @@ func topLevelFields(body []byte, read []string) (map[string]json.RawMessage, err
 
 // namesModel reports whether a request names a model: a GET of one model, or
 // a body with a top-level model string.
-func namesModel(route Route, body []byte) bool {
+func namesModel(route allowedRoute, body []byte) bool {
 	if route.OneModel {
 		return true
 	}
