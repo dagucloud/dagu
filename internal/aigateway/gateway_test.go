@@ -26,13 +26,17 @@ import (
 
 const realKey = "sk-real-0123456789-SECRET"
 
-// fakeSource is a KeySource with one stored credential.
+// fakeSource is a KeySource with one stored credential of generation 7.
 type fakeSource struct {
 	mu        sync.Mutex
 	endpoints map[connection.Protocol]connection.ModelEndpoint
 	key       string
 	readErr   error
+	// rejected holds the generation of each ModelKeyRejected call.
+	rejected []int64
 }
+
+const testGeneration = 7
 
 func (f *fakeSource) ModelKey(context.Context, *connection.Connection) (broker.ModelKey, error) {
 	f.mu.Lock()
@@ -40,7 +44,14 @@ func (f *fakeSource) ModelKey(context.Context, *connection.Connection) (broker.M
 	if f.readErr != nil {
 		return broker.ModelKey{}, f.readErr
 	}
-	return broker.ModelKey{Credential: connection.ModelCredential{Key: f.key, Endpoints: f.endpoints}, Generation: 1}, nil
+	return broker.ModelKey{Credential: connection.ModelCredential{Key: f.key, Endpoints: f.endpoints}, Generation: testGeneration}, nil
+}
+
+func (f *fakeSource) ModelKeyRejected(_ context.Context, _ *connection.Connection, generation int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rejected = append(f.rejected, generation)
+	return nil
 }
 
 func (f *fakeSource) setKey(key string) {
@@ -115,7 +126,10 @@ func sourceFor(url string, protocol connection.Protocol, auth connection.Auth) *
 }
 
 func testConnection() *connection.Connection {
-	return &connection.Connection{Workspace: "ops", Name: "cle1", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey}
+	return &connection.Connection{
+		Workspace: "ops", Name: "cle1", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom"},
+	}
 }
 
 func request(path string, body string) aigateway.Request {
@@ -181,7 +195,7 @@ func TestDo_AuthForms(t *testing.T) {
 			req.Header.Set("Anthropic-Version", "2023-06-01")
 			req.Header.Set("Anthropic-Beta", "client-beta")
 			sink := &recSink{}
-			require.Nil(t, g.Do(context.Background(), req, sink))
+			require.Nil(t, failureOnly(g.Do(context.Background(), req, sink)))
 
 			assert.Equal(t, "/base/v1/messages", gotPath)
 			assert.Equal(t, "beta=true", gotQuery)
@@ -223,7 +237,7 @@ func TestDo_UpstreamStatusIsNeverChanged(t *testing.T) {
 		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 		g := newGateway(t, src, testLimits(), nil)
 		sink := &recSink{}
-		require.Nil(t, g.Do(context.Background(), request("/v1/messages", `{}`), sink))
+		require.Nil(t, failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink)))
 		assert.Equal(t, status, sink.status)
 		assert.Equal(t, "30", sink.header.Get("Retry-After"))
 		assert.Equal(t, "0", sink.header.Get("Anthropic-Ratelimit-Requests-Remaining"))
@@ -252,7 +266,7 @@ func TestDo_ErrorBodyHidesTheKey(t *testing.T) {
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	g := newGateway(t, src, testLimits(), nil)
 	sink := &recSink{}
-	require.Nil(t, g.Do(context.Background(), request("/v1/messages", `{}`), sink))
+	require.Nil(t, failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink)))
 
 	assert.Equal(t, http.StatusUnauthorized, sink.status)
 	assert.Equal(t, `{"error":{"message":"Incorrect API key provided: `+strings.Repeat("*", len(realKey))+`."}}`, sink.body())
@@ -282,7 +296,8 @@ func TestDo_RefusalsNeverCallTheProvider(t *testing.T) {
 		{"unknown", withErr(connection.ErrNotFound), nil, aigateway.ReasonConnectionUnknown},
 		{"key missing", withErr(broker.ErrKeyMissing), nil, aigateway.ReasonKeyMissing},
 		{"other path", good(), func(r *aigateway.Request) { r.Path = "/v1/complete" }, aigateway.ReasonPathNotAllowed},
-		{"openai path on anthropic", good(), func(r *aigateway.Request) { r.Path = "/v1/chat/completions" }, aigateway.ReasonPathNotAllowed},
+		{"openai path on anthropic", good(), func(r *aigateway.Request) { r.Path = "/chat/completions" }, aigateway.ReasonPathNotAllowed},
+		{"content-encoding", good(), func(r *aigateway.Request) { r.Header.Set("Content-Encoding", "gzip") }, aigateway.ReasonRequestNotAllowed},
 		{"other method", good(), func(r *aigateway.Request) { r.Method = http.MethodGet }, aigateway.ReasonMethodNotAllowed},
 		{"other query", good(), func(r *aigateway.Request) { r.RawQuery = "api_key=x" }, aigateway.ReasonPathNotAllowed},
 		{"headers too large", good(), func(r *aigateway.Request) { r.Header.Set("User-Agent", strings.Repeat("a", 5000)) }, aigateway.ReasonRequestTooLarge},
@@ -300,7 +315,7 @@ func TestDo_RefusalsNeverCallTheProvider(t *testing.T) {
 				tc.mutate(&req)
 			}
 			sink := &recSink{}
-			failure := g.Do(context.Background(), req, sink)
+			failure := failureOnly(g.Do(context.Background(), req, sink))
 			require.NotNil(t, failure)
 			assert.Equal(t, tc.want, failure.Reason)
 			assert.Zero(t, sink.status, "no head is sent")
@@ -322,7 +337,7 @@ func TestDo_RedirectIsAnUpstreamError(t *testing.T) {
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	g := newGateway(t, src, testLimits(), nil)
 	sink := &recSink{}
-	failure := g.Do(context.Background(), request("/v1/messages", `{}`), sink)
+	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
 	assert.Zero(t, elsewhere.Load(), "the redirect is not followed")
@@ -335,7 +350,7 @@ func TestDo_TLSVerificationIsOn(t *testing.T) {
 	defer upstream.Close()
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	g := newGateway(t, src, testLimits(), nil)
-	failure := g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
 	assert.Contains(t, failure.Message, "certificate")
@@ -350,7 +365,7 @@ func TestDo_IgnoresTheProxyEnv(t *testing.T) {
 	t.Setenv("HTTP_PROXY", proxy.URL)
 	t.Setenv("http_proxy", proxy.URL)
 	src := sourceFor("http://provider.invalid", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	failure := newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
 	assert.Zero(t, viaProxy.Load())
@@ -383,7 +398,7 @@ func TestDo_StreamsChunkByChunk(t *testing.T) {
 		}
 	}}
 	done := make(chan *aigateway.Failure, 1)
-	go func() { done <- g.Do(context.Background(), request("/v1/messages", `{}`), sink) }()
+	go func() { done <- failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink)) }()
 
 	select {
 	case <-first:
@@ -438,7 +453,7 @@ func TestDo_AuditHasTheFirstByteTime(t *testing.T) {
 			time.Sleep(gap)
 		}
 	}}
-	require.Nil(t, g.Do(context.Background(), request("/v1/messages", `{}`), sink))
+	require.Nil(t, failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink)))
 	record := <-records
 	assert.GreaterOrEqual(t, record.FirstByteMs, gap.Milliseconds(), "the first byte comes after the upstream wait")
 	assert.GreaterOrEqual(t, record.DurationMs-record.FirstByteMs, gap.Milliseconds(), "the response lasts past the first byte")
@@ -457,7 +472,7 @@ func TestDo_ResponseTooLargeCutsTheStream(t *testing.T) {
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	g := newGateway(t, src, limits, nil)
 	sink := &recSink{}
-	failure := g.Do(context.Background(), request("/v1/messages", `{}`), sink)
+	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonResponseTooLarge, failure.Reason)
 	assert.Equal(t, http.StatusOK, sink.status, "the head was sent before the cut")
@@ -479,7 +494,7 @@ func TestDo_Timeouts(t *testing.T) {
 		limits := testLimits()
 		limits.ResponseHeaderTimeout = 200 * time.Millisecond
 		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		failure := newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 		require.NotNil(t, failure)
 		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
 	})
@@ -500,7 +515,7 @@ func TestDo_Timeouts(t *testing.T) {
 		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 		sink := &recSink{}
 		start := time.Now()
-		failure := newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), sink)
+		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), sink))
 		require.NotNil(t, failure)
 		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
 		assert.Equal(t, "data: 1\n\n", sink.body())
@@ -524,7 +539,7 @@ func TestDo_Timeouts(t *testing.T) {
 		limits := testLimits()
 		limits.TotalTimeout = 400 * time.Millisecond
 		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		failure := newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 		require.NotNil(t, failure)
 		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
 	})
@@ -544,7 +559,7 @@ func TestDo_Timeouts(t *testing.T) {
 		req.Body = reader
 		g := newGateway(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits, nil)
 		start := time.Now()
-		failure := g.Do(context.Background(), req, &recSink{})
+		failure := failureOnly(g.Do(context.Background(), req, &recSink{}))
 		require.NotNil(t, failure)
 		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
 		assert.Less(t, time.Since(start), 3*time.Second)
@@ -581,7 +596,7 @@ func TestDo_UpstreamErrorHidesTheAddress(t *testing.T) {
 	addr := listener.Addr().String()
 	require.NoError(t, listener.Close())
 	src := sourceFor("http://"+addr, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	failure := newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
 	assert.NotContains(t, failure.Error(), "127.0.0.1")
@@ -605,7 +620,7 @@ func TestDo_CancelEndsTheUpstreamCall(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *aigateway.Failure, 1)
-	go func() { done <- g.Do(ctx, request("/v1/messages", `{}`), &recSink{}) }()
+	go func() { done <- failureOnly(g.Do(ctx, request("/v1/messages", `{}`), &recSink{})) }()
 	<-started
 	cancel()
 	failure := <-done
@@ -642,7 +657,7 @@ func TestDo_SlowClientSlowsTheUpstream(t *testing.T) {
 
 	block := make(chan struct{})
 	sink := &blockingSink{block: block}
-	failure := g.Do(context.Background(), request("/v1/messages", `{}`), sink)
+	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), sink))
 	require.NotNil(t, failure)
 	// The first chunk blocks until the idle timeout. The gateway reads no more.
 	assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
@@ -685,7 +700,7 @@ func TestDo_StreamLimits(t *testing.T) {
 	run := func(attempt string, sink aigateway.ResponseSink) {
 		req := request("/v1/messages", `{}`)
 		req.AttemptKey = attempt
-		done <- g.Do(context.Background(), req, sink)
+		done <- failureOnly(g.Do(context.Background(), req, sink))
 	}
 	go run("key-a", hold1)
 	<-opened
@@ -693,14 +708,14 @@ func TestDo_StreamLimits(t *testing.T) {
 	second := &recSink{}
 	req := request("/v1/messages", `{}`)
 	req.AttemptKey = "key-a"
-	failure := g.Do(context.Background(), req, second)
+	failure := failureOnly(g.Do(context.Background(), req, second))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason, "one run has one stream")
 
 	go run("key-b", &recSink{onChnk: func(int) { opened <- struct{}{} }})
 	<-opened
 	req.AttemptKey = "key-c"
-	failure = g.Do(context.Background(), req, &recSink{})
+	failure = failureOnly(g.Do(context.Background(), req, &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason, "the gateway has two streams")
 
@@ -722,15 +737,15 @@ func TestDo_ReadsTheKeyForEachRequest(t *testing.T) {
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	src.key = "key-one"
 	g := newGateway(t, src, testLimits(), nil)
-	require.Nil(t, g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
+	require.Nil(t, failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{})))
 	assert.Equal(t, "key-one", lastKey.Load())
 	src.setKey("key-two")
-	require.Nil(t, g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
+	require.Nil(t, failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{})))
 	assert.Equal(t, "key-two", lastKey.Load())
 	src.mu.Lock()
 	src.readErr = broker.ErrReconnectRequired
 	src.mu.Unlock()
-	failure := g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{})
+	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonReconnectRequired, failure.Reason)
 }
@@ -741,4 +756,9 @@ func TestErrorBody(t *testing.T) {
 	assert.JSONEq(t, `{"type":"error","error":{"type":"dagu_relay_error","message":"path_not_allowed: no"}}`, string(body))
 	_, body = aigateway.ErrorBody(connection.ProtocolOpenAIChat, aigateway.Fail(aigateway.ReasonPathNotAllowed, "no"))
 	assert.JSONEq(t, `{"error":{"message":"path_not_allowed: no","type":"dagu_relay_error","code":"path_not_allowed"}}`, string(body))
+}
+
+// failureOnly returns the failure of a call of Do.
+func failureOnly(_ aigateway.Reason, failure *aigateway.Failure) *aigateway.Failure {
+	return failure
 }

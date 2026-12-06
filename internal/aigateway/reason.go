@@ -23,14 +23,16 @@ import (
 // Reasons".
 type Reason string
 
-// The reasons of the gateway.
+// The reasons of a refusal or a failure of the gateway.
 const (
+	ReasonRequestNotAllowed     Reason = "request_not_allowed"
 	ReasonPathNotAllowed        Reason = "path_not_allowed"
 	ReasonMethodNotAllowed      Reason = "method_not_allowed"
 	ReasonConnectionUnknown     Reason = "connection_unknown"
 	ReasonProtocolMismatch      Reason = "protocol_mismatch"
 	ReasonKeyMissing            Reason = "key_missing"
 	ReasonReconnectRequired     Reason = "reconnect_required"
+	ReasonModelNotAllowed       Reason = "model_not_allowed"
 	ReasonRequestTooLarge       Reason = "request_too_large"
 	ReasonResponseTooLarge      Reason = "response_too_large"
 	ReasonTooManyStreams        Reason = "too_many_streams"
@@ -38,21 +40,39 @@ const (
 	ReasonRelayUnavailable      Reason = "relay_unavailable"
 	ReasonUpstreamError         Reason = "upstream_error"
 	ReasonUpstreamTimeout       Reason = "upstream_timeout"
-	ReasonModelUnknown          Reason = "model_unknown"
 	// ReasonCanceled is not a failure reason. It marks a request that the
 	// client or the end of the attempt ended.
 	ReasonCanceled Reason = "canceled"
 )
 
-// statusOf is the HTTP status of each reason, as in Spec 094.
+// The reasons that an answer of the provider gives the attempt that sent the
+// request. The answer passes with its own status.
+const (
+	ReasonKeyRejected  Reason = "key_rejected"
+	ReasonModelUnknown Reason = "model_unknown"
+	ReasonRateLimited  Reason = "rate_limited"
+)
+
+// Kind is the kind of an attempt that fails with a reason (Spec 091).
+type Kind string
+
+// The kinds of Spec 094, "Failure Reasons".
+const (
+	KindError        Kind = "error"
+	KindAuthRequired Kind = "auth_required"
+	KindRateLimited  Kind = "rate_limited"
+)
+
+// statusOf is the HTTP status of each refusal, as in Spec 094.
 var statusOf = map[Reason]int{
+	ReasonRequestNotAllowed:     http.StatusBadRequest,
 	ReasonPathNotAllowed:        http.StatusNotFound,
 	ReasonMethodNotAllowed:      http.StatusMethodNotAllowed,
 	ReasonConnectionUnknown:     http.StatusNotFound,
 	ReasonProtocolMismatch:      http.StatusBadRequest,
 	ReasonKeyMissing:            http.StatusServiceUnavailable,
 	ReasonReconnectRequired:     http.StatusUnauthorized,
-	ReasonModelUnknown:          http.StatusNotFound,
+	ReasonModelNotAllowed:       http.StatusBadRequest,
 	ReasonRequestTooLarge:       http.StatusRequestEntityTooLarge,
 	ReasonResponseTooLarge:      http.StatusBadGateway,
 	ReasonTooManyStreams:        http.StatusServiceUnavailable,
@@ -64,6 +84,23 @@ var statusOf = map[Reason]int{
 	ReasonCanceled: 499,
 }
 
+// kindOf holds the reasons whose kind is not error.
+var kindOf = map[Reason]Kind{
+	ReasonReconnectRequired: KindAuthRequired,
+	ReasonKeyRejected:       KindAuthRequired,
+	ReasonRateLimited:       KindRateLimited,
+}
+
+// retryable holds the reasons of a refusal that a later request can pass,
+// which a refusal tells the client with no x-should-retry: false.
+var retryable = map[Reason]bool{
+	ReasonTooManyStreams:        true,
+	ReasonRelayUnavailable:      true,
+	ReasonConnectionUnavailable: true,
+	ReasonUpstreamError:         true,
+	ReasonUpstreamTimeout:       true,
+}
+
 // Status returns the HTTP status that the client gets for the reason. An unknown
 // reason gives 502.
 func (r Reason) Status() int {
@@ -73,16 +110,12 @@ func (r Reason) Status() int {
 	return http.StatusBadGateway
 }
 
-// Retryable reports whether a later request can get another answer for the reason.
-// A refusal that does not depend on time is not retryable: the gateway tells the
-// client so with the header x-should-retry.
-func (r Reason) Retryable() bool {
-	switch r { //nolint:exhaustive // each other reason does not change with time
-	case ReasonTooManyStreams, ReasonRelayUnavailable, ReasonConnectionUnavailable,
-		ReasonUpstreamError, ReasonUpstreamTimeout:
-		return true
+// Kind returns the kind of an attempt that fails with the reason.
+func (r Reason) Kind() Kind {
+	if kind, ok := kindOf[r]; ok {
+		return kind
 	}
-	return false
+	return KindError
 }
 
 // Failure is a refusal or a failure of the gateway. It has a reason, and a
@@ -128,6 +161,25 @@ func FailureOf(err error) *Failure {
 		return &Failure{Reason: ReasonConnectionUnknown, Message: err.Error()}
 	}
 	return &Failure{Reason: ReasonConnectionUnavailable, Message: err.Error()}
+}
+
+// refusal returns the answer that a client of the protocol gets for a
+// refusal: its status, its headers, and a body in the error format of the
+// protocol's API, whose message holds the reason.
+func refusal(protocol connection.Protocol, f *Failure) (int, http.Header, []byte) {
+	contentType, body := ErrorBody(protocol, f)
+	status := f.Reason.Status()
+	header := http.Header{
+		"Content-Type":  {contentType},
+		"Cache-Control": {"no-store"},
+	}
+	if status >= http.StatusBadRequest && !retryable[f.Reason] {
+		header.Set("X-Should-Retry", "false")
+	}
+	if status == http.StatusUnauthorized {
+		header.Set("Www-Authenticate", `Bearer realm="dagu"`)
+	}
+	return status, header, body
 }
 
 // ErrorBody returns the content type and the body that a client of the protocol

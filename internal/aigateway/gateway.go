@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -27,6 +28,9 @@ import (
 // URLs and auth forms saved with it. *broker.Broker implements it.
 type KeySource interface {
 	ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error)
+	// ModelKeyRejected reports that the provider answered 401 to the key of
+	// generation.
+	ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error
 }
 
 var _ KeySource = (*broker.Broker)(nil)
@@ -171,10 +175,11 @@ func (g *Gateway) OpenStreams() int { return g.streams.open() }
 
 // Do carries one request to the provider. The caller made the identity checks.
 // Do reads the key again for each request, so a new key applies to the next
-// request. It returns nil when the whole response went to the sink. It returns
-// a failure otherwise. A failure after the call of Head means that the response
-// is cut.
-func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failure *Failure) {
+// request. It returns the reason that the provider's answer gives the attempt,
+// or "" for an answer that gives none, and nil when the whole answer went to
+// the sink. It returns a failure otherwise. A failure after the call of Head
+// means that the answer is cut.
+func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answer Reason, failure *Failure) {
 	start := time.Now()
 	record := AuditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
@@ -193,23 +198,23 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failu
 
 	route, failure := Allow(req.Protocol, req.Method, req.Path, req.RawQuery)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	record.Route = route.Name
 	header, headerBytes, failure := FilterRequestHeaders(req.Header)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	if headerBytes > int(g.limits.MaxHeaderBytes) {
-		return Fail(ReasonRequestTooLarge, "the request headers have more than %d bytes", g.limits.MaxHeaderBytes)
+		return "", Fail(ReasonRequestTooLarge, "the request headers have more than %d bytes", g.limits.MaxHeaderBytes)
 	}
 	if req.ContentLength > g.limits.MaxRequestBytes {
-		return Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", g.limits.MaxRequestBytes)
+		return "", Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", g.limits.MaxRequestBytes)
 	}
 
 	release, failure := g.streams.acquire(req.AttemptKey)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	defer release()
 
@@ -220,51 +225,103 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (failu
 	// The whole body is read before the call, so the call has a content-length.
 	body, failure := g.readBody(ctx, callCtx, req.Body)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	record.RequestBytes = int64(len(body))
+	if req.Method == http.MethodPost && req.Connection.Model != nil {
+		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
+			return "", failure
+		}
+	}
 
 	key, err := g.keys.ModelKey(callCtx, req.Connection)
 	if err != nil {
-		return FailureOf(err)
+		return "", FailureOf(err)
 	}
 	endpoint, ok := key.Credential.Endpoints[req.Protocol]
 	if !ok {
-		return Fail(ReasonProtocolMismatch, "connection %q does not serve %s", req.Connection.Name, req.Protocol)
+		return "", Fail(ReasonProtocolMismatch, "connection %q does not serve %s", req.Connection.Name, req.Protocol)
 	}
-	httpReq, failure := buildUpstreamRequest(callCtx, req.Protocol, endpoint, route, req.Method, header, body, key.Credential.Key)
+	httpReq, failure := buildUpstreamRequest(callCtx, endpoint, route, req.Method, header, body, key.Credential.Key)
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 
-	return g.roundTrip(ctx, callCtx, cancel, httpReq, []string{key.Credential.Key}, sink, &record)
+	masker := newMasker(secretParts(req.Connection, key.Credential))
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, masker, sink, &record)
+	switch {
+	case record.Status == http.StatusUnauthorized:
+		// A late 401 to a rotated key changes nothing: the broker compares the
+		// generation that the request read.
+		if err := g.keys.ModelKeyRejected(context.WithoutCancel(ctx), req.Connection, key.Generation); err != nil {
+			logger.Warn(ctx, "Model gateway: the rejected key was not recorded", tag.Error(err))
+		}
+		answer = ReasonKeyRejected
+	case record.Status == http.StatusNotFound && namesModel(route, body):
+		answer = ReasonModelUnknown
+	case record.Status == http.StatusTooManyRequests:
+		answer = ReasonRateLimited
+	}
+	return answer, failure
 }
 
-// roundTrip sends the call to the upstream and streams its response to the sink.
-// It does not follow a redirect: a status 3xx is an upstream_error. In an error
-// response, each copy of one of the secrets that the call carries is masked. It
-// sets the status and the number of response bytes in the audit record.
-func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, secrets []string, sink ResponseSink, record *AuditRecord) *Failure {
+// secretParts returns what masking hides in an answer: the key, and the path
+// of each base URL past its origin, which can hold a secret (Spec 093,
+// "Binding"). The path of a preset's own base URL is public, so it stays.
+func secretParts(conn *connection.Connection, cred connection.ModelCredential) []string {
+	parts := []string{cred.Key}
+	for protocol, endpoint := range cred.Endpoints {
+		u, err := url.Parse(endpoint.BaseURL)
+		if err != nil || strings.Trim(u.Path, "/") == "" || u.Path == presetPath(conn, protocol) {
+			continue
+		}
+		parts = append(parts, strings.TrimSuffix(u.Path, "/"), strings.TrimSuffix(u.EscapedPath(), "/"))
+	}
+	return parts
+}
+
+// presetPath returns the path of the base URL that the connection's preset
+// gives protocol, or "" when it gives none.
+func presetPath(conn *connection.Connection, protocol connection.Protocol) string {
+	if conn.Model == nil {
+		return ""
+	}
+	defaults, err := connection.PresetEndpoints(conn.Model.Preset, map[connection.Protocol]connection.ModelEndpoint{protocol: {}})
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(defaults[protocol].BaseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Path
+}
+
+// roundTrip sends the call to the upstream and streams its response to the
+// sink, with each secret of masker masked in its headers and body. It does not
+// follow a redirect, and it takes no encoded answer, since masking reads the
+// bytes as sent: either is an upstream_error. It sets the status and the
+// number of response bytes in the audit record.
+func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *AuditRecord) *Failure {
 	resp, err := g.client.Do(httpReq)
 	if err != nil {
 		return g.classify(ctx, callCtx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	record.Status = resp.StatusCode
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		record.Status = 0
 		return Fail(ReasonUpstreamError, "the provider answered with the redirect status %d, which the gateway does not follow", resp.StatusCode)
 	}
-	if err := sink.Head(callCtx, resp.StatusCode, FilterResponseHeaders(resp.Header)); err != nil {
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return Fail(ReasonUpstreamError, "the provider answered with the content encoding %q, which the gateway does not take", encoding)
+	}
+	record.Status = resp.StatusCode
+	header := FilterResponseHeaders(resp.Header)
+	masker.maskHeader(header)
+	if err := sink.Head(callCtx, resp.StatusCode, header); err != nil {
 		return g.classify(ctx, callCtx, err)
 	}
 
-	var body io.Reader = resp.Body
-	if resp.StatusCode >= http.StatusBadRequest {
-		// Some providers quote the credential in the text of an error.
-		body = maskSecrets(resp.Body, secrets)
-	}
-	total, failure := g.copyResponse(ctx, callCtx, cancel, body, &firstByteSink{ResponseSink: sink, record: record})
+	total, failure := g.copyResponse(ctx, callCtx, cancel, maskBody(resp.Body, masker), &firstByteSink{ResponseSink: sink, record: record})
 	record.ResponseBytes = total
 	return failure
 }
@@ -428,12 +485,12 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 // buildUpstreamRequest builds the call from the base URL of the protocol, the
 // route and the headers of the allowed list. It sets the credential in the
 // form of the protocol's auth, and removes each credential of the client.
-func buildUpstreamRequest(ctx context.Context, protocol connection.Protocol, endpoint connection.ModelEndpoint, route Route, method string, header http.Header, body []byte, key string) (*http.Request, *Failure) {
+func buildUpstreamRequest(ctx context.Context, endpoint connection.ModelEndpoint, route Route, method string, header http.Header, body []byte, key string) (*http.Request, *Failure) {
 	target, err := url.Parse(endpoint.BaseURL)
 	if err != nil || target.Host == "" {
 		return nil, Fail(ReasonConnectionUnavailable, "the base URL of the connection is not valid")
 	}
-	target.Path = UpstreamPath(protocol, target.Path, route.Path)
+	target.Path = UpstreamPath(target.Path, route.Path)
 	target.RawPath = ""
 	target.RawQuery = route.Query
 	var reader io.Reader

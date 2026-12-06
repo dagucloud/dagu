@@ -46,8 +46,8 @@ func TestDo_AuditLineHasNoKey(t *testing.T) {
 	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
 	req := request("/v1/messages", `{"model":"claude-secret-model-name","prompt":"top secret prompt"}`)
 	req.Header.Set("Authorization", "Bearer header-value-secret")
-	require.Nil(t, g.Do(ctx, req, &recSink{}))
-	require.NotNil(t, g.Do(ctx, request("/v1/complete", `{}`), &recSink{}))
+	require.Nil(t, failureOnly(g.Do(ctx, req, &recSink{})))
+	require.NotNil(t, failureOnly(g.Do(ctx, request("/v1/complete", `{}`), &recSink{})))
 
 	buf.mu.Lock()
 	line := buf.b.String()

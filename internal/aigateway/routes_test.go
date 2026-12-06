@@ -48,11 +48,15 @@ func TestAllow(t *testing.T) {
 		{"trailing slash", anth, "POST", "/v1/messages/", "", "", aigateway.ReasonPathNotAllowed},
 		{"no v1", anth, "POST", "/messages", "", "", aigateway.ReasonPathNotAllowed},
 		{"traversal", anth, "POST", "/v1/messages/../../admin", "", "", aigateway.ReasonPathNotAllowed},
-		{"chat completions", oai, "POST", "/v1/chat/completions", "", aigateway.RouteChatCompletions, ""},
-		{"openai models", oai, "GET", "/v1/models", "", aigateway.RouteModels, ""},
-		{"openai query", oai, "GET", "/v1/models", "limit=1", "", aigateway.ReasonPathNotAllowed},
+		{"chat completions", oai, "POST", "/chat/completions", "", aigateway.RouteChatCompletions, ""},
+		{"openai models", oai, "GET", "/models", "", aigateway.RouteModels, ""},
+		{"openai one model", oai, "GET", "/models/gpt-5", "", aigateway.RouteModels, ""},
+		{"openai query", oai, "GET", "/models", "limit=1", "", aigateway.ReasonPathNotAllowed},
+		{"openai with v1", oai, "POST", "/v1/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
 		{"openai uses no messages", oai, "POST", "/v1/messages", "", "", aigateway.ReasonPathNotAllowed},
-		{"anthropic has no chat", anth, "POST", "/v1/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"openai chat has no responses", oai, "POST", "/responses", "", "", aigateway.ReasonPathNotAllowed},
+		{"anthropic has no chat", anth, "POST", "/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"responses not served", connection.ProtocolOpenAIResponses, "POST", "/responses", "", "", aigateway.ReasonProtocolMismatch},
 		{"connect", anth, "CONNECT", "/v1/messages", "", "", aigateway.ReasonMethodNotAllowed},
 	}
 	for _, tc := range tests {
@@ -72,11 +76,10 @@ func TestAllow(t *testing.T) {
 
 func TestUpstreamPath(t *testing.T) {
 	t.Parallel()
-	anth, oai := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat
-	assert.Equal(t, "/anthropic/v1/messages", aigateway.UpstreamPath(anth, "/anthropic", "/v1/messages"))
-	assert.Equal(t, "/v1/messages", aigateway.UpstreamPath(anth, "", "/v1/messages"))
-	assert.Equal(t, "/openai/v1/chat/completions", aigateway.UpstreamPath(oai, "/openai/v1", "/v1/chat/completions"))
-	assert.Equal(t, "/v1/chat/completions", aigateway.UpstreamPath(oai, "/v1/", "/v1/chat/completions"))
+	assert.Equal(t, "/anthropic/v1/messages", aigateway.UpstreamPath("/anthropic", "/v1/messages"))
+	assert.Equal(t, "/v1/messages", aigateway.UpstreamPath("", "/v1/messages"))
+	assert.Equal(t, "/openai/v1/chat/completions", aigateway.UpstreamPath("/openai/v1", "/chat/completions"))
+	assert.Equal(t, "/v1/chat/completions", aigateway.UpstreamPath("/v1/", "/chat/completions"))
 }
 
 func TestFilterHeaders(t *testing.T) {
@@ -119,7 +122,7 @@ func TestFilterHeaders(t *testing.T) {
 func TestReasonStatuses(t *testing.T) {
 	t.Parallel()
 	want := map[aigateway.Reason]int{
-		aigateway.ReasonPathNotAllowed: 404, aigateway.ReasonMethodNotAllowed: 405,
+		aigateway.ReasonRequestNotAllowed: 400, aigateway.ReasonModelNotAllowed: 400, aigateway.ReasonPathNotAllowed: 404, aigateway.ReasonMethodNotAllowed: 405,
 		aigateway.ReasonConnectionUnknown: 404, aigateway.ReasonProtocolMismatch: 400,
 		aigateway.ReasonKeyMissing: 503, aigateway.ReasonReconnectRequired: 401, aigateway.ReasonRequestTooLarge: 413,
 		aigateway.ReasonResponseTooLarge: 502, aigateway.ReasonTooManyStreams: 503, aigateway.ReasonConnectionUnavailable: 503,
@@ -127,5 +130,22 @@ func TestReasonStatuses(t *testing.T) {
 	}
 	for reason, status := range want {
 		assert.Equal(t, status, reason.Status(), string(reason))
+	}
+}
+
+// A refusal and a provider's answer give the attempt the kind of Spec 094,
+// "Failure Reasons".
+func TestReasonKinds(t *testing.T) {
+	t.Parallel()
+	want := map[aigateway.Reason]aigateway.Kind{
+		aigateway.ReasonReconnectRequired: aigateway.KindAuthRequired,
+		aigateway.ReasonKeyRejected:       aigateway.KindAuthRequired,
+		aigateway.ReasonRateLimited:       aigateway.KindRateLimited,
+		aigateway.ReasonModelUnknown:      aigateway.KindError,
+		aigateway.ReasonModelNotAllowed:   aigateway.KindError,
+		aigateway.ReasonUpstreamTimeout:   aigateway.KindError,
+	}
+	for reason, kind := range want {
+		assert.Equal(t, kind, reason.Kind(), string(reason))
 	}
 }
