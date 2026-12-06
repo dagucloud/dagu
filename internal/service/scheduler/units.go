@@ -120,6 +120,11 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.SetClock(s.clock)
 	unit.dagExecutor.openCodeHost = s.dagExecutor.openCodeHost
 	unit.SetAdmission(s.admission)
+	unit.queueProcessor.sharedElsewhere = s.serverQueues != nil
+	unit.sharedQueues = s.sharedQueues
+	if s.units != nil {
+		unit.stopRetries = s.units.quit
+	}
 	return unit, nil
 }
 
@@ -605,6 +610,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 		return
 	}
 	logger.Info(ctx, "Started the scheduler unit of a project", tag.Dir(stores.Paths.DAGsDir))
+	u.parent.serverQueues.unitStarted()
 }
 
 // firstTick runs a new unit's tick of the minute under way, as the

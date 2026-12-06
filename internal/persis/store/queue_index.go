@@ -349,16 +349,31 @@ func (s *QueueStore) saveQueueIndexLocked(
 }
 
 func (s *QueueStore) invalidateQueueIndexLocked(ctx context.Context, name string) {
+	_ = s.dropQueueIndexLocked(ctx, name)
+}
+
+// dropQueueIndexLocked removes the named queue's index, which is read
+// again from its items, and returns why it could not.
+func (s *QueueStore) dropQueueIndexLocked(ctx context.Context, name string) error {
 	delete(s.indices, name)
 	recordID := queueIndexRecordID(name)
-	rec, err := s.col.Get(ctx, recordID)
-	if err == nil {
-		_ = s.col.CompareAndDelete(ctx, rec)
-		return
-	}
-	if errors.Is(err, persis.ErrCorrupt) {
-		_, _ = removeCorruptRecord(ctx, s.col, recordID, time.Time{})
-	}
+	return retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.col.Get(ctx, recordID)
+		switch {
+		case errors.Is(err, persis.ErrNotFound):
+			return nil
+		case errors.Is(err, persis.ErrCorrupt):
+			_, err = removeCorruptRecord(ctx, s.col, recordID, time.Time{})
+			return err
+		case err != nil:
+			return err
+		}
+		err = s.col.CompareAndDelete(ctx, rec)
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
 }
 
 func (s *QueueStore) cachedQueueIndexLocked(ctx context.Context, name string) (*queueReadIndex, bool, error) {

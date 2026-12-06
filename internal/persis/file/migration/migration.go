@@ -52,8 +52,10 @@ const (
 	// no moves; version 2 moves the default project's state; version 3
 	// makes each workspace a project and moves its DAGs' state on into it;
 	// version 4 gives each such project its workspace's settings and grants
-	// and puts the logs of sub-DAG runs beside their records.
-	planVersion = 4
+	// and puts the logs of sub-DAG runs beside their records; version 5
+	// moves the items of the queues defined in config.yaml from the default
+	// project's queues into the server-wide store.
+	planVersion = 5
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.

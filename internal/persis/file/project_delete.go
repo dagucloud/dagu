@@ -323,6 +323,8 @@ func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *Serve
 	runs := &ProjectStores{ProjectSettings: settings}
 	runs.openRuns(cfg, settings.Paths, settings.backend, runPaths(cfg, settings.Paths, p.MigratedFrom != ""),
 		filepath.Join(settings.Paths.OtherStateDir, ephemeralRunsDirName), ProjectStoreOptions{})
+	// Its runs that wait in a queue every project shares count too.
+	runs.shareQueues(cfg, server, p)
 	if err := runs.openLibrary(cfg, p.Name, ProjectStoreOptions{}); err != nil {
 		return err
 	}

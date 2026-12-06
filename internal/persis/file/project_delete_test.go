@@ -375,6 +375,12 @@ func TestDeleteProjectRefusals(t *testing.T) {
 			stores := f.stores(t)
 			require.NoError(t, stores.QueueStore.Enqueue(ctx, "forecast", queue.QueuePriorityLow, ir.NewDAGRunRef("forecast", "run-1")))
 		}},
+		// A run waiting in a queue every project shares counts too.
+		"SharedQueuedRun": {reason: "is queued", setup: func(t *testing.T, f *deleteFixture) {
+			f.cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}}
+			stores := f.stores(t)
+			require.NoError(t, stores.QueueStore.Enqueue(ctx, "shared", queue.QueuePriorityLow, ir.NewDAGRunRef("forecast", "run-1")))
+		}},
 		"WaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithStatus(t, f.stores(t).DAGRunRepository, ir.Waiting)
 		}},
