@@ -28,6 +28,10 @@ Implemented so far:
   `worker_selector: local`, is outside that rule: it is admitted as any
   child, and its step that uses a model connection fails at set-up,
   since a worker has no gateway.
+- For the [Open Items](#open-items) entry of a `harness.run` step whose
+  `provider` is a reference: the DAG needs the consumer `model` when the
+  step would take `llm.connection`, and the step finds its connection at
+  set-up, after the reference resolves, and fails there.
 
 Not implemented yet: the operations of `openai-responses`, the relay and
 its secret, [The RPC](#the-rpc) and the

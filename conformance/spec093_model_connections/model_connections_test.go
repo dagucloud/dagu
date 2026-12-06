@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,5 +157,65 @@ func TestChatConnectionProtocolMismatch(t *testing.T) {
 	result := dagu.RunWithEnv(env, "start", "chat.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`chat.completion cannot use connection "anthropic-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
+// dagu validate accepts a harness.run step that names a model connection,
+// or takes llm.connection as an untrusted step, also through a provider
+// that is a reference, and rejects a connection on a built-in CLI with no
+// adapter (Spec 093 §Keys, §Errors).
+func TestHarnessConnectionValidate(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("validate", "harness.yaml", "harness_inherited.yaml", "harness_reference.yaml").ExpectExitCode(0)
+
+	result := dagu.Run("validate", "harness_no_adapter.yaml")
+	result.ExpectExitCode(1)
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		`adapter_missing: the provider "gemini" has no adapter, so it cannot use a model connection`)
+}
+
+// A harness.run step that uses a model connection, its own or the DAG's
+// llm.connection on an untrusted step, also after its provider reference
+// resolves, passes admission, so the first step runs, and in a local run
+// then fails before the CLI starts, naming the step and the connection:
+// this version has no model gateway (Spec 094 §Local Mode). The CLI never
+// runs with its own sign-in or a provider key of the environment.
+func TestHarnessConnectionRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake CLI is a shell script")
+	}
+	t.Parallel()
+	for _, file := range []string{"harness.yaml", "harness_inherited.yaml", "harness_reference.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			dagu.WriteExecutable("bin/claude", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
+			env := append(modelHome(t),
+				"PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"ANTHROPIC_API_KEY=sk-ant-environment-key")
+
+			// Isolation off lets an untrusted step reach its executor
+			// without a restricted user (Spec 103).
+			result := dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", file)
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(),
+				`step "review": connection "anthropic-main": the model gateway is not available in this version of Dagu`)
+			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
+			dagu.ExpectTextFileContent("executed.txt", "executed\n")
+			dagu.ExpectNoFile("cli-ran.txt")
+		})
+	}
+}
+
+// A harness.run step on a model connection that serves none of its CLI's
+// protocols fails admission before the first step with protocol_mismatch
+// (Spec 093 §Choosing the Protocol).
+func TestHarnessConnectionProtocolMismatch(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(modelHome(t), "start", "harness_codex.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 	dagu.ExpectNoFile("executed.txt")
 }

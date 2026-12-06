@@ -1125,6 +1125,10 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if len(step.HarnessPromptFiles) > 0 {
 		return nil, fmt.Errorf("harness: prompt files must be resolved before executor creation")
 	}
+	env := runtime.GetEnv(ctx)
+	if err := refuseModelConnection(step, env.DAG); err != nil {
+		return nil, err
+	}
 
 	var skills []ir.HarnessSkill
 	if raw, ok := step.ExecutorConfig.Config["skills"]; ok {
@@ -1137,7 +1141,6 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	cfg := normalizeConfigMap(step.ExecutorConfig.Config)
 	delete(cfg, "skills")
 	var defs ir.HarnessDefinitions
-	env := runtime.GetEnv(ctx)
 	if env.DAG != nil {
 		defs = env.DAG.Harnesses
 	}
@@ -1170,6 +1173,39 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		script:  step.Script,
 		workDir: env.WorkingDir,
 	}, nil
+}
+
+// errNoModelGateway refuses a model connection: an adapter points the CLI at
+// the model gateway of Spec 094, which this version does not run.
+var errNoModelGateway = errors.New("the model gateway is not available in this version of Dagu, so a harness.run step cannot use a model connection yet")
+
+// refuseModelConnection fails a step that uses a model connection in any of
+// its attempts, own or inherited from the DAG's llm block, before any CLI
+// starts, so that no attempt runs with the CLI's own sign-in or another
+// credential. The step's provider has resolved, so the option_conflict
+// checks of an attempt whose provider was a reference run here.
+func refuseModelConnection(step ir.Step, dag *ir.DAG) error {
+	var defs ir.HarnessDefinitions
+	var llm *ir.LLMConfig
+	inContainer := step.Container != nil
+	if dag != nil {
+		defs, llm = dag.Harnesses, dag.LLM
+		inContainer = inContainer || dag.Container != nil
+	}
+	uses := ir.HarnessModelConnections(step, defs, llm)
+	if len(uses) == 0 {
+		return nil
+	}
+	attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
+	for _, use := range uses {
+		if keys := ir.HarnessConflictingOptions(use.Provider, attempts[use.Attempt]); len(keys) > 0 {
+			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessOptionConflict(use, keys[0]))
+		}
+		if inContainer {
+			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessContainerConflict(use))
+		}
+	}
+	return fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
 }
 
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited
