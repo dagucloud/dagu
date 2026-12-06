@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -142,9 +141,10 @@ type Migrator struct {
 	// fromV2 reports that the data directory held v2 state. Only the
 	// process that holds the lock sets it.
 	fromV2 bool
-	// accountDirs are the directories of the users and API keys, which
-	// only an install that ran before holds when migration starts.
-	accountDirs []string
+	// recordDirs are the directories of the users, API keys, and v2
+	// workspaces, which hold records only when an install ran before
+	// migration starts.
+	recordDirs []string
 
 	mu       sync.Mutex
 	progress Progress
@@ -207,7 +207,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
 
-		accountDirs: []string{cfg.Paths.UsersDir, cfg.Paths.APIKeysDir},
+		recordDirs: []string{cfg.Paths.UsersDir, cfg.Paths.APIKeysDir, cfg.Paths.WorkspacesDir},
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -726,28 +726,52 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 }
 
 // heldV2State reports whether the data directory held v2 state when
-// migration started: plan moves v2 state, or users or API keys exist,
-// which a fresh install creates only after migration.
+// migration started: a file that plan moves, or a user, API key, or v2
+// workspace, which a fresh install creates only after migration. An empty
+// directory is no state.
 func (m *Migrator) heldV2State(plan planFile) (bool, error) {
-	if len(plan.Moves) > 0 {
-		return true, nil
+	dirs := slices.Clone(m.recordDirs)
+	for _, mv := range plan.Moves {
+		dirs = append(dirs, mv.From, mv.To)
 	}
-	for _, dir := range m.accountDirs {
+	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		found, err := holdsFile(dir)
 		if err != nil {
-			return false, fmt.Errorf("check the accounts in %s: %w", dir, err)
+			return false, fmt.Errorf("check for v2 state in %s: %w", dir, err)
 		}
-		if len(entries) > 0 {
+		if found {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// errFileFound stops a walk at the first file.
+var errFileFound = errors.New("file found")
+
+// holdsFile reports whether path is a file, or a directory with a file
+// somewhere under it.
+func holdsFile(path string) (bool, error) {
+	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return errFileFound
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errFileFound):
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // UpgradedFromV2 reports whether the data directory of cfg was migrated

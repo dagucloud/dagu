@@ -196,6 +196,12 @@ auth:
 
 	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      default_project_access: none\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+
+	// An empty workspace_mappings maps nothing, so it is no reason to keep
+	// v2's meaning.
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
+	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {

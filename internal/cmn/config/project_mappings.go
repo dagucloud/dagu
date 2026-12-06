@@ -76,9 +76,9 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if aliases.defaultAccess {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
 	}
-	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault()
-	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault && !aliases.mappings &&
-		len(proxy.ProjectMappings) == 0
+	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault(len(proxy.WorkspaceMappings) > 0)
+	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault &&
+		len(proxy.WorkspaceMappings) == 0 && len(proxy.ProjectMappings) == 0
 	return nil
 }
 
@@ -98,7 +98,7 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	if aliases.defaultAccess {
 		mapping.DefaultProjectAccess = mapping.DefaultWorkspaceAccess
 	}
-	mapping.DefaultAccessFromWorkspaceKey = aliases.legacyDefault()
+	mapping.DefaultAccessFromWorkspaceKey = aliases.legacyDefault(len(mapping.WorkspaceMappings) > 0)
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
@@ -135,9 +135,10 @@ type workspaceAliasing struct {
 
 // legacyDefault reports that the default access keeps the meaning v2 gave
 // it: it was read from default_workspace_access, or is the built-in default
-// beside workspace mappings that v2 applied it to.
-func (a workspaceAliasing) legacyDefault() bool {
-	return a.defaultAccess || (a.mappings && !a.projectDefault)
+// beside workspace mappings, which hasMappings reports there are, that v2
+// applied it to.
+func (a workspaceAliasing) legacyDefault(hasMappings bool) bool {
+	return a.defaultAccess || (hasMappings && !a.projectDefault)
 }
 
 // workspaceAliases reports whether the project mappings and the default

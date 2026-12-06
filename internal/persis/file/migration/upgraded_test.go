@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -20,10 +21,16 @@ func TestUpgradedFromV2(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files []string
+		dirs  []string
 		kill  bool
 		want  bool
 	}{
 		{name: "Fresh", want: false},
+		// An empty directory a release creates before migrating is no state.
+		{name: "EmptyRunDirectory", dirs: []string{"data/dag-runs/etl"}, want: false},
+		// A v2 workspace alone, which a later delete of its project
+		// leaves no trace of, marks the upgrade.
+		{name: "WorkspaceOnly", files: []string{"data/workspaces/billing.json"}, want: true},
 		{name: "V2State", files: []string{"data/dag-runs/etl/2026/01/02/run_1/status.jsonl"}, want: true},
 		{name: "Resumed", files: []string{
 			"data/dag-runs/etl/2026/01/02/run_1/status.jsonl",
@@ -38,6 +45,9 @@ func TestUpgradedFromV2(t *testing.T) {
 			cfg := v2Install(root)
 			for _, rel := range tc.files {
 				writeFile(t, filepath.Join(root, rel))
+			}
+			for _, rel := range tc.dirs {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, rel), 0o750))
 			}
 			upgraded, err := UpgradedFromV2(cfg)
 			require.NoError(t, err)
