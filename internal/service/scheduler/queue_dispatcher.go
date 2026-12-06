@@ -907,8 +907,11 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		if !reserved {
 			return false
 		}
-		handedOff = d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, status, token, conditionStage)
-		return handedOff
+		started, err := d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, status, token, conditionStage)
+		// The coordinator may have taken a hand-off whose reply was lost;
+		// the run then keeps its slot until it reads as ended.
+		handedOff = started || handoffOutcomeUnknown(err)
+		return started
 	}
 
 	execErrCh := make(chan error, 1)
@@ -1021,7 +1024,8 @@ func (d *queueDispatcher) dispatchAndWaitForStartup(
 	admissionReservationToken string,
 ) bool {
 	conditionStage := d.newQueuedConditionStage(runRef, queueName, "", nil, dagStatus)
-	return d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, dagStatus, admissionReservationToken, conditionStage)
+	started, _ := d.dispatchAndWaitForStartupWithConditions(ctx, queueName, runRef, dag, runID, dagStatus, admissionReservationToken, conditionStage)
+	return started
 }
 
 func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
@@ -1033,7 +1037,7 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 	dagStatus *ir.DAGRunStatus,
 	admissionReservationToken string,
 	conditionStage *queuedConditionStage,
-) bool {
+) (bool, error) {
 	launchedAt := time.Now()
 	defer d.wakeUp()
 
@@ -1047,7 +1051,7 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 				tag.Queue(queueName),
 				tag.Error(staleErr),
 			)
-			return true
+			return true, nil
 		}
 		// A definition that cannot be built can never be dispatched; fail the
 		// run with the build error instead of requeueing it forever behind a
@@ -1060,7 +1064,7 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 			if finalizeErr := d.failQueuedRunBeforeStartup(ctx, queueName, runRef, defErr, conditionStage); finalizeErr != nil {
 				logger.Error(ctx, "Failed to finalize queued DAG run after definition failure", tag.Error(finalizeErr))
 			}
-			return false
+			return false, nil
 		}
 		// A run bound to a worker node fails when it cannot reach its worker,
 		// rather than waiting for it (RFC 013 §Matching).
@@ -1072,7 +1076,7 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 			if finalizeErr := d.failQueuedRunBeforeStartup(ctx, queueName, runRef, err, conditionStage); finalizeErr != nil {
 				logger.Error(ctx, "Failed to finalize queued DAG run after worker node failure", tag.Error(finalizeErr))
 			}
-			return false
+			return false, nil
 		}
 		if isDispatchAdmissionLost(err) {
 			d.admissionLost.Store(true)
@@ -1082,15 +1086,15 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 			conditionStage.observe(queuedDispatchCondition(err)...)
 			conditionStage.flush(ctx)
 		}
-		return false
+		return false, err
 	}
 
 	if admissionReservationToken != "" {
-		return true
+		return true, nil
 	}
 	return d.waitForStartupWithConditions(ctx, queueName, runRef, startupWaitState{
 		launchedAt: launchedAt,
-	}, conditionStage)
+	}, conditionStage), nil
 }
 
 func (d *queueDispatcher) executeDistributedHandoff(
@@ -1770,6 +1774,24 @@ func isDispatchAdmissionLost(err error) bool {
 	}
 	st := withStatus.GRPCStatus()
 	return st.Code() == codes.FailedPrecondition && st.Message() == dispatchAdmissionLostMessage
+}
+
+// handoffOutcomeUnknown reports a hand-off error after which the
+// coordinator may still hold the task: the reply, not the request, may
+// have been lost.
+func handoffOutcomeUnknown(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &withStatus) {
+		return false
+	}
+	code := withStatus.GRPCStatus().Code()
+	return code == codes.DeadlineExceeded || code == codes.Unknown
 }
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node

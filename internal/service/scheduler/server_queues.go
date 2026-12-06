@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
@@ -61,6 +62,9 @@ type serverAdmission struct {
 	// contextOf, when set, returns ctx for work done in the project with
 	// the given ID.
 	contextOf func(ctx context.Context, projectID string) context.Context
+	// runsOf, when set, returns the run store of a registered project whose
+	// processor does not run, or nil when it cannot be opened.
+	runsOf func(projectID string) *persis.DAGRunRepository
 	// held holds the admitted runs whose slot a goroutine of this process
 	// frees, by admittedKey.
 	held sync.Map
@@ -126,6 +130,11 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	case unitPending:
 		return false
 	case unitAbsent:
+		if a.runsOf != nil {
+			if runs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, run.DAGRun) {
+				return true
+			}
+		}
 		a.warnStuck(ctx, queueName, run, nil,
 			"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
 		return false
@@ -182,6 +191,26 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		return false
 	}
 	return !pending
+}
+
+// runFinished reports whether runs reads ref as gone or ended: neither
+// running nor queued.
+func runFinished(ctx context.Context, runs *persis.DAGRunRepository, ref ir.DAGRunRef) bool {
+	attempt, err := runs.FindAttempt(ctx, ref)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	if attempt.Hidden() {
+		return true
+	}
+	status, err := attempt.ReadStatusUncached(ctx)
+	if err != nil {
+		return false
+	}
+	return status.Status != ir.Running && status.Status != ir.Queued
 }
 
 const stuckReadMessage = "A run admitted to a queue holds a slot, but its run cannot be read; " +
@@ -474,7 +503,9 @@ func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Depende
 	if deps.WorkerStaleAfter != 0 {
 		processor.workerStaleAfter = deps.WorkerStaleAfter
 	}
-	processor.server = &serverAdmission{store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext}
+	processor.server = &serverAdmission{
+		store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext, runsOf: s.projectRuns,
+	}
 	return &serverQueues{processor: processor, store: queues}
 }
 
@@ -509,6 +540,18 @@ func (q *serverQueues) unitStarted() {
 	}
 	q.processor.server.units.Add(1)
 	q.processor.wakeUp()
+}
+
+// projectRuns returns the run store of the registered project with the
+// given ID, or nil.
+func (s *Scheduler) projectRuns(projectID string) *persis.DAGRunRepository {
+	if s.units == nil {
+		return nil
+	}
+	if stores, ok := s.units.stores.Get(projectID); ok {
+		return stores.DAGRunRepository
+	}
+	return nil
 }
 
 // projectContext returns ctx for work done in the project with the given
@@ -586,6 +629,40 @@ func (s *Scheduler) settleQueues(ctx context.Context) {
 	}
 	if moved > 0 {
 		logger.Info(ctx, "Moved queued runs whose queue was added to or removed from config.yaml", tag.Count(moved))
+	}
+	s.adoptRunning(ctx)
+}
+
+// aliveLister lists the runs whose process is alive in a queue.
+type aliveLister interface {
+	ListAlive(ctx context.Context, groupName string) ([]ir.DAGRunRef, error)
+}
+
+// adoptRunning records each run of the scheduler's project running in a
+// queue defined in config.yaml as admitted, so a run started before the
+// scheduler, or before its queue was added to config.yaml, holds a slot
+// until it ends.
+func (s *Scheduler) adoptRunning(ctx context.Context) {
+	procs, ok := s.procRepository.(aliveLister)
+	if s.sharedQueues == nil || !ok || !s.config.Queues.Enabled {
+		return
+	}
+	// Admitted long ago, the run is read as ended as soon as it is.
+	adoptedAt := time.Unix(0, 0)
+	for _, q := range s.config.Queues.Config {
+		refs, err := procs.ListAlive(ctx, q.Name)
+		if err != nil {
+			logger.Error(ctx, "Failed to read the runs in progress in a queue; they hold no slot of it until they end",
+				tag.Queue(q.Name), tag.Error(err))
+			continue
+		}
+		for _, ref := range refs {
+			run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
+			if _, err := s.sharedQueues.Admit(ctx, q.Name, run); err != nil {
+				logger.Error(ctx, "Failed to count a run in progress against its queue's limit",
+					append(admittedRunAttrs(q.Name, run), tag.Error(err))...)
+			}
+		}
 	}
 }
 

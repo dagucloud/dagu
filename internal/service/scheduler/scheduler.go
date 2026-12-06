@@ -170,8 +170,11 @@ type Scheduler struct {
 	// units runs the other projects' units; nil while projects are off.
 	units *projectUnits
 	// serverQueues admits the runs of every project to the queues defined
-	// in config.yaml; nil while projects are off.
+	// in config.yaml; nil while projects are off, and in a unit.
 	serverQueues *serverQueues
+	// sharedQueues holds the queues defined in config.yaml, which every
+	// project shares; nil while projects are off.
+	sharedQueues *store.ServerQueueStore
 	// dirless reports a unit built for a project found with no DAG
 	// directory, which therefore reads no DAG.
 	dirless bool
@@ -288,6 +291,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
 		}
 		if deps.ServerQueues != nil {
+			scheduler.sharedQueues = deps.ServerQueues
 			scheduler.serverQueues = scheduler.newServerQueues(deps.ServerQueues, deps)
 			scheduler.queueProcessor.sharedElsewhere = true
 		}

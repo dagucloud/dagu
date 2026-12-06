@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -254,4 +256,71 @@ func TestProjectProcessorListsOwnQueues(t *testing.T) {
 	names, err := processor.listQueues(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{sharedQueue}, names)
+}
+
+// A missing project's run that ended frees its slot: its run store is still
+// read, though the project is not scheduled.
+func TestServerQueueFreesSlotOfMissingProject(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	ended := f.writeRun("weather", "run-1", ir.Succeeded)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ended})
+	require.NoError(t, err)
+	require.True(t, ok)
+	weather := f.projects["weather"]
+	f.supervisor.server.processorOf = func(id string) (*QueueProcessor, unitPresence) {
+		if id == "weather" {
+			return nil, unitAbsent
+		}
+		return f.projects[id].processor, unitRunning
+	}
+	f.supervisor.server.runsOf = func(id string) *persis.DAGRunRepository {
+		if id == "weather" {
+			return weather.runs
+		}
+		return nil
+	}
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Failed, f.status("", waiting), "the ended run's slot is free")
+}
+
+// A run in progress when the scheduler starts, launched by an earlier
+// scheduler or before its queue was added to config.yaml, holds a slot.
+func TestSchedulerAdoptsRunningRuns(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	weather := f.projects["weather"]
+	ref := f.writeRun("weather", "run-1", ir.Running)
+	handle, err := weather.procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1",
+		RootName: ref.Name, RootDAGRunID: ref.ID,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	s := &Scheduler{
+		procRepository: weather.procs,
+		sharedQueues:   f.server,
+		config:         &config.Config{Queues: config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 1}}}},
+		scope:          scope{projectID: "weather"},
+	}
+
+	s.adoptRunning(f.ctx)
+	admitted := f.admitted()
+	require.Len(t, admitted, 1)
+	assert.Equal(t, "weather", admitted[0].ProjectID)
+	assert.Equal(t, ref, admitted[0].DAGRun)
+}
+
+// A hand-off whose reply may have been lost keeps its slot; one the
+// coordinator refused frees it.
+func TestHandoffOutcomeUnknown(t *testing.T) {
+	t.Parallel()
+	assert.True(t, handoffOutcomeUnknown(status.Error(codes.DeadlineExceeded, "timeout")))
+	assert.True(t, handoffOutcomeUnknown(fmt.Errorf("dispatch: %w", context.DeadlineExceeded)))
+	assert.False(t, handoffOutcomeUnknown(status.Error(codes.FailedPrecondition, "refused")))
+	assert.False(t, handoffOutcomeUnknown(status.Error(codes.Unavailable, "connection refused")))
+	assert.False(t, handoffOutcomeUnknown(nil))
 }

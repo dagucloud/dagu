@@ -121,6 +121,7 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.dagExecutor.openCodeHost = s.dagExecutor.openCodeHost
 	unit.SetAdmission(s.admission)
 	unit.queueProcessor.sharedElsewhere = s.serverQueues != nil
+	unit.sharedQueues = s.sharedQueues
 	return unit, nil
 }
 

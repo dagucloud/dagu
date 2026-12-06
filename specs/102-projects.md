@@ -900,6 +900,10 @@ Rules:
 - A run that starts without waiting in the queue, such as `dagu start` or
   a start from the API that skips the queue, takes no slot of a queue
   defined in `config.yaml`, and the queue's limit does not hold it back.
+- When the scheduler starts, each run already in progress in a queue
+  defined in `config.yaml` holds one of its slots until it ends, so a run
+  that an earlier scheduler started, or that started before its queue was
+  added to `config.yaml`, counts against the limit.
 - A run admitted while its project is not scheduled, because the project
   is missing or its scheduler unit is not running, keeps its slot until it
   ends; its project's runs that wait are admitted once the project is
