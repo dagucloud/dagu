@@ -109,9 +109,11 @@ func runCommandWithContext(ctx context.Context, cmdStr string) (string, error) {
 	commandCtx, cancel, timeout := withCommandTimeout(ctx, substituteCommandTimeout())
 	defer cancel()
 
-	// Binding arguments reach the shell after Dagu identifies the authored command.
+	// Unresolved bindings become shell-safe tokens, while expanded variables and
+	// resolved references are formatted as literal data for the active shell.
 	protected, _ := commandCtx.Value(protectedReferencesKey{}).(protectedReferences)
-	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
+	shellName := commandShellNameFromContext(ctx)
+	cmdStr = restoreProtectedCommandArguments(cmdStr, shellName, protected)
 
 	var cmd *exec.Cmd
 	if shell, ok := commandSubstitutionShellFromContext(ctx); ok {
@@ -146,6 +148,130 @@ func runCommandWithContext(ctx context.Context, cmdStr string) (string, error) {
 		)
 	}
 	return restoreProtectedReferences(strings.TrimSpace(stdout.String()), protected.fromCommand), nil
+}
+
+func commandShellNameFromContext(ctx context.Context) string {
+	if shell, ok := commandSubstitutionShellFromContext(ctx); ok {
+		return shell[0]
+	}
+	name, _ := splitShellCommand(shellCommandFromContext(ctx))
+	return name
+}
+
+func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) string {
+	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
+	if !strings.ContainsRune(cmdStr, '\uE000') {
+		return cmdStr
+	}
+
+	byPlaceholder := make(map[string]shieldedValue, len(protected.literals)+8)
+	for _, entry := range protected.literals {
+		byPlaceholder[entry.placeholder] = entry
+	}
+	if protected.shield != nil {
+		for _, entry := range protected.shield.entries {
+			byPlaceholder[entry.placeholder] = entry
+		}
+	}
+	if len(byPlaceholder) == 0 {
+		return cmdStr
+	}
+
+	var b strings.Builder
+	pos := 0
+	for pos < len(cmdStr) {
+		rel := strings.Index(cmdStr[pos:], "\uE000DAGU_")
+		if rel < 0 {
+			b.WriteString(cmdStr[pos:])
+			break
+		}
+		idx := pos + rel
+		matchedKey := ""
+		var matchedEntry shieldedValue
+		for key, entry := range byPlaceholder {
+			if strings.HasPrefix(cmdStr[idx:], key) {
+				matchedKey = key
+				matchedEntry = entry
+				break
+			}
+		}
+		if matchedKey == "" {
+			b.WriteString(cmdStr[pos : idx+len("\uE000DAGU_")])
+			pos = idx + len("\uE000DAGU_")
+			continue
+		}
+
+		b.WriteString(cmdStr[pos:idx])
+		info := shellQuoteInfoAt(cmdStr, idx)
+		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
+		pos = idx + len(matchedKey)
+	}
+	return b.String()
+}
+
+var (
+	posixDoubleQuotedReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`$`, `\$`,
+		"`", "\\`",
+	)
+	posixUnquotedHereDocReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`$`, `\$`,
+		"`", "\\`",
+	)
+	posixANSICReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`'`, `\'`,
+		"\n", `\n`,
+		"\r", `\r`,
+		"\t", `\t`,
+	)
+	powerShellDoubleQuotedReplacer = strings.NewReplacer(
+		"`", "``",
+		`"`, `""`,
+		`$`, "`$",
+		"\n", "`n",
+		"\r", "`r",
+		"\t", "`t",
+		"\x00", "`0",
+	)
+)
+
+func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
+	slotText := entry.raw
+	if entry.quotedRef {
+		slotText = entry.rendered
+	}
+
+	if cmdutil.IsPowerShell(shellName) {
+		switch info.context {
+		case shellSingleQuoted:
+			return strings.ReplaceAll(slotText, "'", "''")
+		case shellDoubleQuoted:
+			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
+		default:
+			return "'" + strings.ReplaceAll(entry.raw, "'", "''") + "'"
+		}
+	}
+
+	switch info.context {
+	case shellSingleQuoted:
+		if info.ansic {
+			return posixANSICReplacer.Replace(slotText)
+		}
+		return strings.ReplaceAll(slotText, "'", `'\''`)
+	case shellDoubleQuoted:
+		return posixDoubleQuotedReplacer.Replace(entry.raw)
+	case shellHereDoc:
+		if info.quotedHereDoc {
+			return slotText
+		}
+		return posixUnquotedHereDocReplacer.Replace(entry.raw)
+	default:
+		return cmdutil.ShellQuote(entry.raw)
+	}
 }
 
 func buildShellCommandArgsContext(ctx context.Context, shell []string, cmdStr string) *exec.Cmd {
@@ -244,6 +370,9 @@ func substituteCommandsWithContext(ctx context.Context, input string) (string, e
 					if err != nil {
 						return "", err
 					}
+					if shield := expandedValueShieldFrom(ctx); shield != nil {
+						output = shield.shield(output)
+					}
 					result.WriteString(output)
 				}
 				cmdBuilder.Reset()
@@ -288,6 +417,9 @@ func substituteShellCommandsWithContext(ctx context.Context, input string) (stri
 		output, err := runCommandWithContext(ctx, unescapeDollars(ctx, read.cmd))
 		if err != nil {
 			return "", err
+		}
+		if shield := expandedValueShieldFrom(ctx); shield != nil {
+			output = shield.shield(output)
 		}
 		result.WriteString(output)
 		i = read.end

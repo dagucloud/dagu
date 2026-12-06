@@ -93,18 +93,27 @@ type template struct{ source string }
 
 type protectedReferencesKey struct{}
 
+type shieldedValue struct {
+	placeholder string
+	raw         string
+	rendered    string
+	quotedRef   bool
+}
+
 // protectedReferences maps the placeholders that stand in for references while
 // a field is evaluated.
 type protectedReferences struct {
 	all              *strings.Replacer // placeholder to inserted text or original reference
-	toCommand        *strings.Replacer // placeholder to the text a substituted command receives
+	toCommand        *strings.Replacer // unresolved placeholder to ASCII command token
 	fromCommand      *strings.Replacer // command token back to its unresolved placeholder
 	allPairs         []string
 	toCommandPairs   []string
 	fromCommandPairs []string
+	literals         []shieldedValue
+	shield           *expandedValueShield
 }
 
-func newProtectedReferences(all, toCommand, fromCommand []string) protectedReferences {
+func newProtectedReferences(all, toCommand, fromCommand []string, literals []shieldedValue) protectedReferences {
 	return protectedReferences{
 		all:              newReferenceReplacer(all),
 		toCommand:        newReferenceReplacer(toCommand),
@@ -112,15 +121,16 @@ func newProtectedReferences(all, toCommand, fromCommand []string) protectedRefer
 		allPairs:         all,
 		toCommandPairs:   toCommand,
 		fromCommandPairs: fromCommand,
+		literals:         literals,
 	}
 }
 
-func (p protectedReferences) withPairs(all, toCommand, fromCommand []string) protectedReferences {
-	return newProtectedReferences(
-		append(append([]string(nil), p.allPairs...), all...),
-		append(append([]string(nil), p.toCommandPairs...), toCommand...),
-		append(append([]string(nil), p.fromCommandPairs...), fromCommand...),
-	)
+func (p protectedReferences) withShield(shield *expandedValueShield) protectedReferences {
+	if shield == nil {
+		return p
+	}
+	p.shield = shield
+	return p
 }
 
 type expandedValueShieldKey struct{}
@@ -128,8 +138,9 @@ type expandedValueShieldKey struct{}
 // expandedValueShield replaces values expanded from variables, JSON paths,
 // and step outputs with placeholders while command substitution runs.
 type expandedValueShield struct {
-	taken string
-	pairs []string
+	taken   string
+	pairs   []string
+	entries []shieldedValue
 }
 
 func newExpandedValueShield(input string) *expandedValueShield {
@@ -154,11 +165,25 @@ func expandedValueShieldFrom(ctx context.Context) *expandedValueShield {
 }
 
 func (s *expandedValueShield) shield(value string) string {
+	return s.record(value, value, false)
+}
+
+func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
+	return s.record(raw, rendered, true)
+}
+
+func (s *expandedValueShield) record(raw, rendered string, quotedRef bool) string {
 	if s == nil {
-		return value
+		return rendered
 	}
 	placeholder := uniqueToken(s.taken, "\uE000DAGU_EXPANDED_VAR_")
-	s.pairs = append(s.pairs, placeholder, value)
+	s.pairs = append(s.pairs, placeholder, rendered)
+	s.entries = append(s.entries, shieldedValue{
+		placeholder: placeholder,
+		raw:         raw,
+		rendered:    rendered,
+		quotedRef:   quotedRef,
+	})
 	return placeholder
 }
 
@@ -170,11 +195,11 @@ func (s *expandedValueShield) replacer() *strings.Replacer {
 }
 
 func protectExpandedValues(ctx context.Context, shield *expandedValueShield) context.Context {
-	if shield == nil || len(shield.pairs) == 0 {
+	if shield == nil {
 		return ctx
 	}
 	existing, _ := ctx.Value(protectedReferencesKey{}).(protectedReferences)
-	return context.WithValue(ctx, protectedReferencesKey{}, existing.withPairs(shield.pairs, shield.pairs, nil))
+	return context.WithValue(ctx, protectedReferencesKey{}, existing.withShield(shield))
 }
 
 func resolveBindings(
@@ -185,6 +210,7 @@ func resolveBindings(
 	notices ValueReferenceNoticeSink,
 ) (string, protectedReferences, error) {
 	var all, toCommand, fromCommand []string
+	var literals []shieldedValue
 	// Tokens come from one process-wide counter and all contain "DAGU_", so they
 	// only need checking against input that contains it.
 	taken := input
@@ -241,10 +267,14 @@ func resolveBindings(
 		placeholder := uniqueToken(taken, "\uE000DAGU_RESOLVED_REF_")
 		text := FormatScalar(value)
 		all = append(all, placeholder, text)
-		toCommand = append(toCommand, placeholder, text)
+		literals = append(literals, shieldedValue{
+			placeholder: placeholder,
+			raw:         text,
+			rendered:    text,
+		})
 		return placeholder, nil
 	})
-	return resolved, newProtectedReferences(all, toCommand, fromCommand), err
+	return resolved, newProtectedReferences(all, toCommand, fromCommand, literals), err
 }
 
 func newReferenceReplacer(replacements []string) *strings.Replacer {
@@ -300,7 +330,7 @@ func (t template) resolveQuotedReferences(ctx context.Context, r *resolver, styl
 				// reopens it.
 				rendered = strings.ReplaceAll(rendered, "'", `'\''`)
 			}
-			b.WriteString(r.shieldExpandedValue(rendered))
+			b.WriteString(r.shieldQuotedExpandedValue(value, rendered))
 			continue
 		}
 		b.WriteString(match)

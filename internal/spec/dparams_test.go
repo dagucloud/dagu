@@ -822,6 +822,12 @@ params:
     eval: "$payload"
   - name: from_braced
     eval: "${braced_payload}"
+  - name: from_backtick_cmd
+    eval: "` + "`" + `printf '%s' \"$payload\"` + "`" + `"
+  - name: from_subshell_cmd
+    eval: "$(printf '%s' \"${braced_payload}\")"
+  - name: from_param_ref_cmd
+    eval: "` + "`" + `printf '%s' \"${params.braced_payload}\"` + "`" + `"
 `)
 
 	paramsJSON, err := json.Marshal(map[string]string{
@@ -838,6 +844,9 @@ params:
 	require.NoError(t, err)
 	assert.Contains(t, dag.Params, "from_unbraced="+backtickPayload)
 	assert.Contains(t, dag.Params, "from_braced="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_backtick_cmd="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_subshell_cmd="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_param_ref_cmd="+subshellPayload)
 	assert.NoFileExists(t, backtickMarker)
 	assert.NoFileExists(t, subshellMarker)
 }

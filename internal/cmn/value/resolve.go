@@ -44,6 +44,13 @@ func (r *resolver) shieldExpandedValue(value string) string {
 	return r.shield.shield(value)
 }
 
+func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {
+	if r == nil || r.shield == nil {
+		return rendered
+	}
+	return r.shield.shieldQuoted(raw, rendered)
+}
+
 // lookupVariable searches the explicit variable maps for the given name and
 // records the read.
 func (r *resolver) lookupVariable(name string) (string, bool) {

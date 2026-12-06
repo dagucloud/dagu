@@ -790,7 +790,14 @@ func TestEvalConditions_ValueMatchEvalDoesNotExecuteVariableCommands(t *testing.
 		WithEntry("SUBSHELL_PAYLOAD", fmt.Sprintf("$(touch %q)", subshellMarker), cmnvalue.EnvSourceDAGEnv)
 	ctx = runtime.WithEnv(ctx, env)
 
-	for _, raw := range []string{"$WEBHOOK_PAYLOAD", "${SUBSHELL_PAYLOAD}"} {
+	rawCases := []string{
+		"$WEBHOOK_PAYLOAD",
+		"${SUBSHELL_PAYLOAD}",
+		"`printf '%s' \"$WEBHOOK_PAYLOAD\"`",
+		`$(printf '%s' "$SUBSHELL_PAYLOAD")`,
+		"`printf '%s' \"${SUBSHELL_PAYLOAD}\"`",
+	}
+	for _, raw := range rawCases {
 		err := evalConditions(ctx, []string{"sh"}, []*ir.Condition{{
 			Eval:     raw,
 			Expected: "ok",

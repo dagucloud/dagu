@@ -166,18 +166,21 @@ func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 	dataJSON := fmt.Sprintf(`{"cmd":%q}`, backtickPayload)
 	stepOut := subshellPayload
 
+	trickyPayload := `a'b"c\d$GREETING`
+
 	scope := value.NewEnvScope(nil, false).
 		WithEntry("WEBHOOK_PAYLOAD", backtickPayload, value.EnvSourceDAGEnv).
 		WithEntry("SUBSHELL_PAYLOAD", subshellPayload, value.EnvSourceDAGEnv).
 		WithEntry("DATA", dataJSON, value.EnvSourceDAGEnv).
+		WithEntry("TRICKY", trickyPayload, value.EnvSourceDAGEnv).
 		WithEntry("GREETING", "hello", value.EnvSourceDAGEnv)
 
 	resolver := value.NewResolver(
 		value.StaticScope{
-			Params: value.Values{"greeting": "hi"},
+			Params: value.Values{"greeting": "hi", "payload": subshellPayload},
 		},
 		value.RuntimeScope{
-			Params: value.Values{"greeting": "hi"},
+			Params: value.Values{"greeting": "hi", "payload": subshellPayload},
 			Env:    scope,
 			Steps: map[string]value.StepInfo{
 				"step1": {Stdout: stepOut},
@@ -238,6 +241,78 @@ func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 			raw:   "`printf '%s' $GREETING`",
 			field: value.DynamicParamEvalField("params[0].eval"),
 			want:  "hello",
+		},
+		{
+			name:  "backtick command with double-quoted backtick payload stays data",
+			raw:   "`printf '%s' \"$WEBHOOK_PAYLOAD\"`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "backtick command with double-quoted subshell payload prevents second-order eval",
+			raw:   "`printf '%s' \"$SUBSHELL_PAYLOAD\"`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "subshell command with double-quoted subshell payload stays data",
+			raw:   `$(printf '%s' "$SUBSHELL_PAYLOAD")`,
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "subshell command with double-quoted backtick payload stays data",
+			raw:   `$(printf '%s' "$WEBHOOK_PAYLOAD")`,
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "backtick command with braced quoted variable stays data",
+			raw:   "`printf '%s' \"${WEBHOOK_PAYLOAD}\"`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "subshell command with braced quoted variable stays data",
+			raw:   `$(printf '%s' "${SUBSHELL_PAYLOAD}")`,
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command with unquoted variable payload stays data",
+			raw:   "`printf '%s' $WEBHOOK_PAYLOAD`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "authored command with json path payload stays data",
+			raw:   "$(printf '%s' ${DATA.cmd})",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "authored command with step stdout payload stays data",
+			raw:   "`printf '%s' ${step1.stdout}`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command with strict param payload stays data",
+			raw:   "`printf '%s' \"${params.payload}\"`|$(printf '%s' ${params.payload})",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  subshellPayload + "|" + subshellPayload,
+		},
+		{
+			name:  "authored command keeps single-quoted json body valid",
+			raw:   "`printf '%s' '{\"body\":\"${WEBHOOK_PAYLOAD}\"}'`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  fmt.Sprintf(`{"body":%q}`, backtickPayload),
+		},
+		{
+			name:  "authored command preserves tricky quotes and literal dollar bytes",
+			raw:   "`printf '%s' \"$TRICKY\"`|$(printf '%s' $TRICKY)",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  trickyPayload + "|" + trickyPayload,
 		},
 	}
 
