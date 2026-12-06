@@ -218,9 +218,10 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 	})
 
 	in.run(true, nil, "enqueue", "--project", "weather", "gpu").ExpectExitCode(0)
+	// The step creates the marker before it writes the log path to it.
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(marker)
-		return err == nil
+		data, err := os.ReadFile(marker)
+		return err == nil && strings.TrimSpace(string(data)) != ""
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not run on the worker")
 	ranOn(t, marker, "@project-"+weatherID)
 	in.run(true, nil, "status", "--project", "weather", "gpu").ExpectExitCode(0)
