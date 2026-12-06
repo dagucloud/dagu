@@ -5,7 +5,9 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +48,11 @@ func subRunMovePlanner(cfg *config.Config) func(context.Context) ([]move, error)
 			}
 			mapper := runpath.New(runpath.Dirs{Log: holder.LogDir, Artifact: holder.ArtifactDir}, legacy, true)
 			for _, dir := range subRuns {
-				for _, status := range attemptStatuses(ctx, dir) {
+				statuses, err := attemptStatuses(ctx, dir)
+				if err != nil {
+					return nil, err
+				}
+				for _, status := range statuses {
 					for _, log := range statusLogs(status) {
 						if moves, _, err = appendStray(moves, seen, holder.LogDir,
 							logUnit(holder.LogDir, mapper.ResolveLog(log), status), logDirs(others)); err != nil {
@@ -92,41 +98,73 @@ func v2RunHolders(ctx context.Context, cfg *config.Config) ([]config.ProjectPath
 }
 
 // subRunDirs returns the directory of each sub-DAG run recorded in the run
-// directories under runsDir.
+// directories under runsDir. A directory that cannot be read fails the
+// plan, so the next start plans again.
 func subRunDirs(runsDir string) ([]string, error) {
-	runs := filepath.Join(globEscape(runsDir), "*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix+"*")
+	runs := []string{"*", "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix + "*"}
 	var dirs []string
-	for _, pattern := range []string{
-		filepath.Join(runs, filedagrun.SubDAGRunsDir, "*"),
-		filepath.Join(runs, filedagrun.LegacySubDAGRunsDir, filedagrun.LegacySubDAGRunDirPrefix+"*"),
+	for _, tail := range [][]string{
+		{filedagrun.SubDAGRunsDir, "*"},
+		{filedagrun.LegacySubDAGRunsDir, filedagrun.LegacySubDAGRunDirPrefix + "*"},
 	} {
-		matches, err := filepath.Glob(pattern)
+		found, err := matchDirs(runsDir, slices.Concat(runs, tail))
 		if err != nil {
 			return nil, fmt.Errorf("find sub-DAG runs: %w", err)
 		}
-		dirs = append(dirs, matches...)
+		dirs = append(dirs, found...)
 	}
 	return dirs, nil
 }
 
-// globEscape returns path as a pattern that matches path alone, on every
-// host: a bracket class holds each character a pattern reads as special.
-func globEscape(path string) string {
-	return globEscaper.Replace(path)
-}
-
-var globEscaper = strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
-
-// attemptStatuses returns the status of each attempt of the run in dir that
-// can be read.
-func attemptStatuses(ctx context.Context, dir string) []*ir.DAGRunStatus {
-	run, err := filedagrun.NewDAGRun(dir)
-	if err != nil {
-		return nil
+// matchDirs returns the directories under dir whose path below it matches
+// patterns, one per level. Unlike filepath.Glob, it reports a directory it
+// cannot read; one that does not exist matches nothing.
+func matchDirs(dir string, patterns []string) ([]string, error) {
+	if len(patterns) == 0 {
+		return []string{dir}, nil
 	}
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		ok, err := filepath.Match(patterns[0], entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		found, err := matchDirs(filepath.Join(dir, entry.Name()), patterns[1:])
+		if err != nil {
+			return nil, err
+		}
+		dirs = append(dirs, found...)
+	}
+	return dirs, nil
+}
+
+// attemptStatuses returns the status of each attempt of the run in dir that
+// can be read. A record that is missing or cannot be decoded is skipped; a
+// failed read fails the plan, so the next start plans again.
+func attemptStatuses(ctx context.Context, dir string) ([]*ir.DAGRunStatus, error) {
+	run, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	var statuses []*ir.DAGRunStatus
 	for _, entry := range entries {
@@ -137,11 +175,15 @@ func attemptStatuses(ctx context.Context, dir string) []*ir.DAGRunStatus {
 		if err != nil {
 			continue
 		}
-		if status, err := attempt.ReadStatus(ctx); err == nil {
+		status, err := attempt.ReadStatus(ctx)
+		switch {
+		case err == nil:
 			statuses = append(statuses, status)
+		case errors.Is(err, filedagrun.ErrReadFailed) && !errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("read the status of %s: %w", filepath.Join(dir, entry.Name()), err)
 		}
 	}
-	return statuses
+	return statuses, nil
 }
 
 // statusLogs returns the log and step output paths that status records.
