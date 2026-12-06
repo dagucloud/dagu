@@ -256,11 +256,17 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		in.cfg = v2Install(in.root)
 		in.writeDAG(t, "gone", "deleted")
 		in.writeDAG(t, "cleanup", "")
+		// A file that does not build keeps its label once it is fixed.
+		broken := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(broken, []byte(
+			"labels:\n  - workspace: deleted\nschedule: \"not a cron\"\nsteps:\n  - run: echo\n"), 0o600))
 		addRun(t, in.cfg)
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		label, hideOnly := unsettled(in.cfg, "gone")
 		assert.Equal(t, "workspace=deleted", label)
 		assert.True(t, hideOnly)
+		label, _ = unsettled(in.cfg, "broken")
+		assert.Equal(t, "workspace=deleted", label)
 		label, _ = unsettled(in.cfg, "cleanup")
 		assert.Empty(t, label)
 	})

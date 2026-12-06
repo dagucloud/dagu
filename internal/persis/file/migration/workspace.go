@@ -4,6 +4,7 @@
 package migration
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/spec/types"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/goccy/go-yaml"
 )
 
 // maxNameLength is the most characters a project name holds.
@@ -84,13 +87,13 @@ func workspaceMovePlanner(
 			if !fromV2() {
 				return nil, nil
 			}
-			dags, err := scanDAGs(ctx, cfg, nil)
+			dags, unloaded, err := scanDAGs(ctx, cfg, nil)
 			if err != nil {
 				return nil, err
 			}
-			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags), true, held)
+			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags, unloaded), true, held)
 		}
-		dags, err := scanDAGs(ctx, cfg, workspaces)
+		dags, unloaded, err := scanDAGs(ctx, cfg, workspaces)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +101,7 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
-		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), false, held); err != nil {
+		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags, unloaded), false, held); err != nil {
 			return nil, err
 		}
 		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
@@ -107,9 +110,13 @@ func workspaceMovePlanner(
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
 // label placed it in no v2 workspace, a label that names a migrated
-// project by its new name included.
-func unsettledFiles(dags []scannedDAG) map[string]string {
-	files := make(map[string]string)
+// project by its new name included, and of each file of unloaded, which
+// maps the labelled files that did not load to their labels.
+func unsettledFiles(dags []scannedDAG, unloaded map[string]string) map[string]string {
+	files := maps.Clone(unloaded)
+	if files == nil {
+		files = make(map[string]string)
+	}
 	for _, dag := range dags {
 		if dag.label != "" && dag.workspace == "" {
 			files[dag.path] = dag.label
@@ -171,10 +178,11 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 
 // scanDAGs returns the DAG files in paths.dags_dir, each with the workspace
 // of workspaces whose label its first document carries. A file that fails
-// to load carries no label, and stays the default project's.
-func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]scannedDAG, error) {
+// to load is left out and stays the default project's; unloaded maps each
+// such file that carries a workspace label to its label.
+func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dags []scannedDAG, unloaded map[string]string, err error) {
 	if cfg.Paths.DAGsDir == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	scan, err := filedag.Discover(cfg.Paths.DAGsDir, filedag.DiscoveryOptions{
 		Recursive:       cfg.DAGDiscovery.Recursive,
@@ -184,24 +192,29 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 		ConfineSymlinks: true,
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find the DAGs of the workspaces: %w", err)
+		return nil, nil, fmt.Errorf("find the DAGs of the workspaces: %w", err)
 	}
-	var dags []scannedDAG
+	unloaded = make(map[string]string)
 	for _, file := range scan.Files {
-		dag, err := spec.Load(ctx, file.ResolvedPath,
-			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
-		if err != nil {
-			continue
-		}
 		path, err := filepath.Abs(file.ResolvedPath)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
+		}
+		dag, err := spec.Load(ctx, file.ResolvedPath,
+			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+		if err != nil {
+			// A file that does not build may still carry a label, which
+			// keeps it from users v2 hid it from once it is fixed.
+			if label := rawWorkspaceLabel(file.ResolvedPath); label != "" {
+				unloaded[path] = label
+			}
+			continue
 		}
 		scanned := scannedDAG{
 			name:     dag.Name,
@@ -218,7 +231,45 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 		dags = append(dags, scanned)
 	}
 	slices.SortFunc(dags, func(a, b scannedDAG) int { return strings.Compare(a.path, b.path) })
-	return dags, nil
+	return dags, unloaded, nil
+}
+
+// rawWorkspaceLabel returns the workspace label of the first document of
+// the DAG file at path, read as YAML alone, such as "workspace=ops", or ""
+// when the document has none or is no YAML.
+func rawWorkspaceLabel(path string) string {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var doc map[string]any
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+		return ""
+	}
+	var values []string
+	for _, key := range []string{"labels", "tags"} {
+		raw, ok := doc[key]
+		if !ok {
+			continue
+		}
+		encoded, err := yaml.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		var labels types.LabelsValue
+		if yaml.Unmarshal(encoded, &labels) != nil {
+			continue
+		}
+		for _, entry := range labels.Entries() {
+			if strings.EqualFold(strings.TrimSpace(entry.Key()), workspaceLabel) {
+				values = append(values, strings.TrimSpace(entry.Value()))
+			}
+		}
+	}
+	if len(values) == 0 {
+		return ""
+	}
+	return workspaceLabel + "=" + strings.Join(values, ",")
 }
 
 // registerWorkspaces registers a project for each workspace, with the

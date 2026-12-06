@@ -656,10 +656,19 @@ func parseBackfillStartFlags(ctx *Context) (backfillStartOptions, error) {
 }
 
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {
-	return spec.Load(ctx, name, append(ctx.projectLoadOptions(),
+	dag, err := spec.Load(ctx, name, append(ctx.projectLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)...)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.projectStores != nil {
+		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+			return nil, err
+		}
+	}
+	return dag, nil
 }
 
 // showBackfillPlan prints a plan with how it would run on the DAG's queue

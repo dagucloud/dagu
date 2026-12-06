@@ -144,8 +144,10 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	if scope == nil || dag == nil || scope.owners.inPlace == nil {
 		return false, "", nil
 	}
+	// A file that does not build may have lost its labels in the index, so
+	// its record still applies until it builds without a workspace label.
 	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelMissing {
+	if state == workspace.WorkspaceLabelMissing && len(dag.BuildErrors) == 0 {
 		return false, "", nil
 	}
 	if state == workspace.WorkspaceLabelValid {

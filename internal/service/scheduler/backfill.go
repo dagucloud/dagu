@@ -137,6 +137,13 @@ func (s *Scheduler) backfillDAGExists(ctx context.Context, record *backfill.Reco
 		}
 		return false, err
 	}
+	// A file the DAG store refuses, such as one that does not load until
+	// its workspace label is settled, holds the backfill until it loads.
+	if s.dagRepository != nil {
+		if _, err := s.dagRepository.GetMetadata(ctx, path); errors.Is(err, persis.ErrDAGNotFound) {
+			return false, fmt.Errorf("backfill %s waits for its DAG file: %w", record.ID, err)
+		}
+	}
 	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval())
 	if err != nil {
 		// A file that does not load may be mid-edit, which says nothing

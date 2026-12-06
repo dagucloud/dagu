@@ -359,6 +359,11 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 	require.Len(t, services, 1, "the blocked typo is left out for every caller")
 	assert.Equal(t, "gone", services[0].ID)
 
+	// A file that does not build keeps its record.
+	require.NoError(t, os.WriteFile(gone, []byte("labels:\n  - workspace: gone\ntimeout_sec: abc\n"+projectDAG), 0o600))
+	names, _ = listed(fallbackOnly)
+	assert.Equal(t, []string{"plain"}, names)
+
 	for _, path := range []string{typo, gone} {
 		writeDAG(t, path)
 	}
