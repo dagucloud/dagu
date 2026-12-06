@@ -18,6 +18,31 @@ type ProjectGrant struct {
 	ProjectID string `json:"project_id"`
 	// Role is below RoleAdmin, which applies only server-wide.
 	Role Role `json:"role"`
+	// Fallback marks the viewer grant on the default project that keeps
+	// v2's view for a user limited to workspaces or matched by no mapping:
+	// v2 showed such a user the DAGs without a workspace label, and no DAG
+	// whose label named no workspace.
+	Fallback bool `json:"fallback,omitempty"`
+}
+
+// FallbackOnlyIn reports whether the role in the project with the given ID
+// comes only from a Fallback grant, with no server-wide role and no other
+// grant on that project.
+func FallbackOnlyIn(serverRole Role, grants []ProjectGrant, projectID string) bool {
+	if serverRole.Valid() {
+		return false
+	}
+	fallback := false
+	for _, grant := range grants {
+		if grant.ProjectID != projectID {
+			continue
+		}
+		if !grant.Fallback {
+			return false
+		}
+		fallback = true
+	}
+	return fallback
 }
 
 // ServerRole returns the role that applies in every project to a user or

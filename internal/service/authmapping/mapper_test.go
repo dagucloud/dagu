@@ -255,13 +255,13 @@ func TestMapperMapsMigratedWorkspaces(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sortedGrants(
 		auth.ProjectGrant{ProjectID: ids["billing"], Role: auth.RoleOperator},
-		auth.ProjectGrant{ProjectID: def.ID, Role: auth.RoleViewer},
+		auth.ProjectGrant{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true},
 	), result.ProjectGrants)
 	// A user no group matches under default access none saw the DAGs
 	// without a workspace on v2.
 	result, err = withDefault.Map(ctx, []string{"nobody"})
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}, result.ProjectGrants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}}, result.ProjectGrants)
 
 	// v2 applied a matched global role in place of the workspace grants.
 	result, err = withDefault.Map(ctx, []string{"legacy", "viewers"})
@@ -357,7 +357,7 @@ func TestMapperDefaultAccessNoneBySourceKey(t *testing.T) {
 
 	result, err := newMapper(true, nil).Map(ctx, []string{"nobody"})
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}, result.ProjectGrants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}}, result.ProjectGrants)
 
 	result, err = newMapper(false, legacyMappings).Map(ctx, []string{"nobody"})
 	require.NoError(t, err)

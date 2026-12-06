@@ -265,6 +265,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 			return nil, err
 		}
+		keepFallback(projectGrants, currentKey.ProjectGrants)
 		input.ProjectGrants = &projectGrants
 	}
 	if request.Body.WorkspaceAccess != nil {

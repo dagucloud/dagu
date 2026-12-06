@@ -160,7 +160,7 @@ func TestProcessLogin_WorkspaceKeyNoneKeepsDefaultViewer(t *testing.T) {
 		Subject: "subject", Email: "user@example.com", RawClaims: map[string]any{"groups": []any{"other"}},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}, user.ProjectGrants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}}, user.ProjectGrants)
 }
 
 // A role from role_attribute_path matches the user, so the workspace key's

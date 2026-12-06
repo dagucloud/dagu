@@ -111,6 +111,17 @@ func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.Project
 	return resolved, nil
 }
 
+// keepFallback marks each of grants that current holds unchanged as a
+// Fallback grant as one still, since the API shows no such mark and an
+// update resends the grants it leaves as they are.
+func keepFallback(grants, current []auth.ProjectGrant) {
+	for i, grant := range grants {
+		if slices.Contains(current, auth.ProjectGrant{ProjectID: grant.ProjectID, Role: grant.Role, Fallback: true}) {
+			grants[i].Fallback = true
+		}
+	}
+}
+
 // refuseGrantsOnDeleting refuses grants on a project that is marked
 // deleting or no longer registered. Call it holding apiKeyWriteMu, which a
 // project delete holds while it removes the project's grants, so a grant
