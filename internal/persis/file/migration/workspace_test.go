@@ -292,6 +292,24 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Empty(t, label)
 	})
 
+	// A release that finished the default project's moves before the
+	// origin was recorded leaves it unknown, and the labelled files are
+	// recorded as on v2.
+	t.Run("OriginUnknown", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "gone", "deleted")
+		earlier := newStateMigrator(t, in.cfg)
+		require.NoError(t, earlier.journal.writeStatus(statusFile{
+			Progress: Progress{Phase: phaseDone}, Version: firstPlanVersion,
+		}))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "gone")
+		assert.Equal(t, "workspace=deleted", label)
+		assert.True(t, hideOnly)
+	})
+
 	t.Run("CreatedWithProjects", func(t *testing.T) {
 		t.Parallel()
 		in := &workspaceInstall{root: t.TempDir()}

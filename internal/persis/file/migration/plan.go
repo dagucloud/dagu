@@ -23,8 +23,8 @@ var setApartDefaultDir = filepath.Join(".projects", "default")
 
 // versionPlanner returns the planner of the moves of each plan version.
 // sameFileSystem reports whether two paths lie on one file system, fromV2
-// whether v2 left state in the data directory, and held fails once the
-// planning process lost the migration lock.
+// whether v2 may have left state in the data directory, and held fails
+// once the planning process lost the migration lock.
 func versionPlanner(
 	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), fromV2 func() bool, held func() error,
 ) func(context.Context, int) ([]move, error) {

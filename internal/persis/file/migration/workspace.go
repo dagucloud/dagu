@@ -72,9 +72,9 @@ const workspaceLabel = "workspace"
 //
 // It also records each DAG file in paths.dags_dir with an unsettled
 // workspace label. With workspaces, such a file does not load. Without
-// workspaces, on a data directory that fromV2 reports v2 left, it loads
-// and is hidden from a caller whose role in the default project is the
-// Fallback grant alone, as v2 showed such a file to no user limited to
+// workspaces, on a data directory that fromV2 reports v2 may have left, it
+// loads and is hidden from a caller whose role in the default project is
+// the Fallback grant alone, as v2 showed such a file to no user limited to
 // workspaces.
 func workspaceMovePlanner(
 	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), fromV2 func() bool, held func() error,
