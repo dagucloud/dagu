@@ -349,3 +349,22 @@ func TestServerQueuesWaitForUnits(t *testing.T) {
 		require.Equal(t, int32(1), counting.lists.Load())
 	})
 }
+
+// The slot of a run handed to a worker stays held after the hand-off, as
+// long as the coordinator's task may take to show in the dispatch index.
+func TestServerQueueHoldsHandedOffSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &serverAdmission{}
+		run := queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ir.NewDAGRunRef("etl", "run-1")}
+		key := admittedKey(sharedQueue, run)
+		slot := a.hold(sharedQueue, run, func() {}, time.Minute)
+		slot.settle()
+		_, held := a.held.Load(key)
+		require.True(t, held, "held right after the hand-off")
+
+		time.Sleep(time.Minute + time.Second)
+		synctest.Wait()
+		_, held = a.held.Load(key)
+		assert.False(t, held, "left to the supervisor's reads after the hold")
+	})
+}

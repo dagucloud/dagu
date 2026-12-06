@@ -6,6 +6,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -65,8 +66,8 @@ type serverAdmission struct {
 	// runsOf, when set, returns the run store of a registered project whose
 	// processor does not run, or nil when it cannot be opened.
 	runsOf func(projectID string) *persis.DAGRunRepository
-	// held holds the admitted runs whose slot a goroutine of this process
-	// frees, by admittedKey.
+	// held holds, by admittedKey, the slot of each admitted run that this
+	// process frees or has just handed to a worker.
 	held sync.Map
 	// warned holds the admitted runs whose stuck slot has been logged, so
 	// each is logged once.
@@ -237,6 +238,9 @@ type admittedSlot struct {
 	run       queuedomain.AdmittedRun
 	// freed wakes the supervisor once the slot is free.
 	freed func()
+	// handedOffHold is how long the slot of a run handed to a worker stays
+	// held after the hand-off.
+	handedOffHold time.Duration
 
 	mu      sync.Mutex
 	waiting bool
@@ -245,9 +249,10 @@ type admittedSlot struct {
 
 // hold admits run to the queue for this process: its slot stays held until
 // the slot is freed or settled.
-func (a *serverAdmission) hold(queueName string, run queuedomain.AdmittedRun, freed func()) *admittedSlot {
-	a.held.Store(admittedKey(queueName, run), struct{}{})
-	return &admittedSlot{admission: a, queueName: queueName, run: run, freed: freed}
+func (a *serverAdmission) hold(queueName string, run queuedomain.AdmittedRun, freed func(), handedOffHold time.Duration) *admittedSlot {
+	slot := &admittedSlot{admission: a, queueName: queueName, run: run, freed: freed, handedOffHold: handedOffHold}
+	a.held.Store(admittedKey(queueName, run), slot)
+	return slot
 }
 
 // wait records that a goroutine of this process frees the slot when the
@@ -283,7 +288,7 @@ func (s *admittedSlot) free() {
 	} else {
 		s.admission.warned.Delete(key)
 	}
-	s.admission.held.Delete(key)
+	s.admission.held.CompareAndDelete(key, s)
 	s.freed()
 }
 
@@ -295,9 +300,13 @@ func (s *admittedSlot) settle() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.waiting && !s.done {
-		s.admission.held.Delete(admittedKey(s.queueName, s.run))
+	if s.waiting || s.done {
+		return
 	}
+	// The coordinator's task may not show in this process's dispatch index
+	// for a while after the hand-off, so the slot stays held that long.
+	key := admittedKey(s.queueName, s.run)
+	time.AfterFunc(s.handedOffHold, func() { s.admission.held.CompareAndDelete(key, s) })
 }
 
 // pickedItem is an item the supervisor admits, with the processor of its
@@ -456,7 +465,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		logger.Debug(ctx, "Queued run is admitted already", tag.RunID(ref.ID))
 		return
 	}
-	slot := p.server.hold(queueName, run, p.runEnded)
+	slot := p.server.hold(queueName, run, p.runEnded, pick.processor.leaseStaleThresholdOrDefault())
 	defer slot.settle()
 	// The run's project processor stops after the supervisor, so stopping
 	// the supervisor ends the hand-off's waits itself.
@@ -687,38 +696,64 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 	if s.sharedQueues == nil || !ok || !s.config.Queues.Enabled {
 		return
 	}
+	// The supervisor admits nothing before every unit has counted its runs,
+	// so a read that fails is retried rather than leaving runs uncounted.
+	wait := adoptRetryInitial
+	for {
+		err := s.adopt(ctx, procs)
+		if err == nil {
+			return
+		}
+		logger.Warn(ctx, "Failed to count the runs in progress in the queues defined in config.yaml; the queues admit no run until they are counted, retrying",
+			tag.Error(err), slog.Duration("retry_in", wait))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, adoptRetryMax)
+	}
+}
+
+const (
+	adoptRetryInitial = time.Second
+	adoptRetryMax     = 30 * time.Second
+)
+
+// adopt records the runs in progress of each queue defined in config.yaml
+// as admitted, those it recorded before included.
+func (s *Scheduler) adopt(ctx context.Context, procs aliveLister) error {
 	// Admitted long ago, the run is read as ended as soon as it is.
 	adoptedAt := time.Unix(0, 0)
 	for _, q := range s.config.Queues.Config {
 		refs, err := procs.ListAlive(ctx, q.Name)
 		if err != nil {
-			logger.Error(ctx, "Failed to read the runs in progress in a queue; they hold no slot of it until they end",
-				tag.Queue(q.Name), tag.Error(err))
-			continue
+			return fmt.Errorf("read the runs in progress in queue %s: %w", q.Name, err)
 		}
-		refs = append(refs, s.runsOnWorkers(ctx, q.Name)...)
-		for _, ref := range refs {
+		onWorkers, err := s.runsOnWorkers(ctx, q.Name)
+		if err != nil {
+			return fmt.Errorf("read the runs workers run in queue %s: %w", q.Name, err)
+		}
+		for _, ref := range append(refs, onWorkers...) {
 			run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
 			if _, err := s.sharedQueues.Admit(ctx, q.Name, run); err != nil {
-				logger.Error(ctx, "Failed to count a run in progress against its queue's limit",
-					append(admittedRunAttrs(q.Name, run), tag.Error(err))...)
+				return fmt.Errorf("count run %s of %s against queue %s: %w", ref.ID, ref.Name, q.Name, err)
 			}
 		}
 	}
+	return nil
 }
 
 // runsOnWorkers returns the runs of the scheduler's project that workers
 // run in the queue, by their fresh leases.
-func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) []ir.DAGRunRef {
+func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) ([]ir.DAGRunRef, error) {
 	p := s.queueProcessor
 	if p == nil || p.dagRunLeaseStore == nil {
-		return nil
+		return nil, nil
 	}
 	leases, err := p.dagRunLeaseStore.ListByQueue(ctx, queueName)
 	if err != nil {
-		logger.Error(ctx, "Failed to read the runs workers run in a queue; they hold no slot of it until they end",
-			tag.Queue(queueName), tag.Error(err))
-		return nil
+		return nil, err
 	}
 	now := time.Now().UTC()
 	var refs []ir.DAGRunRef
@@ -728,7 +763,7 @@ func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) []ir.DA
 			refs = append(refs, lease.DAGRun)
 		}
 	}
-	return refs
+	return refs, nil
 }
 
 // itemProject returns the ID of the project of an item of the server store.

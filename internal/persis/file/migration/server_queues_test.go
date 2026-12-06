@@ -42,7 +42,7 @@ func TestServerQueuesPlannerMovesItems(t *testing.T) {
 	writeQueuedRun := func(p project.Project, name, runID string) {
 		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		require.NoError(t, err)
-		dag := &ir.DAG{Name: name}
+		dag := &ir.DAG{Name: name, Queue: "shared"}
 		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
 		require.NoError(t, run.Open(ctx))
@@ -143,7 +143,7 @@ func resumeSharedRun(t *testing.T, removed bool) {
 	for _, p := range []project.Project{def, billing} {
 		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		require.NoError(t, err)
-		dag := &ir.DAG{Name: "etl"}
+		dag := &ir.DAG{Name: "etl", Queue: "shared"}
 		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), "slot-1", persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
 		require.NoError(t, run.Open(ctx))
@@ -181,4 +181,47 @@ func resumeSharedRun(t *testing.T, removed bool) {
 	assert.Equal(t, "", moved[0].(queue.ProjectItem).ProjectID())
 	assert.Equal(t, billing.ID, moved[1].(queue.ProjectItem).ProjectID())
 	assert.Empty(t, mustItems(t, local))
+}
+
+// A run ID that two projects share picks its owner by the queue it waits
+// in: the default project's run queued in another queue does not take the
+// migrated project's item.
+func TestServerQueuesPlannerMatchesQueue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	cfg.Queues.Enabled = true
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	billing, err := registry.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	server := persisfile.NewServerStores(cfg)
+	for _, run := range []struct {
+		p         project.Project
+		queueName string
+	}{{def, "slow"}, {billing, "shared"}} {
+		p, queueName := run.p, run.queueName
+		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+		require.NoError(t, err)
+		dag := &ir.DAG{Name: "etl", Queue: queueName}
+		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), "slot-1", persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, run.Open(ctx))
+		st := ir.InitialStatus(dag)
+		st.Status, st.DAGRunID, st.ProcGroup = ir.Queued, "slot-1", queueName
+		require.NoError(t, run.Write(ctx, st))
+		require.NoError(t, run.Close(ctx))
+	}
+	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	require.NoError(t, err)
+	local := store.NewQueueStore(persisfile.NewProjectBackend(paths).Collection(persis.CollectionQueue))
+	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "slot-1")))
+
+	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	moved, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, moved, 1)
+	assert.Equal(t, billing.ID, moved[0].(queue.ProjectItem).ProjectID())
 }

@@ -172,7 +172,7 @@ func moveServerQueue(
 			}
 			continue
 		}
-		owner, err := ownerOf(ctx, item, *ref, candidates, given[*ref])
+		owner, err := ownerOf(ctx, name, item, *ref, candidates, given[*ref])
 		if err != nil {
 			return err
 		}
@@ -211,10 +211,10 @@ func copyKey(item queue.QueuedItemData, ref ir.DAGRunRef) string {
 }
 
 // ownerOf returns the project whose run ref is: the first, by owners'
-// order, that holds it queued for item, a resumed run's item matching its
-// admission, and has no item of it yet, else the first that holds it at
-// all. It returns nil when none holds it.
-func ownerOf(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef, owners []runOwner, given map[string]bool) (*runOwner, error) {
+// order, that holds it queued in queueName for item, a resumed run's item
+// matching its admission, and has no item of it yet, else the first that
+// holds it at all. It returns nil when none holds it.
+func ownerOf(ctx context.Context, queueName string, item queue.QueuedItemData, ref ir.DAGRunRef, owners []runOwner, given map[string]bool) (*runOwner, error) {
 	var holder *runOwner
 	for i := range owners {
 		owner := &owners[i]
@@ -229,7 +229,8 @@ func ownerOf(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef, o
 			holder = owner
 		}
 		status, err := attempt.ReadStatus(ctx)
-		if err == nil && status.Status == ir.Queued && queue.MatchesRetryAdmission(item, status) && !given[owner.id] {
+		inQueue := status != nil && (status.ProcGroup == "" || status.ProcGroup == queueName)
+		if err == nil && inQueue && status.Status == ir.Queued && queue.MatchesRetryAdmission(item, status) && !given[owner.id] {
 			return owner, nil
 		}
 	}
