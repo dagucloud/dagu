@@ -1,0 +1,104 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package aigateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+)
+
+// The top-level keys of a request body that select a model.
+const (
+	keyModel     = "model"
+	keyModels    = "models"
+	keyFallbacks = "fallbacks"
+)
+
+// modelKeys are the keys that the allowed_models rule reads.
+var modelKeys = []string{keyModel, keyModels, keyFallbacks}
+
+// checkModels applies the allowed_models rule of Spec 094, "Allowed
+// Requests", to a POST body: with a non-empty list, the body is a JSON
+// object whose top-level model is a string in the list, with no models or
+// fallbacks key. A body that can select a model the rule cannot read, by a
+// repeated key or a key that differs from one it reads only in letter case,
+// is refused too.
+func checkModels(conn string, allowed []string, body []byte) *Failure {
+	if len(allowed) == 0 {
+		return nil
+	}
+	fields, err := topLevelFields(body, modelKeys)
+	if err != nil {
+		return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and %s", conn, err)
+	}
+	for _, key := range []string{keyModels, keyFallbacks} {
+		if _, ok := fields[key]; ok {
+			return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and the body has %q, which can select another model", conn, key)
+		}
+	}
+	var model string
+	if raw, ok := fields[keyModel]; !ok || json.Unmarshal(raw, &model) != nil {
+		return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and the body has no model string", conn)
+	}
+	if !slices.Contains(allowed, model) {
+		return Fail(ReasonModelNotAllowed, "model %q is not in allowed_models of connection %q", model, conn)
+	}
+	return nil
+}
+
+// topLevelFields returns the top-level fields of body, a JSON object. It fails
+// for a body that is not one object, that repeats a key, or that has a key
+// equal to one of read only when letter case is ignored.
+func topLevelFields(body []byte, read []string) (map[string]json.RawMessage, error) {
+	errNotObject := errors.New("the body is not a JSON object")
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errNotObject
+	}
+	fields := make(map[string]json.RawMessage)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, errNotObject
+		}
+		key, _ := tok.(string)
+		if _, ok := fields[key]; ok {
+			return nil, fmt.Errorf("the body repeats the key %q", key)
+		}
+		for _, name := range read {
+			if key != name && strings.EqualFold(key, name) {
+				return nil, fmt.Errorf("the body has the key %q, which differs from %q only in letter case", key, name)
+			}
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, errNotObject
+		}
+		fields[key] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, errNotObject
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errNotObject
+	}
+	return fields, nil
+}
+
+// namesModel reports whether a request names a model: a GET of one model, or
+// a body with a top-level model string.
+func namesModel(route allowedRoute, body []byte) bool {
+	if route.OneModel {
+		return true
+	}
+	var probe struct {
+		Model *string `json:"model"`
+	}
+	return json.Unmarshal(body, &probe) == nil && probe.Model != nil && *probe.Model != ""
+}
