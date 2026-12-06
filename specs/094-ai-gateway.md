@@ -15,7 +15,8 @@ Implemented so far:
   [Failure Reasons](#failure-reasons) with their kinds, the defaults of
   [Configuration](#configuration) as fixed limits: the stream limits
   count every run of the process together, and each run, a child DAG run
-  in the process included, alone,
+  in the process included, alone. The gateway's timeouts bound a chat
+  request, with no shorter timeout of the chat client,
   [Stream, Cancel, and Backpressure](#stream-cancel-and-backpressure),
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's

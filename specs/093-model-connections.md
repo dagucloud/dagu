@@ -46,7 +46,11 @@ Implemented so far:
   [Choosing the Protocol](#choosing-the-protocol) gives: the
   [Model Traffic](#model-traffic) rules apply, `allowed_models` included,
   and a failure names the connection and the reason of Spec 094. The
-  step uses no other credential.
+  step uses no other credential: in a run without a gateway, a step
+  whose models name a connection fails before any request, whatever its
+  other entries. A model list may mix a connection with provider entries,
+  each with its own credential, so a failed connection entry falls back
+  to the next entry as in Spec 059.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with

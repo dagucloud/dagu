@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
@@ -99,7 +99,7 @@ func expectNoKey(t *testing.T, dirs ...string) {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			data, err := os.ReadFile(path) //nolint:gosec // a file the test's run wrote
+			data, err := fileutil.ReadFile(path)
 			require.NoError(t, err)
 			require.NotContains(t, string(data), modelKey, path)
 			return nil
