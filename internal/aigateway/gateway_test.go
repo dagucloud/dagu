@@ -621,7 +621,7 @@ func TestDo_CancelEndsTheUpstreamCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *aigateway.Failure, 1)
 	go func() { done <- failureOnly(g.Do(ctx, request("/v1/messages", `{}`), &recSink{})) }()
-	<-started
+	await(t, started, done)
 	cancel()
 	failure := <-done
 	require.NotNil(t, failure)
@@ -703,7 +703,7 @@ func TestDo_StreamLimits(t *testing.T) {
 		done <- failureOnly(g.Do(context.Background(), req, sink))
 	}
 	go run("key-a", hold1)
-	<-opened
+	await(t, opened, done)
 
 	second := &recSink{}
 	req := request("/v1/messages", `{}`)
@@ -713,7 +713,7 @@ func TestDo_StreamLimits(t *testing.T) {
 	assert.Equal(t, aigateway.ReasonTooManyStreams, failure.Reason, "one run has one stream")
 
 	go run("key-b", &recSink{onChnk: func(int) { opened <- struct{}{} }})
-	<-opened
+	await(t, opened, done)
 	req.AttemptKey = "key-c"
 	failure = failureOnly(g.Do(context.Background(), req, &recSink{}))
 	require.NotNil(t, failure)
@@ -761,4 +761,18 @@ func TestErrorBody(t *testing.T) {
 // failureOnly returns the failure of a call of Do.
 func failureOnly(_ aigateway.Reason, failure *aigateway.Failure) *aigateway.Failure {
 	return failure
+}
+
+// await waits for signal. It fails the test at once when done gives the
+// request's result first, since the signal can then never come, and after a
+// deadline.
+func await[T any](t *testing.T, signal <-chan T, done <-chan *aigateway.Failure) {
+	t.Helper()
+	select {
+	case <-signal:
+	case failure := <-done:
+		t.Fatalf("the request ended before the signal: %v", failure)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the signal did not come within 5s")
+	}
 }

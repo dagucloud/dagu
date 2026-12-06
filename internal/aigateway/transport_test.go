@@ -26,8 +26,14 @@ import (
 // through a local gateway over src, and the step's log.
 func stepClient(t *testing.T, src *fakeSource) (*http.Client, *aigateway.Transport, *bytes.Buffer) {
 	t.Helper()
+	return stepClientWith(t, src, testLimits())
+}
+
+// stepClientWith is stepClient with the limits of the gateway.
+func stepClientWith(t *testing.T, src *fakeSource, limits aigateway.Limits) (*http.Client, *aigateway.Transport, *bytes.Buffer) {
+	t.Helper()
 	stepLog := &bytes.Buffer{}
-	local := aigateway.NewLocal(newGateway(t, src, testLimits(), nil), "run-1", "release")
+	local := aigateway.NewLocal(newGateway(t, src, limits, nil), "run-1", "release")
 	transport := local.Transport("summarize", testConnection(), connection.ProtocolAnthropicMessages, stepLog)
 	return &http.Client{Transport: transport}, transport, stepLog
 }
@@ -116,7 +122,12 @@ func TestTransportStream(t *testing.T) {
 	}))
 	defer upstream.Close()
 	defer close(release)
-	client, _, _ := stepClient(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey))
+	// The idle timeout outlasts the wait below, so only the close can end the
+	// call in time.
+	limits := testLimits()
+	limits.IdleTimeout = time.Minute
+	limits.TotalTimeout = time.Minute
+	client, _, _ := stepClientWith(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits)
 
 	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
 	require.NoError(t, err)
@@ -150,4 +161,32 @@ func TestTransportKeepsAnswerReason(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return errors.Is(transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonKeyRejected})
 	}, 3*time.Second, 10*time.Millisecond)
+}
+
+// The read that ends a cut answer returns only once the transport gives the
+// request's reason, so the step's error names it. The client stops reading
+// while the gateway writes, so the idle timeout ends the call through the
+// blocked write. The ordering itself cannot be forced; the test checks the
+// contract on that path.
+func TestTransportReasonBeforeEnd(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 64<<10))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	limits := testLimits()
+	limits.IdleTimeout = 100 * time.Millisecond
+	client, transport, _ := stepClientWith(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits)
+
+	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	_, err = resp.Body.Read(make([]byte, 1))
+	require.NoError(t, err)
+	time.Sleep(3 * limits.IdleTimeout)
+	_, err = io.ReadAll(resp.Body)
+	require.Error(t, err)
+	assert.ErrorIs(t, transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonUpstreamTimeout})
 }

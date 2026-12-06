@@ -103,6 +103,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	reader, writer := io.Pipe()
 	sink := &pipeSink{writer: writer, head: make(chan responseHead, 1)}
 	done := make(chan *Failure, 1)
+	// recorded closes once Failure gives this request's reason.
+	recorded := make(chan struct{})
 	go func() {
 		if req.Body != nil {
 			defer func() { _ = req.Body.Close() }()
@@ -113,6 +115,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			Header: req.Header, ContentLength: contentLength, Body: body,
 		}, sink)
 		t.record(req, answer, failure)
+		close(recorded)
 		if failure != nil {
 			_ = writer.CloseWithError(errStreamEnded)
 		} else {
@@ -123,12 +126,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	select {
 	case head := <-sink.head:
-		return t.response(req, head, &cancelBody{ReadCloser: reader, cancel: cancel}), nil
+		return t.response(req, head, &streamBody{reader: reader, cancel: cancel, recorded: recorded}), nil
 	case failure := <-done:
 		// The head goes to its channel before Do returns.
 		select {
 		case head := <-sink.head:
-			return t.response(req, head, &cancelBody{ReadCloser: reader, cancel: cancel}), nil
+			return t.response(req, head, &streamBody{reader: reader, cancel: cancel, recorded: recorded}), nil
 		default:
 		}
 		cancel()
@@ -203,13 +206,25 @@ func (s *pipeSink) Write(ctx context.Context, chunk []byte) error {
 	return err
 }
 
-// cancelBody ends the call to the provider when the client closes the body.
-type cancelBody struct {
-	io.ReadCloser
-	cancel context.CancelFunc
+// streamBody is the body of an answer. Closing it ends the call to the
+// provider. A read that ends the body waits until the request's reason is
+// recorded, so a client that reads Failure after the error gets this
+// request's reason.
+type streamBody struct {
+	reader   *io.PipeReader
+	cancel   context.CancelFunc
+	recorded <-chan struct{}
 }
 
-func (b *cancelBody) Close() error {
+func (b *streamBody) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	if err != nil {
+		<-b.recorded
+	}
+	return n, err
+}
+
+func (b *streamBody) Close() error {
 	b.cancel()
-	return b.ReadCloser.Close()
+	return b.reader.Close()
 }
