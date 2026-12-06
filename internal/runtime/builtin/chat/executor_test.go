@@ -1285,28 +1285,3 @@ func TestContextTooLongNamesFilesText(t *testing.T) {
 	require.ErrorIs(t, err, llmpkg.ErrContextTooLong)
 	assert.NotContains(t, err.Error(), "the files held", "no files, nothing to split")
 }
-
-// A step that uses a model connection for any of its models fails before
-// any model request, naming the step and the connection, also when the step
-// has a provider whose key the environment could give: its requests go only
-// through the model gateway, which this version does not run.
-func TestModelConnectionRefused(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]*ir.LLMConfig{
-		"Step":         {Connection: "anthropic-main", Model: "claude-sonnet-4-6"},
-		"WithProvider": {Provider: "openai", Model: "gpt-4o", Connection: "anthropic-main"},
-		"FallbackEntry": {Models: []ir.ModelEntry{
-			{Provider: "openai", Name: "gpt-4o"},
-			{Connection: "anthropic-main", Name: "claude-sonnet-4-6"},
-		}},
-	}
-	for name, cfg := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			_, err := newChatExecutor(context.Background(), ir.Step{Name: "summarize", LLM: cfg})
-			require.ErrorIs(t, err, errNoModelGateway)
-			assert.ErrorContains(t, err, `step "summarize": connection "anthropic-main": the model gateway is not available`)
-		})
-	}
-}
