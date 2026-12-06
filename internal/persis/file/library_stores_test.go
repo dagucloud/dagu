@@ -231,3 +231,36 @@ func TestLibraryDAGRepository(t *testing.T) {
 	require.NotNil(t, ask.Steps[0].LLM)
 	assert.Len(t, ask.Steps[0].LLM.Skills, 1)
 }
+
+// With dag_discovery.symlinks on, the library store lists and finds a DAG
+// whose file links within the library, and follows no link out of it: the
+// listing reports that link instead.
+func TestLibraryDAGRepositorySymlinks(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	cfg.DAGDiscovery.Symlinks = true
+	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	if err := os.Symlink(filepath.Join(cfg.Paths.AltDAGsDir, sampleDAG+".yaml"),
+		filepath.Join(cfg.Paths.AltDAGsDir, "alias.yaml")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	outside := writeDAGFile(t, filepath.Join(t.TempDir(), "outside.yaml"))
+	require.NoError(t, os.Symlink(outside, filepath.Join(cfg.Paths.AltDAGsDir, "escape.yaml")))
+
+	repo, err := stores.LibraryDAGRepository()
+	require.NoError(t, err)
+	_, err = repo.GetMetadata(ctx, "alias")
+	require.NoError(t, err)
+	_, err = repo.GetMetadata(ctx, "escape")
+	require.Error(t, err)
+
+	listed, issues, err := repo.List(ctx, persis.DAGListOptions{})
+	require.NoError(t, err)
+	var names []string
+	for _, item := range listed.Items {
+		names = append(names, item.ID)
+	}
+	assert.ElementsMatch(t, []string{"alias", sampleDAG}, names)
+	require.Len(t, issues, 1)
+	assert.Contains(t, issues[0], "escape")
+}

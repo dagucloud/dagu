@@ -345,12 +345,12 @@ func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
 	// A library DAG runs with the project's skills.
 	src.loadDir = project.dags.paths.DAGsDir
 	src.library, src.project, src.owners = "", "", nil
+	src.confined = true
 	// Renames and deletes of library DAGs move no scheduler record.
 	src.records = nil
 	return newDAGRepository(s.cfg, src,
 		WithDAGSkipExamples(true),
 		WithDAGSkipDirectoryCreation(true),
-		WithDAGSymlinks(false),
 	)
 }
 
