@@ -304,6 +304,14 @@ func TestProjectParam_MCPStartsLibraryRun(t *testing.T) {
 		}
 	}
 	assert.Equal(t, runURI, latest)
+	// A backfill queues its runs, so a library DAG has none.
+	output, failed = callMCP(t, session, "dagu_execute", map[string]any{
+		"action": "backfill", "name": "renamed", "from": "2026-01-01",
+	})
+	require.True(t, failed, output)
+	assert.Equal(t, "invalid_tool_input", output["code"], output)
+	assert.Contains(t, output["message"], "renamed is a library DAG")
+
 	// The DAG's spec link names its file.
 	details := readMCP(t, session, map[string]any{"target": "dag", "name": "renamed", "library": true})
 	assert.Equal(t, "dagu://dags/renamed/spec?library=true", details["data"].(map[string]any)["specUri"])
