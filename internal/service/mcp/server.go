@@ -492,6 +492,14 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
+		URITemplate: "dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs",
+		Name:        "sub_dag_run_logs",
+		Title:       "Sub DAG-run logs",
+		Description: "Scheduler log of a child DAG-run addressed under its root run. Supports tail.",
+		MIMEType:    resourceMIMEJSON,
+	}, svc.readResource)
+
+	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs",
 		Name:        "sub_dag_run_step_log",
 		Title:       "Sub DAG-run step log",
@@ -1150,6 +1158,23 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 		if foreach, ok := parseForeachResource(segments); ok {
 			return svc.readForeachResource(ctx, rawURI, foreach, parsed.RawQuery)
 		}
+		if isSubRunLogsResourceSegments(segments) {
+			if readErr := validateReadQuery(readTargetRunLogs, parsed.RawQuery, true, rawURI); readErr != nil {
+				return "", "", mcpsdk.ResourceNotFoundError(rawURI)
+			}
+			if err := svc.requireAPI(); err != nil {
+				return "", "", err
+			}
+			data, err := svc.subRunLogsData(ctx, segments[0], segments[1], segments[3], parsed.RawQuery)
+			if err != nil {
+				return "", "", err
+			}
+			text, err := jsonText(data)
+			if err != nil {
+				return "", "", err
+			}
+			return text, resourceMIMEJSON, nil
+		}
 		if !isRunResourceSegments(segments) && !isStepLogResourceSegments(segments) &&
 			!isSubRunResourceSegments(segments) && !isSubStepLogResourceSegments(segments) {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
@@ -1431,6 +1456,12 @@ func isSubRunResourceSegments(segments []string) bool {
 
 func isSubStepLogResourceSegments(segments []string) bool {
 	return len(segments) == 7 && segments[2] == "sub" && segments[4] == "steps" && segments[6] == "logs"
+}
+
+// isSubRunLogsResourceSegments reports whether segments address the log of
+// a child run.
+func isSubRunLogsResourceSegments(segments []string) bool {
+	return len(segments) == 5 && segments[2] == "sub" && segments[4] == "logs"
 }
 
 // isTerminalStatus reports whether a DAG-run status is final. A waiting

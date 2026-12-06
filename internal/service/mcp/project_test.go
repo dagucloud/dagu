@@ -13,6 +13,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// A child run's log has a URI of its own, under its root run.
+func TestChildRunLogsURI(t *testing.T) {
+	t.Parallel()
+
+	input, readErr := parseReadResourceURI("dagu://runs/etl/r1/sub/c1/logs?tail=5", false)
+	require.Nil(t, readErr)
+	require.Equal(t, readTargetRunLogs, input.Target)
+	require.Equal(t, "c1", input.SubRunID)
+	require.Equal(t, "tail=5", input.Query)
+
+	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"run_logs","name":"etl","dagRunId":"r1","subRunId":"c1"}`), false)
+	require.Nil(t, readErr)
+	require.Equal(t, "dagu://runs/etl/r1/sub/c1/logs", input.URI)
+}
+
 // One watcher serves every session subscribed to a URI, so only a session
 // that subscribed ends its own subscription.
 func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {

@@ -162,7 +162,7 @@ Fields:
 - target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
 - name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections.
 - dagRunId: required for run, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
-- subRunId: optional child DAG-run ID for run, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
+- subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.

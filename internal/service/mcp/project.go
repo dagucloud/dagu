@@ -6,10 +6,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 
+	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -235,6 +237,52 @@ func (svc *Service) resourceAuditContext(ctx context.Context, uri string) contex
 		return ctx
 	}
 	return scoped
+}
+
+// subRunLogsData returns the log of the child run subRunID under the root
+// run name/dagRunID, in the shape of a root run's logs. query takes tail.
+func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID, query string) (any, error) {
+	request := daguapi.GetSubDAGRunLogRequestObject{
+		Name:        daguapi.DAGName(name),
+		DagRunId:    daguapi.DAGRunId(dagRunID),
+		SubDAGRunId: subRunID,
+	}
+	if values, err := url.ParseQuery(query); err == nil && values.Get("tail") != "" {
+		tail, err := strconv.Atoi(values.Get("tail"))
+		if err != nil {
+			return nil, err
+		}
+		value := daguapi.Tail(tail)
+		request.Params.Tail = &value
+	}
+	resp, err := svc.apiIn(ctx).GetSubDAGRunLog(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	var log daguapi.Log
+	switch r := resp.(type) {
+	case daguapi.GetSubDAGRunLog200JSONResponse:
+		log = daguapi.Log(r)
+	case *daguapi.GetSubDAGRunLog200JSONResponse:
+		log = daguapi.Log(*r)
+	case daguapi.GetSubDAGRunLog404JSONResponse:
+		return nil, mcpsdk.ResourceNotFoundError(subRunURI(name, dagRunID, subRunID) + "/logs")
+	case *daguapi.GetSubDAGRunLog404JSONResponse:
+		return nil, mcpsdk.ResourceNotFoundError(subRunURI(name, dagRunID, subRunID) + "/logs")
+	default:
+		return nil, fmt.Errorf("unexpected sub DAG-run log response %T", resp)
+	}
+	info := frontendapi.SchedulerLogInfo{Content: log.Content}
+	if log.LineCount != nil {
+		info.LineCount = *log.LineCount
+	}
+	if log.TotalLines != nil {
+		info.TotalLines = *log.TotalLines
+	}
+	if log.HasMore != nil {
+		info.HasMore = *log.HasMore
+	}
+	return frontendapi.DAGRunLogsResponse{SchedulerLog: info, StepLogs: []frontendapi.StepLogInfo{}}, nil
 }
 
 // checkResourceProject refuses uri, a DAG or run resource URI, when the

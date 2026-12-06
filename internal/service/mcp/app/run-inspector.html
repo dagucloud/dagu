@@ -523,38 +523,105 @@
           elements.message.classList.remove("error");
         }
 
-        function updateResourceURI(value) {
+        // A run's address: its DAG name and run ID, the child run under it
+        // when the run is a child, and its project and library. Every read
+        // and action names the whole address, so none reaches a run of the
+        // same name and ID elsewhere.
+        function addressFromURI(value) {
           const uri = text(value);
-          if (!uri.startsWith("dagu://runs/")) return;
+          if (!uri.startsWith("dagu://runs/")) return null;
+          let parsed;
           try {
-            const parsed = new URL(uri);
-            const segments = parsed.pathname.split("/").filter(Boolean);
-            if (parsed.protocol !== "dagu:" || parsed.hostname !== "runs") return;
-            // A run of a project other than the default one, or of a library
-            // DAG, keeps its project and library in every URI and call.
-            runIdentity.project = text(parsed.searchParams.get("project"));
-            runIdentity.library = parsed.searchParams.get("library") === "true";
-            // Stop and Retry address root runs, so a child run offers neither.
-            if (segments[2] === "sub") {
-              runIdentity.childRun = true;
-              return;
-            }
-            const runResource = segments.length === 2;
-            const logsResource = segments.length === 3 && segments[2] === "logs";
-            const stepLogResource =
-              segments.length === 5 && segments[2] === "steps" && segments[4] === "logs";
-            if (!runResource && !logsResource && !stepLogResource) return;
-            runIdentity.name = decodeURIComponent(segments[0]);
-            runIdentity.dagRunId = decodeURIComponent(segments[1]);
-            if (stepLogResource) {
-              runIdentity.stepName = decodeURIComponent(segments[3]);
-            }
-            const base = `dagu://runs/${segments[0]}/${segments[1]}`;
-            runIdentity.runUri = scopedURI(base);
-            runIdentity.logsUri = logsResource ? uri : scopedURI(`${base}/logs`);
+            parsed = new URL(uri);
           } catch {
-            // Ignore malformed resource hints and keep any established identity.
+            return null;
           }
+          if (parsed.protocol !== "dagu:" || parsed.hostname !== "runs") return null;
+          let segments;
+          try {
+            segments = parsed.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+          } catch {
+            return null;
+          }
+          if (segments.length < 2) return null;
+          const address = {
+            name: segments[0],
+            dagRunId: segments[1],
+            subRunId: "",
+            project: text(parsed.searchParams.get("project")),
+            library: parsed.searchParams.get("library") === "true",
+          };
+          let rest = segments.slice(2);
+          if (rest[0] === "sub") {
+            if (rest.length < 2) return null;
+            address.subRunId = rest[1];
+            rest = rest.slice(2);
+          }
+          if (rest.length === 0) return address;
+          if (rest.length === 1 && rest[0] === "logs") return { ...address, logs: true };
+          if (rest.length === 3 && rest[0] === "steps" && rest[2] === "logs") {
+            return { ...address, stepName: rest[1] };
+          }
+          return null;
+        }
+
+        function addressQuery(address) {
+          const query = new URLSearchParams();
+          if (address.project) query.set("project", address.project);
+          if (address.library) query.set("library", "true");
+          const value = query.toString();
+          return value ? `?${value}` : "";
+        }
+
+        function runBase(address) {
+          const base = `dagu://runs/${encodeURIComponent(address.name)}/${encodeURIComponent(address.dagRunId)}`;
+          return address.subRunId ? `${base}/sub/${encodeURIComponent(address.subRunId)}` : base;
+        }
+
+        function runURIOf(address) {
+          return `${runBase(address)}${addressQuery(address)}`;
+        }
+
+        function logsURIOf(address) {
+          return `${runBase(address)}/logs${addressQuery(address)}`;
+        }
+
+        function stepLogURIOf(address, stepName) {
+          return `${runBase(address)}/steps/${encodeURIComponent(stepName)}/logs${addressQuery(address)}`;
+        }
+
+        // addressOf returns the address of a run that runIdentity names, with
+        // its server.
+        function addressOf(identity) {
+          if (!identity?.name || !identity?.dagRunId) return null;
+          const address = {
+            name: identity.name,
+            dagRunId: identity.dagRunId,
+            subRunId: text(identity.subRunId),
+            project: text(identity.project),
+            library: identity.library === true,
+          };
+          if (identity.server) address.server = identity.server;
+          return address;
+        }
+
+        // The run the controls act on: the run on screen, or before any run
+        // shows, the run the call names.
+        function controlledRun() {
+          return displayedRun || addressOf(runIdentity);
+        }
+
+        function updateResourceURI(value) {
+          const address = addressFromURI(value);
+          if (!address) return;
+          runIdentity.name = address.name;
+          runIdentity.dagRunId = address.dagRunId;
+          runIdentity.subRunId = address.subRunId;
+          runIdentity.project = address.project;
+          runIdentity.library = address.library;
+          if (address.stepName) runIdentity.stepName = address.stepName;
+          runIdentity.runUri = runURIOf(address);
+          runIdentity.logsUri = address.logs ? text(value) : logsURIOf(address);
         }
 
         function updateIdentity(value) {
@@ -566,9 +633,9 @@
           updateResourceURI(value.runUri);
           updateResourceURI(value.logsUri);
           updateResourceURI(value.uri);
-          if (!runIdentity.logsUri && runIdentity.runUri) {
-            runIdentity.logsUri = logsURIOf(runIdentity.runUri);
-          }
+          const address = addressOf(runIdentity);
+          if (!runIdentity.runUri && address) runIdentity.runUri = runURIOf(address);
+          if (!runIdentity.logsUri && address) runIdentity.logsUri = logsURIOf(address);
         }
 
         function updateIdentityFromInput(args) {
@@ -578,16 +645,13 @@
           if (server) runIdentity.server = server;
           else delete runIdentity.server;
           // A call names its run whole: a call without project addresses the
-          // default project, so no project is kept from an earlier call.
+          // default project, so nothing of an earlier call's address is kept.
           runIdentity.project = text(args?.project);
           runIdentity.library = args?.library === true;
+          runIdentity.subRunId = text(args?.subRunId);
+          delete runIdentity.runUri;
+          delete runIdentity.logsUri;
           updateIdentity(args);
-          if (!runIdentity.runUri && runIdentity.name && runIdentity.dagRunId) {
-            runIdentity.runUri = scopedURI(`dagu://runs/${encodeURIComponent(runIdentity.name)}/${encodeURIComponent(runIdentity.dagRunId)}`);
-          }
-          if (!runIdentity.logsUri && runIdentity.runUri) {
-            runIdentity.logsUri = logsURIOf(runIdentity.runUri);
-          }
         }
 
         // Dagu Cloud answers with the server's result inside, and names the
@@ -599,51 +663,25 @@
           return structured.result;
         }
 
-        function withServer(args) {
-          return runIdentity.server ? { ...args, server: runIdentity.server } : args;
-        }
-
-        // withScope adds the project and library of the run to the arguments
-        // of a call that names the run by name and ID.
-        function withScope(args) {
-          const run = displayedRun || runIdentity;
-          const scoped = { ...args };
-          if (run.project) scoped.project = run.project;
-          if (run.library) scoped.library = true;
-          if (run.server) scoped.server = run.server;
-          return scoped;
-        }
-
-        // scopedURI returns a run URI that names the project and library of
-        // the run.
-        function scopedURI(base, run = runIdentity) {
-          const query = new URLSearchParams();
-          if (run.project) query.set("project", run.project);
-          if (run.library) query.set("library", "true");
-          const value = query.toString();
-          return value ? `${base}?${value}` : base;
-        }
-
-        function logsURIOf(runURI) {
-          const [base, query] = runURI.split("?");
-          return query ? `${base}/logs?${query}` : `${base}/logs`;
+        function withServer(args, server = runIdentity.server) {
+          return server ? { ...args, server } : args;
         }
 
         // How a dagu:// URI is read: with dagu_read where a server must be
         // named or the host reads no resources, otherwise with resources/read.
-        function readPath() {
-          if (hostCapabilities?.serverTools && (runIdentity.server || !hostCapabilities?.serverResources)) {
+        function readPath(server = runIdentity.server) {
+          if (hostCapabilities?.serverTools && (server || !hostCapabilities?.serverResources)) {
             return "tool";
           }
-          if (hostCapabilities?.serverResources && !runIdentity.server) return "resource";
+          if (hostCapabilities?.serverResources && !server) return "resource";
           return null;
         }
 
-        async function readData(uri) {
-          if (readPath() === "tool") {
+        async function readData(uri, server = runIdentity.server) {
+          if (readPath(server) === "tool") {
             const result = await request("tools/call", {
               name: "dagu_read",
-              arguments: withServer({ uri }),
+              arguments: withServer({ uri }, server),
             });
             if (result?.isError) throw new Error(contentText(result));
             const data = serverResult(result?.structuredContent)?.data;
@@ -653,32 +691,32 @@
           return resourceJSON(await request("resources/read", { uri }));
         }
 
-        function stepLogResourceURI(run, stepName) {
-          if (!run.name || !run.dagRunId || !stepName) return "";
-          return scopedURI(`dagu://runs/${encodeURIComponent(run.name)}/${encodeURIComponent(run.dagRunId)}/steps/${encodeURIComponent(stepName)}/logs`, run);
-        }
-
         function setControls(run) {
           const label = text(run?.statusLabel).toLowerCase();
+          const target = controlledRun();
+          const server = target?.server;
           const canCallTools = Boolean(hostCapabilities?.serverTools);
-          const canReadStepLogs = Boolean(canCallTools || readPath());
-          elements.actions.classList.toggle("hidden", !runIdentity.runUri && !runIdentity.name);
-          elements.refresh.disabled = busy || !runIdentity.runUri || !readPath();
-          elements.logs.disabled = busy || !runIdentity.logsUri || !readPath();
+          const canReadStepLogs = Boolean(canCallTools || readPath(server));
+          const child = Boolean(target?.subRunId);
+          elements.actions.classList.toggle("hidden", !target);
+          elements.refresh.disabled = busy || !target || !readPath(server);
+          elements.logs.disabled = busy || !target || !readPath(server);
           elements.stop.disabled = busy || !canCallTools;
           elements.retry.disabled = busy || !canCallTools;
+          // A child run is stopped and retried through the run that started
+          // it, so the buttons say so.
+          elements.stop.textContent = child ? "Stop root run" : "Stop";
+          elements.retry.textContent = child ? "Retry root run" : "Retry";
           elements.stop.classList.toggle(
             "hidden",
-            runIdentity.childRun ||
-              (!label.includes("running") && !label.includes("queue") && !label.includes("wait")),
+            !label.includes("running") && !label.includes("queue") && !label.includes("wait"),
           );
           elements.retry.classList.toggle(
             "hidden",
-            runIdentity.childRun ||
-              (!label.includes("fail") &&
+            !label.includes("fail") &&
               !label.includes("abort") &&
               !label.includes("reject") &&
-              !label.includes("partially_succeeded")),
+              !label.includes("partially_succeeded"),
           );
           for (const button of elements.steps.querySelectorAll(".step-log")) {
             button.disabled = busy || !canReadStepLogs;
@@ -703,11 +741,17 @@
           ]);
         }
 
-        function renderRun(run) {
+        // renderRun shows run, at address when a read of that address gave it,
+        // and otherwise at the address the call names.
+        function renderRun(run, address) {
           elements.eyebrow.textContent = "Dagu run";
           latestRun = run || {};
-          updateIdentity(run);
-          displayedRun = { ...runIdentity };
+          if (address) {
+            displayedRun = { ...address };
+          } else {
+            updateIdentity(run);
+            displayedRun = addressOf(runIdentity);
+          }
           const name = text(run?.name || runIdentity.name, "Dagu run");
           const id = text(run?.dagRunId || runIdentity.dagRunId);
           const label = text(run?.statusLabel, "Unknown");
@@ -870,31 +914,38 @@
           return JSON.parse(content.text);
         }
 
-        async function loadRunResource(uri = runIdentity.runUri) {
-          if (!uri) return;
-          const previousRunURI = runIdentity.runUri;
-          const { server } = runIdentity;
-          runIdentity = server ? { server } : {};
-          updateResourceURI(uri);
-          if (previousRunURI && previousRunURI !== runIdentity.runUri) {
-            latestRun = null;
-            elements.logsSection.classList.add("hidden");
-          }
-          if (!runIdentity.runUri) {
+        // loadRunResource reads the run at uri, by default the run on screen,
+        // and shows it at that address, whatever a call names meanwhile.
+        async function loadRunResource(uri) {
+          const current = controlledRun();
+          const target = uri ? addressFromURI(uri) : current;
+          if (!target) {
             setControls(latestRun);
             setMessage("The selected run did not provide a valid resource URI.", true);
             return;
           }
-          // The run read is the one this URI names, whatever a call names while
-          // the read is pending.
-          const reading = { ...runIdentity };
+          // A run picked from a list is on the server of the list.
+          const server = uri ? runIdentity.server : current?.server;
+          const address = {
+            name: target.name,
+            dagRunId: target.dagRunId,
+            subRunId: target.subRunId,
+            project: target.project,
+            library: target.library,
+          };
+          if (server) address.server = server;
+          if (current && runURIOf(current) !== runURIOf(address)) {
+            latestRun = null;
+            elements.logsSection.classList.add("hidden");
+          }
           setBusy(true);
           try {
-            const data = await readData(reading.runUri);
-            renderRun(data?.dagRunDetails || data);
-            // The run keeps its resolved ID; only the scope comes from the read.
-            const { project, library, childRun, server } = reading;
-            displayedRun = { ...displayedRun, project, library, childRun, server };
+            const data = await readData(runURIOf(address), server);
+            const run = data?.dagRunDetails || data;
+            // A root run read as latest shows, and is acted on, by the ID
+            // the read resolved.
+            if (!address.subRunId && text(run?.dagRunId)) address.dagRunId = text(run.dagRunId);
+            renderRun(run, address);
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
           } finally {
@@ -903,10 +954,11 @@
         }
 
         async function loadLogs() {
-          if (!runIdentity.logsUri) return;
+          const target = controlledRun();
+          if (!target) return;
           setBusy(true);
           try {
-            renderLogs(await readData(runIdentity.logsUri));
+            renderLogs(await readData(logsURIOf(target), target.server));
           } catch (error) {
             setMessage(error instanceof Error ? error.message : String(error), true);
           } finally {
@@ -916,29 +968,22 @@
 
         async function loadStepLogs(stepName) {
           // Step logs belong to the run on screen.
-          const run = displayedRun || runIdentity;
-          if (!run.name || !run.dagRunId || !stepName) return;
+          const target = controlledRun();
+          if (!target || !stepName) return;
           setBusy(true);
           try {
             let data;
             if (hostCapabilities?.serverTools) {
+              const args = { target: "step_log", name: target.name, dagRunId: target.dagRunId, stepName };
+              if (target.subRunId) args.subRunId = target.subRunId;
               const result = await request("tools/call", {
                 name: "dagu_read",
-                arguments: withScope({
-                  target: "step_log",
-                  name: run.name,
-                  dagRunId: run.dagRunId,
-                  stepName,
-                }),
+                arguments: withServer(withProject(args, target), target.server),
               });
               if (result?.isError) throw new Error(contentText(result));
               data = serverResult(result?.structuredContent)?.data;
-            } else if (readPath() === "resource") {
-              data = resourceJSON(
-                await request("resources/read", {
-                  uri: stepLogResourceURI(run, stepName),
-                }),
-              );
+            } else if (readPath(target.server) === "resource") {
+              data = resourceJSON(await request("resources/read", { uri: stepLogURIOf(target, stepName) }));
             } else {
               return;
             }
@@ -950,21 +995,30 @@
           }
         }
 
+        // withProject adds the project and library of address to the
+        // arguments of a call that names a run by name and ID.
+        function withProject(args, address) {
+          const scoped = { ...args };
+          if (address.project) scoped.project = address.project;
+          if (address.library) scoped.library = true;
+          return scoped;
+        }
+
+        // execute stops or retries the run on screen. A child run is stopped
+        // or retried through the root run that started it, as the API
+        // controls runs by their root.
         async function execute(action) {
           const target = displayedRun;
-          if (!target?.name || !target.dagRunId || target.childRun) return;
-          const args = { action, targetType: "run", name: target.name, dagRunId: target.dagRunId };
-          if (target.project) args.project = target.project;
-          if (target.library) args.library = true;
-          if (target.server) args.server = target.server;
+          if (!target) return;
+          const args = withProject({ action, targetType: "run", name: target.name, dagRunId: target.dagRunId }, target);
           setBusy(true);
           try {
             const result = await request("tools/call", {
               name: "dagu_execute",
-              arguments: args,
+              arguments: withServer(args, target.server),
             });
             if (result?.isError) throw new Error(contentText(result));
-            if (readPath()) {
+            if (readPath(target.server)) {
               await loadRunResource();
             } else {
               setMessage(contentText(result));

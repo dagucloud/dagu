@@ -91,7 +91,7 @@ type readInput struct {
 	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, or connection name for the connection target."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
-	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run and step_log targets, addressed under the root run identified by name and dagRunId."`
+	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
@@ -138,7 +138,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"subRunId": {
 				"type": "string",
-				"description": "Child DAG-run ID for run, step_log, foreach_items, and foreach_item targets. Reads the child run addressed under the root run identified by name and dagRunId."
+				"description": "Child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item targets. Reads the child run addressed under the root run identified by name and dagRunId."
 			},
 			"stepName": {
 				"type": "string",
@@ -365,6 +365,10 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 	case readTargetRunLogs:
 		if err = svc.requireAPI(); err == nil {
+			if input.SubRunID != "" {
+				data, err = svc.subRunLogsData(ctx, input.Name, input.DAGRunID, input.SubRunID, input.Query)
+				break
+			}
 			identifier := input.Name + "/" + input.DAGRunID
 			if input.Query != "" {
 				identifier += "?" + input.Query
@@ -920,6 +924,18 @@ func parseResourceURI(rawURI string) (readInput, *readToolError) {
 				SubRunID: resource.segments[3],
 				URI:      subRunURI(resource.segments[0], resource.segments[1], resource.segments[3]),
 			}, nil
+		case isSubRunLogsResourceSegments(resource.segments):
+			if err := validateReadQuery(readTargetRunLogs, resource.query, true, rawURI); err != nil {
+				return readInput{}, err
+			}
+			return readInput{
+				Target:   readTargetRunLogs,
+				Name:     resource.segments[0],
+				DAGRunID: resource.segments[1],
+				SubRunID: resource.segments[3],
+				Query:    resource.query,
+				URI:      uriWithQuery(subRunURI(resource.segments[0], resource.segments[1], resource.segments[3])+"/logs", resource.query),
+			}, nil
 		case isSubStepLogResourceSegments(resource.segments):
 			if err := validateReadQuery(readTargetStepLog, resource.query, true, rawURI); err != nil {
 				return readInput{}, err
@@ -1079,7 +1095,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 	if input.StepName != "" && !stepTarget {
 		return invalidTargetField(input.Target, readFieldStepName)
 	}
-	if input.SubRunID != "" && input.Target != readTargetRun && !stepTarget {
+	if input.SubRunID != "" && input.Target != readTargetRun && input.Target != readTargetRunLogs && !stepTarget {
 		return invalidTargetField(input.Target, readFieldSubRunID)
 	}
 	if input.Item != "" && input.Target != readTargetStepLog && input.Target != readTargetForeachItem {
@@ -1303,6 +1319,9 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 			return err
 		}
 		input.URI = runLogsURIWithQuery(input.Name, input.DAGRunID, input.Query)
+		if input.SubRunID != "" {
+			input.URI = uriWithQuery(subRunURI(input.Name, input.DAGRunID, input.SubRunID)+"/logs", input.Query)
+		}
 	case readTargetStepLog:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
@@ -2563,6 +2582,15 @@ func readResourceLinks(uri string) []resourceLink {
 					name:        "sub_dag_run_step_log",
 					title:       "Sub DAG-run step log",
 					description: "Log output for this child DAG-run step.",
+					mimeType:    resourceMIMEJSON,
+				}}
+			}
+			if isSubRunLogsResourceSegments(resource.segments) {
+				return []resourceLink{{
+					uri:         resource.rawURI,
+					name:        "sub_dag_run_logs",
+					title:       "Sub DAG-run logs",
+					description: "Scheduler log of this child DAG-run.",
 					mimeType:    resourceMIMEJSON,
 				}}
 			}
