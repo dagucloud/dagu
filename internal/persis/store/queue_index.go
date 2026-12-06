@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -162,16 +163,15 @@ func (idx *queueReadIndex) slice(start, limit int) []string {
 }
 
 func (idx *queueReadIndex) findItemOffset(itemID string) int {
-	itemID = normalizeQueueItemID(itemID)
-	for pos, current := range idx.High {
-		if queueIndexItemID(current) == itemID {
-			return pos
-		}
+	entry := queueIndexEntryName(itemID)
+	if entry == "" {
+		return -1
 	}
-	for pos, current := range idx.Low {
-		if queueIndexItemID(current) == itemID {
-			return len(idx.High) + pos
-		}
+	if pos, ok := slices.BinarySearch(idx.High, entry); ok {
+		return pos
+	}
+	if pos, ok := slices.BinarySearch(idx.Low, entry); ok {
+		return len(idx.High) + pos
 	}
 	return -1
 }
