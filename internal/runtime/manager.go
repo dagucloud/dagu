@@ -75,6 +75,15 @@ func WithManagerProject(name string) ManagerOption {
 	}
 }
 
+// WithManagerLibrary binds the Manager to the runs of the library DAGs of
+// its project, whose control sockets are apart from those of the project's
+// own runs of the same names.
+func WithManagerLibrary() ManagerOption {
+	return func(m *Manager) {
+		m.library = true
+	}
+}
+
 // AllHistory returns a Manager whose latest-status lookups search all retained
 // runs, whatever the latest_status_today setting says.
 func (m Manager) AllHistory() Manager {
@@ -110,6 +119,9 @@ type Manager struct {
 	// project names the project whose runs the Manager handles. It is
 	// empty while projects are off.
 	project string
+	// library reports that the Manager handles the runs of the library DAGs
+	// of its project.
+	library bool
 	// dataDir is the data directory of the install, which keeps the control
 	// sockets of its runs apart from those of other installs on the host.
 	dataDir string
@@ -124,6 +136,10 @@ func (m Manager) Project() string {
 // SocketAddr returns the address at which a run that the Manager handles
 // listens for control requests.
 func (m Manager) SocketAddr(dagRun ir.DAGRunRef) string {
+	if m.library {
+		// A project name holds no ".", so no project has this name.
+		return proc.ProjectDAGSocketAddr(m.dataDir, m.project+".library", dagRun)
+	}
 	return proc.ProjectDAGSocketAddr(m.dataDir, m.project, dagRun)
 }
 
@@ -558,8 +574,8 @@ func (m *Manager) currentStatusAt(dagRunID string, addrs ...string) (*ir.DAGRunS
 // own, then those of earlier versions, which named no data directory.
 func (m *Manager) dagSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []string {
 	addrs := []string{m.SocketAddr(dagRun)}
-	// Earlier versions served the default project only.
-	if m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
+	// Earlier versions served the default project's own runs only.
+	if m.library || m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
 		return addrs
 	}
 	addrs = append(addrs, sock.LegacyAddr(dagRun.Name, dagRun.ID))

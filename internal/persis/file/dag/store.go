@@ -60,6 +60,7 @@ type Options struct {
 	indexDir               string
 	dagRecords             persis.Collection
 	project                *projectScope
+	confineSymlinks        bool
 }
 
 // WithRecursiveDiscovery controls whether DAG files are discovered recursively.
@@ -104,6 +105,15 @@ func WithProject(name string, owners *Owners) Option {
 		if owners != nil {
 			o.project = &projectScope{name: name, owners: owners}
 		}
+	}
+}
+
+// WithConfinedSymlinks makes discovery and lookups follow no file symlink
+// out of the directory that holds it, whatever WithSymlinks says, as
+// WithProject does. Discovery reports each link it does not follow.
+func WithConfinedSymlinks() Option {
+	return func(o *Options) {
+		o.confineSymlinks = true
 	}
 }
 
@@ -226,6 +236,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		skipRoots:              options.SkipRoots,
 		skipDirectoryCreation:  options.SkipDirectoryCreation,
 		project:                options.project,
+		confineSymlinks:        options.confineSymlinks || options.project != nil,
 	}
 }
 
@@ -251,6 +262,7 @@ type Store struct {
 	skipRoots              []string                 // Directories discovery and lookups omit wherever they lie
 	skipDirectoryCreation  bool                     // Skip creating base directory for execution-scoped stores
 	project                *projectScope            // Project whose lookups the store resolves, or nil
+	confineSymlinks        bool                     // Follow no file symlink out of the directory that holds it
 	baseConfigMu           sync.Mutex               // Protects base config state refresh and invalidation
 	indexMu                sync.Mutex               // Protects index load/rebuild/invalidate and indexCopy
 	indexCopy              []byte                   // Index loaded last, to rebuild a removed index from
@@ -1068,20 +1080,20 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 		}
 		dirs = dirs[1:]
 		if len(dirs) == 0 {
-			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.project != nil {
+			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.confineSymlinks {
 				return ResolvedFile{}, externalSymlinkLookupError(nameOrPath, true)
 			}
 			return ResolvedFile{}, fmt.Errorf("DAG %s not found: %w", nameOrPath, os.ErrNotExist)
 		}
 	}
 
-	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.project != nil, store.skipRoots)
+	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
 }
 
 // followsExternalSymlinks reports whether a lookup follows a file symlink
 // out of the directory that holds it.
 func (store *Store) followsExternalSymlinks() bool {
-	return store.symlinks && store.project == nil
+	return store.symlinks && !store.confineSymlinks
 }
 
 // discoveryOptions returns the options of a discovery that lists what the
@@ -1092,7 +1104,7 @@ func (store *Store) discoveryOptions(recursive bool) DiscoveryOptions {
 		Symlinks:        store.symlinks,
 		SkipDirs:        store.skipDirs,
 		SkipRoots:       store.skipRoots,
-		ConfineSymlinks: store.project != nil,
+		ConfineSymlinks: store.confineSymlinks,
 	}
 }
 

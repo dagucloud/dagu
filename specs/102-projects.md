@@ -605,6 +605,13 @@ Rules:
 
 - Search reads the index of each project the caller can see, a few at a
   time, and merges the results.
+- A search of DAGs or wiki pages that names no project covers every
+  project the caller can see, in the order of their names, and each result
+  names its project. A search that names a project covers that project
+  alone. A page of results may end inside a project; its cursor resumes
+  there. A cursor resumes only the search that made it.
+- A DAG search with `library=true` covers the library's DAGs alone, through
+  the project it names, and marks each result as a library DAG.
 - Search runs only when a caller asks. No server-wide index copies the
   projects' indexes.
 
@@ -717,6 +724,17 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   project DAG of its name.
 - API paths, URLs, and CLI commands address a library DAG in a project with
   `library` beside `project`.
+- Through the API, `library=true` reads the library's DAGs and the runs of
+  library DAGs in the project, and retries and stops those runs, even
+  where the project has a DAG of the same name. It also starts a library
+  DAG, which the next rule refuses in a project with a DAG of the same
+  name. A path that queues runs or changes runs or DAGs takes no
+  `library` and refuses it with `400`. A library run that would go to a
+  worker or through a queue is refused with `400`, since library runs run
+  only on the server that starts them.
+- While no library is configured, `library=true` gets `404`, and the error
+  names `paths.alt_dags_dir`. A request that sets `library` and names a
+  remote node gets `400`.
 - An explicit start of a library DAG is refused in a project that has a DAG
   of the same name.
 - A library DAG that sets no `working_dir` has its file's directory as its
@@ -729,6 +747,8 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 - Library DAGs are not listed among a project's DAGs and are not scheduled.
   Validation warns when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every project.
+  Through the API, the request names a project the caller can see, since
+  a project the caller cannot see gets `404` on every path.
 - Only admins change library DAGs through Dagu.
 
 ### Lifecycle
