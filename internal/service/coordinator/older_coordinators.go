@@ -6,10 +6,12 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -23,7 +25,8 @@ const olderCoordinatorRecheck = 5 * time.Minute
 
 // errNoCoordinatorServesProjects fails a poll or heartbeat of a worker with
 // projects on while every coordinator it knows answered without projects.
-var errNoCoordinatorServesProjects = errors.New("no coordinator serves projects: every coordinator runs a Dagu version without projects, or has projects off")
+var errNoCoordinatorServesProjects = fmt.Errorf("no coordinator serves projects: every coordinator answers without projects, so it runs a Dagu version older than this worker's %s or has projects off; upgrade the coordinators to %s and turn projects on",
+	daguVersion(config.Version), daguVersion(config.Version))
 
 // olderCoordinators holds the coordinators a worker with projects on takes
 // no task from, each until its recheck. They are as many as the
@@ -105,10 +108,11 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 // and the task returns to the queue.
 func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
 	if cli.older.refuse(member, time.Now()) {
-		logger.Warn(ctx, "Taking no task from a coordinator that runs a Dagu version without projects, or has projects off, since this worker has projects on; upgrade the coordinator",
+		logger.Warn(ctx, "Taking no task from a coordinator that answers without projects: it runs a Dagu version older than this worker's, or has projects off; upgrade it to the worker's version and turn projects on",
 			slog.String("coordinator-id", member.ID),
 			tag.Host(member.Host),
-			tag.Port(member.Port))
+			tag.Port(member.Port),
+			slog.String("worker-version", config.Version))
 	}
 	return errors.New("coordinator " + member.ID + " does not serve projects")
 }

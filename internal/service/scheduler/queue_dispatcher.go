@@ -280,6 +280,20 @@ var (
 			message:       ir.NoConnectionWorkerReadyMessage,
 		},
 	}
+	noProjectWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoProjectWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoProjectWorkerReadyMessage,
+		},
+	}
 	noAvailableWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -1595,7 +1609,8 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 	if err != nil {
 		conditionDefs = assignmentUnavailableConditionDefs
 	} else {
-		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status)
+		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status,
+			d.dispatchScope != (dispatch.ProjectScope{}))
 		if available {
 			return true, nil
 		}
@@ -1628,6 +1643,7 @@ func workerAvailableInSnapshot(
 	staleThreshold time.Duration,
 	dag *ir.DAG,
 	status *ir.DAGRunStatus,
+	otherProject bool,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
 	var consumers []string
@@ -1635,7 +1651,7 @@ func workerAvailableInSnapshot(
 		consumers = spec.ConnectionConsumers(dag)
 	}
 	healthyWorkers := 0
-	tooOld := false
+	tooOld, withoutProjects := false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1645,13 +1661,20 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it.
-		if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			return true, nil
+		// it, and only one with projects runs another project's run.
+		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
+			tooOld = true
+			continue
 		}
-		tooOld = true
+		if otherProject && !record.Projects {
+			withoutProjects = true
+			continue
+		}
+		return true, nil
 	}
 	switch {
+	case withoutProjects:
+		return false, noProjectWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
@@ -1675,6 +1698,9 @@ func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecis
 }
 
 func queuedDispatchCondition(err error) []queuedConditionDef {
+	if isNoProjectWorker(err) {
+		return noProjectWorkerConditionDefs
+	}
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
 	}
@@ -1693,6 +1719,12 @@ func isNoMatchingWorker(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no workers match the required selector")
+}
+
+// isNoProjectWorker reports the coordinator's refusal of another project's
+// run when every matching worker lacks projects.
+func isNoProjectWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no matching worker has projects on")
 }
 
 // isNoConnectionWorker reports the coordinator's refusal of a DAG that
@@ -1737,7 +1769,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			strings.Contains(message, "runs a Dagu version without projects"))
+			isNoProjectWorker(err))
 }
 
 func errorMessage(err error) string {

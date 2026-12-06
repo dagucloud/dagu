@@ -127,7 +127,7 @@ func TestQueueProcessor_FailsWorkerBoundRunOfRemovedWorker(t *testing.T) {
 	for name, refusal := range map[string]string{
 		"Removing": `worker node "gw-1" is being removed`,
 		"WithoutProjects": `worker node "gw-1": no workers match the required selector: the run belongs to another project than the default one, ` +
-			`and every matching worker runs a Dagu version without projects, or has projects off; upgrade the matching workers`,
+			`and no matching worker has projects on: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0 and turn projects on`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newQueueFixture(t).withDAG("deploy-one", 1).

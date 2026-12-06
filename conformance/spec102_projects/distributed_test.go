@@ -269,7 +269,7 @@ func TestWorkerRefusesOlderCoordinator(t *testing.T) {
 	t.Cleanup(start.Stop)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(worker.Output(), "Taking no task from a coordinator that runs a Dagu version without projects")
+		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without projects")
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the worker did not log why")
 	require.NoFileExists(t, marker)
 }

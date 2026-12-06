@@ -133,7 +133,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 // project p, from its stores and the stores every project shares. The
 // unit's webhooks go into the relay the scheduler holds. Its runs on
 // workers go to the coordinator as p's, and it sees the leases of p's runs
-// alone, and the workers that run every project's tasks.
+// alone.
 func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores, watchers *filenotify.Shared) (scheduler.Dependencies, error) {
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
 		unitEventDedupeBytes(ctx))
@@ -168,7 +168,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.LibraryDAG = libraryDAG(ctx)
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
-	deps.WorkerHeartbeatStore = projectWorkers(server.WorkerHeartbeatStore)
+	deps.WorkerHeartbeatStore = server.WorkerHeartbeatStore
 	// A queued run bound to a worker node is checked against the project's
 	// nodes when it is dispatched (Spec 089).
 	if inventories, err := stores.CachedInventoryStore(); err != nil {
@@ -232,35 +232,6 @@ func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook
 		return nil, err
 	}
 	return store.GetByID(ctx, id)
-}
-
-// projectHeartbeats shows a unit the workers that run the tasks of every
-// project alone: an older worker matching a run's selector never takes it.
-type projectHeartbeats struct {
-	dispatch.WorkerHeartbeatStore
-}
-
-// projectWorkers returns heartbeats listing only the workers that run every
-// project's tasks, or nil when there is no heartbeat store.
-func projectWorkers(heartbeats dispatch.WorkerHeartbeatStore) dispatch.WorkerHeartbeatStore {
-	if heartbeats == nil {
-		return nil
-	}
-	return projectHeartbeats{WorkerHeartbeatStore: heartbeats}
-}
-
-func (h projectHeartbeats) List(ctx context.Context) ([]dispatch.WorkerHeartbeatRecord, error) {
-	records, err := h.WorkerHeartbeatStore.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	projects := make([]dispatch.WorkerHeartbeatRecord, 0, len(records))
-	for _, record := range records {
-		if record.Projects {
-			projects = append(projects, record)
-		}
-	}
-	return projects, nil
 }
 
 // projectLeases shows a scheduler the leases of its own project's runs

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -119,6 +120,7 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, now time.Tim
 // project, and the run error that says why.
 func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (string, bool, error) {
 	var projects bool
+	var version string
 	if h.workerHeartbeatStore == nil {
 		h.mu.Lock()
 		info, ok := h.heartbeats[node]
@@ -126,7 +128,7 @@ func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (
 		if !ok {
 			return "", false, nil
 		}
-		projects = info.projects
+		projects, version = info.projects, info.version
 	} else {
 		record, err := h.workerHeartbeatStore.Get(ctx, node)
 		if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
@@ -135,12 +137,13 @@ func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (
 		if err != nil {
 			return "", false, err
 		}
-		projects = record.Projects
+		projects, version = record.Projects, record.Version
 	}
 	if projects {
 		return "", false, nil
 	}
-	return fmt.Sprintf("worker node %q runs a Dagu version without projects, or has projects off, so it cannot take a run of another project", node), true, nil
+	return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
+		node, daguVersion(version), daguVersion(config.Version)), true, nil
 }
 
 // workerLastSeen returns when the worker sent its last heartbeat, as the

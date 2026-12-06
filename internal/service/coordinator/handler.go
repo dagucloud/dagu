@@ -131,7 +131,7 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and every matching worker runs a Dagu version without projects, or has projects off; upgrade the matching workers", errNoMatchingWorkers)
+	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -1952,22 +1952,10 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, consumers()) {
 		return errNoConnectionWorkers
 	}
-	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) &&
-		!anyWorkerMatches(projectWorkers(healthyWorkers), task.WorkerSelector, task.TargetWorkerId, consumers()) {
-		return errNoProjectWorkers
+	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
+		return projectWorkerShortfall(healthyWorkers, task, consumers())
 	}
 	return nil
-}
-
-// projectWorkers returns the workers that run the tasks of every project.
-func projectWorkers(workers []dispatch.WorkerHeartbeatRecord) []dispatch.WorkerHeartbeatRecord {
-	var projects []dispatch.WorkerHeartbeatRecord
-	for _, worker := range workers {
-		if worker.Projects {
-			projects = append(projects, worker)
-		}
-	}
-	return projects
 }
 
 // holdsDispatch reports whether a task with no healthy matching worker is
@@ -2011,6 +1999,8 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	}
 	var conditions []ir.DAGRunCondition
 	switch {
+	case errors.Is(shortfall, errNoProjectWorkers):
+		conditions = ir.NoProjectWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
 	case errors.Is(shortfall, errNoAvailableWorkers):
@@ -2443,7 +2433,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	}
 	h.workerNodes.observe(ctx, req.WorkerId, req.Host, req.Labels, receivedAt)
 	if newlyDefaultOnly {
-		h.logDefaultOnlyWorker(ctx, req.WorkerId)
+		h.logDefaultOnlyWorker(ctx, req.WorkerId, req.Version)
 	}
 	if h.dagRunLeaseStore == nil {
 		h.refreshLeasesFromHeartbeat(ctx, req.WorkerId, req.Stats, receivedAt)

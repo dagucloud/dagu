@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -63,7 +64,7 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "every matching worker runs a Dagu version without projects")
+	assert.Contains(t, err.Error(), "no matching worker has projects on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
 	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
 	require.NoError(t, err)
