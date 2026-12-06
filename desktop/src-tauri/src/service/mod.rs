@@ -58,6 +58,11 @@ pub(crate) fn run() -> i32 {
 }
 
 fn serve() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if systemd::removing() {
+        eprintln!("Dagu Desktop service: the package is being removed");
+        return Ok(());
+    }
     let executable = std::env::current_exe()?;
     let folder = executable.parent().unwrap_or(Path::new(""));
     let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
