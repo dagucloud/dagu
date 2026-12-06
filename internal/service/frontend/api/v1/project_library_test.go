@@ -204,6 +204,15 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
 	assert.Contains(t, errorMessage(t, resp), "which has a DAG named etl")
 
+	// A project file of the name that does not load shadows the library
+	// DAG too.
+	writeProjectSpec(t, server, "default", "etl", "steps: [\n")
+	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
+	assert.Contains(t, errorMessage(t, resp), "until its DAG named etl can be read")
+	require.NoError(t, os.Remove(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml")))
+
 	// A library run keeps its file's name, which its retries read.
 	rename := "renamed"
 	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{DagName: &rename}).

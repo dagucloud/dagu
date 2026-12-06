@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -37,6 +38,16 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 		// The project's lookup falls back to the library, whose files are
 		// no project DAG.
 		own, err := dags.GetMetadata(ctx, name)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound) {
+			// A project file of the name that does not load still shadows
+			// the library DAG, as the CLI's check holds.
+			return &Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeBadRequest,
+				Message: fmt.Sprintf("library DAG %s cannot start in project %s until its DAG named %s can be read (%v): "+
+					"fix or rename that DAG", name, scope.Project.Name, name, err),
+			}
+		}
 		if err == nil && !sameDAGFile(own.Location, dag.Location) && !a.inLibraryDir(own.Location) {
 			return &Error{
 				HTTPStatus: http.StatusConflict,
