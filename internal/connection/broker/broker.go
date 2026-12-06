@@ -558,6 +558,9 @@ func fetchesTokens(grant connection.Grant) bool {
 		// A service account's token comes from a signed assertion, which
 		// the broker does not make yet.
 		return false
+	case connection.GrantAPIKey, connection.GrantNone:
+		// A model connection has no token.
+		return false
 	}
 	return false
 }

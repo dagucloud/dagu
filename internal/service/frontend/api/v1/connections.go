@@ -736,6 +736,8 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		}
 	case connection.GrantServiceAccount:
 		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
+	case connection.GrantAPIKey, connection.GrantNone:
+		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
