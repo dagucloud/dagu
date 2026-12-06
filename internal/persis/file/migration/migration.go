@@ -329,14 +329,21 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		return err
 	}
 	for {
+		_, recorded, err := m.journal.readPlan()
+		if err != nil {
+			return err
+		}
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
 			return err
 		}
 		// The plan of the default project's state, also one a killed
-		// attempt recorded, shows whether v2 left state here.
+		// attempt recorded, shows whether v2 left state here. Accounts
+		// count only while this attempt plans it: one made after an
+		// earlier attempt recorded it may come from a release with
+		// projects.
 		if plan.Version == firstPlanVersion && m.fromV2 == nil {
-			held, err := m.heldV2State(ctx, plan)
+			held, err := m.heldV2State(ctx, plan, !recorded)
 			if err != nil {
 				return err
 			}
@@ -743,11 +750,11 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 }
 
 // heldV2State reports whether the data directory held v2 state when
-// migration started: a file that plan moves, or a user, API key, or v2
-// workspace, which a fresh install creates only after migration. An empty
-// directory is no state.
-func (m *Migrator) heldV2State(ctx context.Context, plan planFile) (bool, error) {
-	if m.hasV2Records(ctx) {
+// migration started: a run that plan moves, or, when accounts is set, a
+// user, API key, or v2 workspace, which a fresh install creates only after
+// migration.
+func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts bool) (bool, error) {
+	if accounts && m.hasV2Records(ctx) {
 		return true, nil
 	}
 	// Of the state that moves, a run that the run store finds in v2's run

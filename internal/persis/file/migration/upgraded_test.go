@@ -207,3 +207,21 @@ func addProjectsUser(t *testing.T, cfg *config.Config) {
 	user.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
 	require.NoError(t, users.Create(context.Background(), user))
 }
+
+// A plan of the default project's state that an earlier attempt recorded
+// was made before the accounts that exist now, so they do not mark an
+// upgrade; only the runs it moves would.
+func TestUpgradedFromV2RecordedPlanIgnoresLaterAccounts(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	earlier := newStateMigrator(t, cfg)
+	require.NoError(t, earlier.journal.writePlan(planFile{Version: firstPlanVersion}))
+	addUser(t, cfg)
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.False(t, upgraded)
+}
