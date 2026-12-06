@@ -137,3 +137,35 @@ func requireAborting(t *testing.T, attempt dagrun.Attempt) {
 	require.NoError(t, err)
 	require.True(t, aborting, "the run has a cancel request")
 }
+
+// Proxy authentication with no default access key and no mappings keeps
+// v2's meaning, viewer on the default project, on a data directory
+// migrated from v2, so the upgrade locks no one out. A fresh data
+// directory keeps the project default, no role.
+func TestKeepV2ProxyDefault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		v2   bool
+	}{
+		{name: "UpgradedFromV2", v2: true},
+		{name: "Fresh", v2: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := v2StopperConfig(t)
+			if tc.v2 {
+				writeRunningV2Run(t, cfg)
+			}
+			cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn = true
+			cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess = "none"
+			ctx := context.Background()
+			stopper := migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
+			require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), stopper).Run(ctx))
+
+			require.NoError(t, keepV2ProxyDefault(cfg))
+
+			assert.Equal(t, tc.v2, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
+		})
+	}
+}

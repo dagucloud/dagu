@@ -65,8 +65,11 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	}
 	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg))
 	done, err := migrator.Done()
-	if err != nil || done {
+	if err != nil {
 		return err
+	}
+	if done {
+		return keepV2ProxyDefault(cfg)
 	}
 	if cfg.Desktop != nil && !cfg.Desktop.Service {
 		return desktopMigrationError{dataDir: cfg.Paths.DataDir}
@@ -96,7 +99,27 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 			}
 		}
 	}
-	return migrator.Run(ctx)
+	if err := migrator.Run(ctx); err != nil {
+		return err
+	}
+	return keepV2ProxyDefault(cfg)
+}
+
+// keepV2ProxyDefault gives proxy authentication on a data directory migrated
+// from v2, whose configuration sets no default access and no mappings, the
+// meaning v2's built-in default had: a user no mapping matches is a viewer
+// in the default project. A fresh install keeps the project default.
+func keepV2ProxyDefault(cfg *config.Config) error {
+	proxy := &cfg.Server.Auth.Proxy.RoleMapping
+	if !proxy.DefaultAccessBuiltIn || proxy.DefaultAccessFromWorkspaceKey {
+		return nil
+	}
+	upgraded, err := migration.UpgradedFromV2(cfg)
+	if err != nil {
+		return fmt.Errorf("check whether the data directory was migrated from v2: %w", err)
+	}
+	proxy.DefaultAccessFromWorkspaceKey = upgraded
+	return nil
 }
 
 // reportGate writes the report line of the desktop service once its gate

@@ -1314,9 +1314,19 @@ Rules:
   `project_mappings` names the project of exactly that name, else the
   project of that name without regard to case.
 - Each group in `workspace_mappings` also gives `viewer` on the default
-  project, as v2 showed DAGs without a workspace to its users. So does
-  `default_workspace_access: none` for a user no group matches. `default`
+  project, as v2 showed DAGs without a workspace to its users. `default`
   always names the default project.
+- `default_workspace_access: none` gives a user no mapping matches `viewer`
+  on the default project, as on v2. `default_project_access: none` gives
+  that user no role.
+- When neither key is set, the built-in default of proxy authentication
+  depends on the install: on a data directory migrated from v2, or beside
+  `workspace_mappings`, it keeps v2's meaning, `viewer` on the default
+  project; on a data directory created with projects on, it gives no role.
+  OIDC authentication's built-in default is `all` either way.
+- The server warns at startup for each workspace key it reads, and names
+  the project key and value to use instead. It does not suggest renaming
+  `default_workspace_access: none`, which has no project key equivalent.
 - While `workspace_mappings` is read, a matched global role applies in
   every project in place of the mapped grants, as on v2.
 

@@ -147,10 +147,15 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
 	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
 		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
-		require.Contains(t, cfg.Warnings, prefix+"default_workspace_access is read as "+prefix+"default_project_access until v3.1, "+
-			"and its none gives a user no mapping matches viewer on the default project, as on v2; "+
-			prefix+"default_project_access: none gives no role")
 	}
+	// none keeps a meaning default_project_access: none lacks, so the
+	// warning says to keep it; another value is renamed as it is.
+	require.Contains(t, cfg.Warnings, "auth.oidc.role_mapping.default_workspace_access: none gives a user no mapping matches "+
+		"viewer on the default project, as on v2; keep it until v3.1, since "+
+		"auth.oidc.role_mapping.default_project_access: none gives that user no role")
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.default_workspace_access is read as "+
+		"auth.proxy.role_mapping.default_project_access until v3.1; replace "+
+		"auth.proxy.role_mapping.default_workspace_access: all with auth.proxy.role_mapping.default_project_access: all")
 }
 
 // Proxy authentication with workspace mappings and no default access key
@@ -171,6 +176,26 @@ auth:
 	proxy := cfg.Server.Auth.Proxy.RoleMapping
 	require.Equal(t, projectAccessNone, proxy.DefaultProjectAccess)
 	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
+	require.False(t, proxy.DefaultAccessBuiltIn)
+}
+
+// Proxy authentication that sets no default access key and no mappings
+// uses the built-in default, whose meaning depends on whether the data
+// directory was migrated from v2. A set key is not the built-in default.
+func TestLoad_ProxyDefaultAccessBuiltIn(t *testing.T) {
+	const proxyYAML = `
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers: {user: X-User, groups: X-Groups}
+`
+	cfg := loadFromYAML(t, projectsOn+proxyYAML)
+	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
+
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      default_project_access: none\n")
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {

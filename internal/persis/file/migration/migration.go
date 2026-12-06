@@ -18,7 +18,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -31,6 +33,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -135,6 +139,12 @@ type Migrator struct {
 	// held fences the writes a planner makes: it fails once this process
 	// lost the lock. It is set while the process holds the lock.
 	held func() error
+	// fromV2 reports that the data directory held v2 state. Only the
+	// process that holds the lock sets it.
+	fromV2 bool
+	// accountDirs are the directories of the users and API keys, which
+	// only an install that ran before holds when migration starts.
+	accountDirs []string
 
 	mu       sync.Mutex
 	progress Progress
@@ -196,6 +206,8 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		pollTicks: newPollTicker,
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
+
+		accountDirs: []string{cfg.Paths.UsersDir, cfg.Paths.APIKeysDir},
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -294,7 +306,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err != nil {
 		return err
 	}
-	m.finished = status.Version
+	m.finished, m.fromV2 = status.Version, status.FromV2
 	if err := m.waitForV2(ctx, ticks, held); err != nil {
 		return err
 	}
@@ -305,6 +317,13 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
 			return err
+		}
+		// The plan of the default project's state, also one a killed
+		// attempt recorded, shows whether v2 left state here.
+		if plan.Version == firstPlanVersion && !m.fromV2 {
+			if m.fromV2, err = m.heldV2State(plan); err != nil {
+				return err
+			}
 		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
@@ -703,7 +722,50 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 		return err
 	}
 	m.setProgress(progress)
-	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished})
+	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished, FromV2: m.fromV2})
+}
+
+// heldV2State reports whether the data directory held v2 state when
+// migration started: plan moves v2 state, or users or API keys exist,
+// which a fresh install creates only after migration.
+func (m *Migrator) heldV2State(plan planFile) (bool, error) {
+	if len(plan.Moves) > 0 {
+		return true, nil
+	}
+	for _, dir := range m.accountDirs {
+		if dir == "" {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("check the accounts in %s: %w", dir, err)
+		}
+		if len(entries) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// UpgradedFromV2 reports whether the data directory of cfg was migrated
+// from a v2 install, as opposed to made by a release with projects. It is
+// false until migration finishes.
+func UpgradedFromV2(cfg *config.Config) (bool, error) {
+	status, found, err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).readStatus()
+	if err != nil || !found || !status.done() {
+		return false, err
+	}
+	if status.FromV2 {
+		return true, nil
+	}
+	projects, err := projectregistry.New(cfg.Paths.DataDir).List(context.Background())
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(projects, func(p project.Project) bool { return p.MigratedFrom != "" }), nil
 }
 
 func (m *Migrator) setProgress(progress Progress) {

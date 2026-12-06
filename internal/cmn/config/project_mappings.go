@@ -41,6 +41,7 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if !cfg.ProjectsEnabled {
 		oidc.ProjectMappings, oidc.DefaultProjectAccess, oidc.DefaultAccessFromWorkspaceKey = nil, "", false
 		proxy.ProjectMappings, proxy.DefaultProjectAccess, proxy.DefaultAccessFromWorkspaceKey = nil, "", false
+		proxy.DefaultAccessBuiltIn = false
 		return nil
 	}
 
@@ -64,6 +65,9 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 		return err
 	}
 	l.warnings = append(l.warnings, aliases.warnings...)
+	if aliases.defaultAccess {
+		l.warnings = append(l.warnings, defaultAccessWarning(proxyRoleMappingKey, proxy.DefaultWorkspaceAccess))
+	}
 	if aliases.mappings {
 		proxy.ProjectMappings = projectMappingsFrom(proxy.WorkspaceMappings, func(grant TrustedProxyWorkspaceGrant) (string, string) {
 			return grant.Workspace, grant.Role
@@ -73,6 +77,8 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
 	}
 	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault()
+	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault && !aliases.mappings &&
+		len(proxy.ProjectMappings) == 0
 	return nil
 }
 
@@ -96,7 +102,25 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
-	return aliases.warnings, nil
+	warnings := aliases.warnings
+	if aliases.defaultAccess {
+		warnings = append(warnings, defaultAccessWarning(oidcRoleMappingKey, mapping.DefaultWorkspaceAccess))
+	}
+	return warnings, nil
+}
+
+// defaultAccessWarning tells how to replace default_workspace_access under
+// prefix, whose value is value. Its none gives a user no mapping matches
+// viewer on the default project, which default_project_access: none does
+// not, so that value is kept rather than renamed.
+func defaultAccessWarning(prefix, value string) string {
+	workspaceKey, projectKey := prefix+defaultWorkspaceAccessKey, prefix+defaultProjectAccessKey
+	if value != projectAccessNone {
+		return fmt.Sprintf("%s is read as %s until v3.1; replace %s: %s with %s: %s",
+			workspaceKey, projectKey, workspaceKey, value, projectKey, value)
+	}
+	return fmt.Sprintf("%s: none gives a user no mapping matches viewer on the default project, as on v2; "+
+		"keep it until v3.1, since %s: none gives that user no role", workspaceKey, projectKey)
 }
 
 // workspaceAliasing reports which project keys of a role mapping are read
@@ -129,12 +153,12 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		if isSet(projectKey) {
 			return false, fmt.Errorf("%s and %s are both set; remove %s", workspaceKey, projectKey, workspaceKey)
 		}
-		warning := fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey)
-		if strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
-			warning = fmt.Sprintf("%s is read as %s until v3.1, and its none gives a user no mapping matches "+
-				"viewer on the default project, as on v2; %s: none gives no role", workspaceKey, projectKey, projectKey)
+		// The default access key's warning depends on its value; the
+		// caller adds it.
+		if !strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
+			aliases.warnings = append(aliases.warnings,
+				fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
 		}
-		aliases.warnings = append(aliases.warnings, warning)
 		return true, nil
 	}
 	var err error
