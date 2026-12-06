@@ -16,7 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -71,8 +71,8 @@ type relayAuth struct {
 	protocol connection.Protocol
 }
 
-// relayRefusal is a refusal of the target, which the stream sends as a
-// RelayError.
+// relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
+// a RelayError.
 type relayRefusal struct{ failure *aigateway.Failure }
 
 func (e *relayRefusal) Error() string { return e.failure.Error() }
@@ -81,34 +81,59 @@ func refuse(reason aigateway.Reason, format string, args ...any) error {
 	return &relayRefusal{failure: aigateway.Fail(reason, format, args...)}
 }
 
-// authorizeRelay applies the identity checks. A failure of the checks of the
-// caller, the lease, and the attempt is a gRPC error. A failure of the check
-// of the target is a *relayRefusal.
+// authorizeRelay runs the identity checks of Spec 094 in their order. A
+// refusal of the checks 1 to 3 is a gRPC error with PermissionDenied; a
+// refusal of the checks 4 to 7 is a *relayRefusal. The gateway runs the
+// check 8 when it reads the key.
 func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName, protocol string) (*relayAuth, error) {
-	// 1. A verified client certificate.
-	if h.callerCertificate(ctx) == nil {
-		return nil, status.Error(codes.PermissionDenied, "the model relay needs a worker certificate")
-	}
-	if id.workerID == "" || id.attemptKey == "" || id.attemptID == "" {
-		return nil, status.Error(codes.InvalidArgument, "worker_id, attempt_key and attempt_id are required")
-	}
 	if id.stepName == "" || connName == "" {
 		return nil, status.Error(codes.InvalidArgument, "step_name and connection are required")
 	}
-	// 2 to 4. The lease, the attempt, the DAG and the status of the step.
-	lease, dag, err := h.verifyRelayLease(ctx, id)
+	lease, attempt, err := h.verifyRelayLease(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	// 5. The step names the connection. The name comes from the DAG that the
+
+	// 4. The DAG of the attempt, or a child DAG that it names as written,
+	// and a step of that DAG.
+	dag, err := h.authorizedDAG(ctx, attempt, id.dagName, relayDenied)
+	if status.Code(err) == codes.PermissionDenied {
+		return nil, refuse(aigateway.ReasonConnectionForbidden,
+			"DAG %q is not the DAG of the attempt or a child DAG that it names as written", id.dagName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// 5. The step names the connection. Its name comes from the DAG that the
 	// coordinator holds, never from the request.
-	if _, uses := spec.ModelConnectionStep(dag, id.stepName, connName); !uses {
+	found, uses := spec.ModelConnectionStep(dag, id.stepName, connName)
+	if !found {
+		return nil, refuse(aigateway.ReasonConnectionForbidden, "the DAG %q has no step %q", dag.Name, id.stepName)
+	}
+	if !uses {
 		return nil, refuse(aigateway.ReasonConnectionForbidden, "the step %q does not name the connection %q", id.stepName, connName)
 	}
-	ws, _ := workspace.WorkspaceNameFromLabels(dag.Labels)
+
+	// 6. The connection resolves in the run's project and is a model
+	// connection.
+	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	if state == workspace.WorkspaceLabelInvalid {
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
+	}
 	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: connName})
-	if err != nil {
-		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve", connName)
+	switch {
+	case errors.Is(err, connection.ErrNotFound):
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's project", connName)
+	case err != nil:
+		return nil, refuse(aigateway.ReasonConnectionUnavailable, "connection %q cannot be read", connName)
+	case !conn.Provider.HoldsModelKey():
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
+	}
+
+	// 7. The protocol is the one that the step chose for the connection.
+	chosen, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	if err != nil || string(chosen) != protocol {
+		return nil, refuse(aigateway.ReasonProtocolMismatch, "the step %q does not use connection %q in %s", id.stepName, connName, protocol)
 	}
 	return &relayAuth{
 		subject: aigateway.Subject{
@@ -116,63 +141,59 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 			WorkerID: id.workerID, AttemptKey: id.attemptKey,
 		},
 		conn:     conn,
-		protocol: connection.Protocol(protocol),
+		protocol: chosen,
 	}, nil
 }
 
-// verifyRelayLease applies the checks 2 to 4: the lease is fresh and matches
-// the worker, the attempt key and the attempt ID, the step belongs to the DAG
-// of the attempt, and neither the attempt nor the step has a final status.
-func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, *ir.DAG, error) {
-	if h.dagRunLeaseStore == nil {
-		return nil, nil, status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
+// verifyRelayLease runs the identity checks 1 to 3, as the connection token
+// call does: the caller proves the dispatch of the attempt and holds its
+// fresh lease, and neither the attempt nor the step has a final status. A
+// failure is a gRPC error; a storage error is Internal or Unavailable.
+func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, dagrun.Attempt, error) {
+	// Such a call is refused whatever the lease holds, so it is refused
+	// before the lease is read and tells nothing about the attempt.
+	if id.claimToken == "" && h.callerCertificate(ctx) == nil {
+		return nil, nil, status.Errorf(codes.PermissionDenied,
+			"%s: a worker on the peer token must send the attempt's claim token", relayDenied)
 	}
-	if h.stores(ctx).DAGRunRepository == nil {
-		return nil, nil, status.Error(codes.FailedPrecondition, "DAG-run repository is not configured")
-	}
-	lease, err := h.dagRunLeaseStore.Get(ctx, id.attemptKey)
+	lease, err := h.heldLease(ctx, id.workerID, id.attemptKey, id.attemptID, relayDenied)
 	if err != nil {
-		if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-			return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
-		}
-		return nil, nil, status.Error(codes.Internal, err.Error())
+		return nil, nil, err
 	}
-	if lease.WorkerID != id.workerID || lease.AttemptID != id.attemptID {
+	if !h.dispatchedToCaller(ctx, lease, id.claimToken) {
 		return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
 	}
-	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
+	// The call names no project, so the run of a lease that names one is out
+	// of its reach (Spec 094, "Open Items").
+	if lease.Project != (dispatch.ProjectScope{}) {
+		return nil, nil, status.Errorf(codes.PermissionDenied,
+			"%s: model connections are not supported yet on workers for runs of a project other than the default one or of library DAGs", relayDenied)
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
 	if err != nil {
 		return nil, nil, err
 	}
-	dag, err := h.authorizedDAG(ctx, attempt, id.dagName, relayDenied)
-	if err != nil {
-		return nil, nil, err
-	}
-	if found, _ := spec.ModelConnectionStep(dag, id.stepName, ""); !found {
-		return nil, nil, refuse(aigateway.ReasonConnectionForbidden, "the DAG %q has no step %q", dag.Name, id.stepName)
-	}
 	runStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		// A read can fail while a writer replaces the file: the error is
 		// transient.
-		return nil, nil, status.Error(codes.Unavailable, relayDenied+": the status of the attempt cannot be read")
+		return nil, nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", relayDenied)
 	}
 	if runStatus == nil {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied+": the status of the attempt is not available")
+		return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", relayDenied)
 	}
 	if !attemptMayFetchSecret(runStatus.Status) {
 		return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
 	}
-	// The status of the attempt holds the steps of its own DAG only.
-	if runStatus.Name == "" || runStatus.Name == dag.Name {
+	// The status of the attempt holds the steps of its own DAG only. A step
+	// of a child DAG that runs in the same process has its status in the
+	// child run, so only the attempt is checked for it.
+	if id.dagName == "" || id.dagName == runStatus.Name {
 		if node := statusNode(runStatus, id.stepName); node != nil && !nodeMayFetchSecret(node.Status) {
 			return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, id.stepName, node.Status)
 		}
 	}
-	return lease, dag, nil
+	return lease, attempt, nil
 }
 
 // RelayModelRequest carries one model request of a step on a worker to the
@@ -188,6 +209,10 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	open := first.GetOpen()
 	if open == nil {
 		return status.Error(codes.InvalidArgument, "the first message must be an open message")
+	}
+	if !h.connectionsEnabled {
+		return status.Errorf(codes.PermissionDenied,
+			"connection %q: connections are not enabled on the coordinator; set experimental_connections: true on it to use them", open.GetConnection())
 	}
 	if h.modelGateway == nil || h.connectionStore == nil {
 		return h.refuseRelay(stream, aigateway.Fail(aigateway.ReasonConnectionUnavailable, "the coordinator has no model gateway"))

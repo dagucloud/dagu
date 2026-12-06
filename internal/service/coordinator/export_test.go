@@ -84,3 +84,9 @@ func SetCheckProxyForTest(t testing.TB, proxy *url.URL) {
 func RereadRemovalsForTest(h *Handler) {
 	h.rereadRemovals(context.Background())
 }
+
+// SetRelayRecheckIntervalForTest sets how often an open model relay stream
+// checks its lease again.
+func SetRelayRecheckIntervalForTest(h *Handler, interval time.Duration) {
+	h.relayRecheckInterval = interval
+}
