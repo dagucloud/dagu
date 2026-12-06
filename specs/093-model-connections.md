@@ -40,21 +40,27 @@ Implemented so far:
   declared connection of Spec 107 with the consumer `chat.completion`, so
   admission and the editor check it, and the DAG uses the consumer `model`
   of Spec 094 [Version Check](094-ai-gateway.md#version-check), which no
-  worker reports yet, so no worker gets such a run. A local run fails the
-  step before any model request, naming the step and the connection,
-  since the gateway is not implemented. The step uses no other credential.
+  worker reports yet, so no worker gets such a run. In a local run, the
+  step sends its model requests through the gateway of Spec 094
+  [Local Mode](094-ai-gateway.md#local-mode), in the protocol that
+  [Choosing the Protocol](#choosing-the-protocol) gives: the
+  [Model Traffic](#model-traffic) rules apply, `allowed_models` included,
+  and a failure names the connection and the reason of Spec 094. The
+  step uses no other credential.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts, and fails with
   `reconnect_required` or `key_missing` otherwise. A 401 to the stored key
   sets `needs_reconnect` as [Connection Status](#connection-status)
   states, and its one `connection.needs_attention` notification says
-  "Key rejected" and points to Rotate. No gateway reports a 401 yet.
+  "Key rejected" and points to Rotate. The gateway of a local run
+  reports a 401.
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the step keys of `agent.run` and
-`harness.run`, model requests of a step through its connection,
-[Adapters](#adapters), [Policy](#policy), the gateway of Spec 094,
+`harness.run`, model requests of a step on a worker,
+[Adapters](#adapters), [Policy](#policy), the gateway of Spec 094 beyond
+its local mode for `chat.completion`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
@@ -862,6 +868,8 @@ names the connection and holds no key. It also asserts that `dagu
 validate` takes a `chat.completion` step that names a model connection
 and rejects one that also sets `provider`, that such a step fails
 admission with `protocol_mismatch` on a connection that serves none of
-its protocols, and that in a local run it passes admission and then
-fails before any model request. Each change that implements a
+its protocols, and that in a local run it sends its model request
+through the gateway with the connection's key, and never with another
+model entry, a provider beside the connection, or a key of the
+environment. Each change that implements a
 part of this spec adds its tests here and updates [Status](#status).
