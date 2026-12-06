@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,7 @@ type providerConfig struct {
 	managed    bool
 	required   bool
 	modeReason string
+	skillAgent string
 }
 
 type containerRunResult struct {
@@ -69,6 +71,7 @@ type containerRunResult struct {
 type harnessExecutor struct {
 	mu                     sync.Mutex
 	process                *cmdutil.ManagedProcess
+	skillCancel            context.CancelFunc
 	acpCancel              context.CancelFunc
 	acpClient              *acpHarnessClient
 	acpStopCode            int
@@ -80,6 +83,7 @@ type harnessExecutor struct {
 	stderrTail             *executor.TailWriter
 	step                   ir.Step
 	configs                []providerConfig
+	skills                 []ir.HarnessSkill
 	prompt                 string
 	script                 string // piped to stdin if present
 	workDir                string
@@ -191,6 +195,7 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 	}
 	acpCancel, acpClient := e.acpCancel, e.acpClient
 	managedCancel := e.managedCancel
+	skillCancel := e.skillCancel
 	process := e.process
 	cli := e.containerClient
 	containerCancel := e.containerCancel
@@ -199,6 +204,9 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 	e.sharedContainerCancel = nil
 	e.mu.Unlock()
 
+	if skillCancel != nil && req.Intent.IsTermination() {
+		skillCancel()
+	}
 	if acpCancel != nil && req.Intent.IsTermination() {
 		// A graceful stop lets the agent end its turn; the run escalates to a
 		// forced stop once max_clean_up_time_sec elapses.
@@ -300,6 +308,23 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 	var lastErr error
 
 	for i, cfg := range e.configs {
+		if len(e.skills) > 0 {
+			if err := e.provisionSkills(ctx, cfg.skillAgent); err != nil {
+				e.mu.Lock()
+				stopCode := e.acpStopCode
+				stopped := e.stopRequested
+				e.mu.Unlock()
+				switch {
+				case errors.Is(ctx.Err(), context.DeadlineExceeded):
+					e.exitCode = 124
+				case stopped && stopCode != 0:
+					e.exitCode = stopCode
+				default:
+					e.exitCode = 1
+				}
+				return err
+			}
+		}
 		stdout, err := e.runOnce(ctx, cfg)
 		if err == nil {
 			e.exitCode = 0
@@ -334,6 +359,12 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 		}
 		if e.isStopRequested() {
 			// A graceful stop leaves ctx intact; a stopped step starts no fallback.
+			e.mu.Lock()
+			stopCode := e.acpStopCode
+			e.mu.Unlock()
+			if stopCode != 0 {
+				e.exitCode = stopCode
+			}
 			return err
 		}
 		if i+1 < len(e.configs) {
@@ -931,6 +962,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		return nil, formatProcessFailure(err, tw.Tail(), "")
 	}
 	e.process = process
+	provisioning := e.skillCancel != nil
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
 		if err := guard.AssignProcess(process.PID()); err != nil {
 			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
@@ -946,7 +978,13 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 
 	select {
 	case <-ctx.Done():
-		_ = e.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
+		req := cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout}
+		if provisioning {
+			// Internal cleanup must not overwrite the externally requested stop code.
+			_, _ = process.Stop(req)
+		} else {
+			_ = e.stop(req)
+		}
 		<-waitDone
 		e.exitCode = 124
 		_ = cleanupStdoutSpool(stdout)
@@ -1003,6 +1041,7 @@ func (e *harnessExecutor) stderrWriter() io.Writer {
 var reservedKeys = map[string]bool{
 	"provider":       true,
 	"fallback":       true,
+	"skills":         true,
 	"managed":        true,
 	acpPermissionKey: true,
 }
@@ -1087,7 +1126,16 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("harness: prompt files must be resolved before executor creation")
 	}
 
+	var skills []ir.HarnessSkill
+	if raw, ok := step.ExecutorConfig.Config["skills"]; ok {
+		var err error
+		skills, err = ir.ParseHarnessSkills(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cfg := normalizeConfigMap(step.ExecutorConfig.Config)
+	delete(cfg, "skills")
 	var defs ir.HarnessDefinitions
 	env := runtime.GetEnv(ctx)
 	if env.DAG != nil {
@@ -1100,12 +1148,24 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
 
 	prompt := extractPrompt(step)
+	if len(skills) > 0 {
+		for i := range configs {
+			if err := configureSkillProvider(&configs[i]); err != nil {
+				return nil, err
+			}
+			if err := validateSkillWorkingDirectory(configs[i], env.WorkingDir); err != nil {
+				return nil, err
+			}
+		}
+		prompt = skillPrompt(prompt, skills)
+	}
 
 	return &harnessExecutor{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		step:    step,
 		configs: configs,
+		skills:  skills,
 		prompt:  prompt,
 		script:  step.Script,
 		workDir: env.WorkingDir,
@@ -1456,6 +1516,9 @@ func validateProviderConfig(cfg map[string]any, allowFallback bool) error {
 		return fmt.Errorf("harness: config.prompt_args is not supported; define a named harness under top-level harnesses and reference it via config.provider")
 	}
 	if !allowFallback {
+		if _, exists := cfg["skills"]; exists {
+			return fmt.Errorf("harness: declare skills on the step, not inside fallback providers")
+		}
 		if _, exists := cfg["fallback"]; exists {
 			return fmt.Errorf("harness: config.fallback is not supported inside fallback providers")
 		}
@@ -1594,10 +1657,7 @@ func resolveBinaryPath(binaryName, workDir string, envs map[string]string) (stri
 		return resolved, nil
 	}
 
-	pathValue := ""
-	if envs != nil {
-		pathValue = envs["PATH"]
-	}
+	pathValue := envPathValue(envs)
 	if pathValue == "" {
 		pathValue = os.Getenv("PATH")
 	}
@@ -1633,6 +1693,19 @@ func resolveBinaryPath(binaryName, workDir string, envs map[string]string) (stri
 		return "", lastErr
 	}
 	return "", &exec.Error{Name: binaryName, Err: exec.ErrNotFound}
+}
+
+// envPathValue returns PATH from envs; Windows env names are case-insensitive.
+func envPathValue(envs map[string]string) string {
+	if v := envs["PATH"]; v != "" || goruntime.GOOS != "windows" {
+		return v
+	}
+	for k, v := range envs {
+		if strings.EqualFold(k, "PATH") && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func hasPathSeparator(path string) bool {

@@ -1,0 +1,7 @@
+{
+  "name": "dagu-harness-skills-installer",
+  "private": true,
+  "dependencies": {
+    "skills": "1.10.1"
+  }
+}

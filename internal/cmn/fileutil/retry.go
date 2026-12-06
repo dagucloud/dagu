@@ -187,6 +187,17 @@ func Rename(oldPath, newPath string) error {
 	})
 }
 
+// RenameDirNoReplace atomically moves a completed directory without replacing
+// an existing destination. Unsupported filesystems fail closed.
+func RenameDirNoReplace(ctx context.Context, source, target string) error {
+	return retryWindowsFileOpContext(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return renameDirNoReplace(source, target)
+	})
+}
+
 // RenameWithRetry retries transient Windows sharing violations while renaming a file.
 //
 // Deprecated: use Rename.

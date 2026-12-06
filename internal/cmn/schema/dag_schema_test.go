@@ -2936,6 +2936,35 @@ steps:
         - provider: team-agent
 `,
 		},
+		{
+			name: "AcceptStepSkills",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+`,
+		},
+		{
+			name: "RejectSkillsInHarnessDefaults",
+			spec: `
+harness:
+  provider: claude
+  skills:
+    - source: obra/superpowers
+      name: test-driven-development
+
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+`,
+			wantErr: "harness",
+		},
 	}
 
 	for _, tt := range tests {

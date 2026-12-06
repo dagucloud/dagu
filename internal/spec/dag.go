@@ -1248,6 +1248,13 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		// Base handlers can be removed or replaced when composing a concrete
+		// DAG. Infer dependencies only from the effective action graph.
+		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			if err := inferHarnessSkillTools(s.result); err != nil {
+				s.errs = append(s.errs, err)
+			}
+		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)
 		}
@@ -3643,6 +3650,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}
 
 	config := cloneMap(d.Harness)
+	if _, ok := config["skills"]; ok {
+		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -3829,13 +3839,14 @@ func buildToolPackage(pkg toolPackage, seenCommands map[string]struct{}) (ir.Too
 	if err != nil {
 		return ir.ToolPackage{}, err
 	}
-	pkg.Name = name
-	pkg.Package = packageName
-	pkg.Version = version
-	pkg.Commands = commands
-	pkg.Registry = registry
-	pkg.Digest = digest
-	return ir.ToolPackage(pkg), nil
+	return ir.ToolPackage{
+		Name:     name,
+		Package:  packageName,
+		Version:  version,
+		Commands: commands,
+		Registry: registry,
+		Digest:   digest,
+	}, nil
 }
 
 func normalizeToolDigest(digest string) (string, error) {
@@ -3964,6 +3975,30 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	}
 	if err := merge(dest, src); err != nil {
 		return inherited, err
+	}
+	// Unlike an omitted key, an explicitly empty skills list clears
+	// inherited skills. Preserve this distinction across zero-value merges.
+	for _, pair := range [][2]*ir.Step{
+		{current.Init, dest.HandlerOn.Init},
+		{current.Failure, dest.HandlerOn.Failure},
+		{current.Success, dest.HandlerOn.Success},
+		{current.Abort, dest.HandlerOn.Abort},
+		{current.Exit, dest.HandlerOn.Exit},
+		{current.Wait, dest.HandlerOn.Wait},
+	} {
+		authored, effective := pair[0], pair[1]
+		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		raw, ok := authored.ExecutorConfig.Config["skills"]
+		if !ok {
+			continue
+		}
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err == nil && len(skills) == 0 {
+			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)
+			effective.ExecutorConfig.Config["skills"] = raw
+		}
 	}
 	return dest.HandlerOn, nil
 }

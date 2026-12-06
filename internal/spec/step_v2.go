@@ -670,6 +670,13 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
+	if raw, ok := with["skills"]; ok {
+		// An explicit empty list must survive normalization so a child
+		// handler can clear inherited skills.
+		if _, err := ir.ParseHarnessSkills(raw); err != nil {
+			return ir.NewValidationError("with.skills", nil, err)
+		}
+	}
 	if files, ok := with["prompt_files"]; ok {
 		if _, hasPrompt := with["prompt"]; hasPrompt {
 			return ir.NewValidationError("with.prompt_files", files, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
