@@ -439,7 +439,7 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		p.prevTime = time.Now()
 
 		// Now process each queue
-		queueList, err := p.queueStore.QueueList(ctx)
+		queueList, err := p.listQueues(ctx)
 		if err != nil {
 			logger.Error(ctx, "Failed to get queue list", tag.Error(err))
 			continue
@@ -800,6 +800,22 @@ func (p *QueueProcessor) runEnded() {
 	case p.runEndCh <- struct{}{}:
 	default:
 	}
+}
+
+// ownQueueLister lists a project's own queues, leaving out those every
+// project shares.
+type ownQueueLister interface {
+	OwnQueueList(ctx context.Context) ([]string, error)
+}
+
+// listQueues lists the queues this processor processes. While the
+// supervisor admits the queues defined in config.yaml, it reads none of
+// their items.
+func (p *QueueProcessor) listQueues(ctx context.Context) ([]string, error) {
+	if lister, ok := p.queueStore.(ownQueueLister); ok && p.sharedElsewhere {
+		return lister.OwnQueueList(ctx)
+	}
+	return p.queueStore.QueueList(ctx)
 }
 
 // isGlobal reports whether queueName is defined in config.yaml.

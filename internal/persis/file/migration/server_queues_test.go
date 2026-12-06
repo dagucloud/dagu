@@ -115,3 +115,53 @@ func mustItems(t *testing.T, s *store.QueueStore) []queue.QueuedItemData {
 	require.NoError(t, err)
 	return items
 }
+
+// An attempt killed after it moved the default project's item of a run ID
+// a migrated project shares resumes by giving the next item of that run to
+// the migrated project, not to the default project again.
+func TestServerQueuesPlannerResumesSharedRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	cfg.Queues.Enabled = true
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	billing, err := registry.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	server := persisfile.NewServerStores(cfg)
+	for _, p := range []project.Project{def, billing} {
+		stores, err := persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+		require.NoError(t, err)
+		dag := &ir.DAG{Name: "etl"}
+		run, err := stores.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), "slot-1", persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, run.Open(ctx))
+		st := ir.InitialStatus(dag)
+		st.Status, st.DAGRunID = ir.Queued, "slot-1"
+		require.NoError(t, run.Write(ctx, st))
+		require.NoError(t, run.Close(ctx))
+	}
+	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	require.NoError(t, err)
+	local := store.NewQueueStore(persisfile.NewProjectBackend(paths).Collection(persis.CollectionQueue))
+	ref := ir.NewDAGRunRef("etl", "slot-1")
+	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
+	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
+
+	// The killed attempt moved the first item to the default project.
+	items, err := local.List(ctx, "shared")
+	require.NoError(t, err)
+	_, err = server.QueueStore.Restore(ctx, "shared", items[0], "")
+	require.NoError(t, err)
+	_, err = local.DeleteByItemIDs(ctx, "shared", []string{items[0].ID()})
+	require.NoError(t, err)
+
+	_, err = serverQueuesPlanner(cfg, func() error { return nil })(ctx)
+	require.NoError(t, err)
+	moved, err := server.QueueStore.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, moved, 2)
+	assert.Equal(t, "", moved[0].(queue.ProjectItem).ProjectID())
+	assert.Equal(t, billing.ID, moved[1].(queue.ProjectItem).ProjectID())
+}

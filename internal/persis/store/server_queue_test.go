@@ -154,3 +154,36 @@ func mustList(t *testing.T, s *store.QueueStore, name string) []queue.QueuedItem
 	require.NoError(t, err)
 	return items
 }
+
+// Adding a queue to config.yaml, or removing one, moves the project's
+// waiting runs to the store the queue now lives in, in their order.
+func TestServerQueueSettles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
+	local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "local")))
+	type settler interface {
+		SettleQueues(context.Context) (int, error)
+	}
+	before := server.ForProject("p1", local, []string{"gone"})
+	require.NoError(t, before.Enqueue(ctx, "gone", queue.QueuePriorityHigh, ir.NewDAGRunRef("a", "1")))
+	require.NoError(t, before.Enqueue(ctx, "added", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "1")))
+	require.NoError(t, before.Enqueue(ctx, "added", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "2")))
+
+	after := server.ForProject("p1", local, []string{"added"})
+	moved, err := after.(settler).SettleQueues(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, moved)
+
+	shared, err := server.List(ctx, "added")
+	require.NoError(t, err)
+	require.Len(t, shared, 2)
+	first, err := shared[0].Data()
+	require.NoError(t, err)
+	assert.Equal(t, "1", first.ID, "the moved runs keep their order")
+	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).ProjectID())
+	assert.Len(t, mustList(t, local, "gone"), 1, "a queue no longer in config.yaml is the project's own again")
+	gone, err := server.List(ctx, "gone")
+	require.NoError(t, err)
+	assert.Empty(t, gone)
+}

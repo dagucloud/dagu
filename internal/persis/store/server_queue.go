@@ -137,6 +137,13 @@ func admittedRecordID(name string, run queue.AdmittedRun) string {
 // project), keeping its place in line. It returns false when the item is
 // there already.
 func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.QueuedItemData, projectID string) (bool, error) {
+	return s.restore(ctx, name, item, projectID)
+}
+
+// restore puts item, read from another queue store, into the named queue
+// as a run of the project with the given ID, keeping its place in line. It
+// returns false when the item is there already.
+func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, projectID string) (bool, error) {
 	from, ok := item.(*queueItem)
 	if !ok || from.dataErr != nil {
 		return false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
@@ -348,6 +355,80 @@ func (v *projectQueues) ListByDAGName(ctx context.Context, name, dagName string)
 	}
 	items = slices.DeleteFunc(items, func(item *queueItem) bool { return item.dataErr != nil || item.dagRun.Name != dagName })
 	return queueItemsAsData(items), nil
+}
+
+// OwnQueueList lists the project's own queues with an item: those not
+// defined in config.yaml. It reads no shared item.
+func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
+	names, err := v.local.QueueList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(names, v.isShared), nil
+}
+
+// SettleQueues moves the project's items whose queue changed sides since
+// they were queued: those of a queue config.yaml now defines move from the
+// project's own store to the shared one, and those of a queue it no longer
+// defines move back. Each item keeps its place in line. It returns how
+// many items moved; an item that cannot be read stays and is logged.
+func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
+	moved := 0
+	for _, name := range slices.Sorted(maps.Keys(v.shared)) {
+		items, err := v.local.listQueue(ctx, name)
+		if err != nil {
+			return moved, err
+		}
+		for _, item := range items {
+			ok, err := v.moveItem(ctx, name, item, v.local, v.server.QueueStore, v.project)
+			if err != nil {
+				return moved, err
+			}
+			if ok {
+				moved++
+			}
+		}
+	}
+	names, err := v.server.QueueList(ctx)
+	if err != nil {
+		return moved, err
+	}
+	for _, name := range names {
+		if v.isShared(name) {
+			continue
+		}
+		items, err := v.items(ctx, name)
+		if err != nil {
+			return moved, err
+		}
+		for _, item := range items {
+			ok, err := v.moveItem(ctx, name, item, v.server.QueueStore, v.local, "")
+			if err != nil {
+				return moved, err
+			}
+			if ok {
+				moved++
+			}
+		}
+	}
+	return moved, nil
+}
+
+// moveItem moves item of the named queue from one store to another, where
+// it records project. An unreadable item stays where it is.
+func (v *projectQueues) moveItem(ctx context.Context, name string, item *queueItem, from, to *QueueStore, project string) (bool, error) {
+	if item.dataErr != nil {
+		logger.Warn(ctx, "Left an unreadable queue item where it is; it will not run. Remove it, and queue the run again if it is still wanted",
+			tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
+		return false, nil
+	}
+	if _, err := to.restore(ctx, name, item, project); err != nil {
+		return false, fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, err)
+	}
+	if _, err := from.DeleteByItemIDs(ctx, name, []string{item.id}); err != nil {
+		return false, fmt.Errorf("queue store: remove moved item %s of queue %s: %w", item.id, name, err)
+	}
+	return true, nil
 }
 
 // QueueList lists the local queues with an item, and the shared ones with

@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
 // serverQueuesPlanner returns the planner that moves the items of the
@@ -130,7 +131,24 @@ func moveServerQueue(
 	if err != nil {
 		return err
 	}
+	// The items an earlier, killed attempt moved count as given, so a
+	// resumed attempt gives a shared run's next item to the next project.
 	given := make(map[ir.DAGRunRef]map[string]bool)
+	moved, err := server.List(ctx, name)
+	if err != nil {
+		return err
+	}
+	for _, item := range moved {
+		ref, err := item.Data()
+		p, ok := item.(queue.ProjectItem)
+		if err != nil || !ok {
+			continue
+		}
+		if given[*ref] == nil {
+			given[*ref] = make(map[string]bool)
+		}
+		given[*ref][p.ProjectID()] = true
+	}
 	for _, item := range items {
 		file := filepath.Join(from.queueDir, name, item.ID()+".json")
 		ref, err := item.Data()

@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
@@ -26,6 +27,7 @@ import (
 type serverQueueProject struct {
 	id        string
 	runs      *persis.DAGRunRepository
+	procs     *persis.ProcRepository
 	processor *QueueProcessor
 }
 
@@ -61,11 +63,12 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 		dir := filepath.Join(root, "project-"+id)
 		runs := testutil.NewFileDAGRunRepository(filepath.Join(dir, "runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 		view := f.server.ForProject(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
-		processor := NewQueueProcessor(view, runs, newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil),
+		procs := newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil)
+		processor := NewQueueProcessor(view, runs, procs,
 			localDAGExecutor(unlaunchableExecutable(t)), queues,
 			WithBackoffConfig(BackoffConfig{InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, MaxRetries: 2}))
 		processor.sharedElsewhere = true
-		f.projects[id] = &serverQueueProject{id: id, runs: runs, processor: processor}
+		f.projects[id] = &serverQueueProject{id: id, runs: runs, procs: procs, processor: processor}
 	}
 	f.supervisor = NewQueueProcessor(f.server, nil, nil, nil, queues)
 	f.supervisor.server = &serverAdmission{store: f.server, processorOf: func(id string) (*QueueProcessor, unitPresence) {
@@ -167,4 +170,31 @@ func TestServerQueueAdmitsOldestFirst(t *testing.T) {
 	assert.Equal(t, ir.Failed, f.status(refs[0].project, refs[0].ref))
 	assert.Equal(t, ir.Failed, f.status(refs[1].project, refs[1].ref))
 	assert.Equal(t, ir.Queued, f.status(refs[2].project, refs[2].ref), "the third run waits beyond the limit")
+}
+
+// A run that an earlier scheduler launched keeps its slot while its
+// process lives, though its status still reads queued, so a takeover never
+// admits a second run past the limit.
+func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
+	t.Parallel()
+	f := newServerQueueFixture(t, 1)
+	launching := f.writeRun("weather", "run-1", ir.Queued)
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: launching})
+	require.NoError(t, err)
+	require.True(t, ok)
+	handle, err := f.projects["weather"].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: launching.Name, DAGRunID: launching.ID, AttemptID: "attempt-1",
+		RootName: launching.Name, RootDAGRunID: launching.ID,
+	})
+	require.NoError(t, err)
+	waiting := f.writeRun("", "run-2", ir.Queued)
+	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Queued, f.status("", waiting), "the launching run holds the only slot")
+	require.Len(t, f.admitted(), 1)
+
+	require.NoError(t, handle.Stop(f.ctx))
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Equal(t, ir.Failed, f.status("", waiting), "the slot frees once the process is gone")
 }

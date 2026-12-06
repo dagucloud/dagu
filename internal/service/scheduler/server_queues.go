@@ -150,10 +150,18 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	case ir.Running:
 		return false
 	case ir.Queued:
-		// Handed to a worker, the run stays queued until a worker starts
-		// it; queued again without either, it waits for a new admission.
+		// A run handed to a worker stays queued until a worker starts it,
+		// and one an earlier scheduler launched here until its process
+		// writes its first status. Queued again with neither, it waits for
+		// a new admission.
 		d := processor.newQueueDispatcher()
-		pending, err := d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
+		pending, err := false, error(nil)
+		if processor.procRepository != nil {
+			pending, err = processor.procRepository.IsRunAlive(ctx, queueName, run.DAGRun)
+		}
+		if err == nil && !pending {
+			pending, err = d.hasOutstandingDispatchReservation(ctx, run.DAGRun)
+		}
 		if err == nil && !pending {
 			pending, err = d.hasFreshDistributedLease(ctx, queueName, run.DAGRun, attempt, status)
 		}
@@ -515,6 +523,30 @@ func (q *serverQueues) stop(ctx context.Context) {
 	q.started = false
 	q.processor.Stop()
 	q.watcher.Stop(ctx)
+}
+
+// queueSettler moves a project's queued items to the store their queue now
+// lives in.
+type queueSettler interface {
+	SettleQueues(ctx context.Context) (int, error)
+}
+
+// settleQueues moves the items of the scheduler's project whose queue was
+// added to or removed from config.yaml since they were queued, so none is
+// left where no processor reads it.
+func (s *Scheduler) settleQueues(ctx context.Context) {
+	settler, ok := s.queueStore.(queueSettler)
+	if !ok {
+		return
+	}
+	moved, err := settler.SettleQueues(ctx)
+	if err != nil {
+		logger.Error(ctx, "Failed to move queued runs whose queue was added to or removed from config.yaml; they stay queued and are moved at the next start",
+			tag.Error(err))
+	}
+	if moved > 0 {
+		logger.Info(ctx, "Moved queued runs whose queue was added to or removed from config.yaml", tag.Count(moved))
+	}
 }
 
 // itemProject returns the ID of the project of an item of the server store.

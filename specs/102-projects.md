@@ -910,6 +910,9 @@ Rules:
   how to free it.
 - Every other queue belongs to a project. Two projects that use a queue of
   the same name have two queues, each with its own limit.
+- When a queue is added to `config.yaml` or removed from it, the runs that
+  wait in it keep their order and move to where the queue now lives when
+  the scheduler next starts.
 - A queue page for a queue defined in `config.yaml` lists the runs of the
   projects the user can see. It counts the runs of the other projects
   without naming their projects or DAGs.
