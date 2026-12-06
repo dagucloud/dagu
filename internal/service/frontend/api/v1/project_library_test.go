@@ -100,6 +100,12 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	resp := projectGet(t, server, adminToken, "/api/v1/dags/etl?project=infra&library=maybe")
 	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 
+	// A remote node may not keep library runs apart, so library never
+	// reaches one.
+	resp = projectGet(t, server, adminToken, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true&remoteNode=other")
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "not served through remote nodes")
+
 	viewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
 	resp = projectGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true")

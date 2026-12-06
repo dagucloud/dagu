@@ -6,10 +6,12 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
@@ -72,8 +74,7 @@ func (a *API) searchesAllProjects(ctx context.Context) bool {
 
 // searchProjects returns up to limit results of search in the projects the
 // caller can see, from cursor on. scope names the query and filters, so a
-// cursor resumes only the search that made it. A project whose API cannot
-// be served, or whose search fails, is left out of the results.
+// cursor resumes only the search that made it.
 func searchProjects[T any](
 	ctx context.Context,
 	a *API,
@@ -195,9 +196,10 @@ func searchProjectBatch[T any](
 	return pages, nil
 }
 
-// searchProject searches the project of access. It returns an empty page
-// when the project's API cannot be served or its search fails for a reason
-// other than the request, and the error of a request the search refuses.
+// searchProject searches the project of access. A project being deleted,
+// and one that serves no wiki to a wiki search, have no results. Any other
+// failure fails the search, naming the project, so a page never leaves out
+// a project the caller can see.
 func searchProject[T any](
 	ctx context.Context,
 	a *API,
@@ -206,20 +208,30 @@ func searchProject[T any](
 	limit int,
 	search projectSearch[T],
 ) (projectSearchPage[T], error) {
-	target, ok := a.projectAPIs(access.Project)
-	if !ok {
-		logger.Warn(ctx, "Skipped a project while searching: its stores are not open", tag.Name(access.Project.Name))
+	p := access.Project
+	if p.Deleting {
 		return projectSearchPage[T]{}, nil
+	}
+	target, ok := a.projectAPIs(p)
+	if !ok {
+		return projectSearchPage[T]{}, projectUnserved(p, p.Name)
 	}
 	ctx = context.WithValue(withProjectScope(ctx, access), allProjectsSearchKey{}, false)
 	page, err := search(ctx, target, cursor, limit)
 	var apiErr *Error
-	if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest {
-		return projectSearchPage[T]{}, err
-	}
-	if err != nil {
-		logger.Warn(ctx, "Skipped a project while searching", tag.Name(access.Project.Name), tag.Error(err))
+	switch {
+	case err == nil:
+		return page, nil
+	case errors.Is(err, errWikiStoreNotAvailable):
 		return projectSearchPage[T]{}, nil
+	case errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest:
+		return projectSearchPage[T]{}, err
+	default:
+		logger.Warn(ctx, "Failed to search a project", tag.Name(p.Name), tag.Error(err))
+		return projectSearchPage[T]{}, &Error{
+			HTTPStatus: http.StatusServiceUnavailable,
+			Code:       api.ErrorCodeInternalError,
+			Message:    fmt.Sprintf("project %s cannot be searched", p.Name),
+		}
 	}
-	return page, nil
 }
