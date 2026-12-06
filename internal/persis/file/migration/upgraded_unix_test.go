@@ -1,0 +1,54 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build !windows
+
+package migration
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A run directory that is a link to an empty directory, as a mounted volume
+// leaves on a fresh install, is no v2 state.
+func TestUpgradedFromV2EmptyLinkedDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	volume := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.Paths.DAGRunsDir), 0o750))
+	require.NoError(t, os.Symlink(volume, cfg.Paths.DAGRunsDir))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	upgraded, err := UpgradedFromV2(cfg)
+	require.NoError(t, err)
+	assert.False(t, upgraded)
+}
+
+// A directory of v2 logs that cannot be read does not stop the migration,
+// which moves it by rename.
+func TestRunMovesUnreadableV2Directory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permissions")
+	}
+	root := t.TempDir()
+	cfg := v2Install(root)
+	locked := filepath.Join(cfg.Paths.LogDir, "etl", "locked")
+	writeFile(t, filepath.Join(locked, "run.log"))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "projects", "default", "logs", "etl", "locked"), 0o750)
+	})
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	assert.NoDirExists(t, filepath.Join(cfg.Paths.LogDir, "etl"))
+}

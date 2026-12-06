@@ -753,25 +753,45 @@ func (m *Migrator) heldV2State(plan planFile) (bool, error) {
 var errFileFound = errors.New("file found")
 
 // holdsFile reports whether path is a file, or a directory with a file
-// somewhere under it.
+// somewhere under it. A link counts as what it leads to. A directory that
+// cannot be read, or a dangling link, counts as holding nothing, so the
+// check never stops a migration that would move them.
 func holdsFile(path string) (bool, error) {
-	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+	return holdsFileIn(path, make(map[string]bool))
+}
+
+func holdsFileIn(path string, visited map[string]bool) (bool, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, nil
+	}
+	if visited[real] {
+		return false, nil
+	}
+	visited[real] = true
+	found := false
+	err = filepath.WalkDir(real, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
-		if !entry.IsDir() {
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+			if found, err = holdsFileIn(current, visited); err != nil || found {
+				return errFileFound
+			}
+		case !entry.IsDir():
+			found = true
 			return errFileFound
 		}
 		return nil
 	})
-	switch {
-	case errors.Is(err, errFileFound):
-		return true, nil
-	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
-	default:
-		return false, err
+	if errors.Is(err, errFileFound) {
+		return found, nil
 	}
+	return false, nil
 }
 
 // UpgradedFromV2 reports whether the data directory of cfg was migrated
