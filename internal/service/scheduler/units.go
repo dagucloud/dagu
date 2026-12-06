@@ -49,6 +49,7 @@ type scope struct {
 	// project names the project, or is "" for the default project, which
 	// child processes address unless told otherwise.
 	project                string
+	projectID              string // The project's ID, or "" for the default project
 	dagsDir                string
 	logDir                 string
 	artifactDir            string
@@ -75,6 +76,7 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 	baseConfig, workspaceDir := stores.BaseConfig()
 	return scope{
 		project:                p.Name,
+		projectID:              p.ID,
 		dagsDir:                stores.Paths.DAGsDir,
 		logDir:                 stores.Paths.LogDir,
 		artifactDir:            stores.Paths.ArtifactDir,

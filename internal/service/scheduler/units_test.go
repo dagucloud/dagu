@@ -853,10 +853,10 @@ func (h stopHook) Cleanup(context.Context) error {
 	return nil
 }
 
-// A unit sends no run to a worker, so its queue scan reads no distributed
-// state, while its restart scanner still sees an attempt of its project
-// that the coordinator holds for a worker and does not fail the run.
-func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
+// A unit's queues count the tasks of its project's runs that wait for a
+// worker, and its restart scanner sees an attempt of its project that the
+// coordinator holds for a worker and does not fail the run.
+func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -894,9 +894,10 @@ func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
 	}, false)
 	require.NoError(t, err)
 
-	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
-	assert.Nil(t, unit.queueProcessor.dispatchAdmissionStore)
-	assert.Nil(t, unit.queueProcessor.dagRunLeaseStore)
+	outstanding, err := unit.queueProcessor.newQueueDispatcher().countOutstandingDispatchReservations(ctx, "service")
+	require.NoError(t, err)
+	assert.Equal(t, 1, outstanding)
+	require.NotNil(t, unit.queueProcessor.dispatchAdmissionStore)
 	require.NotNil(t, unit.restartScanner.cfg.IsDispatchPending)
 	pending, err := unit.restartScanner.cfg.IsDispatchPending(ctx, status)
 	require.NoError(t, err)
