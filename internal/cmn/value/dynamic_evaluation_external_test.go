@@ -5,6 +5,8 @@ package value_test
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -148,4 +150,105 @@ func TestResolverWithoutCommandSubstitutionPreservesDynamicEvalCommands(t *testi
 	got, err := resolver.String(context.Background(), "`printf one` and $(printf two)", value.ConditionEvalField("steps[0].preconditions[0].eval"))
 	require.NoError(t, err)
 	assert.Equal(t, "`printf one` and $(printf two)", got)
+}
+
+func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	tmpDir := t.TempDir()
+	backtickMarker := filepath.Join(tmpDir, "backtick.marker")
+	subshellMarker := filepath.Join(tmpDir, "subshell.marker")
+	backtickPayload := fmt.Sprintf("`touch %q`", backtickMarker)
+	subshellPayload := fmt.Sprintf("$(touch %q)", subshellMarker)
+	dataJSON := fmt.Sprintf(`{"cmd":%q}`, backtickPayload)
+	stepOut := subshellPayload
+
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("WEBHOOK_PAYLOAD", backtickPayload, value.EnvSourceDAGEnv).
+		WithEntry("SUBSHELL_PAYLOAD", subshellPayload, value.EnvSourceDAGEnv).
+		WithEntry("DATA", dataJSON, value.EnvSourceDAGEnv).
+		WithEntry("GREETING", "hello", value.EnvSourceDAGEnv)
+
+	resolver := value.NewResolver(
+		value.StaticScope{
+			Params: value.Values{"greeting": "hi"},
+		},
+		value.RuntimeScope{
+			Params: value.Values{"greeting": "hi"},
+			Env:    scope,
+			Steps: map[string]value.StepInfo{
+				"step1": {Stdout: stepOut},
+			},
+		},
+	)
+
+	cases := []struct {
+		name  string
+		raw   string
+		field value.Field
+		want  string
+	}{
+		{
+			name:  "condition eval unbraced backtick payload",
+			raw:   "$WEBHOOK_PAYLOAD",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "condition eval braced subshell payload",
+			raw:   "${SUBSHELL_PAYLOAD}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "dynamic param eval unbraced and braced payloads",
+			raw:   "$WEBHOOK_PAYLOAD:${WEBHOOK_PAYLOAD}",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload + ":" + backtickPayload,
+		},
+		{
+			name:  "quoted reference payload in eval",
+			raw:   `{"body":"${WEBHOOK_PAYLOAD}"}`,
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  fmt.Sprintf(`{"body":%q}`, backtickPayload),
+		},
+		{
+			name:  "json path reference in eval",
+			raw:   "${DATA.cmd} $DATA.cmd",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload + " " + backtickPayload,
+		},
+		{
+			name:  "step stdout reference in eval",
+			raw:   "${step1.stdout}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command runs while expanded payload stays data",
+			raw:   "`printf ok` $WEBHOOK_PAYLOAD ${params.greeting}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  "ok " + backtickPayload + " hi",
+		},
+		{
+			name:  "authored command still receives safe variable value",
+			raw:   "`printf '%s' $GREETING`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  "hello",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolver.String(context.Background(), tc.raw, tc.field)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	assert.NoFileExists(t, backtickMarker)
+	assert.NoFileExists(t, subshellMarker)
 }
