@@ -350,7 +350,9 @@ func TestProjectParam_GitSyncSettings(t *testing.T) {
 
 	for _, dir := range []string{server.Config.Paths.DataDir, server.Config.Paths.DAGsDir} {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
+			// A lock file holds no data, and Windows refuses to read one
+			// while the server holds its lock.
+			if err != nil || entry.IsDir() || filepath.Ext(path) == ".flock" {
 				return err
 			}
 			data, err := os.ReadFile(path) // #nosec G304 -- the test server's own files.
