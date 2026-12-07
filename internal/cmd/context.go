@@ -75,7 +75,7 @@ type Context struct {
 	event        *eventstore.Service
 	// connectionEvents records connection status changes, which are
 	// server-wide, in the default project's store, where the server reads
-	// them. It is nil when they go to event.
+	// them. It is nil when that store is off or cannot open.
 	connectionEvents *eventstore.Service
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
@@ -150,7 +150,7 @@ func (c *Context) withEvent(service *eventstore.Service) *Context {
 	clone := *c
 	clone.event = service
 	// Every event, connection changes included, goes to service.
-	clone.connectionEvents = nil
+	clone.connectionEvents = service
 	if service != nil {
 		clone.Context = eventstore.WithContext(clone.Context, service, eventstore.Source{
 			Service:  eventSourceServiceForCommand(clone.Command.Name()),
