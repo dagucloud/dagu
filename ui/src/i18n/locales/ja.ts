@@ -2881,7 +2881,22 @@ export const baseJapanese = {
     'すべての報告には、ライセンスのチェックインと同じく、このサーバーを識別・認証する情報（プロトコルバージョン、ライセンス ID、サーバー ID、ハートビートのシークレット）と、送信時に選択されている報告内容も含まれます。実行状況を報告する場合は、報告の位置を示すカーソルと、イベントが失われたときはその開始時刻も含まれます。報告をオフにすると、このサーバーを識別・認証する情報と、選択された「オフ」だけを含む最後の報告を 1 回送信し、Dagu Console で監視がオフと表示されるようにします。',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '送信しないもの: ログ全体、出力、パラメータ、環境変数、ステップのコマンド、DAG の YAML、スケジュールの式、ワークフローのシークレットの値。',
-  'Health and run status (recommended)': 'ヘルスと実行状況（推奨）',
+  Recommended: '推奨',
+  'Get emailed when the server stops reporting.':
+    'サーバーからの報告が止まったときにメールが届きます。',
+  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
+    'Dagu のバージョン、OS、スケジューラーの状態を送信します。DAG 名やステップ名は送信しません。',
+  'Also get failure emails, run history, and trends.':
+    'さらに、ワークフロー失敗時のメール、実行履歴、傾向を利用できます。',
+  'Also sends DAG and step names, run statuses, and timings.':
+    'さらに、DAG 名とステップ名、実行の状態と時刻を送信します。',
+  'Also see why each run failed.': 'さらに、各実行の失敗理由を確認できます。',
+  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
+    'さらに、失敗したステップのエラーメッセージを送信します。ホスト名、パス、出力された内容が含まれることがあります。マスクされるのはワークフローのシークレットの値だけです。',
+  Health: 'ヘルス',
+  'Run status': '実行状況',
+  'Error messages': 'エラーメッセージ',
+  'Exactly what is sent': '送信内容の詳細',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":

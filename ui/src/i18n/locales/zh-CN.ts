@@ -2773,7 +2773,22 @@ export const baseChinese = {
     '每次报告还会像许可证签到一样，携带识别和验证此服务器的信息：协议版本、许可证 ID、服务器 ID 和心跳密钥，以及发送时所选的报告内容。报告运行状态时，还会携带报告器的游标；如有事件丢失，还会携带事件开始丢失的时间。关闭报告时，会再发送最后一次报告，仅携带识别和验证此服务器的信息以及所选的“关闭”，以便 Dagu Console 显示监控已关闭。',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '从不发送：完整日志、输出、参数、环境变量、步骤命令、DAG YAML、计划表达式以及工作流密钥的值。',
-  'Health and run status (recommended)': '健康状态和运行状态（推荐）',
+  Recommended: '推荐',
+  'Get emailed when the server stops reporting.':
+    '服务器停止报告时向你发送电子邮件。',
+  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
+    '发送 Dagu 版本、操作系统和调度器状态，但不发送 DAG 名称或步骤名称。',
+  'Also get failure emails, run history, and trends.':
+    '还会提供工作流失败邮件、运行历史和趋势。',
+  'Also sends DAG and step names, run statuses, and timings.':
+    '还会发送 DAG 和步骤名称、运行状态和时间。',
+  'Also see why each run failed.': '还能查看每次运行失败的原因。',
+  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
+    '还会发送失败步骤的错误消息，其中可能包含主机、路径或打印的输出。只有工作流密钥的值会被遮蔽。',
+  Health: '健康状态',
+  'Run status': '运行状态',
+  'Error messages': '错误消息',
+  'Exactly what is sent': '具体发送的内容',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
     '发送“健康状态和运行状态”的全部内容，并附带每个失败运行的失败原因：最多 5 个失败步骤和处理程序的错误消息，或运行本身的错误消息，每条从末尾起最多 2 KB。步骤的错误消息末尾可能包含其 stderr 的最后几行，其中工作流密钥的值会被遮蔽。',

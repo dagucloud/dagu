@@ -2930,8 +2930,23 @@ export const baseFrench = {
     'Chaque rapport contient aussi ce qui identifie et authentifie ce serveur, comme lors de la vérification de sa licence\u00a0: la version du protocole, l’ID de licence, l’ID du serveur et le secret de heartbeat, ainsi que le choix sous lequel il a été envoyé. Avec le statut des exécutions, il contient aussi le curseur de l’émetteur et, si des événements ont été perdus, l’heure à partir de laquelle ils l’ont été. Désactiver les rapports envoie un dernier rapport qui ne contient que ce qui identifie et authentifie ce serveur et le choix «\u00a0Désactivé\u00a0», pour que Dagu Console affiche la supervision comme désactivée.',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Jamais envoyés\u00a0: journaux complets, sorties, paramètres, environnement, commandes des étapes, YAML des DAG, expressions de planification et valeurs des secrets des workflows.',
-  'Health and run status (recommended)':
-    'État de santé et statut des exécutions (recommandé)',
+  Recommended: 'Recommandé',
+  'Get emailed when the server stops reporting.':
+    'Recevez un e-mail quand le serveur cesse d’envoyer ses rapports.',
+  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
+    'Envoie la version de Dagu, le système d’exploitation et l’état du planificateur, mais aucun nom de DAG ou d’étape.',
+  'Also get failure emails, run history, and trends.':
+    'Ajoute les e-mails d’échec, l’historique des exécutions et les tendances.',
+  'Also sends DAG and step names, run statuses, and timings.':
+    'Envoie aussi les noms des DAG et des étapes, ainsi que les statuts et les horaires des exécutions.',
+  'Also see why each run failed.':
+    'Indique aussi pourquoi chaque exécution a échoué.',
+  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
+    'Envoie aussi les messages d’erreur des étapes en échec, qui peuvent contenir des hôtes, des chemins ou des sorties affichées. Seules les valeurs des secrets des workflows sont masquées.',
+  Health: 'État de santé',
+  'Run status': 'Statut des exécutions',
+  'Error messages': 'Messages d’erreur',
+  'Exactly what is sent': 'Ce qui est envoyé exactement',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":

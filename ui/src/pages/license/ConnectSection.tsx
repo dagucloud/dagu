@@ -8,7 +8,6 @@ import {
   LicenseMonitoringLevel,
 } from '@/api/v1/schema';
 import {
-  neverSent,
   ReportingChoices,
   type ReportingLevel,
 } from '@/components/MonitoringDialog';
@@ -143,7 +142,7 @@ export function ConnectSection({
     return (
       <section
         id="monitoring"
-        className="card-obsidian p-4 space-y-3 scroll-mt-4"
+        className="@container card-obsidian p-4 space-y-3 scroll-mt-4"
         aria-labelledby="license-free-monitoring"
       >
         <div className="space-y-1">
@@ -183,15 +182,12 @@ export function ConnectSection({
             </p>
           </div>
         ) : (
-          <>
-            <ReportingChoices
-              selected={report}
-              onSelect={setReport}
-              disabled={disabled || starting}
-              className="sm:grid sm:grid-cols-2 sm:gap-2 sm:space-y-0"
-            />
-            <p className="text-xs text-muted-foreground">{ts(neverSent)}</p>
-          </>
+          <ReportingChoices
+            selected={report}
+            onSelect={setReport}
+            disabled={disabled || starting}
+            className="@3xl:grid @3xl:grid-cols-3 @3xl:gap-2 @3xl:space-y-0"
+          />
         )}
         {accessConfigured ? (
           <div className="space-y-1">

@@ -2851,7 +2851,22 @@ export const baseEnglish = {
     'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.',
-  'Health and run status (recommended)': 'Health and run status (recommended)',
+  Recommended: 'Recommended',
+  'Get emailed when the server stops reporting.':
+    'Get emailed when the server stops reporting.',
+  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
+    'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.',
+  'Also get failure emails, run history, and trends.':
+    'Also get failure emails, run history, and trends.',
+  'Also sends DAG and step names, run statuses, and timings.':
+    'Also sends DAG and step names, run statuses, and timings.',
+  'Also see why each run failed.': 'Also see why each run failed.',
+  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
+    'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.',
+  Health: 'Health',
+  'Run status': 'Run status',
+  'Error messages': 'Error messages',
+  'Exactly what is sent': 'Exactly what is sent',
   'Health, run status, and error messages':
     'Health, run status, and error messages',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":

@@ -1009,7 +1009,7 @@ describe('LicensePage', () => {
       );
       expect(
         within(offer()).getByRole('radio', {
-          name: 'Health and run status (recommended)',
+          name: 'Health and run status Recommended',
         })
       ).toBeChecked();
       await userEvent.click(
@@ -1415,21 +1415,35 @@ describe('LicensePage', () => {
       });
       const health = within(dialog).getByRole('radio', { name: 'Health only' });
       const runs = within(dialog).getByRole('radio', {
-        name: 'Health and run status (recommended)',
+        name: 'Health and run status Recommended',
       });
       const errors = within(dialog).getByRole('radio', {
         name: 'Health, run status, and error messages',
       });
       expect(runs).toBeChecked();
-      expect(errors).toHaveAccessibleDescription(
-        "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked."
-      );
       expect(health).toHaveAccessibleDescription(
-        "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is."
+        'Get emailed when the server stops reporting. Sends the Dagu version, OS, and scheduler state, but no DAG or step names.'
       );
       expect(runs).toHaveAccessibleDescription(
-        "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs."
+        'Also get failure emails, run history, and trends. Also sends DAG and step names, run statuses, and timings.'
       );
+      expect(errors).toHaveAccessibleDescription(
+        'Also see why each run failed. Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.'
+      );
+
+      // The field list covers the selected level and the levels below it.
+      await userEvent.click(within(dialog).getByText('Exactly what is sent'));
+      const sections = () =>
+        within(dialog)
+          .getAllByRole('term')
+          .map((term) => term.textContent);
+      expect(sections()).toEqual(['Health', 'Run status']);
+      expect(
+        within(dialog).getByText(/^Sends the Dagu version, OS, architecture/)
+      ).toBeVisible();
+      await userEvent.click(errors);
+      expect(sections()).toEqual(['Health', 'Run status', 'Error messages']);
+
       expect(dialog).toHaveTextContent(
         'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
       );
