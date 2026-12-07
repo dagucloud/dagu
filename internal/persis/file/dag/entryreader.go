@@ -374,6 +374,11 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 	}
 
 	for {
+		// Select picks among ready cases at random, so a stop that comes
+		// with other work ready lets at most the one picked run.
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-er.quit:
 			return
@@ -754,22 +759,31 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	rewatch := er.rewatch
 	er.rewatch = false
 	resolved := resolveDirs(dirs)
-	for _, dir := range dirs {
-		// A canceled refresh changes no more watches, and the next refresh
-		// adds them all again.
-		if ctx.Err() != nil {
-			er.rewatch = true
-			return
+	// A canceled refresh, as when the reader stops, changes no more
+	// watches, and the next refresh adds them all again.
+	canceled := func() bool {
+		if ctx.Err() == nil {
+			return false
 		}
+		er.rewatch = true
+		return true
+	}
+	for _, dir := range dirs {
 		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
 			if was == resolved[dir] {
 				continue
+			}
+			if canceled() {
+				return
 			}
 			// The path resolves elsewhere now, through a symlink on it,
 			// and a watch stays on the directory it resolved to, so it is
 			// watched afresh.
 			_ = er.watcher.Remove(dir)
 			delete(er.watchedDirs, dir)
+		}
+		if canceled() {
+			return
 		}
 		started := time.Now()
 		if err := er.watcher.Add(dir); err != nil {
@@ -791,8 +805,7 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		if _, exists := next[dir]; exists {
 			continue
 		}
-		// The next refresh removes the watches a canceled one left.
-		if ctx.Err() != nil {
+		if canceled() {
 			return
 		}
 		_ = er.watcher.Remove(dir)
