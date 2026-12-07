@@ -75,8 +75,10 @@ type Service interface {
 
 	// Release hands paths, relative to the repository's root, to another
 	// sync. It refuses with ErrPathPullPending while the configured path
-	// waits for a pull, and with an *UnpublishedEditsError when an item
-	// under them has local edits not yet published. Otherwise it runs commit,
+	// waits for a pull, with a *ValidationError when a path names a synced
+	// file in another case than the repository spells it, and with an
+	// *UnpublishedEditsError when an item under them has local edits not
+	// yet published. Otherwise it runs commit,
 	// after which the service leaves the paths out, then removes the local
 	// files of the items under them that it synced, stops tracking those
 	// items, and returns their IDs. Files it never synced stay. A file it
@@ -278,6 +280,18 @@ func (s *serviceImpl) isExcluded(relPath string) bool {
 // caller holds mu and the paths.
 func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
 	return repoPathUnder(repoPath, s.excludedNow)
+}
+
+// repoPathUnderAsSpelled reports whether repoPath, a path relative to the
+// repository's root, is or lies under one of dirs, clean paths of the same
+// kind, spelled in the same case.
+func repoPathUnderAsSpelled(repoPath string, dirs []string) bool {
+	for _, dir := range dirs {
+		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // repoPathUnder reports whether repoPath, a path relative to the
@@ -2581,8 +2595,23 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 	var handed, edited []string
 	for itemID, itemState := range state.Items {
 		file := itemID + s.syncItemFileExtension(itemID, itemState)
-		if itemState.Status == StatusUntracked || !repoPathUnder(path.Join(cleanRepoPath(s.cfg.Path), file), paths) {
+		repoPath := path.Join(cleanRepoPath(s.cfg.Path), file)
+		if itemState.Status == StatusUntracked || !repoPathUnder(repoPath, paths) {
 			continue
+		}
+		// The service leaves the paths out in any case, but the other
+		// sync reads them as Git spells them: a path spelled otherwise
+		// would leave the files in neither sync.
+		if !repoPathUnderAsSpelled(repoPath, paths) {
+			given := ""
+			for _, dir := range paths {
+				if repoPathUnder(repoPath, []string{dir}) {
+					given = dir
+				}
+			}
+			return nil, &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"%q names %q in another case than the repository spells it; give the path as the repository spells it",
+				given, repoPath)}
 		}
 		// Only the content tells an unpublished edit: one undone since
 		// leaves the item clean, whatever its status says.

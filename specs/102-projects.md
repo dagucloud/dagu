@@ -1095,7 +1095,9 @@ Rules:
   under the path has edits not yet published. The error names each file
   and says to publish or discard the edits, then save. It is also refused
   with `409` while a change of `git_sync`'s own path waits for a pull,
-  since which copies lie under the path is not known until then.
+  since which copies lie under the path is not known until then, and with
+  `400` when the path names files `git_sync` syncs in another case than
+  the repository spells them, since the project's pull would read none.
 - A copy that cannot be removed does not undo the save. The response
   answers `200` with a warning that names the file and says to delete it
   or retry. The server logs it, and `git_sync`'s sync status reports it as
@@ -1623,6 +1625,8 @@ changes nothing, when:
   so the path reads the same on every server;
 - its path or inventory file lies in a `.git` folder, in any case, where
   a clone keeps Git's own files;
+- its path or inventory file names files that `git_sync` syncs in another
+  case than the repository spells them;
 - its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
   `git_sync` syncs for the default project from the same repository;
 - its repository is `git_sync`'s named with another host name or port,
