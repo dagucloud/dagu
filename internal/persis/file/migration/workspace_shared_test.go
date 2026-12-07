@@ -82,27 +82,37 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 		readAttention(t, in))
 }
 
-// A name whose runs the run store keeps with another project's name, as
-// report.yaml with report, splits them as a name that DAGs of two projects
-// share.
-func TestRunSplitsSharedRunDirectory(t *testing.T) {
+// A workspace DAG takes only the runs labelled with its workspace from a
+// run directory it shares with a default DAG: one whose name the run store
+// keeps with its own, as report.yaml with report, or one whose file does
+// not build.
+func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 	t.Parallel()
-	in := newWorkspaceInstall(t)
-	in.writeFile(t, "dags/report.yaml", "steps:\n  - run: echo default\n")
-	in.writeFile(t, "dags/billing-report.yaml", "name: report.yaml\nlabels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
-	runs := filepath.Join(in.root, "data", "dag-runs")
-	billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
-	defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+	for name, files := range map[string]struct{ defaultDAG, billingName string }{
+		"SharedRunDirectory": {"steps:\n  - run: echo default\n", "report.yaml"},
+		"BrokenDefaultFile":  {"timeout_sec: abc\nsteps:\n  - run: echo default\n", "report"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newWorkspaceInstall(t)
+			in.writeFile(t, "dags/report.yaml", files.defaultDAG)
+			in.writeFile(t, "dags/billing-report.yaml", "name: "+files.billingName+
+				"\nlabels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
+			runs := filepath.Join(in.root, "data", "dag-runs")
+			billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
+			defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
 
-	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
-	runDir := func(project, run string) string {
-		return filepath.Join(state, project, "runs", "report", "dag-runs", "2026", "01", "02", run)
+			state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+			runDir := func(project, run string) string {
+				return filepath.Join(state, project, "runs", "report", "dag-runs", "2026", "01", "02", run)
+			}
+			assert.DirExists(t, runDir("billing", billingRun))
+			assert.DirExists(t, runDir("default", defaultRun))
+			assert.NoDirExists(t, runDir("billing", defaultRun))
+		})
 	}
-	assert.DirExists(t, runDir("billing", billingRun))
-	assert.DirExists(t, runDir("default", defaultRun))
-	assert.NoDirExists(t, runDir("billing", defaultRun))
 }
 
 // Files of one name in two projects, which recursive discovery finds, keep

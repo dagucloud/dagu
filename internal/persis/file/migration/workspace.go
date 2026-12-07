@@ -325,8 +325,7 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 
 // scanDAGs returns the DAG files in paths.dags_dir, each with the workspace
 // of workspaces whose label its first document carries. A file that fails
-// to load is placed by its label read as YAML alone, and is left out when
-// it has none.
+// to load is placed by its label read as YAML alone.
 func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]scannedDAG, error) {
 	if cfg.Paths.DAGsDir == "" {
 		return nil, nil
@@ -360,12 +359,9 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
 			// from: a workspace's file runs in place as its project's,
-			// and any other label is recorded. It also owns its runs in
-			// the default project as any other DAG there does.
+			// and any other label is recorded. Labelled or not, it owns
+			// its name's runs as any other DAG does.
 			raw := readRawDAG(file.ResolvedPath)
-			if raw.label == "" {
-				continue
-			}
 			// A name the loader rejects, as one with a path separator,
 			// keys no state; the file's name does, as when it has none.
 			name := raw.name
