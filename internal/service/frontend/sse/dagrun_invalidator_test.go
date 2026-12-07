@@ -751,3 +751,34 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	}, 2*time.Second, 50*time.Millisecond)
 	require.Positive(t, told.Load())
 }
+
+// The default project's run events start with the server, before any topic,
+// so a slow event store holds up no startup.
+func TestDefaultInvalidationStartsInBackground(t *testing.T) {
+	t.Parallel()
+
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	mux, _ := countingTopics(t, TopicTypeConnectionAttention)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store}), mux, nil, nil, nil, nil, time.Hour)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the start waited for the head of the event store")
+	}
+}
+
+// slowHeadStore is an event store whose head is read only once the context
+// of the read ends.
+type slowHeadStore struct{ *fileeventstore.Store }
+
+func (slowHeadStore) NotificationHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
+	<-ctx.Done()
+	return eventstore.DAGRunCursor{}, ctx.Err()
+}

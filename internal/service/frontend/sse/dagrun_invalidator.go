@@ -154,10 +154,19 @@ func StartDAGRunEventInvalidation(
 	if scope != "" {
 		wakes = runWakes{mux: mux, scope: scope, serviceWakes: newWakeLimiter(serviceWakeWindow)}
 	}
-	// The cursor starts before this returns, so an event recorded after a
-	// topic that the start serves read its first snapshot still wakes it.
-	cursor, headErr := service.NotificationHeadCursor(ctx)
-	bootstrapped := headErr == nil
+	// A project's cursor starts before this returns, so an event recorded
+	// after a topic that the start serves read its first snapshot still
+	// wakes it. The default project's starts with the server, before any
+	// topic, so its cursor starts in the background and slow storage holds
+	// up no startup.
+	var (
+		cursor       eventstore.DAGRunCursor
+		bootstrapped bool
+	)
+	if scope != "" {
+		head, err := service.NotificationHeadCursor(ctx)
+		cursor, bootstrapped = head, err == nil
+	}
 	// changed learns at once that the events are followed from the cursor,
 	// so its change feed starts there rather than at the first read.
 	started := func() {
