@@ -332,6 +332,22 @@ export function useWorkspaceWriteCheck(): (
   );
 }
 
+/**
+ * Whether the user can change saved views of a workspace. Views are kept for
+ * the whole server, so the role for the workspace decides, whatever the
+ * project.
+ */
+export function useCanManageViews(workspace?: string | null): boolean {
+  const { user } = useAuth();
+  const config = useConfig();
+  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!user) return false;
+  return roleAtLeast(
+    effectiveWorkspaceRole(user, workspace ?? ''),
+    UserRole.developer
+  );
+}
+
 export function useCanAccessGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();

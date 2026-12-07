@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import {
-  useCanWriteForWorkspace,
+  useCanManageViews,
   useWorkspaceWriteCheck,
 } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
@@ -291,7 +291,7 @@ function DAGsContent() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageWorkflowViews = useCanWriteForWorkspace(
+  const canManageWorkflowViews = useCanManageViews(
     workflowViewScope.workspace
   );
   const canWriteWorkspace = useWorkspaceWriteCheck();
