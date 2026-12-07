@@ -17,9 +17,9 @@ type RequestInit = {
 
 /**
  * Returns init with project in its query when the operation of method and
- * path takes project and init names none. A query whose project key is set
- * to undefined asks for no project. A null init, which skips a query, stays
- * null.
+ * path takes project and init names none. A query whose project is null
+ * asks for no project; the client leaves null out of the URL. A null init,
+ * which skips a query, stays null.
  */
 export function withProject<Init>(
   method: string,
@@ -32,7 +32,7 @@ export function withProject<Init>(
   }
   const current = (init ?? {}) as RequestInit;
   const query = (current.params?.query ?? {}) as Record<string, unknown>;
-  if (PROJECT_PARAM in query) {
+  if (query[PROJECT_PARAM] !== undefined) {
     return init;
   }
   return {
