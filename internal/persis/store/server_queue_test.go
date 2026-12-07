@@ -5,8 +5,10 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -234,17 +236,23 @@ func TestServerQueueReleaseKeepsNewerAdmission(t *testing.T) {
 	assert.Len(t, admitted, 1, "a late release keeps the newer admission")
 }
 
-// readLog records the IDs of the records a collection reads.
+// readLog records the IDs of the records a collection reads. A read of a
+// record whose ID contains failing, when set, fails.
 type readLog struct {
 	*file.Collection
-	mu   sync.Mutex
-	read []string
+	mu      sync.Mutex
+	read    []string
+	failing string
 }
 
 func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
 	c.mu.Lock()
 	c.read = append(c.read, id)
+	fail := c.failing != "" && strings.Contains(id, c.failing)
 	c.mu.Unlock()
+	if fail {
+		return nil, errors.New("permission denied")
+	}
 	return c.Collection.Get(ctx, id)
 }
 
@@ -370,10 +378,7 @@ func TestServerQueueReadSharedAfterDequeue(t *testing.T) {
 func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
-	data, err := persis.Encode(map[string]any{"version": 1, "revision": 1, "high": []string{}})
-	require.NoError(t, err)
-	now := time.Now()
-	require.NoError(t, f.col.Put(ctx, &persis.Record{ID: "shared/.queue-index", Data: data, CreatedAt: now, UpdatedAt: now}))
+	writeOlderIndex(t, f)
 
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)
@@ -381,4 +386,29 @@ func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen"}, runIDs(t, page.Items))
 	assert.Equal(t, 2, line.Hidden())
+}
+
+// An item that cannot be read while the index is built again stays in line,
+// so the queue's other runs can still start.
+func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	writeOlderIndex(t, f)
+	f.col.mu.Lock()
+	f.col.failing = "a-seen"
+	f.col.mu.Unlock()
+
+	items, err := f.server.List(ctx, "shared")
+	require.NoError(t, err)
+	assert.Len(t, items, 6)
+}
+
+// writeOlderIndex writes the index of the queue shared as an older process
+// writes it, naming no item's project.
+func writeOlderIndex(t *testing.T, f sharedQueueFixture) {
+	t.Helper()
+	data, err := persis.Encode(map[string]any{"version": 1, "revision": 1, "high": []string{}})
+	require.NoError(t, err)
+	now := time.Now()
+	require.NoError(t, f.col.Put(context.Background(), &persis.Record{ID: "shared/.queue-index", Data: data, CreatedAt: now, UpdatedAt: now}))
 }

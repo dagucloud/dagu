@@ -375,11 +375,7 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		project := ""
 		if s.projects {
 			var gone bool
-			project, gone, err = s.itemProject(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if gone {
+			if project, gone = s.itemProject(ctx, id); gone {
 				continue
 			}
 		}
@@ -390,23 +386,22 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 }
 
 // itemProject returns the ID of the project whose run the record queues,
-// and whether the record is gone. A corrupt record names no project, so it
-// counts as the default project's.
-func (s *QueueStore) itemProject(ctx context.Context, recordID string) (string, bool, error) {
+// and whether the record is gone. A record that cannot be read names no
+// project, so it counts as the default project's: the item stays in line,
+// as it does in a store that records no projects.
+func (s *QueueStore) itemProject(ctx context.Context, recordID string) (string, bool) {
 	rec, err := s.col.Get(ctx, recordID)
-	switch {
-	case errors.Is(err, persis.ErrNotFound):
-		return "", true, nil
-	case errors.Is(err, persis.ErrCorrupt):
-		return "", false, nil
-	case err != nil:
-		return "", false, err
+	if errors.Is(err, persis.ErrNotFound) {
+		return "", true
+	}
+	if err != nil {
+		return "", false
 	}
 	item, err := queueItemFromRecord(rec)
 	if err != nil {
-		return "", false, nil
+		return "", false
 	}
-	return item.project, false, nil
+	return item.project, false
 }
 
 func (s *QueueStore) saveQueueIndexLocked(
