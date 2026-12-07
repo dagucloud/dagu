@@ -200,7 +200,9 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 		line.heldRunIDs[run.ProjectID][run.DAGRun.ID] = struct{}{}
 	}
 	line.index = idx
-	line.positions, line.hidden = line.walk(ctx, idx)
+	if line.positions, line.hidden, err = line.walk(ctx, idx); err != nil {
+		return nil, err
+	}
 	return line, nil
 }
 
@@ -249,14 +251,15 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 // walk returns the index offsets of the visible projects' waiting items in
 // idx, and how many of the other projects' runs wait. It records in the
 // index the runs and projects it learns of items whose project the index
-// did not know, so later reads need not read those items.
-func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int) {
+// did not know, so later reads need not read those items, also when ctx
+// ends before it is done.
+func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int, err error) {
 	learned := make(map[string]projectRun)
 	defer func() {
 		if len(learned) > 0 {
 			l.store.mu.Lock()
 			defer l.store.mu.Unlock()
-			l.store.attributeQueueIndexItemsLocked(ctx, l.name, learned)
+			l.store.attributeQueueIndexItemsLocked(context.WithoutCancel(ctx), l.name, learned)
 		}
 	}()
 	for pos := range idx.total() {
@@ -267,6 +270,9 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		project, known := idx.projectAt(pos)
 		run, runKnown := idx.Runs[id]
 		if !known {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
 			owner, learnedOwner, gone := l.store.itemOwner(ctx, queueRecordID(l.name, id))
 			if gone {
 				continue
@@ -285,7 +291,7 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		}
 		positions = append(positions, int32(pos))
 	}
-	return positions, hidden
+	return positions, hidden, nil
 }
 
 // holdsSlot reports whether the item with the given ID, of the project,
@@ -348,8 +354,11 @@ func (l *sharedLine) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	l.index = idx
-	l.positions, _ = l.walk(ctx, idx)
+	positions, _, err := l.walk(ctx, idx)
+	if err != nil {
+		return err
+	}
+	l.index, l.positions = idx, positions
 	return nil
 }
 

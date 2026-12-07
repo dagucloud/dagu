@@ -29,9 +29,9 @@ type queueReadIndex struct {
 	// LowProjects give the project of each entry of High and Low, in
 	// order, so a reader tells one project's items from another's without
 	// reading them: 0 for the default project, n for Projects[n-1], and
-	// unknownProject for an item that could not be read or decoded when
-	// the index was built. Projects may name a project that has no item
-	// left.
+	// unknownProject for an item no reader has learned the project of:
+	// one added by a build, which reads no item, or one that cannot be
+	// read or decoded. Projects may name a project that has no item left.
 	Projects     []string `json:"projects,omitempty"`
 	HighProjects []int    `json:"highProjects,omitempty"`
 	LowProjects  []int    `json:"lowProjects,omitempty"`
@@ -95,9 +95,13 @@ func (idx *queueReadIndex) touch() {
 }
 
 // append adds the item that queues the run of the project with the given
-// ID, "" for the default project.
+// ID, "" for the default project. An entry of the item that a build added
+// without its project gets it.
 func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef) bool {
-	return idx.add(priority, itemID, project, dagRun, true)
+	if idx.add(priority, itemID, project, dagRun, true) {
+		return true
+	}
+	return idx.ProjectsRecorded && idx.attribute(itemID, project, dagRun)
 }
 
 // appendUnattributed adds an item whose project is not known.
@@ -455,18 +459,13 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 			continue
 		}
 		priority := queuePriorityFromItemID(itemID)
-		if !s.projects {
-			idx.append(priority, itemID, "", ir.DAGRunRef{})
-			continue
-		}
-		// An item that cannot be read or decoded now stays in line, its
-		// project left for a reader to learn.
-		switch owner, known, gone := s.itemOwner(ctx, id); {
-		case gone:
-		case known:
-			idx.append(priority, itemID, owner.project, owner.dagRun)
-		default:
+		// A build runs under the store's lock, so it reads no item: the
+		// reader of a shared queue's line learns each item's project, and
+		// records it in the index.
+		if s.projects {
 			idx.appendUnattributed(priority, itemID)
+		} else {
+			idx.append(priority, itemID, "", ir.DAGRunRef{})
 		}
 	}
 	idx.touch()

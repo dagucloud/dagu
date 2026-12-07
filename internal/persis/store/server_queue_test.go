@@ -658,6 +658,35 @@ func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 	assert.Equal(t, 2, line.Hidden())
 }
 
+// The items of an index built again are read as the line is read, outside
+// the store's lock, so the store's other operations go on meanwhile.
+func TestServerQueueReadsRebuiltItemsUnlocked(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	writeOlderIndex(t, f)
+	var enqueued atomic.Bool
+	f.col.afterGet = func(rec *persis.Record) {
+		if !strings.Contains(rec.ID, "item_") || !enqueued.CompareAndSwap(false, true) {
+			return
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- f.seen.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen"))
+		}()
+		select {
+		case err := <-done:
+			assert.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("an enqueue waited for the rebuilt index's items to be read")
+		}
+	}
+
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	require.True(t, enqueued.Load())
+	assert.Equal(t, 2, line.Hidden(), "c-default and e-other wait")
+}
+
 // An item that cannot be read while the index is built again stays in line,
 // so the queue's other runs can still start. Its project is learned once
 // it reads again, and kept, so later lines do not read it to learn it.
