@@ -358,13 +358,13 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 
 	srv := p.srv
 	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
-	stream, err := p.openAppStream(ctx, proj, stores)
+	stream, runEvents, err := p.openSources(ctx, proj, stores)
 	if err != nil {
 		cancel()
 		forget()
-		// A topic that file changes wake would never read again, so each
-		// topic ends with the reason rather than go stale.
-		go end(fmt.Errorf("live updates of project %q stopped: its files cannot be watched (%v); see the server log, then reopen the stream", proj.Name, err))
+		// A topic that file changes or run events wake would never read
+		// again, so each topic ends with the reason rather than go stale.
+		go end(fmt.Errorf("live updates of project %q stopped: %v; see the server log, then reopen the stream", proj.Name, err))
 		return nil
 	}
 	var wg sync.WaitGroup
@@ -378,8 +378,8 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 		})
 	}
 	stopRunEvents := func() {}
-	if srv.eventService != nil {
-		stopRunEvents = p.startRunEventWakes(ctx, proj, stores)
+	if runEvents != nil {
+		stopRunEvents = p.startRunEventWakes(ctx, proj, stores, runEvents)
 	}
 	watch.stop = func() {
 		cancel()
@@ -478,16 +478,33 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	return stream, nil
 }
 
+// openSources opens the stream of the file changes of proj and the reader
+// of its run events. Each is nil while the server watches no files or
+// records no events. The error says which cannot be read.
+func (p *projectStreams) openSources(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
+	stream, err := p.openAppStream(ctx, proj, stores)
+	if err != nil {
+		return nil, nil, fmt.Errorf("its files cannot be watched (%v)", err)
+	}
+	if p.srv.eventService == nil {
+		return stream, nil, nil
+	}
+	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
+		if stream != nil {
+			stream.Shutdown()
+		}
+		return nil, nil, fmt.Errorf("its run events cannot be read (%v)", err)
+	}
+	return stream, events, nil
+}
+
 // startRunEventWakes wakes the topics of proj that its run events reach, and
 // tells the project's API of the runs they change, until ctx ends. The
 // returned stop, called once ctx ended, tells the API that the events are no
 // longer read: the next watch reads only the events after its start.
-func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (stop func()) {
-	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
-	if err != nil {
-		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
-		return func() {}
-	}
+func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores, events *fileeventstore.Store) (stop func()) {
 	var changed sse.DAGRunsChanged
 	stop = func() {}
 	if api, ok := p.srv.projectAPIs.get(proj); ok {

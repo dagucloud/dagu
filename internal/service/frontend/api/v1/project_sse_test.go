@@ -214,28 +214,49 @@ func TestProjectParam_SSEProjectDeleteEndsTopics(t *testing.T) {
 	assert.Equal(t, `project "payments" not found`, topicErr.Message)
 }
 
-// A project whose files cannot be watched ends its topics with the reason,
-// rather than leave the topics that file changes wake to go stale.
+// A project whose files cannot be watched, or whose run events cannot be
+// read, ends its topics with the reason, rather than leave the topics that
+// they wake to go stale.
 func TestProjectParam_SSEUnwatchedFilesEndTopics(t *testing.T) {
 	t.Parallel()
-	server, token := setupProjectDAGsServer(t)
-	paths, err := server.Config.ProjectPaths("infra")
-	require.NoError(t, err)
-	// A file where the scheduler state directory goes fails its watch.
-	require.NoError(t, os.MkdirAll(paths.OtherStateDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(paths.OtherStateDir, "scheduler"), nil, 0o600))
+	for name, tc := range map[string]struct {
+		// blocked is the directory of infra's live updates that a file
+		// takes the place of, so that it cannot be opened.
+		blocked func(config.ProjectPaths) string
+		want    string
+	}{
+		"files": {
+			blocked: func(paths config.ProjectPaths) string { return filepath.Join(paths.OtherStateDir, "scheduler") },
+			want:    `live updates of project "infra" stopped: its files cannot be watched`,
+		},
+		"run events": {
+			blocked: func(paths config.ProjectPaths) string { return paths.EventStoreDir },
+			want:    `live updates of project "infra" stopped: its run events cannot be read`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server, token := setupProjectDAGsServer(t)
+			paths, err := server.Config.ProjectPaths("infra")
+			require.NoError(t, err)
+			blocked := tc.blocked(paths)
+			require.NoError(t, os.RemoveAll(blocked))
+			require.NoError(t, os.MkdirAll(filepath.Dir(blocked), 0o750))
+			require.NoError(t, os.WriteFile(blocked, nil, 0o600))
 
-	_, frames := openStream(t, server, token, streamQuery("infra", "dag:etl"))
-	frame := nextFrame(t, frames, func(f sseFrame) bool { return f.event == "topic_error" })
-	var topicErr struct {
-		Topic   string `json:"topic"`
-		Code    string `json:"code"`
-		Message string `json:"message"`
+			_, frames := openStream(t, server, token, streamQuery("infra", "dag:etl"))
+			frame := nextFrame(t, frames, func(f sseFrame) bool { return f.event == "topic_error" })
+			var topicErr struct {
+				Topic   string `json:"topic"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
+			assert.Equal(t, "dag:etl", topicErr.Topic)
+			assert.Equal(t, "invalid_project", topicErr.Code)
+			assert.Contains(t, topicErr.Message, tc.want)
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
-	assert.Equal(t, "dag:etl", topicErr.Topic)
-	assert.Equal(t, "invalid_project", topicErr.Code)
-	assert.Contains(t, topicErr.Message, `live updates of project "infra" stopped: its files cannot be watched`)
 }
 
 // A list reads its rows again when a stream watches a project again: the
