@@ -185,6 +185,9 @@ export function ConnectSection({
           <p className="text-sm text-muted-foreground">
             {ts(
               'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.'
+            )}{' '}
+            {ts(
+              "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place."
             )}
           </p>
         </div>

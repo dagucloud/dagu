@@ -2924,8 +2924,10 @@ export const baseJapanese = {
     'ワークスペースのオーナーと管理者へのメール',
   'Email, Slack, Teams, PagerDuty, and webhooks':
     'メール、Slack、Teams、PagerDuty、Webhook',
-  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
-    'ワークフローが失敗したときや、このサーバーが停止したときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    'このサーバーが停止したとき、ワークフローが失敗したとき、スケジュール実行が始まらなかったときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    '有料プランまたはトライアルでは、スケジュール実行が始まらなかったときや長引いたときにも通知し、すべてのサーバーを 1 か所で確認できます。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',

@@ -80,7 +80,9 @@ describe('CloudAlerts', () => {
 
     const row = screen.getByRole('region', { name: heading });
     expect(row).toHaveTextContent('Off');
+    // It says what only Dagu Cloud does, free and with a paid plan.
     expect(row).toHaveTextContent('Watches this server from outside');
+    expect(row).toHaveTextContent("a scheduled run doesn't start");
     expect(
       screen.getByRole('link', { name: 'Connect to Dagu Cloud' })
     ).toHaveAttribute('href', '/settings#monitoring');

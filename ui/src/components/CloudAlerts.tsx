@@ -18,10 +18,22 @@ import { cn } from '@/lib/utils';
 
 const SETTINGS_PATH = '/settings#monitoring';
 
-/** What the row says, and where its action leads. */
+/** What Dagu Cloud does for free that the server can't do itself. */
+const FREE_VALUE =
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.';
+/** What a paid plan or a trial adds to it. */
+const PAID_VALUE =
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.";
+/** Where a connected server's alerts go on the free plan, and on a paid one. */
+const FREE_ALERTS =
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.";
+const PAID_ALERTS =
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.";
+
+/** What the row says, one sentence each, and where its action leads. */
 type View = {
   on: boolean;
-  detail: string;
+  detail: string[];
   action: { label: string; to: string } | { label: string; href: string };
 };
 
@@ -49,8 +61,7 @@ export function CloudAlerts({ className }: { className?: string }) {
   if (offer.visible) {
     view = {
       on: false,
-      detail:
-        'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
+      detail: [FREE_VALUE, PAID_VALUE],
       action: { label: 'Connect to Dagu Cloud', to: SETTINGS_PATH },
     };
   } else if (connected && monitoring) {
@@ -58,16 +69,18 @@ export function CloudAlerts({ className }: { className?: string }) {
       case LicenseMonitoringLevel.off:
         view = {
           on: false,
-          detail:
+          detail: [
             'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
+          ],
           action: { label: 'Turn on', to: SETTINGS_PATH },
         };
         break;
       case LicenseMonitoringLevel.health:
         view = {
           on: true,
-          detail:
+          detail: [
             'Alerts when this server goes down. Report run status to also get failed workflows.',
+          ],
           action: { label: 'Change', to: SETTINGS_PATH },
         };
         break;
@@ -75,8 +88,8 @@ export function CloudAlerts({ className }: { className?: string }) {
         view = {
           on: true,
           detail: hasActiveLicense(license)
-            ? 'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.'
-            : "Emails the workspace's owners and admins when a workflow fails or this server goes down.",
+            ? [PAID_ALERTS]
+            : [FREE_ALERTS, PAID_VALUE],
           action: { label: 'Manage alerts', href: consoleAlertsURL(license) },
         };
     }
@@ -105,7 +118,9 @@ export function CloudAlerts({ className }: { className?: string }) {
             {ts(view.on ? 'On' : 'Off')}
           </Badge>
         </h2>
-        <p className="text-xs text-muted-foreground">{ts(view.detail)}</p>
+        <p className="text-xs text-muted-foreground">
+          {view.detail.map((sentence) => ts(sentence)).join(' ')}
+        </p>
       </div>
       <Button asChild size="sm" variant="outline">
         {'to' in view.action ? (

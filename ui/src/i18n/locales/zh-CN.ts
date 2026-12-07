@@ -2815,8 +2815,10 @@ export const baseChinese = {
     '发送给工作区所有者和管理员的邮件',
   'Email, Slack, Teams, PagerDuty, and webhooks':
     '邮件、Slack、Teams、PagerDuty 和 Webhook',
-  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
-    '工作流失败或此服务器宕机时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    '此服务器宕机、工作流失败或定时运行未启动时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    '付费计划或试用还会在定时运行未启动或运行过久时发出通知，并可在一处查看你的所有服务器。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',

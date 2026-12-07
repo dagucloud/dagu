@@ -2974,8 +2974,10 @@ export const baseFrench = {
     'E-mail aux propriétaires et aux administrateurs de l’espace de travail',
   'Email, Slack, Teams, PagerDuty, and webhooks':
     'E-mail, Slack, Teams, PagerDuty et webhooks',
-  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
-    'Alerte les e-mails et les canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand un workflow échoue ou que ce serveur tombe.',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    'Alerte les e-mails et les canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand ce serveur tombe, qu’un workflow échoue ou qu’une exécution planifiée ne démarre pas.',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    'Une offre payante ou un essai ajoute des alertes quand une exécution planifiée ne démarre pas ou dure trop longtemps, et affiche tous vos serveurs au même endroit.',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
   'Not now': 'Pas maintenant',
