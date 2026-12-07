@@ -210,11 +210,15 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		return nil, err
 	}
 
-	a.logAudit(ctx, audit.CategoryUser, "user_create", map[string]string{
+	createDetails := map[string]any{
 		"target_user_id":  user.ID,
 		"target_username": user.Username,
 		"role":            string(user.Role),
-	})
+	}
+	if named := grants.namedGrants(user.ProjectGrants); named != nil {
+		createDetails["project_grants"] = named
+	}
+	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
 
 	return api.CreateUser201JSONResponse{
 		User: grants.toAPIUser(user),
