@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,13 +24,16 @@ type queueReadIndex struct {
 	Revision int64    `json:"revision"`
 	High     []string `json:"high,omitempty"`
 	Low      []string `json:"low,omitempty"`
-	// Projects holds, by item ID, the project of each item of a project
-	// other than the default one, in a store that keeps every project's
-	// items, so a reader tells one project's items from another's without
-	// reading them.
-	Projects map[string]string `json:"projects,omitempty"`
-	// ProjectsRecorded reports that Projects covers every item. A store
-	// that keeps one project's items leaves it unset.
+	// In a store that keeps every project's items, HighProjects and
+	// LowProjects give the project of each entry of High and Low, in
+	// order, so a reader tells one project's items from another's without
+	// reading them: 0 for the default project, and n for Projects[n-1].
+	// Projects may name a project that has no item left.
+	Projects     []string `json:"projects,omitempty"`
+	HighProjects []int    `json:"highProjects,omitempty"`
+	LowProjects  []int    `json:"lowProjects,omitempty"`
+	// ProjectsRecorded reports that the index gives the project of every
+	// entry. A store that keeps one project's items leaves it unset.
 	ProjectsRecorded bool `json:"projectsRecorded,omitempty"`
 }
 
@@ -86,20 +90,12 @@ func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project 
 	if itemID == "" || idx.findItemOffset(itemID) >= 0 {
 		return false
 	}
-	if project != "" {
-		if idx.Projects == nil {
-			idx.Projects = make(map[string]string)
-		}
-		idx.Projects[itemID] = project
-	}
 	entry := queueIndexEntryName(itemID)
 	switch priority {
 	case queue.QueuePriorityHigh:
-		idx.High = append(idx.High, entry)
-		sort.Strings(idx.High)
+		idx.High, idx.HighProjects = idx.insert(idx.High, idx.HighProjects, entry, project)
 	case queue.QueuePriorityLow:
-		idx.Low = append(idx.Low, entry)
-		sort.Strings(idx.Low)
+		idx.Low, idx.LowProjects = idx.insert(idx.Low, idx.LowProjects, entry, project)
 	default:
 		return false
 	}
@@ -107,17 +103,73 @@ func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project 
 	return true
 }
 
+// insert adds entry to the sorted entries and, while the index records
+// projects, the entry's project at the same place in projects.
+func (idx *queueReadIndex) insert(entries []string, projects []int, entry, project string) ([]string, []int) {
+	pos := sort.SearchStrings(entries, entry)
+	entries = slices.Insert(entries, pos, entry)
+	if idx.ProjectsRecorded {
+		projects = slices.Insert(projects, pos, idx.projectRef(project))
+	}
+	return entries, projects
+}
+
+// projectRef returns how the index refers to the project with the given
+// ID, adding it to Projects when it is new.
+func (idx *queueReadIndex) projectRef(project string) int {
+	if project == "" {
+		return 0
+	}
+	if i := slices.Index(idx.Projects, project); i >= 0 {
+		return i + 1
+	}
+	idx.Projects = append(idx.Projects, project)
+	return len(idx.Projects)
+}
+
+// projectAt returns the ID of the project of the entry at offset, "" for
+// the default project.
+func (idx *queueReadIndex) projectAt(offset int) string {
+	refs := idx.HighProjects
+	if offset >= len(idx.High) {
+		offset -= len(idx.High)
+		refs = idx.LowProjects
+	}
+	if offset < 0 || offset >= len(refs) || refs[offset] <= 0 || refs[offset] > len(idx.Projects) {
+		return ""
+	}
+	return idx.Projects[refs[offset]-1]
+}
+
+// projectsAligned reports whether HighProjects and LowProjects give the
+// project of every entry of sorted, distinct High and Low.
+func (idx *queueReadIndex) projectsAligned() bool {
+	if len(idx.HighProjects) != len(idx.High) || len(idx.LowProjects) != len(idx.Low) {
+		return false
+	}
+	for _, refs := range [][]int{idx.HighProjects, idx.LowProjects} {
+		for _, ref := range refs {
+			if ref < 0 || ref > len(idx.Projects) {
+				return false
+			}
+		}
+	}
+	// Normalizing reorders or drops entries, which would leave their
+	// projects at other places.
+	return slices.Equal(idx.High, normalizeQueueIndexEntries(idx.High)) &&
+		slices.Equal(idx.Low, normalizeQueueIndexEntries(idx.Low))
+}
+
 func (idx *queueReadIndex) removeItemID(itemID string) bool {
 	itemID = normalizeQueueItemID(itemID)
 	if itemID == "" {
 		return false
 	}
-	removed := removeQueueItemID(&idx.High, itemID)
-	if removeQueueItemID(&idx.Low, itemID) {
+	removed := removeQueueItemID(&idx.High, &idx.HighProjects, itemID)
+	if removeQueueItemID(&idx.Low, &idx.LowProjects, itemID) {
 		removed = true
 	}
 	if removed {
-		delete(idx.Projects, itemID)
 		idx.touch()
 	}
 	return removed
@@ -197,7 +249,7 @@ func (idx *queueReadIndex) sharedPage(start, limit int, visible func(string) boo
 			continue
 		}
 		switch {
-		case !visible(idx.Projects[id]):
+		case !visible(idx.projectAt(pos)):
 			page.hidden++
 		case pos < start:
 		case len(page.ids) >= limit:
@@ -244,11 +296,16 @@ func (idx *queueReadIndex) findItemOffset(itemID string) int {
 	return -1
 }
 
-func removeQueueItemID(target *[]string, itemID string) bool {
+// removeQueueItemID removes the item from target, and its project from
+// projects when they are aligned.
+func removeQueueItemID(target *[]string, projects *[]int, itemID string) bool {
 	itemID = normalizeQueueItemID(itemID)
 	for i, current := range *target {
 		if queueIndexItemID(current) != itemID {
 			continue
+		}
+		if len(*projects) == len(*target) {
+			*projects = slices.Delete(*projects, i, i+1)
 		}
 		copy((*target)[i:], (*target)[i+1:])
 		*target = (*target)[:len(*target)-1]
@@ -360,6 +417,7 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 	}
 
 	idx := newQueueReadIndex()
+	idx.ProjectsRecorded = s.projects
 	for _, id := range ids {
 		_, itemID, ok := splitQueueRecordID(id)
 		if !ok || itemID == "" {
@@ -378,7 +436,6 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		}
 		idx.append(queuePriorityFromItemID(itemID), itemID, project)
 	}
-	idx.ProjectsRecorded = s.projects
 	idx.touch()
 	return idx, nil
 }
@@ -585,7 +642,7 @@ func (s *QueueStore) queueIndexFromRecord(rec *persis.Record) (*queueReadIndex, 
 	if err := persis.Decode(rec, &idx); err != nil || idx.Version != queueIndexVersion {
 		return nil, false
 	}
-	if s.projects && !idx.ProjectsRecorded {
+	if s.projects && (!idx.ProjectsRecorded || !idx.projectsAligned()) {
 		return nil, false
 	}
 	idx.ensureDefaults()
