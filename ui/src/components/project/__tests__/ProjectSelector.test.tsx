@@ -4,7 +4,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
@@ -39,8 +39,14 @@ const INFRA = project('infra', 'Infrastructure Team');
 
 function Location(): React.ReactElement {
   const location = useLocation();
+  const navigate = useNavigate();
   return (
-    <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+    <>
+      <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+      <button type="button" onClick={() => navigate('/queues')}>
+        Queues
+      </button>
+    </>
   );
 }
 
@@ -161,6 +167,21 @@ describe('ProjectSelector', () => {
     // The user accepts that the draft is lost.
     guard.mock.calls[0]![0]();
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+  });
+
+  it('drops a switch whose check answers after the user left the page', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    clientGET.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { selectProject } = renderSelector('/dags/etl');
+    await choose('Infrastructure Team');
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Queues' }));
+    answer({ response: { status: 200 } });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(location()).toBe('/queues');
   });
 
   it('shows the workflow list when the other project lacks the workflow', async () => {

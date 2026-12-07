@@ -95,8 +95,12 @@ export function useSwitchProject(): (name: string) => void {
   const client = useClient();
   const remoteNode = useRemoteNode();
   const guardLeave = usePageLeaveGuard();
-  // A later switch wins over one whose check is still running.
+  // A later switch, or leaving the page, wins over a switch whose check is
+  // still running.
   const attempt = React.useRef(0);
+  React.useEffect(() => {
+    attempt.current++;
+  }, [location.pathname, location.search, remoteNode]);
 
   return React.useCallback(
     (name: string) => {
