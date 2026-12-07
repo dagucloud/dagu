@@ -1958,20 +1958,23 @@ func TestEntryReaderRefreshesAfterEventOverflow(t *testing.T) {
 	expectEvent(t, events, persis.DAGChangeAdded, "dropped")
 }
 
-// A reader stopped before Init opens no watcher, which nothing would close
-// once a caller that sees the stop skips Start.
+// A reader stopped before Init loads the DAGs but opens no watcher, which
+// nothing would close once a caller that sees the stop skips Start.
 func TestEntryReaderStopBeforeInitOpensNoWatcher(t *testing.T) {
 	for _, recursive := range []bool{false, true} {
 		dir := t.TempDir()
+		writeDAGFile(t, dir, "loaded.yaml", "loaded")
 		var opened atomic.Int32
 		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "", "",
 			WithWatcher(func() filenotify.FileWatcher {
 				opened.Add(1)
-				return &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+				return newSilentWatcher()
 			}))
 		er.Stop()
-		require.ErrorIs(t, er.Init(t.Context()), context.Canceled, "recursive=%v", recursive)
+		require.NoError(t, er.Init(t.Context()), "recursive=%v", recursive)
 		assert.Zero(t, opened.Load(), "recursive=%v", recursive)
+		require.Len(t, er.Entries(), 1, "recursive=%v", recursive)
+		assert.Equal(t, "loaded", er.Entries()[0].DAG.Name, "recursive=%v", recursive)
 	}
 }
 
