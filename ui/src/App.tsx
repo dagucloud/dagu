@@ -29,10 +29,18 @@ import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
 import { AppBarContext } from './contexts/AppBarContext';
-import { ProjectProvider, useRequestProject } from './contexts/ProjectContext';
+import {
+  ProjectProvider,
+  useProjects,
+  useRequestProject,
+} from './contexts/ProjectContext';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
-import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
-import { Config, ConfigContext } from './contexts/ConfigContext';
+import {
+  AuthProvider,
+  useCanAccessGitSync,
+  useCanManageWebhooks,
+} from './contexts/AuthContext';
+import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
 import { useHasFeature, useLicense } from './hooks/useLicense';
 import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
@@ -287,6 +295,29 @@ function DeveloperElement({
   return (
     <ProtectedRoute requiredRole={UserRole.developer}>
       {children}
+    </ProtectedRoute>
+  );
+}
+
+/**
+ * The webhooks page, for a user who may manage webhooks: while projects are
+ * on, by the role in the selected project, once the project list answers.
+ */
+function WebhooksElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement | null {
+  const config = useConfig();
+  const canManage = useCanManageWebhooks();
+  const { enabled, loaded } = useProjects();
+  if (config.authMode !== 'builtin') {
+    return <DeveloperElement>{children}</DeveloperElement>;
+  }
+  if (enabled && !loaded) return null;
+  return (
+    <ProtectedRoute>
+      {canManage ? children : <Navigate to="/" replace />}
     </ProtectedRoute>
   );
 }
@@ -1215,9 +1246,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/webhooks"
                                             element={
-                                              <DeveloperElement>
+                                              <WebhooksElement>
                                                 <WebhooksPage />
-                                              </DeveloperElement>
+                                              </WebhooksElement>
                                             }
                                           />
                                           <Route
