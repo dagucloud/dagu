@@ -278,12 +278,14 @@ var harnessConflictOptions = map[string][]string{
 }
 
 // HarnessConflictingOptions returns the sorted keys of attempt, an attempt
-// of provider on a model connection, that conflict with the connection. An
-// option set to false changes nothing.
+// of provider on a model connection, that conflict with the connection. A
+// key names the option that the CLI reads from its flag, up to an "=" that
+// the flag would carry. An option set to false changes nothing.
 func HarnessConflictingOptions(provider string, attempt map[string]any) []string {
 	var keys []string
 	for key, value := range attempt {
-		option := strings.ReplaceAll(key, "_", "-")
+		name, _, _ := strings.Cut(key, "=")
+		option := strings.ReplaceAll(name, "_", "-")
 		if slices.Contains(harnessConflictOptions[provider], option) && value != false {
 			keys = append(keys, key)
 		}

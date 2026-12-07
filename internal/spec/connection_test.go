@@ -873,6 +873,13 @@ steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, model: m, setting_sources: "user,project", prompt: Review.}
 `, wantErr: conflict + ` "setting_sources"`},
+		// The flag of the key carries the value after "=", so the key still
+		// names the option.
+		{name: "ClaudeSettingsAssignment", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, "settings=./s.json": true, prompt: Review.}
+`, wantErr: conflict + ` "settings=./s.json"`},
 		{name: "CodexLocalProvider", yaml: `
 steps:
   - action: harness.run
