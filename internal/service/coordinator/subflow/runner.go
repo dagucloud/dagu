@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -48,6 +49,10 @@ const (
 	// unreachablePollLimit is how many poll intervals apart a child's
 	// status polls grow while no coordinator answers.
 	unreachablePollLimit = 16
+	// defaultUnavailableLimit is how long a wait for a child goes on while
+	// no coordinator can serve it. A worker cancels a run whose coordinator
+	// it has not reached for as long, so a longer outage loses the child.
+	defaultUnavailableLimit = dagrun.DefaultStaleLeaseThreshold
 )
 
 var _ executor.SubWorkflowRunner = (*Runner)(nil)
@@ -61,6 +66,7 @@ type Runner struct {
 	logInterval          time.Duration
 	cancellationTimeout  time.Duration
 	maxConsecutiveErrors int
+	unavailableLimit     time.Duration
 }
 
 // Option configures Runner.
@@ -104,6 +110,7 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 		logInterval:          defaultLogInterval,
 		cancellationTimeout:  defaultCancellationTimeout,
 		maxConsecutiveErrors: defaultMaxConsecutiveErrors,
+		unavailableLimit:     defaultUnavailableLimit,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -119,6 +126,9 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 	}
 	if r.maxConsecutiveErrors <= 0 {
 		r.maxConsecutiveErrors = defaultMaxConsecutiveErrors
+	}
+	if r.unavailableLimit <= 0 {
+		r.unavailableLimit = defaultUnavailableLimit
 	}
 	return r
 }
@@ -501,7 +511,9 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 	start := time.Now()
 	var consecutiveErrors int
-	var unreachable bool
+	// unavailableSince is when the current run of polls that no
+	// coordinator could serve began; zero while a coordinator answers.
+	var unavailableSince time.Time
 
 	for {
 		select {
@@ -517,21 +529,25 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 		case <-poll.C:
 			status, err := r.getFullStatus(ctx, req)
 			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
-				// The child's outcome is unknown, not failed. The coordinator
-				// fails a child whose worker stops reporting, so the wait
-				// lasts until a coordinator answers. Each poll that reaches
-				// no coordinator logs in the client, so the polls back off.
-				if !unreachable {
+				// The child's outcome is unknown, not failed, so the wait
+				// outlasts a coordinator restart. An outage past the limit
+				// has lost the child anyway, or has a lasting cause, such
+				// as a project the coordinator never opens, so it ends the
+				// wait. Each poll that reaches no coordinator logs in the
+				// client, so the polls back off.
+				if unavailableSince.IsZero() {
 					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
 						tag.Error(err),
 					)
-					unreachable = true
+					unavailableSince = time.Now()
+				} else if time.Since(unavailableSince) >= r.unavailableLimit {
+					return nil, fmt.Errorf("no coordinator reported the child workflow status for %s: %w", r.unavailableLimit, err)
 				}
 				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
 				poll.Reset(pollDelay)
 				continue
 			}
-			unreachable = false
+			unavailableSince = time.Time{}
 			pollDelay = r.pollInterval
 			poll.Reset(pollDelay)
 			if err != nil {
