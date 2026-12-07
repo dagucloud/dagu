@@ -738,13 +738,18 @@ func (s *Scheduler) releaseDirLock(ctx context.Context, msg string) {
 	}
 }
 
-// stopEntryReader stops the entry reader in the background. The reader's
-// Stop waits for its file I/O under way, which a stalled DAG directory can
-// hold up, so neither the lock release nor Stop waits for it. The
-// background Stop ends with the reader's Start, which Start waits for. It
-// also ends any event send that the stopped planner no longer drains.
-func (s *Scheduler) stopEntryReader() {
-	go s.entryReader.Stop()
+// stopEntryReader stops the entry reader in the background and returns a
+// channel closed once it has stopped. The reader's Stop waits for its file
+// I/O under way, which a stalled DAG directory can hold up, so the lock
+// release does not wait for it. It also ends any event send that the
+// stopped planner no longer drains.
+func (s *Scheduler) stopEntryReader() <-chan struct{} {
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		s.entryReader.Stop()
+	}()
+	return stopped
 }
 
 func (s *Scheduler) beginStartup(ctx context.Context) (context.Context, context.CancelFunc, bool) {
@@ -767,8 +772,9 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 	if state.queueProcessorStarted {
 		s.queueProcessor.Stop()
 	}
+	var readerStopped <-chan struct{}
 	if state.entryReaderInitialized {
-		s.stopEntryReader()
+		readerStopped = s.stopEntryReader()
 	}
 	if state.plannerStarted {
 		s.planner.Stop(cleanupCtx)
@@ -782,6 +788,11 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 	}
 	if state.lockAcquired {
 		s.releaseDirLock(cleanupCtx, "Failed to release scheduler lock during startup cleanup")
+	}
+	// A failed Start, like one ended by Stop, returns once the reader has
+	// stopped.
+	if readerStopped != nil {
+		<-readerStopped
 	}
 }
 
@@ -1527,6 +1538,8 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
+		// Start returns only after the reader's Start does, so Stop, which
+		// start-all calls before its shutdown timeout begins, does not wait.
 		s.stopEntryReader()
 
 		if zd != nil {
