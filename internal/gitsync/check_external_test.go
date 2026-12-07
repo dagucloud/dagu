@@ -72,6 +72,11 @@ func TestCheckProjectSync(t *testing.T) {
 			conflict: `validation error for path: project ops's path "ops/../../ops" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
 		},
 		{
+			// A pull on Linux reads it as one folder, the checks as two.
+			name: "BackslashInPath", global: global, project: ops("github.com/acme/dags", "main", `ops\jobs`),
+			conflict: `validation error for path: project ops's path "ops\\jobs" holds a backslash; separate its folders with /, as Git does`,
+		},
+		{
 			name: "InventoryLeavesRepository", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "../hosts.json"),
 			conflict: `validation error for inventoryPath: project ops's inventoryPath "../hosts.json" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
 		},

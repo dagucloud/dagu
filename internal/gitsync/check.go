@@ -23,7 +23,7 @@ import (
 // enabled conflict with nothing. project conflicts when:
 //
 //   - its path or inventory file is not inside its repository, as a pull
-//     reads them;
+//     reads them, or holds a backslash;
 //   - its path in git_sync's repository is, holds, or lies in git_sync's
 //     wiki/ or legacy docs/ folder, so git_sync would take the other folder
 //     as the default project's wiki;
@@ -38,9 +38,15 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 		return nil
 	}
 	// The checks below, and the paths git_sync leaves out, read each path
-	// cleaned, which a pull would refuse as given.
+	// cleaned and with \ as a separator, which a pull reads otherwise. A
+	// path also reads the same on every server that shares the settings.
 	for _, field := range []struct{ name, value string }{{"path", project.Path}, {"inventoryPath", project.InventoryPath}} {
-		if !repoPathInside(field.value) {
+		switch {
+		case strings.Contains(field.value, `\`):
+			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
+				"project %s's %s %q holds a backslash; separate its folders with /, as Git does",
+				name, field.name, field.value)}
+		case !repoPathInside(field.value):
 			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
 				"project %s's %s %q is not inside the repository; give a path from the repository's root, with no leading / and no ..",
 				name, field.name, field.value)}
