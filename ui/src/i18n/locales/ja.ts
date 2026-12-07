@@ -1561,6 +1561,8 @@ export const baseJapanese = {
   'No error recorded': 'エラーの記録なし',
   'Run of {time}': '{time} の実行',
   'Backfill {id}': 'バックフィル {id}',
+  'This run belongs to project {project}':
+    'この実行はプロジェクト {project} に属しています',
   Slot: 'スロット',
   'the latest fire': '直近の実行時刻',
   'from the clock': '現在時刻から',

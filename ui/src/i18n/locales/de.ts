@@ -1569,6 +1569,8 @@ export const baseGerman = {
   'No error recorded': 'Kein Fehler aufgezeichnet',
   'Run of {time}': 'Lauf von {time}',
   'Backfill {id}': 'Nachholen {id}',
+  'This run belongs to project {project}':
+    'Dieser Lauf gehört zum Projekt {project}',
   Slot: 'Termin',
   'the latest fire': 'der letzte Start',
   'from the clock': 'von der Uhr',

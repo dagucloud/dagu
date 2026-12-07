@@ -1591,6 +1591,8 @@ export const baseFrench = {
   'No error recorded': 'Aucune erreur enregistrée',
   'Run of {time}': 'Exécution du {time}',
   'Backfill {id}': 'Rattrapage {id}',
+  'This run belongs to project {project}':
+    'Cette exécution appartient au projet {project}',
   Slot: 'Créneau',
   'the latest fire': 'déclenchement le plus récent',
   'from the clock': 'd’après l’horloge',
