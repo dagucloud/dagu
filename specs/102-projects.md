@@ -1020,9 +1020,11 @@ Rules:
 - The utilization of the queue list counts every run that holds a slot,
   those of projects the caller cannot see included.
 - A stream's queue topic lists the runs of a queue defined in
-  `config.yaml` by the caller's access as the stream last checked it.
-  Once a grant to another project is revoked, the updates after the
-  stream's next heartbeat count that project's runs without naming them.
+  `config.yaml` by the caller's access as the stream last checked it. A
+  revoked grant to another project takes effect within one heartbeat,
+  including a fetch already in flight: an update whose read began before
+  the stream's next heartbeat may still name that project's runs, and the
+  updates read after it count them without naming them.
 - No limit caps concurrent runs across every project. A queue defined in
   `config.yaml` limits the DAGs of every project that use it, and each
   worker's `max_active_runs` limits what it runs.
