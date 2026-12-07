@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -74,7 +75,7 @@ func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	case errors.Is(err, ErrParamsConflict):
 		return nil, invalid("messageId %q was already used with other parameters", req.Message.ID)
 	case errors.Is(err, ErrInvalidParams):
-		return nil, fmt.Errorf("%w: %s", a2a.ErrInvalidParams, err.Error())
+		return nil, invalid("%s", strings.TrimPrefix(err.Error(), ErrInvalidParams.Error()+": "))
 	default:
 		return nil, internal(ctx, err)
 	}

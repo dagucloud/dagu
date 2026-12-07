@@ -64,6 +64,7 @@ func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
+			cfg.Server.Audit.Enabled = true
 			cfg.Server.PublicURL = "http://dagu.example.test"
 			cfg.Server.A2A = config.A2AConfig{Enabled: enabled, MaxWait: 2 * time.Second}
 			cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
@@ -312,6 +313,14 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	requireRPCError(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": first.ID}), codeNotCancelable)
 	env.server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/hello/%s/retry", first.ID), api.RetryDAGRunJSONRequestBody{DagRunId: first.ID}).
 		WithBearerToken(env.admin).ExpectStatus(http.StatusConflict).Send(t)
+
+	// Submission and cancellation are audited with the agent, run, and subject,
+	// and never with the credential or the message content.
+	audit := env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Body
+	assert.Contains(t, audit, "a2a_send_message")
+	assert.Contains(t, audit, first.ID)
+	assert.NotContains(t, audit, alice.secret)
+	assert.NotContains(t, audit, `"PROMPT"`)
 
 	for _, method := range []string{"ListTasks", "GetExtendedAgentCard", "CreateTaskPushNotificationConfig"} {
 		requireRPCError(t, env.rpc(t, "hello", alice.secret, method, map[string]any{}), codeUnsupportedOps)
