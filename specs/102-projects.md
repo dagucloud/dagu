@@ -535,10 +535,10 @@ Rules:
 
 #### API
 
-- API paths that address DAGs, runs, secrets, profiles, notification routes,
-  incident policies, base config, wiki pages, skills, git sync, node
-  inventories, or trusted host keys take a `project` parameter. It takes a
-  name and resolves it without regard to case.
+- API paths that address DAGs, runs, queues, secrets, profiles,
+  notification routes, incident policies, base config, wiki pages, skills,
+  git sync, node inventories, or trusted host keys take a `project`
+  parameter. It takes a name and resolves it without regard to case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.
@@ -999,6 +999,21 @@ Rules:
 - A queue page for a queue defined in `config.yaml` lists the runs of the
   projects the user can see. It counts the runs of the other projects
   without naming their projects or DAGs.
+- In the API, the queue list, a queue, and its page of waiting runs take
+  `project`. They answer the queues of the project the request addresses
+  and the queues defined in `config.yaml`.
+- A queue defined in `config.yaml` lists the runs of the projects the
+  caller can see that wait in it or hold its slots, each with the name of
+  its project. `hiddenQueuedCount` and `hiddenRunningCount` count the
+  other projects' runs that wait and that hold slots, and no field names
+  their projects, DAGs, or runs. The waiting count is the whole queue's,
+  the same on every page and on the queue list. A run admitted to a slot
+  no longer waits.
+- A page of waiting runs resumes after the last run of the page before,
+  even once that run has left the queue. Its cursor names only a run the
+  caller can see.
+- The utilization of the queue list counts every run that holds a slot,
+  those of projects the caller cannot see included.
 - No limit caps concurrent runs across every project. A queue defined in
   `config.yaml` limits the DAGs of every project that use it, and each
   worker's `max_active_runs` limits what it runs.
