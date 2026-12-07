@@ -230,8 +230,9 @@ func TestPullErrorHidesURLCredentials(t *testing.T) {
 }
 
 // A server's error response, which a failed pull repeats, may repeat the
-// token the pull sent, raw or as HTTP basic credentials. Neither the pull
-// error nor the sync status shows it; the rest of the response stays.
+// token or password the pull sent, raw or as HTTP basic credentials, from
+// the token setting or the repository URL. Neither the pull error nor the
+// sync status shows it; the rest of the response stays.
 func TestPullErrorHidesEchoedToken(t *testing.T) {
 	t.Parallel()
 	const token = "s3cret-token"
@@ -240,22 +241,32 @@ func TestPullErrorHidesEchoedToken(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "token %s is refused; Authorization: %s", token, r.Header.Get("Authorization"))
 	}))
 	t.Cleanup(server.Close)
-	root := t.TempDir()
-	dagsDir := filepath.Join(root, "dags")
-	svc := gitsync.NewService(&gitsync.Config{
-		Enabled: true, Repository: server.URL + "/acme/dags.git", Branch: "main",
-		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token},
-	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"))
+	for name, tt := range map[string]struct {
+		repo string
+		auth gitsync.AuthConfig
+		user string
+	}{
+		"TokenSetting": {repo: server.URL + "/acme/dags.git", auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token}, user: "git"},
+		"URLPassword":  {repo: strings.Replace(server.URL, "://", "://ci:"+token+"@", 1) + "/acme/dags.git", user: "ci"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dagsDir := filepath.Join(root, "dags")
+			svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: tt.repo, Branch: "main", Auth: tt.auth},
+				dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"))
 
-	_, err := svc.Pull(t.Context())
-	require.Error(t, err)
-	status, statusErr := svc.GetStatus(t.Context())
-	require.NoError(t, statusErr)
-	require.NotNil(t, status.LastError)
-	basic := base64.StdEncoding.EncodeToString([]byte("git:" + token))
-	for _, text := range []string{err.Error(), *status.LastError} {
-		assert.Contains(t, text, "token REDACTED is refused; Authorization: Basic REDACTED")
-		assert.NotContains(t, text, token)
-		assert.NotContains(t, text, basic)
+			_, err := svc.Pull(t.Context())
+			require.Error(t, err)
+			status, statusErr := svc.GetStatus(t.Context())
+			require.NoError(t, statusErr)
+			require.NotNil(t, status.LastError)
+			basic := base64.StdEncoding.EncodeToString([]byte(tt.user + ":" + token))
+			for _, text := range []string{err.Error(), *status.LastError} {
+				assert.Contains(t, text, "token REDACTED is refused; Authorization: Basic REDACTED")
+				assert.NotContains(t, text, token)
+				assert.NotContains(t, text, basic)
+			}
+		})
 	}
 }

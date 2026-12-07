@@ -225,7 +225,8 @@ var urlParseError = regexp.MustCompile(`parse "([^"]*@[^"]*)"`)
 // redactCredentialText returns text without the credentials of cfg. Those
 // its repository URL carries: the password, or the user name of an HTTP or
 // HTTPS URL without one, which may be a token, in each form a URL may
-// spell it. Its token, also as the HTTP basic credentials it is sent as,
+// spell it and as the HTTP basic credentials a clone sends them as. Its
+// token, also as the HTTP basic credentials it is sent as,
 // which a server's error response may repeat. When the repository URL, or
 // a URL the text names, does not parse and may carry credentials, the text
 // only says so, since a parse error repeats parts of them. The text also
@@ -280,7 +281,10 @@ func redactRepoCredentials(text, repo string) string {
 	if secret == "" {
 		return text
 	}
-	for _, form := range []string{secret, url.PathEscape(secret), url.QueryEscape(secret), url.User(secret).String()} {
+	// A clone sends the URL's user information as HTTP basic credentials.
+	password, _ := u.User.Password()
+	basic := base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + password))
+	for _, form := range []string{basic, secret, url.PathEscape(secret), url.QueryEscape(secret), url.User(secret).String()} {
 		text = strings.ReplaceAll(text, form, "REDACTED")
 	}
 	return text
