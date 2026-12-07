@@ -49,7 +49,8 @@ def decode(data):
 
 def main():
     label = sys.argv[1]
-    objects = plistlib.load(sys.stdin.buffer)["$objects"]
+    # A pipe cannot seek, as plistlib.load does.
+    objects = plistlib.loads(sys.stdin.buffer.read())["$objects"]
 
     def resolve(value):
         return objects[value.data] if isinstance(value, plistlib.UID) else value
