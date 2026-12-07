@@ -1892,12 +1892,14 @@ func TestWritesWaitForPathPull(t *testing.T) {
 
 // After a change of path into one where another sync owns a folder, the
 // copy synced from the old path is removed as any item the new path lacks,
-// rather than left in place untracked.
+// rather than left in place untracked. An edited copy is a conflict, and
+// then stays, named in the status until it is deleted.
 func TestPathChangeIntoExcludedPath(t *testing.T) {
 	t.Parallel()
 
 	env := newPullExternalPushTest(t, []pullExternalTestFile{
 		{path: "old/ops/etl.yaml", content: "steps: [old]\n"},
+		{path: "old/ops/report.yaml", content: "steps: [old]\n"},
 		{path: "new/ops/etl.yaml", content: "steps: [new]\n"},
 	})
 	cfg, err := env.svc.GetConfig(env.ctx)
@@ -1910,13 +1912,30 @@ func TestPathChangeIntoExcludedPath(t *testing.T) {
 	_, err = gitsync.NewService(withPath("old"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir).Pull(env.ctx)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+	report := filepath.Join(env.dagsDir, "ops", "report.yaml")
+	require.NoError(t, os.WriteFile(report, []byte("steps: [edited]\n"), 0600))
 
 	svc := gitsync.NewService(withPath("new"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
 		gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return []string{"new/ops"}, nil }))
 	result, err := svc.Pull(env.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ops/etl"}, result.Deleted)
+	assert.Equal(t, []string{"ops/report"}, result.Conflicts)
 	assert.NoFileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+
+	for range 2 {
+		status, err := svc.GetStatus(env.ctx)
+		require.NoError(t, err)
+		require.NotNil(t, status.LastError)
+		assert.Contains(t, *status.LastError, "could not be removed: ops/report.yaml; delete them")
+		edited, err := os.ReadFile(report) // #nosec G304 -- the test's own file.
+		require.NoError(t, err)
+		assert.Equal(t, "steps: [edited]\n", string(edited))
+	}
+	require.NoError(t, os.Remove(report))
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
 }
 
 // A publish before any pull records the path its item was synced at, so a

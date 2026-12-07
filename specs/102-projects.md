@@ -1108,6 +1108,8 @@ Rules:
   only the old path has is handled as one the remote deleted: removed
   when not edited locally, a conflict when edited. This holds for
   `git_sync` too, also for a file whose new path another project syncs.
+  Such an edited file then stays, and `git_sync`'s sync status names it
+  until it is deleted.
 - A change of path starts that pull at once. Publish, delete, and move
   never run on the new path before a pull of it finishes. One that comes
   while the pull runs waits for it, as any sync call waits for a running

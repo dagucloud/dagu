@@ -261,7 +261,8 @@ func WithUntrackedAsConflicts() ServiceOption {
 // whole repository. A
 // pull writes and deletes nothing under them, and nothing is published,
 // deleted, or moved there; their items leave the sync state while their
-// local files stay. excluded is called once per operation. While it
+// local files stay, except an edited one, which the status names until its
+// file is deleted. excluded is called once per operation. While it
 // returns an error, pulls and every write to the repository fail with it.
 func WithExcludedPaths(excluded func(cfg *Config) ([]string, error)) ServiceOption {
 	return func(s *serviceImpl) {
@@ -1229,9 +1230,16 @@ func (s *serviceImpl) reconcile(state *State) bool {
 		// named like it, such as ops.yaml/.
 		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
 			// Another sync owns the item now. Its file stays as it is,
-			// unless a handoff left it to be removed below.
+			// unless a handoff left it to be removed below. An edited one
+			// is marked as handed off too, so the status names it until it
+			// is deleted rather than leave it untracked beside the other
+			// sync's copy; its edits are never removed.
 			if !dagState.HandedOff {
-				toDelete = append(toDelete, dagID)
+				if clean, err := s.localItemMatchesBase(dagID, dagState); err == nil && !clean {
+					dagState.HandedOff = true
+				} else {
+					toDelete = append(toDelete, dagID)
+				}
 				changed = true
 			}
 			continue
