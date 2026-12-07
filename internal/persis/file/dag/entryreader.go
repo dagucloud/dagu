@@ -764,7 +764,6 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	}
 	rewatch := er.rewatch
 	er.rewatch = false
-	resolved := resolveDirs(dirs)
 	// A canceled refresh, as when the reader stops, changes no more
 	// watches, and the next refresh adds them all again.
 	canceled := func() bool {
@@ -774,6 +773,10 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		er.rewatch = true
 		return true
 	}
+	if canceled() {
+		return
+	}
+	resolved := resolveDirs(dirs)
 	for _, dir := range dirs {
 		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
 			if was == resolved[dir] {
@@ -831,6 +834,10 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 		scanned[file.RelPath] = file
 	}
 
+	// The listing scans the DAG directory again, which does not check ctx.
+	if err := ctx.Err(); err != nil {
+		return registryState{}, err
+	}
 	paginator := pagination.NewPaginator(1, math.MaxInt)
 	result, issues, err := er.dagRepository.List(ctx, persis.DAGListOptions{Paginator: &paginator})
 	if err != nil {
