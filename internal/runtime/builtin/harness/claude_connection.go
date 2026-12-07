@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -54,9 +53,9 @@ var (
 // checkModelConnections returns the model connections that the attempts of
 // step use. It fails the step before any CLI starts when an attempt has an
 // option that conflicts with its connection, runs in a container, has a CLI
-// with no adapter yet, or runs on a worker, or when the run has no model
-// gateway, so that no attempt runs with the CLI's own sign-in or another
-// credential. The step's
+// with no adapter yet, or when the run has no model gateway or has the
+// gateway of a worker's run, so that no attempt runs with the CLI's own
+// sign-in or another credential. The step's
 // provider has resolved, so the checks of an attempt whose provider was a
 // reference run here.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
@@ -86,11 +85,11 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 		}
 	}
 	rCtx, ok := runtime.LookupDAGContext(ctx)
-	if ok && dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
-		return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, uses[0].Name, uses[0].Provider, errAdapterOnWorker)
-	}
 	if !ok || rCtx.ModelGateway == nil || rCtx.Connections == nil {
 		return nil, fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
+	}
+	if _, remote := rCtx.ModelGateway.(runtime.RemoteModelGateway); remote {
+		return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, uses[0].Name, uses[0].Provider, errAdapterOnWorker)
 	}
 	return uses, nil
 }

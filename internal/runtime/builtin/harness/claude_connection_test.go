@@ -195,9 +195,13 @@ func (r *claudeRun) start(t *testing.T, ctx context.Context) (map[string]string,
 	return env, done
 }
 
+// exit makes the CLI exit with code. The file appears whole, so the CLI
+// never reads it half written.
 func (r *claudeRun) exit(t *testing.T, code string) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(r.out, "exit"), []byte(code), 0o600))
+	tmp := filepath.Join(r.out, "exit.tmp")
+	require.NoError(t, os.WriteFile(tmp, []byte(code), 0o600))
+	require.NoError(t, os.Rename(tmp, filepath.Join(r.out, "exit")))
 }
 
 func (r *claudeRun) file(t *testing.T, name string) string {
@@ -310,11 +314,18 @@ func TestClaudeConnectionModelID(t *testing.T) {
 	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
 }
 
+// remoteGateway is the gateway of a run on a worker.
+type remoteGateway struct{ localGateway }
+
+func (remoteGateway) Remote() {}
+
 // A step on a worker, where a provider reference resolved to claude, fails
-// at set-up: no worker runs the adapter yet (Spec 094 "Version Check").
+// at set-up, whatever the worker's ID: no worker runs the adapter yet (Spec
+// 094 "Version Check").
 func TestClaudeConnectionOnWorker(t *testing.T) {
 	t.Parallel()
-	_, err := setUpClaude(t, map[string]any{"provider": "claude", "connection": "anthropic-main"}, nil, runtime.WithWorkerID("worker-1"))
+	_, err := setUpClaude(t, map[string]any{"provider": "claude", "connection": "anthropic-main"}, nil,
+		runtime.WithWorkerID("local"), runtime.WithModelGateway(remoteGateway{}))
 	require.ErrorContains(t, err, `step "review": connection "anthropic-main": claude: this version of Dagu runs the adapter of the CLI only in a local run`)
 }
 
