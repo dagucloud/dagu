@@ -28,6 +28,10 @@ var (
 // worker heartbeat is no longer considered healthy.
 const DefaultStaleWorkerHeartbeatThreshold = 30 * time.Second
 
+// DefaultReservationTTL is how long a claimed task or a queue admission waits
+// for its run to start before it is released.
+const DefaultReservationTTL = 90 * time.Second
+
 // CoordinatorEndpoint identifies a coordinator instance that owns a
 // distributed task or run.
 type CoordinatorEndpoint struct {

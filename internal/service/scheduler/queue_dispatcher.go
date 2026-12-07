@@ -1177,7 +1177,7 @@ func (d *queueDispatcher) reserveDistributedAdmission(
 		AttemptKey:            attemptKey,
 		AttemptID:             attemptID,
 		DAGRun:                runRef,
-		StaleThreshold:        d.leaseStaleThresholdOrDefault(),
+		StaleThreshold:        dispatch.DefaultReservationTTL,
 		Project:               d.dispatchScope,
 	})
 	if err != nil {
