@@ -1,0 +1,144 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package gitsync
+
+import (
+	"fmt"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
+)
+
+// CheckProjectSync returns a *ValidationError that names what conflicts
+// and how to fix it when project, the git sync settings of the project
+// called name, cannot run beside global, git_sync's settings, and others,
+// the settings of the other projects by name. Settings that are nil or not
+// enabled conflict with nothing. project conflicts when:
+//
+//   - its path in git_sync's repository is, holds, or lies in git_sync's
+//     wiki/ or legacy docs/ folder, so git_sync would take the other folder
+//     as the default project's wiki;
+//   - its repository is git_sync's, named by a URL with another host name
+//     or port, so git_sync would not leave the project's path out;
+//   - another project syncs the same branch of its repository, and their
+//     paths are one, or one holds the other.
+func CheckProjectSync(global *Config, name string, project *Config, others map[string]*Config) error {
+	if project == nil || !project.Enabled {
+		return nil
+	}
+	projectPath := cleanRepoPath(project.Path)
+	repo := repositoryHostKey(project.Repository)
+	if global != nil && global.Enabled && global.Repository != "" {
+		switch {
+		case repositoryKey(global.Repository) == repositoryKey(project.Repository):
+			for _, dir := range []string{wikiDir, legacyDocsDir} {
+				wiki := cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir))
+				if repoPathsOverlap(projectPath, wiki) {
+					globalPath := cleanRepoPath(global.Path)
+					return &ValidationError{Field: "path", Message: fmt.Sprintf(
+						"project %s would sync %q of %s, which overlaps %q, the folder git_sync syncs as the default project's wiki; give the project a path that neither is, holds, nor lies in %q or %q, or give git_sync another path",
+						name, projectPath, repo, wiki,
+						path.Join(globalPath, wikiDir), path.Join(globalPath, legacyDocsDir))}
+				}
+			}
+		case repositoryHostKey(global.Repository) == repo:
+			return &ValidationError{Field: "repository", Message: fmt.Sprintf(
+				"project %s's repository is git_sync's, %s, named with another host name or port, so git_sync would not leave the project's path out; give the project the URL git_sync uses, %s",
+				name, repo, displayURL(global.Repository))}
+		}
+	}
+	names := make([]string, 0, len(others))
+	for otherName := range others {
+		names = append(names, otherName)
+	}
+	slices.Sort(names)
+	for _, otherName := range names {
+		other := others[otherName]
+		if other == nil || !other.Enabled || strings.EqualFold(otherName, name) {
+			continue
+		}
+		if repositoryHostKey(other.Repository) != repo || other.Branch != project.Branch {
+			continue
+		}
+		if otherPath := cleanRepoPath(other.Path); repoPathsOverlap(projectPath, otherPath) {
+			return &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"project %s would sync %q of branch %s of %s, which overlaps %q that project %s syncs; give each project a path that neither is nor holds the other's",
+				name, projectPath, project.Branch, repo, otherPath, otherName)}
+		}
+	}
+	return nil
+}
+
+// repoPathsOverlap reports whether a and b, cleaned paths in a repository,
+// are one or one holds the other, compared without regard to case, as
+// exclusions are.
+func repoPathsOverlap(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	return a == b || a == "." || b == "." || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// sshConfig reads the HostName that an SSH host alias stands for, as the
+// clone's transport reads it from the user's ssh_config files.
+var sshConfig interface {
+	Get(alias, key string) string
+} = ssh.DefaultSSHConfig
+
+// hostAliases maps the host names that Git hosts serve SSH on, through
+// port 443, to their main host name.
+var hostAliases = map[string]string{
+	"ssh.github.com":       "github.com",
+	"altssh.gitlab.com":    "gitlab.com",
+	"altssh.bitbucket.org": "bitbucket.org",
+}
+
+// repositoryHostKey returns repo spelled as repositoryKey spells it, with
+// its host name resolved through ssh_config and hostAliases and with no
+// port, so URLs of one repository on one host compare equal however they
+// reach it.
+func repositoryHostKey(repo string) string {
+	repo = strings.TrimSpace(repo)
+	if !(&GitClient{}).isFullURL(repo) {
+		repo = "https://" + repo
+	}
+	ep, err := transport.NewEndpoint(repo)
+	if err != nil {
+		return strings.ToLower(repo)
+	}
+	host := ep.Host
+	if ep.Protocol == "ssh" && sshConfig != nil {
+		if hostName := sshConfig.Get(ep.Host, "Hostname"); hostName != "" {
+			host = hostName
+		}
+	}
+	host = strings.ToLower(host)
+	if alias, ok := hostAliases[host]; ok {
+		host = alias
+	}
+	return strings.ToLower(host + "/" + strings.TrimSuffix(strings.Trim(ep.Path, "/"), ".git"))
+}
+
+// displayURL returns repo without the credentials an HTTP URL may carry,
+// and without the password of any other URL.
+func displayURL(repo string) string {
+	if !strings.Contains(repo, "://") {
+		// An scp-like URL names an SSH user and no password.
+		return repo
+	}
+	u, err := url.Parse(repo)
+	if err != nil {
+		return repositoryHostKey(repo)
+	}
+	switch {
+	case u.User == nil:
+	case strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"):
+		u.User = nil
+	default:
+		u.User = url.User(u.User.Username())
+	}
+	return u.String()
+}
