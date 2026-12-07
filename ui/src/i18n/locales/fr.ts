@@ -3209,7 +3209,7 @@ export const baseFrench = {
   'Open Connections': 'Ouvrir les connexions',
   'Connect an MCP client': 'Connecter un client MCP',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
-    'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
+    'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
   'Open the sample': 'Ouvrir l’exemple',
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': 'Canal de notification',
@@ -3217,7 +3217,7 @@ export const baseFrench = {
   'Free for one server': 'Gratuit pour un serveur',
   'Paid plan or trial': 'Offre payante ou essai',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
+    'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Ce serveur envoie lui-même les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
   'Clients that can reach this server, such as Claude Code, connect with an API key.':

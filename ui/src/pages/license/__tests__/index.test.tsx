@@ -902,7 +902,7 @@ describe('LicensePage', () => {
       expect(row('Status')).toHaveTextContent('Monitoring only');
       expect(
         await within(await findMonitoringCard()).findByText(
-          'Health and run status'
+          'Health, run status, and error messages'
         )
       ).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
