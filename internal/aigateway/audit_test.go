@@ -66,6 +66,24 @@ func TestDo_AuditLineHasNoKey(t *testing.T) {
 	assert.NotContains(t, line, `":""`)
 }
 
+// A client of the relay can send any token as its method, such as a value
+// that holds a secret, so the audit line names only a method of HTTP.
+func TestDo_AuditMethod(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, sourceFor("https://api.example.com", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), testLimits(), nil)
+	buf := &syncBuffer{b: &bytes.Buffer{}}
+	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
+	req := request("/v1/messages", `{}`)
+	req.Method = "SK-ANT-RELAY-SECRET"
+	require.NotNil(t, failureOnly(g.Do(ctx, req, &recSink{})))
+
+	buf.mu.Lock()
+	line := buf.b.String()
+	buf.mu.Unlock()
+	assert.Contains(t, line, `"method":"other"`)
+	assert.NotContains(t, line, "SK-ANT-RELAY-SECRET")
+}
+
 // A request that an identity check refuses before the gateway has its audit
 // line too, with the reason and its status, and no run ID when the check
 // gave none.
