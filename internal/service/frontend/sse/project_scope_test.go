@@ -1,0 +1,294 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package sse
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type projectKey struct{}
+
+// resolveTestProject serves the projects a and b under scopes of their
+// lowercased names, the default project under the empty scope, and refuses
+// any other.
+func resolveTestProject(ctx context.Context, query url.Values) (string, context.Context, error) {
+	name := strings.ToLower(query.Get("project"))
+	switch name {
+	case "":
+		return "", ctx, nil
+	case "a", "b":
+		return "id-" + name, context.WithValue(ctx, projectKey{}, name), nil
+	default:
+		return "", ctx, fmt.Errorf("project %q not found", name)
+	}
+}
+
+// newProjectMux returns a multiplexer whose DAG topics show the project
+// they were fetched in and how often each project fetched.
+func newProjectMux(t *testing.T, cfg StreamConfig) (*Multiplexer, *sync.Map) {
+	t.Helper()
+	mux := NewMultiplexer(cfg, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
+	var fetches sync.Map
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, id string) (any, error) {
+		project, _ := ctx.Value(projectKey{}).(string)
+		count, _ := fetches.LoadOrStore(project, new(atomic.Int64))
+		n := count.(*atomic.Int64).Add(1)
+		return map[string]any{"project": project, "dag": id, "fetch": n}, nil
+	})
+	mux.RegisterFetcher(TopicTypeConnectionAttention, func(context.Context, string) (any, error) {
+		return map[string]any{"count": 0}, nil
+	})
+	return mux, &fetches
+}
+
+func fetchCount(fetches *sync.Map, project string) int64 {
+	count, ok := fetches.Load(project)
+	if !ok {
+		return 0
+	}
+	return count.(*atomic.Int64).Load()
+}
+
+// openProjectStream opens a stream of handler with query and returns its
+// control event and reader.
+func openProjectStream(t *testing.T, server *httptest.Server, query url.Values) (StreamControlEvent, *bufio.Reader) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
+	require.NoError(t, err)
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	reader := bufio.NewReader(response.Body)
+	frame := readTestFrame(t, reader)
+	require.Equal(t, "control", frame.event)
+	var control StreamControlEvent
+	require.NoError(t, json.Unmarshal(frame.data, &control))
+	return control, reader
+}
+
+func newProjectServer(t *testing.T, mux *Multiplexer) *httptest.Server {
+	t.Helper()
+	handler := NewMultiplexHandler(mux, nil, resolveTestProject)
+	router := http.NewServeMux()
+	router.HandleFunc("/stream", handler.HandleStream)
+	router.HandleFunc("/stream/topics", handler.HandleTopicMutation)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// Streams of two projects that name the same topic each read their own
+// project, and a wake of one project refetches only its topics.
+func TestStreamTopicsByProject(t *testing.T) {
+	t.Parallel()
+	mux, fetches := newProjectMux(t, StreamConfig{})
+	server := newProjectServer(t, mux)
+
+	query := func(project string) url.Values {
+		return url.Values{"project": {project}, "topic": {"dag:etl"}}
+	}
+	controlA, readerA := openProjectStream(t, server, query("A"))
+	controlB, readerB := openProjectStream(t, server, query("b"))
+	assert.Equal(t, []string{"dag:etl"}, controlA.Subscribed)
+	assert.Equal(t, []string{"dag:etl"}, controlB.Subscribed)
+	assert.Contains(t, string(readTestMessage(t, readerA).data), `"topic":"dag:etl","payload":{"dag":"etl","fetch":1,"project":"a"}`)
+	assert.Contains(t, string(readTestMessage(t, readerB).data), `"project":"b"`)
+
+	mux.WakeTopic("id-a", TopicTypeDAG, "etl")
+	assert.Contains(t, string(readTestMessage(t, readerA).data), `"fetch":2,"project":"a"`)
+	assert.Equal(t, int64(1), fetchCount(fetches, "b"))
+}
+
+// A stream whose project cannot be served refuses each project topic with
+// the reason, and still serves the topics of server-wide state.
+func TestStreamRefusesUnservedProject(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	server := newProjectServer(t, mux)
+
+	control, _ := openProjectStream(t, server, url.Values{
+		"project": {"nowhere"},
+		"topic":   {"dag:etl", "connectionattention:all"},
+	})
+	assert.Equal(t, []string{"connectionattention:all"}, control.Subscribed)
+	assert.Equal(t, []TopicMutationError{{
+		Topic:   "dag:etl",
+		Code:    "invalid_project",
+		Message: `project "nowhere" not found`,
+	}}, control.Errors)
+}
+
+// A topic mutation adds topics in the project of its stream, and is refused
+// when it names another project.
+func TestTopicMutationKeepsStreamProject(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	server := newProjectServer(t, mux)
+	control, reader := openProjectStream(t, server, url.Values{"project": {"a"}})
+
+	mutate := func(project string) *http.Response {
+		body, err := json.Marshal(TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dag:etl"}})
+		require.NoError(t, err)
+		target := server.URL + "/stream/topics"
+		if project != "" {
+			target += "?project=" + project
+		}
+		resp, err := server.Client().Post(target, "application/json", bytes.NewReader(body))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	refused := mutate("b")
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode)
+	var refusal map[string]string
+	require.NoError(t, json.NewDecoder(refused.Body).Decode(&refusal))
+	assert.Equal(t, `the stream of this session serves project "a"; open a stream with project=b to watch topics there`, refusal["message"])
+
+	assert.Equal(t, http.StatusOK, mutate("A").StatusCode)
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"project":"a"`)
+}
+
+// scopeWatches records the watches that a multiplexer starts and stops.
+type scopeWatches struct {
+	mu      sync.Mutex
+	active  map[string]int
+	starts  int
+	overlap bool
+	ends    map[string]func(error)
+}
+
+func (w *scopeWatches) watch(scope string, end func(error)) func() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.starts++
+	w.active[scope]++
+	w.overlap = w.overlap || w.active[scope] > 1
+	w.ends[scope] = end
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.active[scope]--
+	}
+}
+
+func (w *scopeWatches) state(scope string) (active, starts int, overlap bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.active[scope], w.starts, w.overlap
+}
+
+func newScopeWatches() *scopeWatches {
+	return &scopeWatches{active: make(map[string]int), ends: make(map[string]func(error))}
+}
+
+// A project's watch runs exactly while it has topics, whatever the order in
+// which streams subscribe and leave.
+func TestWatchScopeFollowsTopics(t *testing.T) {
+	t.Parallel()
+	watches := newScopeWatches()
+	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
+	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	open := func() *streamSession {
+		result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
+		require.NoError(t, err)
+		return result.session
+	}
+
+	first, second := open(), open()
+	_, err := mux.mutate(t.Context(), first, []string{"dag:etl"}, nil, nil)
+	require.NoError(t, err)
+	_, err = mux.mutate(t.Context(), second, []string{"dag:report"}, nil, nil)
+	require.NoError(t, err)
+	active, starts, _ := watches.state("id-a")
+	assert.Equal(t, 1, active)
+	assert.Equal(t, 1, starts)
+
+	mux.removeSession(first)
+	active, _, _ = watches.state("id-a")
+	assert.Equal(t, 1, active, "the watch runs while a topic of the project remains")
+	mux.removeSession(second)
+	active, _, _ = watches.state("id-a")
+	assert.Equal(t, 0, active)
+
+	// Topics that open while others of the project close never leave two
+	// watches running or one running without topics.
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			session := open()
+			for range 20 {
+				topic := fmt.Sprintf("dag:d%d", i%3)
+				_, err := mux.mutate(t.Context(), session, []string{topic}, nil, nil)
+				assert.NoError(t, err)
+				_, err = mux.mutate(t.Context(), session, nil, []string{topic}, nil)
+				assert.NoError(t, err)
+			}
+			mux.removeSession(session)
+		})
+	}
+	wg.Wait()
+	active, _, overlap := watches.state("id-a")
+	assert.Equal(t, 0, active)
+	assert.False(t, overlap)
+}
+
+// Ending a project closes its topics with a topic error to each subscriber
+// and stops its watch; topics of other projects stay.
+func TestEndScopeClosesTopics(t *testing.T) {
+	t.Parallel()
+	watches := newScopeWatches()
+	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
+	server := newProjectServer(t, mux)
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl", "connectionattention:all"}})
+	readTestMessage(t, reader)
+
+	watches.mu.Lock()
+	end := watches.ends["id-a"]
+	watches.mu.Unlock()
+	require.NotNil(t, end)
+	end(errors.New(`project "a" not found`))
+
+	var frame testStreamFrame
+	for frame.event != "topic_error" {
+		frame = readTestFrame(t, reader)
+	}
+	var topicErr TopicMutationError
+	require.NoError(t, json.Unmarshal(frame.data, &topicErr))
+	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_project", Message: `project "a" not found`}, topicErr)
+	assert.Zero(t, frame.id, "a topic error moves no event ID")
+
+	active, _, _ := watches.state("id-a")
+	assert.Equal(t, 0, active)
+	sessions := func() []string {
+		mux.mu.RLock()
+		defer mux.mu.RUnlock()
+		var keys []string
+		for _, session := range mux.sessions {
+			keys = append(keys, session.topicKeys()...)
+		}
+		return keys
+	}
+	assert.Equal(t, []string{"connectionattention:all"}, sessions())
+}

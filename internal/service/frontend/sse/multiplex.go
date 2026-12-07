@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -47,6 +48,12 @@ type StreamConfig struct {
 	// Evicted topics receive a fresh snapshot after queued messages drain.
 	WriteBufferSize   int
 	SlowClientTimeout time.Duration
+	// WatchScope, when set, is called when the first topic of a project
+	// scope opens, and the stop it returns when the last one closes. Calls
+	// for one scope never overlap. Once WatchScope returns, end may be
+	// called to close every topic of the scope: each subscriber gets a
+	// topic error carrying err and stops receiving the topic.
+	WatchScope func(scope string, end func(err error)) (stop func())
 }
 
 // TopicAuthorizer validates whether the current request may subscribe to a topic.
@@ -97,6 +104,55 @@ type queuedMessage struct {
 	eventID uint64
 	data    []byte
 	size    int
+	// event is the event type of a topic error; it is empty for a message.
+	event string
+}
+
+// topicErrorCodeInvalidProject is the code of a topic that its project
+// cannot serve: the caller cannot see the project, it does not exist, or
+// its stores are not open.
+const topicErrorCodeInvalidProject = "invalid_project"
+
+// eventTypeTopicError is the event that ends a subscription the server
+// closed, with a TopicMutationError as its data.
+const eventTypeTopicError = "topic_error"
+
+// serverWideTopicTypes are the topics that show server-wide state. They
+// belong to no project, so every stream shares them whatever its project.
+var serverWideTopicTypes = map[TopicType]bool{
+	TopicTypeConnectionAttention: true,
+}
+
+// streamScope is the project a stream serves.
+type streamScope struct {
+	// key is the scope of the stream's project topics: empty for the
+	// default project and while projects are off, and the project's ID
+	// otherwise.
+	key string
+	// query holds the parameters that name the stream's project.
+	query url.Values
+	// err tells why the stream's project cannot be served, for a request
+	// that could not resolve it.
+	err error
+}
+
+// topicScope returns the scope of a topic of topicType that a stream of
+// scope subscribes to.
+func topicScope(scope string, topicType TopicType) string {
+	if serverWideTopicTypes[topicType] {
+		return ""
+	}
+	return scope
+}
+
+// topicID returns the key of a topic among the topics of every scope. The
+// topics of the default scope keep their wire key; a scope's ID never
+// forms a valid topic type, so the keys never collide.
+func topicID(scope, key string) string {
+	if scope == "" {
+		return key
+	}
+	return scope + "/" + key
 }
 
 // Multiplexer manages one multiplexed SSE session per browser tab.
@@ -126,6 +182,14 @@ type Multiplexer struct {
 	nextEventID         uint64
 	// serviceWakes limits the wakes that the runs of service DAGs cause.
 	serviceWakes *wakeLimiter
+
+	watchScope func(scope string, end func(error)) func()
+	// scopeTopics counts the topics of each scope other than the default
+	// one. It is guarded by mu.
+	scopeTopics map[string]int
+	// scopeMu serializes starting and stopping the watch of each scope.
+	scopeMu    sync.Mutex
+	scopeStops map[string]func()
 }
 
 // NewMultiplexer creates a multiplexed SSE manager.
@@ -170,6 +234,9 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		ctx:                 ctx,
 		cancel:              cancel,
 		serviceWakes:        newWakeLimiter(serviceWakeWindow),
+		watchScope:          cfg.WatchScope,
+		scopeTopics:         make(map[string]int),
+		scopeStops:          make(map[string]func()),
 	}
 }
 
@@ -257,26 +324,29 @@ func (m *Multiplexer) RegisterValidator(topicType TopicType, validator TopicVali
 	m.validators[topicType] = validator
 }
 
-// WakeTopic requests an immediate refetch for an active exact topic. A DAG
-// or DAG history topic matches its file with or without a YAML extension.
-func (m *Multiplexer) WakeTopic(topicType TopicType, identifier string) {
+// WakeTopic requests an immediate refetch for an active exact topic of the
+// scope. A DAG or DAG history topic matches its file with or without a YAML
+// extension. The empty scope holds the default project's topics.
+func (m *Multiplexer) WakeTopic(scope string, topicType TopicType, identifier string) {
 	if topicType == TopicTypeDAG || topicType == TopicTypeDAGHistory {
-		m.wakeDAGFileTopics(topicType, identifier)
+		m.wakeDAGFileTopics(scope, topicType, identifier)
 		return
 	}
 	parsed, err := ParseTopic(string(topicType) + ":" + identifier)
 	if err != nil {
 		return
 	}
-	m.wakeTopicKey(parsed.Key)
+	m.wakeTopicKey(topicID(topicScope(scope, topicType), parsed.Key))
 }
 
-// WakeTopicType requests an immediate refetch for all active topics of the given type.
-func (m *Multiplexer) WakeTopicType(topicType TopicType) {
+// WakeTopicType requests an immediate refetch for all active topics of the
+// given type in the scope.
+func (m *Multiplexer) WakeTopicType(scope string, topicType TopicType) {
+	scope = topicScope(scope, topicType)
 	m.mu.RLock()
 	topics := make([]*multiplexTopic, 0, len(m.topics))
 	for _, topic := range m.topics {
-		if topic == nil || topic.topicType != topicType {
+		if topic == nil || topic.topicType != topicType || topic.scope != scope {
 			continue
 		}
 		topics = append(topics, topic)
@@ -296,7 +366,7 @@ func (m *Multiplexer) WakeTopicType(topicType TopicType) {
 // given type that name the DAG file. A run event names the file without its
 // YAML extension, as ir.DAG.FileName returns it; a client or an API write can
 // name it with or without one.
-func (m *Multiplexer) wakeDAGFileTopics(topicType TopicType, fileName string) {
+func (m *Multiplexer) wakeDAGFileTopics(scope string, topicType TopicType, fileName string) {
 	if fileName == "" {
 		return
 	}
@@ -304,7 +374,7 @@ func (m *Multiplexer) wakeDAGFileTopics(topicType TopicType, fileName string) {
 	m.mu.RLock()
 	var topics []*multiplexTopic
 	for _, topic := range m.topics {
-		if topic != nil && topic.topicType == topicType &&
+		if topic != nil && topic.topicType == topicType && topic.scope == scope &&
 			fileutil.TrimYAMLFileExtension(topicDAGFile(topic.identifier)) == name {
 			topics = append(topics, topic)
 		}
@@ -318,10 +388,10 @@ func (m *Multiplexer) wakeDAGFileTopics(topicType TopicType, fileName string) {
 // topicDAGFile returns the DAG file a DAG or DAG history topic names,
 // without the query of a history topic.
 // WakeDAGRun requests an immediate refetch for the active topics of the run
-// runID. A client names the run's DAG by its name or by its file, with or
+// runID in the scope. A client names the run's DAG by its name or by its file, with or
 // without the YAML extension, so a topic that uses any of those wakes.
 // fileName may be empty when the file is not known.
-func (m *Multiplexer) WakeDAGRun(name, fileName, runID string) {
+func (m *Multiplexer) WakeDAGRun(scope, name, fileName, runID string) {
 	if runID == "" || (name == "" && fileName == "") {
 		return
 	}
@@ -332,7 +402,7 @@ func (m *Multiplexer) WakeDAGRun(name, fileName, runID string) {
 	m.mu.RLock()
 	var topics []*multiplexTopic
 	for _, topic := range m.topics {
-		if topic == nil || topic.topicType != TopicTypeDAGRun {
+		if topic == nil || topic.topicType != TopicTypeDAGRun || topic.scope != scope {
 			continue
 		}
 		topicName, topicRunID, ok := strings.Cut(topic.identifier, "/")
@@ -369,6 +439,7 @@ func (m *Multiplexer) wakeTopicKey(key string) {
 func (m *Multiplexer) Shutdown() {
 	m.cancel()
 	m.serviceWakes.stop()
+	m.stopScopes()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -390,10 +461,16 @@ func (m *Multiplexer) Context() context.Context {
 
 // createSession creates a multiplexed SSE session and applies the initial topic set.
 func (m *Multiplexer) createSession(ctx context.Context, w http.ResponseWriter, requested []string, lastEventID uint64) (createSessionResult, error) {
+	return m.createScopedSession(ctx, w, requested, lastEventID, streamScope{})
+}
+
+// createScopedSession creates a session that serves the project of scope.
+func (m *Multiplexer) createScopedSession(ctx context.Context, w http.ResponseWriter, requested []string, lastEventID uint64, scope streamScope) (createSessionResult, error) {
 	session, err := newStreamSession(w, m, context.WithoutCancel(ctx))
 	if err != nil {
 		return createSessionResult{}, err
 	}
+	session.scope = scope
 
 	m.mu.Lock()
 	if len(m.sessions) >= m.maxClients {
@@ -407,7 +484,7 @@ func (m *Multiplexer) createSession(ctx context.Context, w http.ResponseWriter, 
 		m.metrics.MultiplexSessionConnected()
 	}
 
-	result, err := m.applyMutation(ctx, session, requested, nil)
+	result, err := m.applyMutation(ctx, session, requested, nil, scope.err)
 	if err != nil {
 		m.removeSession(session)
 		return createSessionResult{}, err
@@ -436,8 +513,13 @@ func (m *Multiplexer) mutateSession(ctx context.Context, sessionID string, add, 
 	if err != nil {
 		return mutationResult{}, err
 	}
+	return m.mutate(ctx, session, add, remove, nil)
+}
 
-	result, err := m.applyMutation(ctx, session, add, remove)
+// mutate applies add/remove topic mutations to session. scopeErr tells why
+// the request cannot reach the session's project.
+func (m *Multiplexer) mutate(ctx context.Context, session *streamSession, add, remove []string, scopeErr error) (mutationResult, error) {
+	result, err := m.applyMutation(ctx, session, add, remove, scopeErr)
 	if err != nil {
 		return mutationResult{}, err
 	}
@@ -463,7 +545,7 @@ func (m *Multiplexer) getSession(sessionID string) (*streamSession, error) {
 	return session, nil
 }
 
-func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession, add, remove []string) (mutationResult, error) {
+func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession, add, remove []string, scopeErr error) (mutationResult, error) {
 	addedParsed, err := parseTopicList(add)
 	if err != nil {
 		return mutationResult{}, err
@@ -487,9 +569,9 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 		}
 	}
 
-	supportedAdds, mutationErrors := m.classifyAddedTopics(ctx, addedParsed)
+	supportedAdds, mutationErrors := m.classifyAddedTopics(ctx, addedParsed, scopeErr)
 
-	resolvedAdds, createdTopics, err := m.resolveTopicsForMutation(supportedAdds)
+	resolvedAdds, createdTopics, err := m.resolveTopicsForMutation(session.scope.key, supportedAdds)
 	if err != nil {
 		return mutationResult{}, err
 	}
@@ -539,7 +621,7 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 	addedTopics := make([]*multiplexTopic, 0, len(addsToApply))
 	addedTopicKeys := make(map[string]struct{}, len(addsToApply))
 	for _, parsed := range addsToApply {
-		topic, err := m.attachTopicToSession(session, parsed, resolvedByKey[parsed.Key])
+		topic, err := m.attachTopicToSession(session, session.scope.key, parsed, resolvedByKey[parsed.Key])
 		if err != nil {
 			m.cleanupResolvedTopics(createdTopics, addedTopicKeys)
 			return mutationResult{}, err
@@ -574,13 +656,22 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 	}, nil
 }
 
-// classifyAddedTopics filters requested topics by authorization, identifier
-// validity, and fetcher support, collecting a mutation error for each
-// rejected topic.
-func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []ParsedTopic) ([]ParsedTopic, []TopicMutationError) {
+// classifyAddedTopics filters requested topics by project, authorization,
+// identifier validity, and fetcher support, collecting a mutation error for
+// each rejected topic. scopeErr, when set, rejects every topic that belongs
+// to a project.
+func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []ParsedTopic, scopeErr error) ([]ParsedTopic, []TopicMutationError) {
 	mutationErrors := make([]TopicMutationError, 0)
 	authorizedAdds := make([]ParsedTopic, 0, len(addedParsed))
 	for _, parsed := range addedParsed {
+		if scopeErr != nil && !serverWideTopicTypes[parsed.Type] {
+			mutationErrors = append(mutationErrors, TopicMutationError{
+				Topic:   parsed.Key,
+				Code:    topicErrorCodeInvalidProject,
+				Message: scopeErr.Error(),
+			})
+			continue
+		}
 		authorizer := m.getAuthorizer(parsed.Type)
 		if authorizer == nil {
 			authorizedAdds = append(authorizedAdds, parsed)
@@ -631,9 +722,9 @@ func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []Par
 	return supportedAdds, mutationErrors
 }
 
-func (m *Multiplexer) attachTopicToSession(session *streamSession, parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
+func (m *Multiplexer) attachTopicToSession(session *streamSession, scope string, parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
 	for range 3 {
-		topic, err := m.ensureAttachableTopic(parsed, candidate)
+		topic, err := m.ensureAttachableTopic(scope, parsed, candidate)
 		if err != nil {
 			return nil, err
 		}
@@ -655,12 +746,12 @@ func (m *Multiplexer) attachTopicToSession(session *streamSession, parsed Parsed
 	return nil, fmt.Errorf("topic %q could not be attached", parsed.Key)
 }
 
-func (m *Multiplexer) ensureAttachableTopic(parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
+func (m *Multiplexer) ensureAttachableTopic(scope string, parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
 	if candidate != nil && !candidate.isRetiring() {
 		return candidate, nil
 	}
 
-	topic, _, err := m.getOrCreateTopicForMutation(parsed)
+	topic, _, err := m.getOrCreateTopicForMutation(scope, parsed)
 	if err != nil {
 		return nil, err
 	}
@@ -685,7 +776,7 @@ func (m *Multiplexer) hasFetcher(topicType TopicType) bool {
 	return m.fetchers[topicType] != nil
 }
 
-func (m *Multiplexer) resolveTopicsForMutation(parsedTopics []ParsedTopic) ([]*multiplexTopic, []*multiplexTopic, error) {
+func (m *Multiplexer) resolveTopicsForMutation(scope string, parsedTopics []ParsedTopic) ([]*multiplexTopic, []*multiplexTopic, error) {
 	if len(parsedTopics) == 0 {
 		return nil, nil, nil
 	}
@@ -693,7 +784,7 @@ func (m *Multiplexer) resolveTopicsForMutation(parsedTopics []ParsedTopic) ([]*m
 	resolved := make([]*multiplexTopic, 0, len(parsedTopics))
 	created := make([]*multiplexTopic, 0, len(parsedTopics))
 	for _, parsed := range parsedTopics {
-		topic, wasCreated, err := m.getOrCreateTopicForMutation(parsed)
+		topic, wasCreated, err := m.getOrCreateTopicForMutation(scope, parsed)
 		if err != nil {
 			m.cleanupResolvedTopics(created, nil)
 			return nil, nil, err
@@ -721,16 +812,27 @@ func (m *Multiplexer) cleanupResolvedTopics(topics []*multiplexTopic, keep map[s
 	}
 }
 
-func (m *Multiplexer) getOrCreateTopicForMutation(parsed ParsedTopic) (*multiplexTopic, bool, error) {
+// getOrCreateTopicForMutation returns the topic of parsed that a stream of
+// scope subscribes to, and whether it was created.
+func (m *Multiplexer) getOrCreateTopicForMutation(scope string, parsed ParsedTopic) (*multiplexTopic, bool, error) {
+	scope = topicScope(scope, parsed.Type)
+	topic, created, err := m.getOrCreateTopic(scope, parsed)
+	if err == nil {
+		m.syncScope(scope)
+	}
+	return topic, created, err
+}
+
+func (m *Multiplexer) getOrCreateTopic(scope string, parsed ParsedTopic) (*multiplexTopic, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if topic := m.topics[parsed.Key]; topic != nil {
-		if topic.isRetiring() {
-			delete(m.topics, parsed.Key)
-		} else {
+	id := topicID(scope, parsed.Key)
+	if topic := m.topics[id]; topic != nil {
+		if !topic.isRetiring() {
 			return topic, false, nil
 		}
+		m.dropTopicLocked(topic)
 	}
 
 	fetcher := m.fetchers[parsed.Type]
@@ -740,6 +842,7 @@ func (m *Multiplexer) getOrCreateTopicForMutation(parsed ParsedTopic) (*multiple
 
 	topic := newMultiplexTopic(
 		m,
+		scope,
 		parsed,
 		fetcher,
 		m.refreshModeFor(parsed.Type),
@@ -748,8 +851,95 @@ func (m *Multiplexer) getOrCreateTopicForMutation(parsed ParsedTopic) (*multiple
 	topic.minInterval = m.minIntervals[parsed.Type]
 	topic.maxInterval = m.maxIntervals[parsed.Type]
 	topic.settledCheck = m.settledChecks[parsed.Type]
-	m.topics[parsed.Key] = topic
+	m.topics[id] = topic
+	if scope != "" {
+		m.scopeTopics[scope]++
+	}
 	return topic, true, nil
+}
+
+// dropTopicLocked removes topic from the topics of every scope. The caller
+// holds mu and calls syncScope for the topic's scope once it releases mu.
+func (m *Multiplexer) dropTopicLocked(topic *multiplexTopic) {
+	if m.topics[topic.id] != topic {
+		return
+	}
+	delete(m.topics, topic.id)
+	if topic.scope == "" {
+		return
+	}
+	if m.scopeTopics[topic.scope]--; m.scopeTopics[topic.scope] <= 0 {
+		delete(m.scopeTopics, topic.scope)
+	}
+}
+
+// syncScope starts the watch of scope while it has topics, and stops it once
+// it has none. Each change of the count of a scope's topics is followed by a
+// call, and the calls are serialized and read the count as it is then, so
+// the last call leaves the watch as the count requires.
+func (m *Multiplexer) syncScope(scope string) {
+	if scope == "" || m.watchScope == nil {
+		return
+	}
+	m.scopeMu.Lock()
+	defer m.scopeMu.Unlock()
+	m.mu.RLock()
+	active := m.scopeTopics[scope] > 0 && m.ctx.Err() == nil
+	m.mu.RUnlock()
+	stop, watching := m.scopeStops[scope]
+	switch {
+	case active && !watching:
+		m.scopeStops[scope] = m.watchScope(scope, func(err error) { m.endScope(scope, err) })
+	case !active && watching:
+		delete(m.scopeStops, scope)
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
+// stopScopes stops the watch of every scope.
+func (m *Multiplexer) stopScopes() {
+	m.scopeMu.Lock()
+	defer m.scopeMu.Unlock()
+	for scope, stop := range m.scopeStops {
+		delete(m.scopeStops, scope)
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
+// endScope closes every topic of scope. Each subscriber gets a topic error
+// that carries err.
+func (m *Multiplexer) endScope(scope string, err error) {
+	m.mu.RLock()
+	var topics []*multiplexTopic
+	for _, topic := range m.topics {
+		if topic.scope == scope {
+			topics = append(topics, topic)
+		}
+	}
+	m.mu.RUnlock()
+	for _, topic := range topics {
+		data, marshalErr := json.Marshal(TopicMutationError{
+			Topic:   topic.key,
+			Code:    topicErrorCodeInvalidProject,
+			Message: err.Error(),
+		})
+		if marshalErr != nil {
+			continue
+		}
+		for _, session := range topic.sessionList() {
+			session.mutationMu.Lock()
+			if session.topicFor(topic.key) == topic {
+				m.unsubscribeTopic(session, topic.key)
+				session.enqueueTopicError(data)
+			}
+			session.mutationMu.Unlock()
+		}
+		m.retireTopicIfUnused(topic)
+	}
 }
 
 func (m *Multiplexer) refreshModeFor(topicType TopicType) TopicRefreshMode {
@@ -769,15 +959,16 @@ func (m *Multiplexer) retireTopicIfUnused(topic *multiplexTopic) {
 	}
 
 	m.mu.Lock()
-	current := m.topics[topic.key]
+	current := m.topics[topic.id]
 	if current != topic || !topic.markRetiringIfUnused() {
 		m.mu.Unlock()
 		return
 	}
-	delete(m.topics, topic.key)
+	m.dropTopicLocked(topic)
 	m.mu.Unlock()
 
 	topic.stop()
+	m.syncScope(topic.scope)
 }
 
 func (m *Multiplexer) unsubscribeTopic(session *streamSession, topicKey string) {
@@ -893,6 +1084,9 @@ type streamSession struct {
 	pendingSnapshots []*pendingSnapshot
 	ready            chan struct{}
 	lastSeenEventID  uint64
+	// scope is the project the session serves. It is set before the
+	// session subscribes to any topic and never changes.
+	scope streamScope
 }
 
 // A pending snapshot retains only recovery metadata, never the evicted payload.
@@ -953,6 +1147,27 @@ func (s *streamSession) removeTopic(topicKey string) *multiplexTopic {
 		delete(s.queuedByTopic, topicKey)
 	}
 	return topic
+}
+
+// topicFor returns the session's topic of key.
+func (s *streamSession) topicFor(key string) *multiplexTopic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.topics[key]
+}
+
+// enqueueTopicError queues the topic error data. Backpressure never drops
+// it, since the subscriber learns of the closed topic only from it.
+func (s *streamSession) enqueueTopicError(data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	size := len(data) + 64
+	s.queue = append(s.queue, &queuedMessage{event: eventTypeTopicError, data: data, size: size})
+	s.queuedBytes += size
+	s.signalReady()
 }
 
 func (s *streamSession) topicKeys() []string {
@@ -1065,8 +1280,7 @@ func (s *streamSession) enqueueMessage(topic string, eventID uint64, data []byte
 		return true
 	}
 
-	for s.queuedBytes+size > s.writeBufferSize && len(s.queue) > 0 {
-		s.dropOldest()
+	for s.queuedBytes+size > s.writeBufferSize && s.dropOldest() {
 	}
 
 	// The write buffer bounds queued backlog, not a single message: after
@@ -1086,16 +1300,15 @@ func (s *streamSession) enqueueMessage(topic string, eventID uint64, data []byte
 	return true
 }
 
-func (s *streamSession) dropOldest() {
-	if len(s.queue) == 0 {
-		return
-	}
-	s.dropQueuedMessage(0)
+// dropOldest drops the oldest message, and reports whether one was dropped.
+// A topic error is never dropped.
+func (s *streamSession) dropOldest() bool {
+	return s.dropOldestExcept("")
 }
 
 func (s *streamSession) dropOldestExcept(topic string) bool {
 	for i, msg := range s.queue {
-		if msg.topic == topic {
+		if msg.event != "" || (topic != "" && msg.topic == topic) {
 			continue
 		}
 		s.dropQueuedMessage(i)
@@ -1169,8 +1382,11 @@ func (s *streamSession) popNext() *queuedMessage {
 	msg := s.queue[0]
 	s.queue[0] = nil
 	s.queue = s.queue[1:]
-	delete(s.queuedByTopic, msg.topic)
 	s.queuedBytes -= msg.size
+	if msg.event != "" {
+		return msg
+	}
+	delete(s.queuedByTopic, msg.topic)
 	s.lastSeenEventID = msg.eventID
 	return msg
 }
@@ -1302,7 +1518,11 @@ func (s *streamSession) Serve(ctx context.Context) error {
 				return nil
 			}
 			if msg := s.popNext(); msg != nil {
-				if err := s.writeFrame(msg.eventID, "message", msg.data); err != nil {
+				event := msg.event
+				if event == "" {
+					event = "message"
+				}
+				if err := s.writeFrame(msg.eventID, event, msg.data); err != nil {
 					return err
 				}
 				s.signalReady()
@@ -1312,8 +1532,12 @@ func (s *streamSession) Serve(ctx context.Context) error {
 }
 
 type multiplexTopic struct {
-	mux                      *Multiplexer
+	mux *Multiplexer
+	// key is the topic as its subscribers name it, and id its key among
+	// the topics of every scope.
 	key                      string
+	id                       string
+	scope                    string
 	topicType                TopicType
 	identifier               string
 	fetcher                  FetchFunc
@@ -1348,6 +1572,7 @@ type multiplexTopic struct {
 
 func newMultiplexTopic(
 	mux *Multiplexer,
+	scope string,
 	parsed ParsedTopic,
 	fetcher FetchFunc,
 	refreshMode TopicRefreshMode,
@@ -1359,6 +1584,8 @@ func newMultiplexTopic(
 	return &multiplexTopic{
 		mux:                      mux,
 		key:                      parsed.Key,
+		id:                       topicID(scope, parsed.Key),
+		scope:                    scope,
 		topicType:                parsed.Type,
 		identifier:               parsed.Identifier,
 		fetcher:                  fetcher,
@@ -1407,6 +1634,16 @@ func (t *multiplexTopic) snapshotState(session *streamSession) (uint64, uint64) 
 	t.clientsMu.RLock()
 	defer t.clientsMu.RUnlock()
 	return t.attachmentIDBySession[session], t.lastPublishedIDBySession[session]
+}
+
+func (t *multiplexTopic) sessionList() []*streamSession {
+	t.clientsMu.RLock()
+	defer t.clientsMu.RUnlock()
+	sessions := make([]*streamSession, 0, len(t.sessions))
+	for session := range t.sessions {
+		sessions = append(sessions, session)
+	}
+	return sessions
 }
 
 func (t *multiplexTopic) sessionCount() int {

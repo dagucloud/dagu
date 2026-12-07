@@ -799,6 +799,13 @@ type AppStreamService struct {
 	// when none could be opened; each directory watcher then opens its own,
 	// polling when that fails too.
 	mux *watchMux
+	// parent is the stream whose file watcher a project's stream shares;
+	// it is nil for the stream that owns mux.
+	parent *AppStreamService
+	// projects holds the project streams that share mux, which a reset of
+	// mux leaves behind too.
+	projectsMu sync.Mutex
+	projects   map[*AppStreamService]struct{}
 }
 
 type AppStreamConfig struct {
@@ -809,18 +816,59 @@ type AppStreamConfig struct {
 }
 
 func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+	service := newAppStream(context.Background())
+	if watcher, err := filenotify.NewEventWatcher(); err == nil {
+		service.mux = newWatchMux(service.ctx, watcher, service.resetAll)
+	}
+	return service.start(cfg)
+}
+
+// ForProject returns a stream of the directories of another project that
+// cfg names. It shares the file watcher of s, so watching a project costs
+// no file watcher of its own. It never makes the project's DAG or wiki
+// directory, and watches a missing one once it appears. Shutdown of the
+// returned stream leaves s running; Shutdown of s ends it.
+func (s *AppStreamService) ForProject(cfg AppStreamConfig) (*AppStreamService, error) {
+	service := newAppStream(s.ctx)
+	service.mux = s.mux
+	service.parent = s
+	s.projectsMu.Lock()
+	s.projects[service] = struct{}{}
+	s.projectsMu.Unlock()
+	return service.start(cfg)
+}
+
+func newAppStream(parent context.Context) *AppStreamService {
+	ctx, cancel := context.WithCancel(parent)
 	hub := NewAppHub()
 	service := &AppStreamService{
-		hub:    hub,
-		ctx:    ctx,
-		cancel: cancel,
+		hub:      hub,
+		ctx:      ctx,
+		cancel:   cancel,
+		projects: make(map[*AppStreamService]struct{}),
 	}
 	service.coalescer = newAppEventCoalescer(appStreamDebounceInterval, hub.Publish)
-	if watcher, err := filenotify.NewEventWatcher(); err == nil {
-		service.mux = newWatchMux(ctx, watcher, service.publishReset)
-	}
+	return service
+}
 
+// resetAll tells the stream and the project streams that share its file
+// watcher to read everything again.
+func (s *AppStreamService) resetAll(reason string) {
+	s.publishReset(reason)
+	s.projectsMu.Lock()
+	defer s.projectsMu.Unlock()
+	for project := range s.projects {
+		project.publishReset(reason)
+	}
+}
+
+// start watches the directories of cfg.
+func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error) {
+	service, ctx := s, s.ctx
+	// A project's stream never makes the project's DAG or wiki directory,
+	// which would bring back a missing project; it watches each once it
+	// appears.
+	ownsDirs := s.parent == nil
 	primaryDAGRoot := ""
 	if cfg.Paths.DAGsDir != "" {
 		primaryDAGRoot = filepath.Clean(cfg.Paths.DAGsDir)
@@ -834,7 +882,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
 			service.mux,
 			dagRoot,
-			dagRoot == primaryDAGRoot,
+			dagRoot == primaryDAGRoot && ownsDirs,
 			service.handleDAGFileEvent,
 			service.publishReset,
 		))
@@ -875,7 +923,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		}
 	}
 	service.watchers = append(service.watchers,
-		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, true, service.handleWikiPageEvent, service.publishReset),
+		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, ownsDirs, service.handleWikiPageEvent, service.publishReset),
 		newOneLevelDirectoryWatcher(service.mux, cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
 	)
 	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
@@ -921,9 +969,15 @@ func uniqueNonEmptyPaths(paths ...string) []string {
 func (s *AppStreamService) Shutdown() {
 	s.stopOnce.Do(func() {
 		s.cancel()
+		if s.parent != nil {
+			s.parent.projectsMu.Lock()
+			delete(s.parent.projects, s)
+			s.parent.projectsMu.Unlock()
+		}
 		// Closing the shared watcher first spares the directory watchers
-		// removing their watches one by one.
-		if s.mux != nil {
+		// removing their watches one by one. A project's stream only
+		// detaches from it.
+		if s.mux != nil && s.parent == nil {
 			s.mux.Close()
 		}
 		for _, watcher := range s.watchers {

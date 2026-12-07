@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,18 +38,53 @@ var localOnlyTopicTypes = map[TopicType]bool{
 // passed to a remote node.
 const maxTopicMutationBytes = 1 << 20
 
+// projectQueryParams are the stream parameters that name its project.
+var projectQueryParams = []string{"project", "library"}
+
 // MultiplexHandler serves the multiplexed SSE stream and topic mutation API.
 type MultiplexHandler struct {
 	mux          *Multiplexer
 	nodeResolver *remotenode.Resolver
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error)
 }
 
 // NewMultiplexHandler creates a handler for multiplexed SSE endpoints.
-func NewMultiplexHandler(mux *Multiplexer, nodeResolver *remotenode.Resolver) *MultiplexHandler {
+// resolveScope, when set, resolves the project that the parameters of a
+// stream name for the caller of ctx: it returns the scope of the project's
+// topics, empty for the default project, and the context that the topics
+// of the stream fetch with. Its error closes the stream's project topics
+// to that caller. A nil resolveScope serves every stream the default
+// scope.
+func NewMultiplexHandler(
+	mux *Multiplexer,
+	nodeResolver *remotenode.Resolver,
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error),
+) *MultiplexHandler {
 	return &MultiplexHandler{
 		mux:          mux,
 		nodeResolver: nodeResolver,
+		resolveScope: resolveScope,
 	}
+}
+
+// scopeOf resolves the project that query names for the caller of ctx.
+func (h *MultiplexHandler) scopeOf(ctx context.Context, query url.Values) (streamScope, context.Context) {
+	scope := streamScope{query: url.Values{}}
+	for _, param := range projectQueryParams {
+		if values, ok := query[param]; ok {
+			scope.query[param] = values
+		}
+	}
+	if h.resolveScope == nil {
+		return scope, ctx
+	}
+	key, scoped, err := h.resolveScope(ctx, scope.query)
+	if err != nil {
+		scope.err = err
+		return scope, ctx
+	}
+	scope.key = key
+	return scope, scoped
 }
 
 // HandleStream opens the multiplexed SSE stream.
@@ -73,7 +109,8 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.mux.createSession(r.Context(), w, parseInitialTopics(r.URL.Query()), lastEventID)
+	scope, ctx := h.scopeOf(r.Context(), r.URL.Query())
+	result, err := h.mux.createScopedSession(ctx, w, parseInitialTopics(r.URL.Query()), lastEventID, scope)
 	if err != nil {
 		http.Error(w, "unable to open SSE stream", http.StatusServiceUnavailable)
 		return
@@ -83,7 +120,7 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
-	result.session.bootstrapTopics(r.Context(), lastEventID, result.topics)
+	result.session.bootstrapTopics(ctx, lastEventID, result.topics)
 	_ = result.session.Serve(r.Context())
 }
 
@@ -124,7 +161,17 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	result, err := h.mux.mutateSession(r.Context(), req.SessionID, req.Add, req.Remove)
+	session, err := h.mux.getSession(req.SessionID)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "unknown_session", "unknown_session")
+		return
+	}
+	if err := h.checkMutationProject(r.URL.Query(), session); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	ctx, scopeErr := h.mutationScope(r.Context(), session)
+	result, err := h.mux.mutate(ctx, session, req.Add, req.Remove, scopeErr)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrUnknownSession):
@@ -141,11 +188,61 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 
 	if len(result.added) > 0 {
 		if session, sessionErr := h.mux.getSession(req.SessionID); sessionErr == nil {
-			session.bootstrapTopics(r.Context(), 0, result.added)
+			session.bootstrapTopics(ctx, 0, result.added)
 		}
 	}
 
 	writeJSON(w, result.statusCode, result.response)
+}
+
+// checkMutationProject refuses a topic mutation whose parameters name a
+// project other than the one its stream serves. Every topic of a stream
+// belongs to the stream's project, so a mutation may only repeat it.
+func (h *MultiplexHandler) checkMutationProject(query url.Values, session *streamSession) error {
+	if h.resolveScope == nil {
+		return nil
+	}
+	for _, param := range projectQueryParams {
+		values, ok := query[param]
+		if !ok {
+			continue
+		}
+		stream := session.scope.query[param]
+		if !slices.EqualFunc(values, stream, strings.EqualFold) {
+			return fmt.Errorf("the stream of this session serves %s; open a stream with %s=%s to watch topics there",
+				describeProject(session.scope.query), param, strings.Join(values, ","))
+		}
+	}
+	return nil
+}
+
+// describeProject names the project that the stream parameters query name.
+func describeProject(query url.Values) string {
+	name := query.Get("project")
+	if name == "" {
+		name = "default"
+	}
+	desc := fmt.Sprintf("project %q", name)
+	if library := query.Get("library"); library != "" {
+		desc += " with library=" + library
+	}
+	return desc
+}
+
+// mutationScope resolves the project of session again for the caller of a
+// topic mutation, whose access may differ from the stream's.
+func (h *MultiplexHandler) mutationScope(ctx context.Context, session *streamSession) (context.Context, error) {
+	scope, scoped := h.scopeOf(ctx, session.scope.query)
+	if scope.err != nil {
+		return ctx, scope.err
+	}
+	if session.scope.err != nil {
+		return ctx, fmt.Errorf("the stream opened while %s could not be served; open a new stream", describeProject(session.scope.query))
+	}
+	if scope.key != session.scope.key {
+		return ctx, fmt.Errorf("the stream's %s was deleted or replaced since the stream opened; open a new stream", describeProject(session.scope.query))
+	}
+	return scoped, nil
 }
 
 // namesLocalOnlyTopic reports whether raw names a topic of
