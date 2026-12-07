@@ -39,6 +39,10 @@ const (
 	// ConnectionConsumerModel is a step that uses a model connection, whose
 	// requests go through the model gateway (Spec 094 "Version Check").
 	ConnectionConsumerModel = "model"
+	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
+	// model connection, which its adapter points at the gateway. No worker
+	// of this build runs it yet, so such a DAG runs only locally.
+	ConnectionConsumerModelClaude = "model.claude"
 )
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -124,8 +128,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			if len(ChatConnections(step)) > 0 || len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)) > 0 {
+			harnessUses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)
+			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
 				add(ConnectionConsumerModel)
+			}
+			for _, use := range harnessUses {
+				if use.Provider == connection.ConsumerClaude {
+					add(ConnectionConsumerModelClaude)
+				}
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {

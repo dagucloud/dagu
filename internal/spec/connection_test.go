@@ -294,6 +294,16 @@ steps:
   - action: chat.completion
     with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
 `, want: []string{spec.ConnectionConsumerModel}},
+		// No worker runs the claude adapter yet, so a DAG with a fallback to
+		// claude on a model connection needs a consumer that no worker reports.
+		{name: "ClaudeFallback", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: copilot
+      prompt: Review.
+      fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
+`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -703,7 +713,11 @@ steps:
 			assert.Equal(t, []ir.ConnectionRef{
 				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
 			}, dag.Connections)
-			assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
+			consumers := []string{spec.ConnectionConsumerModel}
+			if tt.want.Provider == "claude" {
+				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
+			}
+			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
 				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
 		})
