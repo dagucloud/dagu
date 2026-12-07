@@ -47,14 +47,14 @@ exit "$(cat "$OUT/exit")"
 // claudeRun is a harness.run step of the fake claude on the model
 // connection anthropic-main, whose provider records the key of each request.
 type claudeRun struct {
-	ctx      context.Context
-	out      string
-	exec     executor.Executor
-	stdout   strings.Builder
-	stderr   lockedBuilder
-	masked   []string
-	keys     chan string
-	provider string
+	ctx    context.Context
+	out    string
+	exec   executor.Executor
+	stdout strings.Builder
+	stderr lockedBuilder
+	maskMu sync.Mutex
+	masked []string
+	keys   chan string
 }
 
 // lockedBuilder is a step log that takes concurrent writes.
@@ -121,7 +121,6 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}]}`)
 	}))
 	t.Cleanup(provider.Close)
-	run.provider = provider.URL
 
 	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: provider.URL}})
 	require.NoError(t, err)
@@ -157,6 +156,8 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 	run.exec.SetStdout(&run.stdout)
 	run.exec.SetStderr(&run.stderr)
 	run.exec.(executor.SecretMaskerAware).SetSecretMasker(func(values ...string) {
+		run.maskMu.Lock()
+		defer run.maskMu.Unlock()
 		run.masked = append(run.masked, values...)
 	})
 	return run
@@ -229,7 +230,9 @@ func TestClaudeConnection(t *testing.T) {
 	baseURL, secret := env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"]
 	assert.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), baseURL)
 	assert.Len(t, secret, 43, "32 random bytes")
+	run.maskMu.Lock()
 	assert.Equal(t, []string{secret}, run.masked, "the step's logs mask the relay secret")
+	run.maskMu.Unlock()
 	for _, name := range []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		assert.NotContains(t, env, name)
 	}
