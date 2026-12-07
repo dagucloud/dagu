@@ -59,6 +59,27 @@ func TestRunRecordsUnlistedLinks(t *testing.T) {
 	assert.True(t, hideOnly)
 }
 
+// A link that leads to a listed file by another spelling, where the file
+// system ignores case, records no second, hide-only label for that file,
+// so the file stays blocked by the path the link resolves to.
+func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/typo.yaml", "labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n")
+	if _, err := os.Stat(filepath.Join(in.cfg.Paths.DAGsDir, "TYPO.yaml")); err != nil {
+		t.Skip("the file system tells case apart")
+	}
+	link := filepath.Join(in.cfg.Paths.DAGsDir, "sub", "alias.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join("..", "TYPO.yaml"), link))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	label, hideOnly := recordedLabel(t, in.cfg, link)
+	assert.Equal(t, "workspace=nowhere", label)
+	assert.False(t, hideOnly)
+}
+
 // recordedLabel returns the unsettled-label record of the file at path once
 // its links resolve, as a lookup by path reads it.
 func recordedLabel(t *testing.T, cfg *config.Config, path string) (string, bool) {

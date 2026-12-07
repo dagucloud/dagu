@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -32,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/goccy/go-yaml"
+	"golang.org/x/text/unicode/norm"
 )
 
 // maxNameLength is the most characters a project name holds.
@@ -188,6 +190,26 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	for _, file := range scan.Files {
 		listed[file.RelPath] = true
 	}
+	// A link can lead to a listed file by another spelling of its path,
+	// where the file system ignores case or Unicode form, or through a
+	// linked directory, so a link's target is compared by identity.
+	listedFiles := sync.OnceValue(func() map[string][]string {
+		files := make(map[string][]string, len(scan.Files))
+		for _, file := range scan.Files {
+			if real, err := filepath.EvalSymlinks(file.ResolvedPath); err == nil {
+				if real, err = filepath.Abs(real); err == nil {
+					files[foldPath(real)] = append(files[foldPath(real)], real)
+				}
+			}
+		}
+		return files
+	})
+	isListed := func(target string, info os.FileInfo) bool {
+		return slices.ContainsFunc(listedFiles()[foldPath(target)], func(path string) bool {
+			other, err := os.Stat(path)
+			return err == nil && os.SameFile(info, other)
+		})
+	}
 	// The walk follows no link, so it starts where a linked DAG directory
 	// leads, and compares the other roots by where they lead.
 	resolve := func(dir string) string {
@@ -235,12 +257,12 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 		if target, err = filepath.Abs(target); err != nil {
 			return "", false
 		}
-		if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
+		info, err := os.Stat(target)
+		if err != nil || !info.Mode().IsRegular() || isListed(target, info) {
 			return "", false
 		}
 		rel, err := filepath.Rel(walkRoot, target)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
-			listed[filepath.ToSlash(rel)] {
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", false
 		}
 		for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
@@ -321,6 +343,12 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil
+}
+
+// foldPath returns path in lower case and composed Unicode form, which
+// every spelling of it shares where the file system ignores case or form.
+func foldPath(path string) string {
+	return strings.ToLower(norm.NFC.String(filepath.Clean(path)))
 }
 
 // scanDAGs returns the DAG files in paths.dags_dir, each with the workspace
