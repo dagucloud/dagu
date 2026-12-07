@@ -1680,7 +1680,16 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	}
 
 	var resp *coordinatorv1.GetDAGRunStatusResponse
-	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+	// answered keeps the error of a call that reached a coordinator, so a
+	// member tried later that does not answer cannot hide it. A coordinator
+	// answers Unavailable itself for a project whose stores are not open.
+	var answered error
+	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) (err error) {
+		defer func() {
+			if err != nil {
+				answered = err
+			}
+		}()
 		var callErr error
 		resp, callErr = client.client.GetDAGRunStatus(ctx, req)
 		if callErr != nil {
@@ -1694,10 +1703,13 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 		}
 		return nil
 	})
-	if err != nil {
-		if isCoordinatorUnreachable(err) {
-			return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
-		}
+	switch {
+	case err == nil:
+	case answered != nil:
+		return nil, answered
+	case isCoordinatorUnreachable(err):
+		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
+	default:
 		return nil, err
 	}
 

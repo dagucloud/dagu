@@ -2463,6 +2463,54 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 	assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
 }
 
+// An error a coordinator answers with is not an unavailable coordinator,
+// even an Unavailable answer, and it stands when another coordinator, tried
+// before or after it, does not answer.
+func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		answer func() (*coordinatorv1.GetDAGRunStatusResponse, error)
+	}{
+		{
+			name: "response error",
+			answer: func() (*coordinatorv1.GetDAGRunStatusResponse, error) {
+				return &coordinatorv1.GetDAGRunStatusResponse{Error: "failed to read status"}, nil
+			},
+		},
+		{
+			name: "unavailable answer",
+			answer: func() (*coordinatorv1.GetDAGRunStatusResponse, error) {
+				return nil, status.Error(codes.Unavailable, "failed to read status: project stores are not open")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockCoord := &mockCoordinatorService{
+				getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+					return tt.answer()
+				},
+			}
+			server, addr := startMockServer(t, mockCoord)
+			t.Cleanup(server.Stop)
+			host, port := parseHostPort(addr)
+			monitor := &mockServiceMonitor{members: []serviceregistry.HostInfo{
+				{ID: "answering", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive},
+				{ID: "refusing", Host: "127.0.0.1", Port: 1, Status: serviceregistry.ServiceStatusActive},
+			}}
+			client := coordinator.New(monitor, coordinator.DefaultConfig())
+
+			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+			require.ErrorContains(t, err, "failed to read status")
+			assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+		})
+	}
+}
+
 // A lookup that no coordinator answers reports the coordinator unavailable,
 // so a caller can tell an unknown status from one the coordinator refused.
 func TestClientGetDAGRunStatusReportsUnreachableCoordinator(t *testing.T) {
