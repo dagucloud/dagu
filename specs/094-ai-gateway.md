@@ -21,24 +21,36 @@ Implemented so far:
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
-- The dispatch rule of [Version Check](#version-check): a DAG that uses a
-  model connection needs the consumer `model`, which no worker reports
-  yet, so no worker gets such a run. A child DAG of another file that a
-  worker runs in its own process, such as one with
-  `worker_selector: local`, is outside that rule: it is admitted as any
-  child, and its step that uses a model connection fails at set-up,
-  since a worker has no gateway.
+- [The RPC](#the-rpc) for `chat.completion` on a worker. A step on a
+  worker sends each model request over its own `RelayModelRequest` stream
+  to the gateway in the coordinator, which runs the
+  [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
+  seconds while the stream is open, and the same allowed requests,
+  answers, limits, masking, and audit line as the local mode. The stream
+  limits count the streams of each attempt and of the coordinator. A
+  refusal of an identity check writes an audit line too. The check-only
+  binding of a model connection names the protocols it serves, so the
+  step chooses one with no key and no base URL. A run of a project
+  other than the default project is refused, as [Open Items](#open-items)
+  states.
+- [Version Check](#version-check): a worker reports the consumer `model`,
+  so a DAG that uses a model connection goes only to a worker of this
+  release. A worker under a coordinator without the RPC fails such a run
+  at admission with `relay_unavailable`, before any request. A child DAG that a worker
+  runs in its own process sends its requests with the attempt of the task
+  it runs in, and passes the check 4 when that DAG names it as written. A
+  `harness.run` step that uses a model connection goes to such a worker
+  too, and fails at set-up there as in a local run.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
   set-up, after the reference resolves, and fails there.
 
 Not implemented yet: the operations of `openai-responses`, the relay and
-its secret, [The RPC](#the-rpc) and the
-[Identity Checks](#identity-checks) of a step on a worker, the `ai.relay`
-keys of [Configuration](#configuration), and the gateway's use by
-`agent.run` and `harness.run`. The points that are not decided are in
-[Open Items](#open-items).
+its secret for a CLI, the `ai.relay` keys of
+[Configuration](#configuration), worker pools in the identity checks, and
+the gateway's use by `agent.run` and `harness.run`. The points that are not
+decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
 Connections](093-model-connections.md), which defines the connections, the
@@ -343,7 +355,7 @@ message RelayCancel {}
 
 message RelayServerMessage {
   oneof kind {
-    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayAccepted accepted = 1; // The checks 1 to 7 passed. It holds the limits
     RelayResponseHead head = 2;
     RelayBody body = 3;
     RelayError error = 4;       // A refusal, or a failed call
@@ -367,7 +379,9 @@ message RelayError {
   string message = 2; // No key, no header value
 }
 
-message RelayEnd {}
+message RelayEnd {
+  string reason = 1; // The reason that the provider's answer gives the attempt, or empty
+}
 ```
 
 The coordinator reports a refusal of the identity checks 1 to 3 as a gRPC
@@ -405,6 +419,9 @@ failure ends the call.
    Otherwise: `connection_forbidden`.
 6. The connection resolves in the run's project, and has the provider
    `model`. Otherwise: `connection_unknown`.
+   No base URL of it is local to the coordinator's host, by Spec 093
+   [Binding](093-model-connections.md#binding), whatever the worker
+   checked before. Otherwise: `connection_forbidden`.
 7. The protocol is the one that the step chose for the connection, by
    Spec 093
    [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
@@ -417,8 +434,9 @@ With `coordinator.worker_pools`, the call is a worker call of Spec 092
 too.
 
 While a stream is open, the coordinator runs the checks 1 to 3 again every
-10 seconds. A refusal cancels each stream of the attempt at once. A storage
-error cancels them after 3 failed checks in a row. A request on an ended
+10 seconds. A refusal of the lease or of the attempt cancels each stream
+of the attempt at once; a step with a final status ends its own stream. A
+storage error cancels them after 3 failed checks in a row. A request on an ended
 lease gets `connection_forbidden`. A stream whose answer has started ends
 early instead.
 
@@ -436,8 +454,10 @@ A local run uses the same keys.
 - The coordinator reads the whole request body before it calls the
   provider, so that it can send a `content-length`. A `content_length`
   over `max_request_bytes` gives `request_too_large` before the body is
-  read, and so does a body that grows past it. A body that arrives too
-  slowly gives `upstream_timeout`.
+  read, and so does a body that grows past it or past the
+  `content_length` that it declared. A body that arrives too slowly gives
+  `upstream_timeout`.
+- A stream that sends no open message within 10 seconds ends.
 - The request headers that the relay forwards have at most
   `max_header_bytes` bytes together. A larger set gives
   `request_too_large`.
@@ -703,7 +723,12 @@ a model connection in a local run against a fake provider. It asserts that
 the provider gets the key and that no answer, output, log, or file of the
 run holds it, that a model outside `allowed_models` fails the step with
 `model_not_allowed` and sends no request, and that a 401 fails the step
-with `key_rejected` and makes the connection `needs_reconnect`. Each change
+with `key_rejected` and makes the connection `needs_reconnect`. It runs
+the same step on a worker with a Dagu home of its own, and asserts that
+the provider gets the key through the coordinator, that the run keeps the
+masked answer, and that no file of the worker or of the coordinator holds
+the key, and that a connection with a loopback base URL fails a run on a
+worker before any request. Each change
 that implements a part of this spec adds its tests here and updates
 [Status](#status).
 

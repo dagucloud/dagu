@@ -169,7 +169,8 @@ Implemented so far:
   `GET /connection-providers` and the gallery drawn from it.
 - The provider `model` with the grants `api_key` and `none`, in the API,
   the CLI's `add model` and `rotate`, admission, the broker, and the model
-  gateway of a local run, as the Status of
+  gateway of a local run and, in the coordinator, of a run on a worker,
+  as the Status of
   [Spec 093](093-model-connections.md#status) states.
   `GET /connection-providers` does not list it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
@@ -1293,8 +1294,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   its token falls below the `minTTL`, and one request per rejected token.
 - A worker enforces the binding it receives as a local run does.
 - A worker reports, with its polls and heartbeats, the connection consumers
-  it runs: `mcp.call`, `http.request`, and `secret`, a `secrets` entry with
-  `provider: connection`. The coordinator dispatches a DAG that declares
+  it runs: `mcp.call`, `http.request`, `mail`, `secret`, a `secrets` entry
+  with `provider: connection`, and `model`, a step that uses a model
+  connection ([Spec 094](094-ai-gateway.md#version-check)). The binding of
+  a model connection names the protocols that the connection serves, and
+  no base URL. The coordinator dispatches a DAG that declares
   connections only to a worker that runs every consumer the DAG and its
   local DAGs use. A run that only other workers match waits or fails,
   saying the matching workers must be upgraded.

@@ -58,6 +58,9 @@ type Request struct {
 	Header        http.Header
 	ContentLength int64 // -1 when unknown
 	Body          io.Reader
+	// CancelReason, when set, gives the reason that the audit line of a
+	// canceled call records, or "" for a client that went away.
+	CancelReason func() Reason
 }
 
 // ResponseSink receives the response. The gateway calls Head once, then Write for
@@ -139,6 +142,22 @@ func New(cfg Config) (*Gateway, error) {
 	}, nil
 }
 
+// Limits returns the limits of the gateway.
+func (g *Gateway) Limits() Limits {
+	return g.limits
+}
+
+// AuditRefusal writes the audit line of a request that a check before Do
+// refused, such as an identity check of the relay. Only the fields of
+// subject and project that the check read are set.
+func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, project, method string, failure *Failure) {
+	g.writeAudit(ctx, auditRecord{
+		RunID: subject.RunID, DAGName: subject.DAGName, StepName: subject.StepName, WorkerID: subject.WorkerID,
+		Connection: conn, Project: project, Method: method,
+		Status: failure.Reason.Status(), Reason: failure.Reason,
+	})
+}
+
 // newUpstreamClient wraps a transport in the client of the calls to the provider.
 // A redirect never leaves the host of the base URL: the client does not follow
 // it, and the caller reports an error.
@@ -183,8 +202,13 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		record.DurationMs = time.Since(start).Milliseconds()
 		if failure != nil {
 			record.Reason = failure.Reason
+			if failure.Reason == ReasonCanceled && req.CancelReason != nil {
+				if reason := req.CancelReason(); reason != "" {
+					record.Reason = reason
+				}
+			}
 			if record.Status == 0 {
-				record.Status = failure.Reason.Status()
+				record.Status = record.Reason.Status()
 			}
 		}
 		g.writeAudit(ctx, record)
@@ -217,7 +241,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	defer cancel()
 
 	// The whole body is read before the call, so the call has a content-length.
-	body, failure := g.readBody(ctx, callCtx, req.Body)
+	body, failure := g.readBody(ctx, callCtx, req.Body, req.ContentLength)
 	if failure != nil {
 		return "", failure
 	}
@@ -418,12 +442,16 @@ func upstreamCause(err error) string {
 // A body that moves no byte for the idle timeout gives upstream_timeout, and a
 // body of more than max_request_bytes gives request_too_large. When it returns
 // early, the read goes on in the background until the body source ends; it
-// writes to no shared state.
-func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *Failure) {
+// writes to no shared state. A declared length sizes the buffer once, so the
+// body is held once, and a body with more bytes than it declared is refused.
+func (g *Gateway) readBody(parent, call context.Context, r io.Reader, declared int64) ([]byte, *Failure) {
 	if r == nil {
 		return nil, nil
 	}
 	limit := g.limits.MaxRequestBytes
+	if declared >= 0 && declared < limit {
+		limit = declared
+	}
 	type result struct {
 		data []byte
 		err  error
@@ -434,6 +462,9 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 	done := make(chan result, 1)
 	go func() {
 		var buf bytes.Buffer
+		if declared >= 0 {
+			buf.Grow(int(limit) + 1) //nolint:gosec // at most max_request_bytes
+		}
 		limited := io.LimitReader(r, limit+1)
 		chunk := make([]byte, chunkBytes)
 		for {
@@ -464,6 +495,9 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader) ([]byte, *
 				return nil, Fail(ReasonRelayUnavailable, "the request body could not be read: %s", res.err.Error())
 			}
 			if int64(len(res.data)) > limit {
+				if limit < g.limits.MaxRequestBytes {
+					return nil, Fail(ReasonRequestTooLarge, "the request body has more than the %d bytes that it declared", limit)
+				}
 				return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", limit)
 			}
 			return res.data, nil
