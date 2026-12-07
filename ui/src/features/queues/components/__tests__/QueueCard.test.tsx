@@ -137,3 +137,32 @@ describe('QueueList service DAGs', () => {
     );
   });
 });
+
+describe('QueueCard runs of other projects', () => {
+  // A queue defined in config.yaml shares its limit with projects the user
+  // cannot see; their runs are counted but not listed.
+  it('counts the slots they hold and says how many there are', () => {
+    renderList(
+      [
+        {
+          ...queue('shared', QueueType.global),
+          maxConcurrency: 4,
+          runningCount: 1,
+          hiddenRunningCount: 2,
+          hiddenQueuedCount: 3,
+        },
+      ],
+      []
+    );
+    const card = screen.getByRole('link', { name: /shared/ });
+    expect(card).toHaveTextContent('3/4 in use');
+    expect(card).toHaveTextContent('Runs in other projects: 5');
+  });
+
+  it('says nothing of other projects when none has a run', () => {
+    renderList([queue('shared', QueueType.global)], []);
+    expect(screen.getByRole('link', { name: /shared/ })).not.toHaveTextContent(
+      'other projects'
+    );
+  });
+});

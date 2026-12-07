@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   commandChannelsEnabled: true,
   connectionsEnabled: false,
   isAdmin: false,
+  projectsEnabled: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -45,6 +46,8 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
+  useCanChangeNotificationChannels: () =>
+    !mocks.projectsEnabled || mocks.isAdmin,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
   useIsAdmin: () => mocks.isAdmin,
 }));
@@ -213,6 +216,7 @@ beforeEach(() => {
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
   mocks.connectionsEnabled = false;
+  mocks.projectsEnabled = false;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -1151,6 +1155,32 @@ describe('NotificationRulesPage', () => {
       'href',
       '/notification-channels'
     );
+  });
+
+  // While projects are on, only admins change channels, which serve every
+  // project, so a project developer edits rules without channel controls.
+  it('leaves channel controls to admins while projects are on', async () => {
+    mocks.projectsEnabled = true;
+    mocks.isAdmin = false;
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+    expect(
+      screen.queryByRole('link', { name: 'Manage channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Test channel' })
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('link', {
+        name: 'Add channel',
+      })
+    ).not.toBeInTheDocument();
   });
 
   it('adds a route for an unused channel', async () => {

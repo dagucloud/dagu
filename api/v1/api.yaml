@@ -24958,7 +24958,7 @@ components:
 
     ProjectGrants:
       type: array
-      description: "Roles in single projects, read and written only while projects are on. A key whose workspaceAccess has all=false and no grants has no role outside these grants."
+      description: "Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
       items:
         $ref: "#/components/schemas/ProjectGrant"
 
@@ -25280,6 +25280,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
       required:
         - username
         - password
@@ -25298,6 +25300,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
         isDisabled:
           type: boolean
           description: "Whether to disable the user account"
@@ -25316,6 +25320,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
         authProvider:
           $ref: "#/components/schemas/UserAuthProvider"
         isDisabled:

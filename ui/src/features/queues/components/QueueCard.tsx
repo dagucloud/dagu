@@ -12,6 +12,8 @@ import {
 import { cn } from '@/lib/utils';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
+import { hiddenRuns, usedSlots } from '../lib/hiddenRuns';
 
 interface QueueCardProps {
   queue: components['schemas']['Queue'];
@@ -58,14 +60,17 @@ function ServiceDAGQueueCard({
 }
 
 function QueueCard({ queue, dag }: QueueCardProps) {
+  const { t } = useI18n();
   if (dag) {
     return <ServiceDAGQueueCard queue={queue} dag={dag} />;
   }
   const runningCount = queue.runningCount || 0;
   const queuedCount = queue.queuedCount || 0;
   const queuedCapped = queue.queuedCountCapped === true;
+  const slots = usedSlots(queue);
+  const hidden = hiddenRuns(queue);
   const utilization = queue.maxConcurrency
-    ? Math.round((runningCount / queue.maxConcurrency) * 100)
+    ? Math.round((slots / queue.maxConcurrency) * 100)
     : null;
 
   return (
@@ -92,7 +97,7 @@ function QueueCard({ queue, dag }: QueueCardProps) {
               <I18nText text={'Capacity'} />
             </span>
             <span className="tabular-nums">
-              {runningCount}/{queue.maxConcurrency} <I18nText text={'in use'} />
+              {slots}/{queue.maxConcurrency} <I18nText text={'in use'} />
             </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -105,6 +110,11 @@ function QueueCard({ queue, dag }: QueueCardProps) {
             />
           </div>
         </div>
+      )}
+      {hidden > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('common.runsInOtherProjects', { count: hidden })}
+        </p>
       )}
 
       <div className="grid grid-cols-2 gap-3">

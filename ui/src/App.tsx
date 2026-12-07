@@ -35,12 +35,8 @@ import {
   useRequestProject,
 } from './contexts/ProjectContext';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
-import {
-  AuthProvider,
-  useCanAccessGitSync,
-  useCanManageWebhooks,
-} from './contexts/AuthContext';
-import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
+import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
+import { Config, ConfigContext } from './contexts/ConfigContext';
 import { useHasFeature, useLicense } from './hooks/useLicense';
 import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
@@ -277,47 +273,55 @@ function GitSyncElement({
   return children;
 }
 
+type RoleElementProps = {
+  children: React.ReactElement;
+  /** Whether the page works on one project; see ProtectedRoute. */
+  projectScoped?: boolean;
+};
+
 function ManagerElement({
   children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
+  projectScoped,
+}: RoleElementProps): React.ReactElement {
   return (
-    <ProtectedRoute requiredRole={UserRole.manager}>{children}</ProtectedRoute>
+    <ProtectedRoute
+      requiredRole={UserRole.manager}
+      projectScoped={projectScoped}
+    >
+      {children}
+    </ProtectedRoute>
   );
 }
 
 function DeveloperElement({
   children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
+  projectScoped,
+}: RoleElementProps): React.ReactElement {
   return (
-    <ProtectedRoute requiredRole={UserRole.developer}>
+    <ProtectedRoute
+      requiredRole={UserRole.developer}
+      projectScoped={projectScoped}
+    >
       {children}
     </ProtectedRoute>
   );
 }
 
 /**
- * The webhooks page, for a user who may manage webhooks: while projects are
- * on, by the role in the selected project, once the project list answers.
+ * Guards the notification channels page. Channels serve every project, so
+ * while projects are on only admins change them.
  */
-function WebhooksElement({
+function NotificationChannelsElement({
   children,
 }: {
   children: React.ReactElement;
-}): React.ReactElement | null {
-  const config = useConfig();
-  const canManage = useCanManageWebhooks();
-  const { enabled, loaded } = useProjects();
-  if (config.authMode !== 'builtin') {
-    return <DeveloperElement>{children}</DeveloperElement>;
-  }
-  if (enabled && !loaded) return null;
+}): React.ReactElement {
+  const { enabled } = useProjects();
   return (
-    <ProtectedRoute>
-      {canManage ? children : <Navigate to="/" replace />}
+    <ProtectedRoute
+      requiredRole={enabled ? UserRole.admin : UserRole.developer}
+    >
+      {children}
     </ProtectedRoute>
   );
 }
@@ -336,13 +340,12 @@ function LicensedRoute({
 
 function ActiveLicenseDeveloperElement({
   children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
+  projectScoped,
+}: RoleElementProps): React.ReactElement {
   const license = useLicense();
   const licensed = hasActiveLicense(license);
   return (
-    <DeveloperElement>
+    <DeveloperElement projectScoped={projectScoped}>
       {licensed ? (
         children
       ) : (
@@ -1090,7 +1093,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notifications"
                                             element={
-                                              <DeveloperElement>
+                                              <DeveloperElement projectScoped>
                                                 <NotificationsPage />
                                               </DeveloperElement>
                                             }
@@ -1098,7 +1101,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-rules"
                                             element={
-                                              <DeveloperElement>
+                                              <DeveloperElement projectScoped>
                                                 <NotificationRulesPage />
                                               </DeveloperElement>
                                             }
@@ -1106,9 +1109,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-channels"
                                             element={
-                                              <DeveloperElement>
+                                              <NotificationChannelsElement>
                                                 <NotificationChannelsPage />
-                                              </DeveloperElement>
+                                              </NotificationChannelsElement>
                                             }
                                           />
                                           <Route
@@ -1130,7 +1133,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/incident-policies"
                                             element={
-                                              <ActiveLicenseDeveloperElement>
+                                              <ActiveLicenseDeveloperElement
+                                                projectScoped
+                                              >
                                                 <IncidentPoliciesPage />
                                               </ActiveLicenseDeveloperElement>
                                             }
@@ -1196,7 +1201,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/base-config"
                                             element={
-                                              <DeveloperElement>
+                                              <DeveloperElement projectScoped>
                                                 <BaseConfigPage />
                                               </DeveloperElement>
                                             }
@@ -1246,9 +1251,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/webhooks"
                                             element={
-                                              <WebhooksElement>
+                                              <DeveloperElement projectScoped>
                                                 <WebhooksPage />
-                                              </WebhooksElement>
+                                              </DeveloperElement>
                                             }
                                           />
                                           <Route
@@ -1263,7 +1268,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/profiles"
                                             element={
-                                              <ManagerElement>
+                                              <ManagerElement projectScoped>
                                                 <ProfilesPage />
                                               </ManagerElement>
                                             }

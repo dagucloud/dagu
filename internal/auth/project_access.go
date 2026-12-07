@@ -71,6 +71,24 @@ func RoleInProject(serverRole Role, grants []ProjectGrant, projectID string) Rol
 	return role
 }
 
+// ValidateAccess checks the role, workspace access, and project grants of a
+// user or API key. With project grants, workspace access may be limited to
+// no workspace, which leaves no server-wide role; the role is then viewer.
+// Otherwise the workspace access must pass ValidateWorkspaceAccess.
+func ValidateAccess(role Role, workspaceAccess *WorkspaceAccess, projectGrants []ProjectGrant) error {
+	if err := ValidateProjectGrants(projectGrants, nil); err != nil {
+		return err
+	}
+	access := NormalizeWorkspaceAccess(workspaceAccess)
+	if len(projectGrants) > 0 && !access.All && len(access.Grants) == 0 {
+		if role != RoleViewer {
+			return fmt.Errorf("%w: scoped workspace access requires global role viewer", ErrInvalidWorkspaceAccess)
+		}
+		return nil
+	}
+	return ValidateWorkspaceAccess(role, workspaceAccess, nil)
+}
+
 // ValidateProjectGrants returns an error wrapping ErrInvalidProjectGrant when
 // a grant lacks a project ID, repeats a project, has a role that is not valid
 // or is RoleAdmin, or names a project for which projectExists returns false.

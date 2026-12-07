@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
@@ -403,6 +404,7 @@ function NotificationHomeSectionLinks({
 
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
+  const canChangeChannels = useCanChangeNotificationChannels();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -417,12 +419,16 @@ export default function NotificationsPage(): ReactElement {
           label: 'Rules',
           description: 'Set Global defaults and workspace overrides.',
         },
-        {
-          to: '/notification-channels',
-          label: 'Channels',
-          description:
-            'Manage Slack, email, webhook, Telegram, and local command destinations.',
-        },
+        ...(canChangeChannels
+          ? [
+              {
+                to: '/notification-channels',
+                label: 'Channels',
+                description:
+                  'Manage Slack, email, webhook, Telegram, and local command destinations.',
+              },
+            ]
+          : []),
       ],
     },
   ];
@@ -472,6 +478,7 @@ function NotificationHeader({
 }: {
   activeTab?: 'rules' | 'channels';
 }) {
+  const canChangeChannels = useCanChangeNotificationChannels();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -487,7 +494,7 @@ function NotificationHeader({
             />
           </p>
         </div>
-        {activeTab === 'rules' && (
+        {activeTab === 'rules' && canChangeChannels && (
           <Button asChild variant="outline">
             <Link to="/notification-channels">
               <Mail className="size-4" />
@@ -501,7 +508,10 @@ function NotificationHeader({
         aria-label="Notifications"
         className="inline-flex items-center border-b border-border"
       >
-        {(['rules', 'channels'] as const).map((tab) => {
+        {(canChangeChannels
+          ? (['rules', 'channels'] as const)
+          : (['rules'] as const)
+        ).map((tab) => {
           const Icon = tab === 'rules' ? Bell : Mail;
           return (
             <Link
@@ -596,6 +606,7 @@ function AddRuleDialog({
   onOpenChange: (open: boolean) => void;
   onAdd: (channelId: string) => void;
 }) {
+  const canChangeChannels = useCanChangeNotificationChannels();
   const availableChannels = channels.filter(
     (channel) =>
       channel.id && !routes.some((route) => route.channelId === channel.id)
@@ -650,14 +661,16 @@ function AddRuleDialog({
             </p>
           )}
         </div>
-        <DialogFooter className="border-t border-border">
-          <Button asChild variant="outline">
-            <Link to="/notification-channels">
-              <Plus className="size-4" />
-              <I18nText text={'Add channel'} />
-            </Link>
-          </Button>
-        </DialogFooter>
+        {canChangeChannels && (
+          <DialogFooter className="border-t border-border">
+            <Button asChild variant="outline">
+              <Link to="/notification-channels">
+                <Plus className="size-4" />
+                <I18nText text={'Add channel'} />
+              </Link>
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -719,6 +732,7 @@ function RouteRuleCard({
     channel?.type === NotificationProviderType.command
       ? commandLockReason
       : undefined;
+  const canChangeChannels = useCanChangeNotificationChannels();
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     delivered: boolean;
@@ -949,18 +963,22 @@ function RouteRuleCard({
         </p>
       )}
       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        <Button
-          variant="outline"
-          onClick={testChannel}
-          disabled={disabled || testing || !channel || lockReason !== undefined}
-        >
-          {testing ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <Send className="size-4" />
-          )}
-          <I18nText text={testing ? 'Sending...' : 'Test channel'} />
-        </Button>
+        {canChangeChannels && (
+          <Button
+            variant="outline"
+            onClick={testChannel}
+            disabled={
+              disabled || testing || !channel || lockReason !== undefined
+            }
+          >
+            {testing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Send className="size-4" />
+            )}
+            <I18nText text={testing ? 'Sending...' : 'Test channel'} />
+          </Button>
+        )}
         {testResult ? (
           <p
             role={testResult.delivered ? 'status' : 'alert'}
