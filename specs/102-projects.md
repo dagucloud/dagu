@@ -1144,7 +1144,8 @@ Rules:
   stopped during the handoff removes the copies when it runs again.
   `git_sync` also leaves out the project's inventory file when it lies
   outside the project's path, but keeps its copy there, which holds no
-  DAG.
+  DAG. A later save that keeps the path, such as one that rotates a
+  token, hands nothing over again.
 - Such a save is refused with `409`, and changes nothing, while a copy
   under the path has edits not yet published. The error names each file
   and says to publish or discard the edits, then save. It is also refused

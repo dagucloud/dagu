@@ -210,6 +210,15 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	}))
 	assert.Subset(t, barrier.seen, []string{"ops", "hosts/ops.json"})
 	assert.Equal(t, []string{"ops"}, barrier.released)
+
+	// A later save that keeps the path, such as one that rotates a token,
+	// hands nothing over again.
+	barrier.released = nil
+	require.NoError(t, replaceConfig(t.Context(), svc, gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops", InventoryPath: "hosts/ops.json",
+		AutoSync: gitsync.AutoSyncConfig{Enabled: true, Interval: 300},
+	}))
+	assert.Nil(t, barrier.released)
 }
 
 // Servers sharing a data directory each check a save against the settings

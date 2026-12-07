@@ -567,6 +567,12 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	p.mu.Lock()
 	running, open := p.running[proj.ID]
 	known, global, previous := p.known, p.gitSync, p.settings[proj.ID]
+	// The settings git_sync leaves the paths of out now: none for a project
+	// in conflict.
+	held := previous
+	if p.blocked[proj.ID] {
+		held = nil
+	}
 	others := make(map[string]*gitsync.Config, len(p.settings))
 	for id, other := range p.settings {
 		if id != proj.ID {
@@ -663,7 +669,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		return nil
 	}
 	var warnings []string
-	handoff := handoffPaths(p.cfg, global, settings)
+	handoff := handoffPaths(p.cfg, global, held, settings)
 	released := len(handoff) > 0 && p.gitSyncService != nil
 	if released {
 		// git_sync gives the paths up while none of its operations runs,
@@ -737,15 +743,17 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 }
 
 // handoffPaths returns the paths, relative to the repository's root, whose
-// files git_sync, with settings global, hands to a project with settings:
-// those of the project's path that git_sync leaves out for it, none while
-// git_sync is off. git_sync leaves the project's inventory file out too,
-// but its copy there, never a DAG the project would import, stays.
-func handoffPaths(cfg *config.Config, global, settings *gitsync.Config) []string {
+// files git_sync, with settings global, hands to a project whose settings
+// change from held, those git_sync leaves the paths of out now, to
+// settings: those of the project's path that git_sync leaves out for
+// settings and not yet for held, none while git_sync is off. git_sync
+// leaves the project's inventory file out too, but its copy there, never a
+// DAG the project would import, stays.
+func handoffPaths(cfg *config.Config, global, held, settings *gitsync.Config) []string {
 	if global == nil || !global.Enabled {
 		return nil
 	}
-	base := gitsync.ExcludedPaths(cfg, global, nil)
+	base := gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{held})
 	dags := *settings
 	dags.InventoryPath = ""
 	var paths []string
