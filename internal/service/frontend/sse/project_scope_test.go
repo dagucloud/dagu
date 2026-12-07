@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -148,25 +149,25 @@ func TestTopicMutationKeepsStreamProject(t *testing.T) {
 	server := newProjectServer(t, mux)
 	control, reader := openProjectStream(t, server, url.Values{"project": {"a"}})
 
-	mutate := func(project string) *http.Response {
+	// mutate adds dag:etl with project and returns the status and body.
+	mutate := func(project string) (int, []byte) {
 		body, err := json.Marshal(TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dag:etl"}})
 		require.NoError(t, err)
-		target := server.URL + "/stream/topics"
-		if project != "" {
-			target += "?project=" + project
-		}
-		resp, err := server.Client().Post(target, "application/json", bytes.NewReader(body))
+		resp, err := server.Client().Post(server.URL+"/stream/topics?project="+project, "application/json", bytes.NewReader(body))
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = resp.Body.Close() })
-		return resp
+		defer func() { _ = resp.Body.Close() }()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, data
 	}
-	refused := mutate("b")
-	assert.Equal(t, http.StatusBadRequest, refused.StatusCode)
+	status, body := mutate("b")
+	assert.Equal(t, http.StatusBadRequest, status)
 	var refusal map[string]string
-	require.NoError(t, json.NewDecoder(refused.Body).Decode(&refusal))
+	require.NoError(t, json.Unmarshal(body, &refusal))
 	assert.Equal(t, `the stream of this session serves project "a"; open a stream with project=b to watch topics there`, refusal["message"])
 
-	assert.Equal(t, http.StatusOK, mutate("A").StatusCode)
+	status, _ = mutate("A")
+	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, string(readTestMessage(t, reader).data), `"project":"a"`)
 }
 

@@ -73,6 +73,10 @@ type Context struct {
 	// storeOptions opens every project's stores with the process's caches.
 	storeOptions file.ProjectStoreOptions
 	event        *eventstore.Service
+	// connectionEvents records connection status changes, which are
+	// server-wide, in the default project's store, where the server reads
+	// them. It is nil when they go to event.
+	connectionEvents *eventstore.Service
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
 	runPlaced bool
@@ -145,6 +149,8 @@ func (c *Context) withRunRegistry(ctx context.Context) context.Context {
 func (c *Context) withEvent(service *eventstore.Service) *Context {
 	clone := *c
 	clone.event = service
+	// Every event, connection changes included, goes to service.
+	clone.connectionEvents = nil
 	if service != nil {
 		clone.Context = eventstore.WithContext(clone.Context, service, eventstore.Source{
 			Service:  eventSourceServiceForCommand(clone.Command.Name()),
@@ -456,11 +462,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 
 	// A run records its events in the store of the project it runs in,
 	// where that project's notifications and live updates read them.
-	var eventService *eventstore.Service
+	var eventService, connectionEvents *eventstore.Service
 	switch cmd.Name() {
 	case "server", "scheduler", "start-all":
 	default:
 		eventService = newEventService(ctx, cfg, projectStores.Paths.EventStoreDir)
+		if eventService != nil && projectStores.Paths.EventStoreDir != settings.Paths.EventStoreDir {
+			connectionEvents = newEventService(ctx, cfg, settings.Paths.EventStoreDir)
+		}
 	}
 	if eventService != nil {
 		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
@@ -535,6 +544,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		settings:            projectStores.ProjectSettings,
 		storeOptions:        storeOptions,
 		event:               eventService,
+		connectionEvents:    connectionEvents,
 		Flags:               flags,
 		configLoader:        loader,
 		Caches:              caches,

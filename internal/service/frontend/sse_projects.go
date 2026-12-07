@@ -148,16 +148,30 @@ func newProjectStreams(srv *Server, stores *persisfile.ProjectStoreCache, wikiDi
 // watch starts the wakes of the project with the ID id, the scope of its
 // topics, and returns what stops them. end closes the project's topics.
 func (p *projectStreams) watch(id string, end func(error)) func() {
+	// The watch is registered before the stores are looked up, so a delete
+	// that closes them either shows here or calls changed, which finds the
+	// watch.
+	watch := &projectWatch{end: end}
+	p.mu.Lock()
+	p.watches[id] = watch
+	p.mu.Unlock()
+	forget := func() {
+		p.mu.Lock()
+		if p.watches[id] == watch {
+			delete(p.watches, id)
+		}
+		p.mu.Unlock()
+	}
 	proj, ok := p.project(id)
 	stores, open := p.stores.Get(id)
 	if !ok || !open {
+		forget()
 		// end must not run before watch returns.
 		go end(p.closedError(id, proj, ok))
 		return nil
 	}
-	watch := &projectWatch{project: proj, end: end}
 	p.mu.Lock()
-	p.watches[id] = watch
+	watch.project = proj
 	p.mu.Unlock()
 
 	srv := p.srv
@@ -187,12 +201,23 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 	return func() {
 		cancel()
 		wg.Wait()
-		p.mu.Lock()
-		if p.watches[id] == watch {
-			delete(p.watches, id)
-		}
-		p.mu.Unlock()
+		forget()
 	}
+}
+
+// inPlaceScopes returns the scopes of the watched projects that a migration
+// made from a v2 workspace. Their DAG files may run in place in the default
+// project's DAG directory, whose changes the server's own stream reports.
+func (p *projectStreams) inPlaceScopes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var scopes []string
+	for id, watch := range p.watches {
+		if watch.project.MigratedFrom != "" {
+			scopes = append(scopes, id)
+		}
+	}
+	return scopes
 }
 
 // openAppStream opens the stream of the file changes of proj, or returns nil
@@ -240,19 +265,21 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 // longer holds: the project was deleted, or its stores closed.
 func (p *projectStreams) changed(projects []project.Project) {
 	p.mu.Lock()
-	var ended []*projectWatch
+	ended := make(map[string]projectWatch)
 	for id, watch := range p.watches {
 		if _, open := p.stores.Get(id); !open {
-			ended = append(ended, watch)
+			ended[id] = *watch
 		}
 	}
 	p.mu.Unlock()
-	for _, watch := range ended {
-		current, registered := findProject(projects, watch.project.ID)
-		if registered {
-			watch.project = current
+	for id, watch := range ended {
+		proj, registered := findProject(projects, id)
+		if !registered {
+			// A deleted project leaves the registry; its name is the one
+			// the watch knew.
+			proj = watch.project
 		}
-		watch.end(p.closedError(watch.project.ID, watch.project, registered))
+		watch.end(p.closedError(id, proj, registered))
 	}
 }
 

@@ -1898,6 +1898,11 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 					return
 				}
 				srv.wakeMultiplexedTopicsForAppEvent("", event)
+				if srv.projectStreams != nil && (event.Type == sse.AppEventTypeDAGChanged || event.Type == sse.AppEventTypeReset) {
+					for _, scope := range srv.projectStreams.inPlaceScopes() {
+						srv.wakeMultiplexedTopicsForAppEvent(scope, event)
+					}
+				}
 			}
 		}
 	}()

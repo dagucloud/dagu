@@ -76,9 +76,13 @@ func (c *Context) runtimeStores() executionStores {
 // changes that this process makes, as service. It opens no store until a
 // status changes.
 func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder {
+	events := c.event
+	if c.connectionEvents != nil {
+		events = c.connectionEvents
+	}
 	cfg := statusevent.Config{
 		Store:  c.serverStores.ConnectionStore,
-		Events: c.event,
+		Events: events,
 		Source: eventstore.Source{Service: service, Instance: c.EventSourceInstance},
 	}
 	if c.Config.Server.Audit.Enabled {
