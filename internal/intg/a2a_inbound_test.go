@@ -408,7 +408,7 @@ func TestA2ARequestBodyLimit(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+alice.secret)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 }
 
