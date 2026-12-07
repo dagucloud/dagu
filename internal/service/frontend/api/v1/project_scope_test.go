@@ -435,6 +435,15 @@ func TestProjectParam_RunChangesNeedProjectAccess(t *testing.T) {
 	resp := projectGet(t, server, viewer.Key, "/api/v1/dag-run-changes")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), `project "default" not found`)
+
+	// A project's run events are read while a stream watches it.
+	_, frames := openStream(t, server, token, streamQuery("payments", "dagrunchanges:all"))
+	nextFrame(t, frames, func(f sseFrame) bool { return f.event == "message" })
+	server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "etl")
+	}, 15*time.Second, 100*time.Millisecond)
 	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "cleanup")
 }
 

@@ -1192,8 +1192,9 @@ export interface paths {
          *     that this server reads tell, so that a DAG list reads the activity of
          *     those DAGs again. The `dagrunchanges:all` topic of the stream gives the
          *     same feed, at most once a minute. The feed is of the project that
-         *     `project` names. A file is listed when the caller can see the run, by
-         *     the workspace label of the run.
+         *     `project` names, which the caller must be able to see. Within it, a
+         *     file is listed when the caller can see the run, by the workspace
+         *     label of the run.
          *
          */
         get: operations["getDAGRunChanges"];
