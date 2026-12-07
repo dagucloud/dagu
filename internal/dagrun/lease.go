@@ -10,8 +10,10 @@ import (
 )
 
 // DefaultStaleLeaseThreshold is the default interval after which an
-// unobserved distributed run is considered stale.
-const DefaultStaleLeaseThreshold = 90 * time.Second
+// unobserved distributed run is considered stale. A worker stops a run whose
+// coordinator it has not reached for as long, so it is also the longest
+// coordinator outage that running distributed runs survive.
+const DefaultStaleLeaseThreshold = 5 * time.Minute
 
 // IsLeaseActive reports whether the coordinator has observed the run within
 // the stale threshold. A run without a lease timestamp is stale.
