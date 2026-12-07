@@ -1140,6 +1140,9 @@ Rules:
   then starts at once, whatever its auto sync settings. An audit entry
   records each removed file. Files `git_sync` never synced stay. A server
   stopped during the handoff removes the copies when it runs again.
+  `git_sync` also leaves out the project's inventory file when it lies
+  outside the project's path, but keeps its copy there, which holds no
+  DAG.
 - Such a save is refused with `409`, and changes nothing, while a copy
   under the path has edits not yet published. The error names each file
   and says to publish or discard the edits, then save. It is also refused
@@ -1675,6 +1678,7 @@ changes nothing, when:
   so the path reads the same on every server;
 - its path or inventory file lies in a `.git` folder, in any case, where
   a clone keeps Git's own files;
+- its inventory file is the repository's root;
 - its path or inventory file names files that `git_sync` syncs in another
   case than the repository spells them;
 - its path is itself a DAG or page that `git_sync` syncs, not a folder;

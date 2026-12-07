@@ -81,6 +81,10 @@ func TestCheckProjectSync(t *testing.T) {
 			conflict: `validation error for path: project ops's path "ops/.Git/hooks" lies in a .git folder, which holds Git's own files; give a folder of the repository`,
 		},
 		{
+			name: "InventoryIsRoot", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "./"),
+			conflict: `validation error for inventoryPath: project ops's inventoryPath "./" names the repository's root, not a file; give the path of its inventory file`,
+		},
+		{
 			name: "InventoryLeavesRepository", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "../hosts.json"),
 			conflict: `validation error for inventoryPath: project ops's inventoryPath "../hosts.json" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
 		},

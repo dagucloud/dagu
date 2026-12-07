@@ -680,8 +680,6 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes those not edited", err))
 			err = nil
 		}
-		// The paths are the project's path and, when it lies elsewhere, its
-		// inventory file.
 		quoted := make([]string, len(handoff))
 		for i, handed := range handoff {
 			quoted[i] = strconv.Quote(handed)
@@ -738,16 +736,20 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	return &saved, warnings, nil
 }
 
-// handoffPaths returns the paths, relative to the repository's root, that
-// git_sync, with settings global, leaves out for a project with settings:
-// none while git_sync is off.
+// handoffPaths returns the paths, relative to the repository's root, whose
+// files git_sync, with settings global, hands to a project with settings:
+// those of the project's path that git_sync leaves out for it, none while
+// git_sync is off. git_sync leaves the project's inventory file out too,
+// but its copy there, never a DAG the project would import, stays.
 func handoffPaths(cfg *config.Config, global, settings *gitsync.Config) []string {
 	if global == nil || !global.Enabled {
 		return nil
 	}
 	base := gitsync.ExcludedPaths(cfg, global, nil)
+	dags := *settings
+	dags.InventoryPath = ""
 	var paths []string
-	for _, excluded := range gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{settings}) {
+	for _, excluded := range gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{&dags}) {
 		if !slices.Contains(base, excluded) {
 			paths = append(paths, excluded)
 		}

@@ -201,13 +201,15 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	assert.NotContains(t, excluded, "wiki/ops")
 
 	// Once git_sync's operation in flight ends, the next one leaves out the
-	// path of the settings that repair the conflict.
+	// path of the settings that repair the conflict, and the inventory file.
+	// Only the path's files change hands: the inventory file holds no DAG.
 	barrier := &barrierGitSync{excluded: func() ([]string, error) { return syncs.excluded(global) }}
 	syncs.gitSyncService = barrier
 	require.NoError(t, replaceConfig(t.Context(), svc, gitsync.Config{
-		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops",
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops", InventoryPath: "hosts/ops.json",
 	}))
-	assert.Contains(t, barrier.seen, "ops")
+	assert.Subset(t, barrier.seen, []string{"ops", "hosts/ops.json"})
+	assert.Equal(t, []string{"ops"}, barrier.released)
 }
 
 // Servers sharing a data directory each check a save against the settings
@@ -457,6 +459,7 @@ type barrierGitSync struct {
 	gitsync.Service
 	excluded func() ([]string, error)
 	seen     []string
+	released []string
 }
 
 func (b *barrierGitSync) GetConfig(context.Context) (*gitsync.Config, error) {
@@ -464,7 +467,8 @@ func (b *barrierGitSync) GetConfig(context.Context) (*gitsync.Config, error) {
 	return &gitsync.Config{}, nil
 }
 
-func (b *barrierGitSync) Release(_ context.Context, _ []string, commit func() error) ([]string, error) {
+func (b *barrierGitSync) Release(_ context.Context, paths []string, commit func() error) ([]string, error) {
+	b.released = paths
 	if err := commit(); err != nil {
 		return nil, err
 	}

@@ -23,7 +23,8 @@ import (
 // enabled conflict with nothing. project conflicts when:
 //
 //   - its path or inventory file is not inside its repository, as a pull
-//     reads them, lies in a .git folder, or holds a backslash;
+//     reads them, lies in a .git folder, or holds a backslash, or its
+//     inventory file is the repository's root;
 //   - its path in git_sync's repository is, holds, or lies in git_sync's
 //     wiki/ or legacy docs/ folder, so git_sync would take the other folder
 //     as the default project's wiki;
@@ -56,6 +57,11 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 				"project %s's %s %q lies in a .git folder, which holds Git's own files; give a folder of the repository",
 				name, field.name, field.value)}
 		}
+	}
+	if project.InventoryPath != "" && cleanRepoPath(project.InventoryPath) == "." {
+		return &ValidationError{Field: "inventoryPath", Message: fmt.Sprintf(
+			"project %s's inventoryPath %q names the repository's root, not a file; give the path of its inventory file",
+			name, project.InventoryPath)}
 	}
 	projectPath := cleanRepoPath(project.Path)
 	repo := repositoryHostKey(project.Repository)
