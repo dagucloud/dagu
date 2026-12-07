@@ -18,8 +18,13 @@ import (
 const gitSyncRecordID = "config"
 
 var (
-	errGitSyncNoEncryptor    = errors.New("git sync store: the server's encryption key is unavailable")
-	errGitSyncURLCredentials = errors.New("git sync store: the repository URL carries credentials; set them as the token instead")
+	errGitSyncNoEncryptor = errors.New("git sync store: the server's encryption key is unavailable")
+	// errGitSyncURLCredentials is a validation error, so the API answers it
+	// as a bad request.
+	errGitSyncURLCredentials = &gitsync.ValidationError{
+		Field:   "repository",
+		Message: "the repository URL carries credentials, which would be stored in plain text; remove them from the URL and set the token instead",
+	}
 )
 
 // GitSyncStore keeps a project's git sync settings. Its token, SSH key, and

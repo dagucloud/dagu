@@ -9766,6 +9766,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Sync status retrieved successfully"
@@ -9789,6 +9790,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Pull completed successfully"
@@ -9812,6 +9814,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -9835,12 +9838,13 @@ paths:
   /sync/test-connection:
     post:
       summary: "Test connection to remote repository"
-      description: "Tests authentication and connectivity to the configured Git repository"
+      description: "Tests authentication and connectivity to the configured Git repository of the project the request addresses. Only an admin may."
       operationId: "syncTestConnection"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection test result"
@@ -9858,12 +9862,13 @@ paths:
   /sync/config:
     get:
       summary: "Get Git sync configuration"
-      description: "Returns the current Git sync configuration"
+      description: "Returns the current Git sync configuration of the project the request addresses. Credentials are never returned; tokenSet, sshKeySet, and sshPassphraseSet tell whether each is set."
       operationId: "getSyncConfig"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Configuration retrieved successfully"
@@ -9879,12 +9884,13 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration"
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. Settings that would sync files another git sync syncs are refused with 400, and the error names the conflict."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -9914,6 +9920,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -9949,6 +9956,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -9996,6 +10004,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -10031,6 +10040,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -10072,6 +10082,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -10126,6 +10137,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The current sync item identifier. Supporting file IDs include their extension."
@@ -10191,6 +10203,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -10242,6 +10255,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10295,6 +10309,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Cleanup completed successfully"
@@ -25842,11 +25857,31 @@ components:
             - ssh
         token:
           type: string
-          description: "Personal access token (write-only)"
+          description: "Personal access token (write-only). An empty string clears it."
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key"
+          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+        sshKey:
+          type: string
+          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          writeOnly: true
+        sshPassphrase:
+          type: string
+          description: "Passphrase of the SSH key (write-only). An empty string clears it."
+          writeOnly: true
+        tokenSet:
+          type: boolean
+          description: "Whether a token is set"
+          readOnly: true
+        sshKeySet:
+          type: boolean
+          description: "Whether an SSH key is set"
+          readOnly: true
+        sshPassphraseSet:
+          type: boolean
+          description: "Whether an SSH key passphrase is set"
+          readOnly: true
       required:
         - type
 
@@ -25895,6 +25930,9 @@ components:
           type: boolean
         commit:
           $ref: "#/components/schemas/SyncCommitConfig"
+        inventoryPath:
+          type: string
+          description: "Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. Empty means a pull leaves them alone."
       required:
         - enabled
 
@@ -25918,6 +25956,9 @@ components:
           type: boolean
         commit:
           $ref: "#/components/schemas/SyncCommitConfig"
+        inventoryPath:
+          type: string
+          description: "Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. An empty string stops applying one."
 
     CreateRemoteNodeRequest:
       type: object

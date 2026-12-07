@@ -1037,7 +1037,22 @@ Rules:
   repository, and credentials, a token or an SSH key, in the UI or API.
 - They are kept with the project's settings. The credentials are encrypted
   with the server's key, and no response returns them.
+- A project's SSH key is given in its settings. A project's git sync reads
+  no key file on the server.
 - Users who may edit the project's DAGs pull and push its files.
+- API paths for git sync take `project`. Every user with a role in the
+  project reads its sync status and settings. The settings say whether
+  each credential is set and never return its value.
+- The server that saves a project's settings applies them at once, with
+  no restart. Another server applies them at its next start.
+  A change of repository or branch removes the project's clone, which the
+  next pull makes again. The project's DAG files and sync state stay.
+- A project whose git sync is on with push off is read-only, as `git_sync`
+  makes the default project: DAG edits in it are refused. `git_sync`'s
+  mode applies to the default project alone.
+- An audit entry records each change of git sync settings, with the
+  repository, branch, path, and the names of the credentials that changed,
+  never their values.
 - A project's git sync keeps its clone in the project's state directory and
   copies files to and from the project's DAG directory. The DAG directory
   never holds `.git`.
@@ -1552,6 +1567,34 @@ delete of a project runs for more than 10 seconds.
   it.
 - A v3.0 worker does not connect to a coordinator older than v3.0, and logs
   why.
+
+### Git Sync
+
+A change of a project's git sync settings is refused with `400`, and
+changes nothing, when:
+
+- its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
+  `git_sync` syncs for the default project from the same repository;
+- its repository is `git_sync`'s named with another host name or port,
+  such as `ssh.github.com` for `github.com` or a host alias of the SSH
+  config, which `git_sync` would not leave out;
+- its path is, holds, or lies in the path that another project syncs from
+  the same branch of the same repository.
+
+The error names the conflict and how to fix it.
+
+- A change of `git_sync`'s settings through the API is refused with `400`
+  when a project's git sync, other than one already stopped by a
+  conflict, would conflict with it in the same ways.
+- When `git_sync` conflicts with a project's saved git sync in those
+  ways, as when `git_sync` is turned on in `config.yaml` after the
+  project's settings were saved, the project's git sync does not run. The
+  server logs the conflict once. `git_sync` keeps running and keeps the
+  project's path. The project's sync status reports the conflict and how
+  to fix it, and each pull or push of the project answers `409` with the
+  same text.
+- A pull or push of a project whose git sync is off answers `503`, and the
+  error says that an admin turns it on in the project's settings.
 
 ### Startup
 

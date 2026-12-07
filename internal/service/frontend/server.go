@@ -555,7 +555,12 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
 	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
-	if syncSvc != nil {
+	switch {
+	case syncSvc != nil && projectGitSyncs != nil:
+		// A change of git_sync's settings must not conflict with a
+		// project's git sync.
+		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
+	case syncSvc != nil:
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
 
@@ -972,11 +977,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			return nil, errors.New("project stores are not configured")
 		}
 		apis := &projectAPIs{
-			ctx:    ctx,
-			stores: setup.ProjectStores,
-			root:   func() *apiv1.API { return srv.apiV1 },
-			apis:   make(map[projectAPIKey]projectAPI),
+			ctx:     ctx,
+			stores:  setup.ProjectStores,
+			root:    func() *apiv1.API { return srv.apiV1 },
+			apis:    make(map[projectAPIKey]projectAPI),
+			forgets: make(map[string]int),
 		}
+		// A project's API takes the read-only mode of its git sync when
+		// built, so a save of its settings builds it again.
+		projectGitSyncs.onSave = apis.forget
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
 		base := allAPIOptions
@@ -1006,6 +1015,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				}
 				pcfg = projectConfig(cfg, runs)
 				opts = append(opts, libraryAPIOptions(runs)...)
+			} else {
+				pcfg.GitSync = projectGitSyncMode(ctx, p, stores)
+				opts = append(opts, apiv1.WithSyncService(projectSyncService{syncs: projectGitSyncs, project: p}))
 			}
 			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
 				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil

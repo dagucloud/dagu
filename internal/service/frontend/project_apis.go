@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -58,6 +59,18 @@ type projectAPIs struct {
 	builds singleflight.Group
 	mu     sync.Mutex
 	apis   map[projectAPIKey]projectAPI
+	// forgets counts the calls to forget of each project, by project ID, so
+	// that an API whose build began before one is not kept. mu guards it.
+	forgets map[string]int
+}
+
+// forget drops the API of p, so the next lookup builds it again on p's
+// current settings.
+func (p *projectAPIs) forget(proj project.Project) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.apis, projectAPIKey{id: proj.ID})
+	p.forgets[proj.ID]++
 }
 
 // projectAPIKey names the API of a project, or its library API.
@@ -96,9 +109,13 @@ func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bo
 	if api, ok := p.kept(key, stores, false); ok {
 		return api, true
 	}
-	// The key names the stores too, so a lookup never joins a build on
-	// stores that the cache has since replaced.
-	build := fmt.Sprintf("%s\x00%t\x00%p", proj.ID, library, stores)
+	p.mu.Lock()
+	forgets := p.forgets[proj.ID]
+	p.mu.Unlock()
+	// The key names the stores and the forgets too, so a lookup never
+	// joins a build on stores that the cache has since replaced, or on
+	// settings that a save has since replaced.
+	build := fmt.Sprintf("%s\x00%t\x00%p\x00%d", proj.ID, library, stores, forgets)
 	built, err, _ := p.builds.Do(build, func() (any, error) {
 		if api, ok := p.kept(key, stores, true); ok {
 			return api, nil
@@ -112,6 +129,10 @@ func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bo
 		// The cache may have released the stores while the API was built.
 		if current, ok := p.open(proj); !ok || current != stores {
 			return (*apiv1.API)(nil), nil
+		}
+		// A save during the build leaves it to serve this lookup alone.
+		if p.forgets[proj.ID] != forgets {
+			return api, nil
 		}
 		p.apis[key] = projectAPI{project: proj, stores: stores, api: api}
 		return api, nil
@@ -214,6 +235,26 @@ func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config
 	paths.LogDir = stores.Paths.LogDir
 	paths.ArtifactDir = stores.Paths.ArtifactDir
 	return &projectCfg
+}
+
+// projectGitSyncMode returns the part of the git sync settings of p, whose
+// stores are stores, that decides whether p's API refuses DAG edits: p's
+// own git sync in read-only mode, never git_sync's.
+func projectGitSyncMode(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) config.GitSyncConfig {
+	var settings *gitsync.Config
+	store, err := stores.GitSyncStore()
+	if err == nil {
+		// Settings whose credentials do not decrypt still say their mode.
+		settings, err = store.Get(ctx)
+	}
+	if settings == nil {
+		if err != nil {
+			logger.Warn(ctx, "Failed to read the git sync settings of a project; its DAG files stay editable",
+				tag.Name(p.Name), tag.Error(err))
+		}
+		return config.GitSyncConfig{}
+	}
+	return config.GitSyncConfig{Enabled: settings.Enabled, PushEnabled: settings.PushEnabled}
 }
 
 // libraryStores returns the library's DAG store and the stores that record

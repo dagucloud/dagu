@@ -5,6 +5,7 @@ package frontend
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
 // A project's git sync pulls its own path of the repository into its DAG
@@ -167,4 +169,184 @@ func TestProjectSyncsUnknownSettings(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// A project whose saved settings conflict with git_sync's, as when git_sync
+// is turned on in config.yaml after the save, stays stopped. Its status
+// and each call to it say what conflicts and how to fix it, and git_sync
+// keeps the project's path.
+func TestProjectSyncsConflictAtStart(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.GitSync = config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "main"}
+	inWiki := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki/ops"}
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": inWiki})
+	global := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	conflict := gitsync.CheckProjectSync(global, "ops", inWiki, nil)
+	require.Error(t, conflict)
+
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	require.NotNil(t, status.LastError)
+	assert.Equal(t, conflict.Error(), *status.LastError)
+	_, err = svc.Pull(t.Context())
+	requireAPIError(t, err, http.StatusConflict, conflict.Error())
+
+	excluded, err := syncs.excluded(global)
+	require.NoError(t, err)
+	assert.NotContains(t, excluded, "wiki/ops")
+}
+
+// A save applies a project's settings at once. A change of repository or
+// branch removes the clone and keeps the DAG files; a change of path keeps
+// the clone. Settings overlapping another project's path of the same
+// branch are refused and change nothing.
+func TestProjectSyncsSave(t *testing.T) {
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{
+		"ops": nil,
+		"web": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web"},
+	})
+	var saved []string
+	syncs.onSave = func(p project.Project) { saved = append(saved, p.Name) }
+	ops := projects["ops"]
+	svc := projectSyncService{syncs: syncs, project: ops}
+	_, err := svc.Pull(t.Context())
+	requireAPIError(t, err, http.StatusServiceUnavailable,
+		"git sync is off for project ops: an admin sets its repository and turns it on in the project's git sync settings")
+
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+	assert.Equal(t, testSyncRepo, status.Repository)
+	assert.Equal(t, []string{"ops"}, saved)
+
+	running, err := syncs.lookup(ops)
+	require.NoError(t, err)
+	paths := running.stores.Paths
+	clone := filepath.Join(paths.StateDir, "gitsync", "repo")
+	dagFile := filepath.Join(paths.DAGsDir, "etl.yaml")
+	require.NoError(t, os.WriteFile(dagFile, []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.MkdirAll(clone, 0o750))
+	settings.Path = "ops/dags"
+	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	assert.DirExists(t, clone)
+	settings.Branch = "release"
+	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	assert.NoDirExists(t, clone)
+	assert.FileExists(t, dagFile)
+
+	err = svc.UpdateConfig(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "https://EXAMPLE.com/acme/dags", Branch: "main", Path: "web/ops",
+	})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project web")
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "release", current.Branch)
+	stored, err := syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "release", stored.Branch)
+}
+
+// A change of git_sync's settings that a project's git sync would conflict
+// with is refused and leaves git_sync as it was.
+func TestProjectSyncsGitSyncUpdate(t *testing.T) {
+	cfg := &config.Config{}
+	syncs, _ := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
+		"ops": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"},
+	})
+	global := gitsync.NewService(&gitsync.Config{}, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	checked := checkedGitSync{Service: global, projects: syncs}
+
+	err := checked.UpdateConfig(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project ops")
+	current, err := global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.False(t, current.Enabled)
+
+	require.NoError(t, checked.UpdateConfig(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "dags",
+	}))
+	current, err = global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "dags", current.Path)
+}
+
+// testSyncRepo is a repository the tests never reach: their settings start
+// no pull.
+const testSyncRepo = "https://example.com/acme/dags.git"
+
+// startProjectSyncs runs the git syncs of an install with cfg's git_sync
+// and a project of each name in settings, which has those git sync
+// settings when not nil. It returns, with the projects by name, once every
+// project's settings are read.
+func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gitsync.Config) (*projectSyncs, map[string]project.Project) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	root := t.TempDir()
+	cfg.ProjectsEnabled = true
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	server := persisfile.NewServerStores(cfg)
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	projects := make(map[string]project.Project, len(settings))
+	for name, saved := range settings {
+		projects[name], err = registry.Create(ctx, project.CreateInput{Name: name})
+		require.NoError(t, err)
+		paths, err := cfg.ProjectPaths(name)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
+		if saved == nil {
+			continue
+		}
+		stores, err := persisfile.NewProjectSettings(cfg, server, name)
+		require.NoError(t, err)
+		store, err := stores.GitSyncStore()
+		require.NoError(t, err)
+		require.NoError(t, store.Save(ctx, saved))
+	}
+
+	open := func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
+		return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	}
+	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
+	require.NoError(t, err)
+	cache := persisfile.NewProjectStoreCache(registry, defaults, open, server.ProjectReleases)
+	cacheDone := make(chan struct{})
+	go func() {
+		defer close(cacheDone)
+		cache.Run(ctx)
+	}()
+	syncs := newProjectSyncs(ctx, cfg, cache)
+	syncs.follow(nil)
+	t.Cleanup(func() {
+		syncs.stop()
+		cancel()
+		<-cacheDone
+	})
+	require.Eventually(t, func() bool {
+		syncs.mu.Lock()
+		defer syncs.mu.Unlock()
+		return syncs.known && len(syncs.running) == len(settings)
+	}, 10*time.Second, 20*time.Millisecond)
+	return syncs, projects
+}
+
+// requireAPIError requires err to be an API error with status and message.
+func requireAPIError(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	var apiErr *apiv1.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, status, apiErr.HTTPStatus)
+	assert.Equal(t, message, apiErr.Message)
 }

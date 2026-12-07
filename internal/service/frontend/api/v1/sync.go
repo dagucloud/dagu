@@ -52,7 +52,13 @@ func (a *API) requireSyncService() error {
 	return nil
 }
 
+// requireSyncRead allows reading git sync's status and settings: to anyone
+// with a role in the project a request addresses, and otherwise to a user
+// who can see every workspace.
 func (a *API) requireSyncRead(ctx context.Context) error {
+	if _, ok := projectScopeFrom(ctx); ok {
+		return nil
+	}
 	if a.authService == nil {
 		return nil
 	}
@@ -66,15 +72,24 @@ func (a *API) requireSyncRead(ctx context.Context) error {
 	return nil
 }
 
+// requireSyncWrite allows pulls and pushes to whoever may edit the DAGs of
+// the project a request addresses, and otherwise of every workspace.
 func (a *API) requireSyncWrite(ctx context.Context) error {
+	if _, ok := projectScopeFrom(ctx); ok {
+		return a.requireDAGWriteForWorkspace(ctx, "")
+	}
 	if err := a.requireDAGWrite(ctx); err != nil {
 		return err
 	}
 	return a.requireSyncRead(ctx)
 }
 
-// internalError creates an internal server error from an error.
+// internalError creates an internal server error from an error, or returns
+// err itself when it is already an API error.
 func internalError(err error) *Error {
+	if apiErr, ok := errors.AsType[*Error](err); ok {
+		return apiErr
+	}
 	return &Error{
 		Code:       api.ErrorCodeInternalError,
 		Message:    err.Error(),
@@ -341,15 +356,31 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 	}
 
 	if err := a.syncService.UpdateConfig(ctx, cfg); err != nil {
+		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
+			return nil, &Error{
+				Code:       api.ErrorCodeBadRequest,
+				Message:    err.Error(),
+				HTTPStatus: http.StatusBadRequest,
+			}
+		}
 		return nil, internalError(err)
 	}
 
-	a.logAudit(ctx, audit.CategoryGitSync, "sync_config_update", map[string]any{
-		"enabled":      cfg.Enabled,
-		"repository":   cfg.Repository,
-		"branch":       cfg.Branch,
-		"push_enabled": cfg.PushEnabled,
-	})
+	details := map[string]any{
+		"enabled":        cfg.Enabled,
+		"repository":     cfg.Repository,
+		"branch":         cfg.Branch,
+		"path":           cfg.Path,
+		"push_enabled":   cfg.PushEnabled,
+		"auth_type":      cfg.Auth.Type,
+		"inventory_path": cfg.InventoryPath,
+	}
+	// The entry names the credentials the request set or cleared, never
+	// their values.
+	if changed := changedCredentials(req.Body); len(changed) > 0 {
+		details["credentials_changed"] = changed
+	}
+	a.logAudit(ctx, audit.CategoryGitSync, "sync_config_update", details)
 
 	return api.UpdateSyncConfig200JSONResponse(toAPISyncConfig(cfg)), nil
 }
@@ -862,9 +893,13 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		Branch:      ptrOf(cfg.Branch),
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
+		// Credentials are never returned, only whether each is set.
 		Auth: &api.SyncAuthConfig{
-			Type:       api.SyncAuthConfigType(cfg.Auth.Type),
-			SshKeyPath: sshKeyPath,
+			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			SshKeyPath:       sshKeyPath,
+			TokenSet:         new(cfg.Auth.Token != ""),
+			SshKeySet:        new(cfg.Auth.SSHKey != ""),
+			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
 		},
 		AutoSync: &api.SyncAutoSyncConfig{
 			Enabled:   cfg.AutoSync.Enabled,
@@ -875,6 +910,7 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 			AuthorName:  ptrOf(cfg.Commit.AuthorName),
 			AuthorEmail: ptrOf(cfg.Commit.AuthorEmail),
 		},
+		InventoryPath: ptrOf(cfg.InventoryPath),
 	}
 }
 
@@ -903,6 +939,15 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 		if body.Auth.SshKeyPath != nil {
 			cfg.Auth.SSHKeyPath = *body.Auth.SshKeyPath
 		}
+		if body.Auth.SshKey != nil {
+			cfg.Auth.SSHKey = *body.Auth.SshKey
+		}
+		if body.Auth.SshPassphrase != nil {
+			cfg.Auth.SSHPassphrase = *body.Auth.SshPassphrase
+		}
+	}
+	if body.InventoryPath != nil {
+		cfg.InventoryPath = *body.InventoryPath
 	}
 	if body.AutoSync != nil {
 		cfg.AutoSync.Enabled = body.AutoSync.Enabled
@@ -917,6 +962,29 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 			cfg.Commit.AuthorEmail = *body.Commit.AuthorEmail
 		}
 	}
+}
+
+// changedCredentials returns the names of the credentials that body sets
+// or clears.
+func changedCredentials(body *api.UpdateSyncConfigJSONRequestBody) []string {
+	if body == nil || body.Auth == nil {
+		return nil
+	}
+	var changed []string
+	for _, credential := range []struct {
+		name  string
+		value *string
+	}{
+		{"token", body.Auth.Token},
+		{"ssh_key_path", body.Auth.SshKeyPath},
+		{"ssh_key", body.Auth.SshKey},
+		{"ssh_passphrase", body.Auth.SshPassphrase},
+	} {
+		if credential.value != nil {
+			changed = append(changed, credential.name)
+		}
+	}
+	return changed
 }
 
 // extractPublishOptions extracts message and force options from the request body.
