@@ -85,7 +85,7 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
-		nested, err := nestedLabels(cfg)
+		nested, err := unlistedLabels(cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -155,17 +155,21 @@ func recordUnsettled(
 	return nil
 }
 
-// nestedLabels returns, by path, the workspace label of each DAG file in a
-// subdirectory of paths.dags_dir while discovery there is not recursive. No
-// DAG is listed or scheduled from such a file, which migration places in no
-// project, but a lookup by path still reaches it, as a dag.run step does.
-func nestedLabels(cfg *config.Config) (map[string]string, error) {
+// unlistedLabels returns, by path, the workspace label of each DAG file in
+// paths.dags_dir that discovery leaves out: a file in a subdirectory while
+// discovery is not recursive, or in a hidden directory or one of
+// dag_discovery.skip_dirs. No DAG is listed or scheduled from such a file,
+// which migration places in no project, but a lookup by path still
+// reaches it, as a dag.run step does. The workspace base configs, the
+// skills, and the other DAG roots are no such files.
+func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	labels := make(map[string]string)
-	if cfg.Paths.DAGsDir == "" || cfg.DAGDiscovery.Recursive {
+	root := cfg.Paths.DAGsDir
+	if root == "" {
 		return labels, nil
 	}
-	scan, err := filedag.Discover(cfg.Paths.DAGsDir, filedag.DiscoveryOptions{
-		Recursive:       true,
+	scan, err := filedag.Discover(root, filedag.DiscoveryOptions{
+		Recursive:       cfg.DAGDiscovery.Recursive,
 		Symlinks:        cfg.DAGDiscovery.Symlinks,
 		SkipDirs:        cfg.DAGDiscovery.SkipDirs,
 		SkipRoots:       cfg.DiscoverySkipRoots(),
@@ -175,26 +179,51 @@ func nestedLabels(cfg *config.Config) (map[string]string, error) {
 		return labels, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find the DAGs below the DAG directory: %w", err)
+		return nil, fmt.Errorf("find the DAGs of the DAG directory: %w", err)
 	}
+	listed := make(map[string]bool, len(scan.Files))
 	for _, file := range scan.Files {
-		if !strings.Contains(file.RelPath, "/") {
-			continue
-		}
-		label := readRawDAG(file.ResolvedPath).label
-		if label == "" {
-			continue
-		}
-		path, err := filepath.Abs(file.ResolvedPath)
-		if err != nil {
-			return nil, err
-		}
-		if real, err := filepath.EvalSymlinks(path); err == nil {
-			path = real
-		}
-		labels[path] = label
+		listed[file.RelPath] = true
 	}
-	return labels, nil
+	otherRoots := make(map[string]bool)
+	for _, dir := range []string{cfg.Paths.ProjectsDir, cfg.Paths.AltDAGsDir} {
+		if dir != "" {
+			otherRoots[planKey(dir)] = true
+		}
+	}
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			// An unreadable directory holds nothing a lookup reaches.
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if entry.IsDir() {
+			if rel != "." && (otherRoots[planKey(path)] ||
+				strings.EqualFold(rel, workspace.BaseConfigDirName) || strings.EqualFold(rel, spec.SkillsDirName)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() || !fileutil.IsYAMLFile(entry.Name()) || listed[rel] {
+			return nil
+		}
+		if label := readRawDAG(path).label; label != "" {
+			real, err := filepath.Abs(path)
+			if err != nil {
+				return err
+			}
+			if resolved, err := filepath.EvalSymlinks(real); err == nil {
+				real = resolved
+			}
+			labels[real] = label
+		}
+		return nil
+	})
+	return labels, err
 }
 
 // v2Workspaces returns the names of the v2 workspaces, sorted.

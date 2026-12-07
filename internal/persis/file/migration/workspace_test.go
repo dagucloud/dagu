@@ -299,6 +299,30 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Empty(t, label)
 	})
 
+	// With recursive discovery, a file in a hidden directory or in one of
+	// skip_dirs is left out of listings but reached by path, so it loads
+	// hidden, while a listed nested file is recorded as any listed file.
+	t.Run("RecursiveSkipped", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		in.cfg.DAGDiscovery.Recursive = true
+		in.cfg.DAGDiscovery.SkipDirs = []string{"archive"}
+		for _, rel := range []string{"archive/old", ".hidden/secret", "sub/listed"} {
+			path := filepath.Join(in.cfg.Paths.DAGsDir, filepath.FromSlash(rel)+".yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+			require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n"), 0o600))
+		}
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		for _, rel := range []string{"archive/old", ".hidden/secret"} {
+			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
+			assert.Equal(t, "workspace=nowhere", label, rel)
+			assert.True(t, hidden, rel)
+		}
+		label, hidden := unsettled(in.cfg, filepath.Join("sub", "listed"))
+		assert.Equal(t, "workspace=nowhere", label)
+		assert.False(t, hidden)
+	})
+
 	// An install that left no runs, accounts, or workspaces may still have
 	// run v2 with default_workspace_access: none, so its labelled files
 	// are recorded too; a hide-only record changes nothing elsewhere.
