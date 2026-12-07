@@ -340,8 +340,17 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 
 	srv := p.srv
 	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
+	stream, err := p.openAppStream(ctx, proj, stores)
+	if err != nil {
+		cancel()
+		forget()
+		// A topic that file changes wake would never read again, so each
+		// topic ends with the reason rather than go stale.
+		go end(fmt.Errorf("live updates of project %q stopped: its files cannot be watched (%v); see the server log, then reopen the stream", proj.Name, err))
+		return nil
+	}
 	var wg sync.WaitGroup
-	if stream := p.openAppStream(ctx, proj, stores); stream != nil {
+	if stream != nil {
 		events, unsubscribe := stream.Subscribe(ctx)
 		wg.Go(func() {
 			defer stream.Shutdown()
@@ -403,9 +412,9 @@ func (p *projectStreams) inPlaceScopes() []string {
 
 // openAppStream opens the stream of the file changes of proj, or returns nil
 // when the server watches no files.
-func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) *sse.AppStreamService {
+func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, error) {
 	if p.srv.appStream == nil {
-		return nil
+		return nil, nil
 	}
 	paths := p.srv.config.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
@@ -421,9 +430,9 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	stream, err := p.srv.appStream.ForProject(sse.AppStreamConfig{Paths: paths, Project: stores.Paths})
 	if err != nil {
 		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(proj.Name), tag.Error(err))
-		return nil
+		return nil, err
 	}
-	return stream
+	return stream, nil
 }
 
 // startRunEventWakes wakes the topics of proj that its run events reach, and

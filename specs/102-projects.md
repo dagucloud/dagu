@@ -604,6 +604,9 @@ Rules:
 - A project's file changes and run events wake only that project's topics.
   The server watches a project's files and reads its run events only
   while a stream has a topic of it.
+- When the server cannot watch a project's files, each topic of the project
+  ends with a `topic_error` event, code `invalid_project`, whose message
+  says that its live updates stopped and why.
 - The run events of the time no stream had a topic of a project are never
   read. When a stream watches the project again, its change feed starts
   again with a `since` after every row a list read before, so the list
@@ -617,7 +620,9 @@ Rules:
     another account. Server-wide topics stay.
   - When the credentials no longer authenticate, such as a deleted API key
     or an expired session, the stream closes. A client that reopens it gets
-    the server's refusal of the credentials.
+    the server's refusal of the credentials. Credentials that come to
+    authenticate another user count as such. A stream proxied to a remote
+    node closes too.
 
 #### Webhooks
 
