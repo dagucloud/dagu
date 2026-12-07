@@ -172,21 +172,36 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 // runs and walks its index once; the line's pages read only the items they
 // return, and those they pass over.
 func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (queue.SharedLine, error) {
+	line := &sharedLine{store: s, name: name, visible: visible}
+	// The index is read before the admitted runs. A run admitted in between
+	// is then starting and left out, and a run released and queued again in
+	// between waits only in a later read, so no read finds a run both
+	// holding a slot and waiting.
+	idx, err := line.load(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	admitted, err := s.admitted(ctx, name, false)
 	if err != nil {
 		return nil, err
 	}
-	starting := make(map[string]struct{}, len(admitted))
+	line.admitted = admitted
+	line.starting = make(map[string]struct{}, len(admitted))
+	line.holders = make(map[admittedRef]struct{}, len(admitted))
 	for _, run := range admitted {
 		if run.ItemID != "" {
-			starting[run.ItemID] = struct{}{}
+			line.starting[run.ItemID] = struct{}{}
 		}
+		line.holders[admittedRef{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
 	}
-	line := &sharedLine{store: s, name: name, visible: visible, admitted: admitted, starting: starting}
-	if err := line.read(ctx, false); err != nil {
-		return nil, err
-	}
+	line.walk(ctx, idx)
 	return line, nil
+}
+
+// admittedRef names a run that holds a slot: its project and its dag-run.
+type admittedRef struct {
+	project string
+	dagRun  ir.DAGRunRef
 }
 
 // sharedLine is a shared queue's line as ReadShared found it. It holds the
@@ -196,8 +211,9 @@ type sharedLine struct {
 	name     string
 	visible  func(projectID string) bool
 	admitted []queue.AdmittedRun
-	// starting holds the items of the admitted runs.
+	// starting holds the items of the admitted runs, and holders the runs.
 	starting map[string]struct{}
+	holders  map[admittedRef]struct{}
 	index    *queueReadIndex
 	// positions are the index offsets of the visible projects' waiting
 	// items, in line.
@@ -208,21 +224,19 @@ type sharedLine struct {
 	refreshed bool
 }
 
-// read reads the line from the queue's index, which rebuild builds again
-// from the queue's items first.
-func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
+// load returns the queue's index, which rebuild builds again from the
+// queue's items first.
+func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, error) {
 	l.store.mu.Lock()
 	defer l.store.mu.Unlock()
-	var idx *queueReadIndex
-	var err error
 	if rebuild {
-		idx, err = l.store.rebuildQueueIndexLocked(ctx, l.name)
-	} else {
-		idx, err = l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
+		return l.store.rebuildQueueIndexLocked(ctx, l.name)
 	}
-	if err != nil {
-		return err
-	}
+	return l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
+}
+
+// walk reads the line from idx.
+func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) {
 	l.index, l.positions, l.hidden = idx, nil, 0
 	for pos := range idx.total() {
 		id, _ := idx.itemIDAt(pos)
@@ -243,7 +257,6 @@ func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
 		}
 		l.positions = append(l.positions, int32(pos))
 	}
-	return nil
 }
 
 // refresh reads the line again once an item it names has no record: from
@@ -251,14 +264,15 @@ func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
 // a rebuilt index, since that one names an item that is gone.
 func (l *sharedLine) refresh(ctx context.Context) error {
 	l.refreshed = true
-	stale := l.index
-	if err := l.read(ctx, false); err != nil {
+	idx, err := l.load(ctx, false)
+	if err == nil && idx == l.index {
+		idx, err = l.load(ctx, true)
+	}
+	if err != nil {
 		return err
 	}
-	if l.index != stale {
-		return nil
-	}
-	return l.read(ctx, true)
+	l.walk(ctx, idx)
+	return nil
 }
 
 func (l *sharedLine) Hidden() int { return l.hidden }
@@ -309,7 +323,7 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 			offsets[id] = next + i
 		}
 		for _, item := range items {
-			if p, ok := item.(queue.ProjectItem); ok && l.visible(p.ProjectID()) {
+			if p, ok := item.(queue.ProjectItem); ok && l.visible(p.ProjectID()) && !l.holds(p.ProjectID(), item) {
 				result.Items = append(result.Items, item)
 				last = offsets[item.ID()]
 			}
@@ -321,6 +335,19 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 		result.NextCursor = encodeQueueCursor(l.name, last+1, result.Items[len(result.Items)-1].ID())
 	}
 	return result, nil
+}
+
+// holds reports whether item queues a run of the project with ID projectID
+// that held a slot when the line was read. Pages leave such a run out: a
+// slot that an older binary admitted names no item, and a line read again
+// may find the run queued again since.
+func (l *sharedLine) holds(projectID string, item queue.QueuedItemData) bool {
+	ref, err := item.Data()
+	if err != nil {
+		return false
+	}
+	_, ok := l.holders[admittedRef{project: projectID, dagRun: *ref}]
+	return ok
 }
 
 // resume returns the first of the line's positions after the item the

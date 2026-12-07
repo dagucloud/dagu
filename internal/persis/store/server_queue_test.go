@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,17 +244,24 @@ type readLog struct {
 	mu      sync.Mutex
 	read    []string
 	failing string
+	// afterGet, when set, sees each record read.
+	afterGet func(*persis.Record)
 }
 
 func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
 	c.mu.Lock()
 	c.read = append(c.read, id)
 	fail := c.failing != "" && strings.Contains(id, c.failing)
+	afterGet := c.afterGet
 	c.mu.Unlock()
 	if fail {
 		return nil, errors.New("permission denied")
 	}
-	return c.Collection.Get(ctx, id)
+	rec, err := c.Collection.Get(ctx, id)
+	if err == nil && afterGet != nil {
+		afterGet(rec)
+	}
+	return rec, err
 }
 
 func (c *readLog) reset() []string {
@@ -394,6 +402,58 @@ func TestServerQueueReadSharedAfterDequeue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
 	assert.False(t, page.HasMore)
+}
+
+// A run released from its slot and queued again while its slot is read is
+// either holding the slot or waiting in the line read, never both.
+func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	other := f.server.ForProject("other", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
+	items, err := f.server.List(ctx, "shared")
+	require.NoError(t, err)
+	held := queue.AdmittedRun{ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "e-other"), ItemID: items[4].ID(), AdmittedAt: time.Now()}
+	_, err = f.server.Admit(ctx, "shared", held)
+	require.NoError(t, err)
+	_, err = other.DequeueByDAGRunID(ctx, "shared", held.DAGRun)
+	require.NoError(t, err)
+
+	// The first read of a record of e-other releases and queues it again.
+	var requeued atomic.Bool
+	f.col.afterGet = func(rec *persis.Record) {
+		if !strings.Contains(string(rec.Data), "e-other") || !requeued.CompareAndSwap(false, true) {
+			return
+		}
+		require.NoError(t, f.server.Release(ctx, "shared", held))
+		require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, held.DAGRun))
+	}
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	require.True(t, requeued.Load())
+	holding := 0
+	for _, run := range line.Admitted() {
+		if run.DAGRun == held.DAGRun {
+			holding++
+		}
+	}
+	waiting := line.Hidden() - 1 // c-default waits too
+	assert.Equal(t, 1, holding+waiting, "e-other holds its slot or waits, not both")
+}
+
+// A slot record that an older binary wrote names no item, so the line
+// cannot leave out the run's item by its ID. Its pages still leave out a
+// run that holds a slot.
+func TestServerQueueReadSharedPagesPastSlotHolder(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	_, err := f.server.Admit(ctx, "shared", queue.AdmittedRun{ProjectID: "seen", DAGRun: ir.NewDAGRunRef("etl", "a-seen"), AdmittedAt: time.Now()})
+	require.NoError(t, err)
+
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
 }
 
 // An index that an older process wrote names no item's project, so the
