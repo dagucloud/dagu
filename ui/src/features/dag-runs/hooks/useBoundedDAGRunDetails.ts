@@ -25,8 +25,8 @@ type UseBoundedDAGRunDetailsOptions = {
   target: DAGRunDetailsRequestTarget | null;
   enabled?: boolean;
   pollIntervalMs?: number;
-  /** Ends the live stream once the run ends; a later retry goes unseen. */
-  stopWhenDone?: boolean;
+  /** Follows the run over a live stream; off, it polls until the run ends. */
+  live?: boolean;
 };
 
 type UseBoundedDAGRunDetailsResult = {
@@ -61,7 +61,7 @@ export function useBoundedDAGRunDetails({
   target: requested,
   enabled = true,
   pollIntervalMs = 0,
-  stopWhenDone = false,
+  live = true,
 }: UseBoundedDAGRunDetailsOptions): UseBoundedDAGRunDetailsResult {
   const project = useRequestProject();
   const target = useMemo(
@@ -71,23 +71,22 @@ export function useBoundedDAGRunDetails({
   const isSubDAGRunTarget = Boolean(
     target?.subDAGRunId && target?.parentName && target?.parentDAGRunId
   );
-  const [data, setData] = useState<DAGRunDetails | null>(null);
-  const live = enabled && (!stopWhenDone || shouldKeepPolling(data));
   const dagRunSSE = useDAGRunSSE(
     target?.name ?? '',
     target?.dagRunId ?? '',
-    live && target != null && !isSubDAGRunTarget,
+    enabled && live && target != null && !isSubDAGRunTarget,
     target?.remoteNode
   );
   const subDAGRunSSE = useSubDAGRunSSE(
     target?.parentName ?? '',
     target?.parentDAGRunId ?? '',
     target?.subDAGRunId ?? '',
-    live && target != null && isSubDAGRunTarget,
+    enabled && live && target != null && isSubDAGRunTarget,
     target?.remoteNode
   );
   const sseState = isSubDAGRunTarget ? subDAGRunSSE : dagRunSSE;
 
+  const [data, setData] = useState<DAGRunDetails | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
@@ -96,7 +95,9 @@ export function useBoundedDAGRunDetails({
   const targetRef = useRef<DAGRunDetailsRequestTarget | null>(target);
   const enabledRef = useRef(enabled);
   const pollIntervalRef = useRef(pollIntervalMs);
-  const usePollingFallbackRef = useRef(shouldUsePollingFallback(sseState));
+  const usePollingFallbackRef = useRef(
+    !live || shouldUsePollingFallback(sseState)
+  );
   const inFlightRef = useRef<Promise<void> | null>(null);
   const pendingRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -114,7 +115,7 @@ export function useBoundedDAGRunDetails({
   targetRef.current = target;
   enabledRef.current = enabled;
   pollIntervalRef.current = pollIntervalMs;
-  usePollingFallbackRef.current = shouldUsePollingFallback(sseState);
+  usePollingFallbackRef.current = !live || shouldUsePollingFallback(sseState);
 
   const clearPollTimer = useCallback(() => {
     if (timerRef.current) {
@@ -301,6 +302,7 @@ export function useBoundedDAGRunDetails({
     requestKey,
     runFetch,
     schedulePoll,
+    live,
     sseState.isConnected,
     sseState.isConnecting,
     sseState.shouldUseFallback,

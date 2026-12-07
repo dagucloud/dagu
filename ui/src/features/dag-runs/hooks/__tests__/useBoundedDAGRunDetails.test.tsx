@@ -203,25 +203,25 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the run stream once the run ends, when asked to', async () => {
-    fetchDAGRunDetailsMock.mockResolvedValue({
-      dagRunId: 'run-1',
-      status: Status.Failed,
-    });
+  it('polls without a stream until the run ends, when not live', async () => {
+    fetchDAGRunDetailsMock
+      .mockResolvedValueOnce({ dagRunId: 'run-1', status: Status.Running })
+      .mockResolvedValue({ dagRunId: 'run-1', status: Status.Failed });
 
     const { result } = renderHook(() =>
       useBoundedDAGRunDetails({
         target: createTarget(),
         pollIntervalMs: 2000,
-        stopWhenDone: true,
+        live: false,
       })
     );
 
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(6000);
     });
 
     expect(result.current.data?.status).toBe(Status.Failed);
+    expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(2);
     expect(vi.mocked(useDAGRunSSE).mock.lastCall?.[2]).toBe(false);
   });
 

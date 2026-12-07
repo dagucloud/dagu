@@ -122,6 +122,8 @@ function RunProgressStack() {
         <ProjectScopeProvider key={run.id} project={run.project}>
           <RunProgressCard
             run={run}
+            // A stream per project would hold a browser connection each.
+            live={run.project === project}
             onOpen={() => openRun(run)}
             onDismiss={() => dismissRun(run.id)}
           />
@@ -134,10 +136,13 @@ function RunProgressStack() {
 
 function RunProgressCard({
   run,
+  live,
   onOpen,
   onDismiss,
 }: {
   run: RunProgressItem;
+  /** Whether the card follows its run over the stream of the page. */
+  live: boolean;
   onOpen: () => void;
   onDismiss: () => void;
 }) {
@@ -150,8 +155,7 @@ function RunProgressCard({
     },
     enabled: true,
     pollIntervalMs: 2000,
-    // Cards of several projects each hold a stream; an ended run frees it.
-    stopWhenDone: true,
+    live,
   });
 
   React.useEffect(() => {
