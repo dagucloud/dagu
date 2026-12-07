@@ -1890,6 +1890,35 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
+// After a change of path into one where another sync owns a folder, the
+// copy synced from the old path is removed as any item the new path lacks,
+// rather than left in place untracked.
+func TestPathChangeIntoExcludedPath(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "old/ops/etl.yaml", content: "steps: [old]\n"},
+		{path: "new/ops/etl.yaml", content: "steps: [new]\n"},
+	})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	withPath := func(path string) *gitsync.Config {
+		copied := *cfg
+		copied.Path = path
+		return &copied
+	}
+	_, err = gitsync.NewService(withPath("old"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir).Pull(env.ctx)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+
+	svc := gitsync.NewService(withPath("new"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return []string{"new/ops"}, nil }))
+	result, err := svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops/etl"}, result.Deleted)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+}
+
 // A publish before any pull records the path its item was synced at, so a
 // later change of path still waits for a pull of the new one.
 func TestPublishBeforePullRecordsPath(t *testing.T) {

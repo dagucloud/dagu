@@ -1197,11 +1197,17 @@ func statMatchesCache(dagState *SyncItemState, info os.FileInfo) bool {
 func (s *serviceImpl) reconcile(state *State) bool {
 	changed := false
 	var toDelete []string
+	// The items lie under the path pulled last until a pull of a changed
+	// path replaces them.
+	synced := cleanRepoPath(s.cfg.Path)
+	if state.Path != "" {
+		synced = cleanRepoPath(state.Path)
+	}
 
 	for dagID, dagState := range state.Items {
 		// The item's file name counts too: a project may sync a directory
 		// named like it, such as ops.yaml/.
-		if s.isExcluded(dagID + s.syncItemFileExtension(dagID, dagState)) {
+		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
 			// Another sync owns the item now. Its file stays as it is,
 			// unless a handoff left it to be removed below.
 			if !dagState.HandedOff {
