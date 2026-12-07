@@ -284,13 +284,9 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	end := &relayEnd{lost: &leaseLost, cancel: cancel}
 	defer h.relayStreams.add(id.attemptKey, end)()
 
-	auth, err := h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
-	if leaseLost.Load() {
-		err = status.Errorf(codes.PermissionDenied, "%s: the lease of the attempt ended", relayDenied)
-	}
-	if err != nil {
-		// Each refusal has an audit line. A refusal of the checks 1 to 3 has
-		// no run ID: they did not give one.
+	// Each refusal has an audit line. A refusal of the checks 1 to 3 has no
+	// run ID: they did not give one.
+	refused := func(err error) error {
 		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
 		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
 			subject.RunID = refusal.runID
@@ -299,6 +295,16 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		}
 		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), "", open.GetMethod(), relayStatusFailure(err))
 		return err
+	}
+	// A lease that another stream found ended meanwhile refuses the check 1.
+	errLeaseEnded := status.Errorf(codes.PermissionDenied, "%s: the lease of the attempt ended", relayDenied)
+
+	auth, err := h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
+	if leaseLost.Load() {
+		err = errLeaseEnded
+	}
+	if err != nil {
+		return refused(err)
 	}
 
 	s := &relayStream{stream: stream}
@@ -310,12 +316,8 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 			IdleTimeoutSec:   int32(min(limits.IdleTimeout/time.Second, 1<<30)), //nolint:gosec // bounded above
 		},
 	}}); err != nil {
-		// A lease that ended during the send refuses the request as one on
-		// an ended lease.
 		if leaseLost.Load() {
-			failure := aigateway.Fail(aigateway.ReasonConnectionForbidden, "the lease of the attempt ended")
-			h.modelGateway.AuditRefusal(ctx, auth.subject, auth.conn.Name, auth.conn.Workspace, open.GetMethod(), failure)
-			return h.refuseRelay(stream, failure)
+			return refused(errLeaseEnded)
 		}
 		return nil
 	}
