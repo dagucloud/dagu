@@ -471,6 +471,30 @@ func TestServerQueueReadSharedRefreshKeepsHiddenCount(t *testing.T) {
 	assert.Equal(t, 1, line.Hidden(), "e-other holds its slot in the line")
 }
 
+// An item of a visible project that cannot be read is returned in its
+// place, so a caller that bounds its reads counts it, instead of a page
+// reading on past it.
+func TestServerQueueReadSharedListsUnreadableItem(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	f.col.failing = "a-seen"
+	f.col.reset()
+
+	page, err := line.Page(ctx, "", 1)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Contains(t, page.Items[0].ID(), "a-seen")
+	_, err = page.Items[0].Data()
+	require.Error(t, err)
+	assert.Len(t, f.col.reset(), 1, "the page reads one item")
+	require.True(t, page.HasMore)
+	page, err = line.Page(ctx, page.NextCursor, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen"}, runIDs(t, page.Items))
+}
+
 // A slot record that an older binary wrote names no item, so the line
 // cannot leave out the run's item by its ID. Its pages still leave out a
 // run that holds a slot.

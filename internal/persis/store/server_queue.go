@@ -331,7 +331,7 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 			offsets[id] = next + i
 		}
 		for _, item := range items {
-			if p, ok := item.(queue.ProjectItem); ok && l.visible(p.ProjectID()) && !l.holds(p.ProjectID(), item) {
+			if l.lists(item) {
 				result.Items = append(result.Items, item)
 				last = offsets[item.ID()]
 			}
@@ -345,17 +345,24 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 	return result, nil
 }
 
-// holds reports whether item queues a run of the project with ID projectID
-// that held a slot when the line was read. Pages leave such a run out: a
-// slot that an older binary admitted names no item, and a line read again
-// may find the run queued again since.
-func (l *sharedLine) holds(projectID string, item queue.QueuedItemData) bool {
+// lists reports whether a page lists item, read at one of the line's
+// places of the visible projects' runs. An item that cannot be read is
+// listed, under the project the index gives it, so that the caller's read
+// budget pays for it. A readable one is left out when its record names a
+// project the line does not list, or a run that held a slot when the line
+// was read: a slot that an older binary admitted names no item, and a line
+// read again may find the run queued again since.
+func (l *sharedLine) lists(item queue.QueuedItemData) bool {
 	ref, err := item.Data()
 	if err != nil {
+		return true
+	}
+	p, ok := item.(queue.ProjectItem)
+	if !ok || !l.visible(p.ProjectID()) {
 		return false
 	}
-	_, ok := l.holders[admittedRef{project: projectID, dagRun: *ref}]
-	return ok
+	_, held := l.holders[admittedRef{project: p.ProjectID(), dagRun: *ref}]
+	return !held
 }
 
 // resume returns the first of the line's positions after the item the

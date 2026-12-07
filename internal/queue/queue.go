@@ -139,8 +139,10 @@ type SharedLine interface {
 	Admitted() []AdmittedRun
 	// Page returns up to limit items of the line, in queue order from
 	// cursor on. An item that has left the queue since the line was read is
-	// passed over, and so is one whose project the line does not list. A
-	// page with fewer than limit items ends the line. The page's cursor
+	// passed over, and so is one whose project the line does not list. An
+	// item that cannot be read is returned, its Data failing, so a caller
+	// that bounds its reads counts it. A page with fewer than limit items
+	// ends the line. The page's cursor
 	// names only an item it returns, and resumes after that item's place in
 	// line even once the item has left the queue.
 	Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[QueuedItemData], error)
