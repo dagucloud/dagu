@@ -10737,7 +10737,7 @@ export interface components {
             lastSyncStatus?: string;
             /** @description Error message from last failed sync */
             lastError?: string;
-            /** @description The configured path in the repository, set while the last pull synced another path. Publish, delete, and move answer 409 until a pull of it finishes; a change of path starts that pull. */
+            /** @description The configured path in the repository, set while the last pull synced another path. A change of path starts a pull of it. Until one finishes, publish, delete, and move answer 409, except that one arriving while the pull runs waits for it and then runs. */
             pendingPath?: string;
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];

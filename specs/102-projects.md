@@ -1059,11 +1059,14 @@ Rules:
   only the old path has is handled as one the remote deleted: removed
   when not edited locally, a conflict when edited. This holds for
   `git_sync` too.
-- A change of path starts that pull at once. Until it finishes, the sync
-  status names the new path, and publish, delete, and move are refused
-  with `409`: the error names the new path and says to retry once the pull
-  finishes. A sync state written before it recorded the synced path counts
-  as synced at the configured path.
+- A change of path starts that pull at once. Publish, delete, and move
+  never run on the new path before a pull of it finishes. One that comes
+  while the pull runs waits for it, as any sync call waits for a running
+  pull, and then runs. One that comes before the pull starts, or after
+  it failed, is refused with `409`: the error names the new path and says
+  to retry once a pull finishes, and the sync status names the new path.
+  A sync state written before it recorded the synced path counts as
+  synced at the configured path.
 - A project whose git sync is on with push off is read-only, as `git_sync`
   makes the default project: DAG edits in it are refused. `git_sync`'s
   mode applies to the default project alone. A user who may edit the
