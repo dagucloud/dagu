@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -403,7 +402,7 @@ func (g *Gateway) classify(parent, call context.Context, origin string, err erro
 // upstreamCause returns the fixed text of an error of the call to the upstream.
 func upstreamCause(err error) string {
 	switch {
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, errConnRefused):
 		return "the upstream refused the connection"
 	}
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
