@@ -268,9 +268,10 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 
 // harnessConflictOptions lists, for each CLI with an adapter, the options
 // that change the CLI's provider, base URL, credential, or server, which a
-// model connection decides (Spec 093 "Keys").
+// model connection decides (Spec 093 "Keys"). The settings files that
+// setting-sources loads can set each of them.
 var harnessConflictOptions = map[string][]string{
-	"claude":   {"settings"},
+	"claude":   {"settings", "setting-sources"},
 	"codex":    {"config", "profile", "oss", "local-provider"},
 	"opencode": {"attach", "managed"},
 	"pi":       {"api-key"},

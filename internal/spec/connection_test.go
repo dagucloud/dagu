@@ -854,6 +854,11 @@ steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, model: m, settings: ./s.json, prompt: Review.}
 `, wantErr: conflict + ` "settings"`},
+		{name: "ClaudeSettingSources", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, setting_sources: "user,project", prompt: Review.}
+`, wantErr: conflict + ` "setting_sources"`},
 		{name: "CodexLocalProvider", yaml: `
 steps:
   - action: harness.run

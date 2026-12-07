@@ -4,21 +4,195 @@
 package harness
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
+
+// The claude adapter of Spec 093 "Adapters": an attempt of claude on a model
+// connection talks to a loopback relay of Spec 094 with the relay secret as
+// its key, and loads no login and no settings but those of an empty config
+// directory of its own.
+
+const (
+	// claudeConfigDirEnv names the config directory of Claude Code, which
+	// holds its settings, its login, and its state.
+	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
+	// claudeSettingSourcesFlag selects the settings files that Claude Code
+	// loads. Only "user", the empty config directory, is passed, so no
+	// project or local settings file sets a variable or a credential.
+	claudeSettingSourcesFlag = "setting-sources"
+)
+
+var (
+	// errNoModelGateway refuses a model connection in a run without the model
+	// gateway, so the CLI never falls back to its own sign-in.
+	errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
+	// errNoAdapter refuses a model connection on a CLI whose adapter this
+	// version does not implement yet.
+	errNoAdapter = errors.New("this version of Dagu has no adapter for the CLI yet, so it cannot use a model connection")
+)
+
+// checkModelConnections returns the model connections that the attempts of
+// step use. It fails the step before any CLI starts when an attempt has an
+// option that conflicts with its connection, runs in a container, has a CLI
+// with no adapter yet, or when the run has no model gateway, so that no
+// attempt runs with the CLI's own sign-in or another credential. The step's
+// provider has resolved, so the checks of an attempt whose provider was a
+// reference run here.
+func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
+	var defs ir.HarnessDefinitions
+	var llm *ir.LLMConfig
+	inContainer := step.Container != nil
+	if dag != nil {
+		defs, llm = dag.Harnesses, dag.LLM
+		inContainer = inContainer || dag.Container != nil
+	}
+	uses := ir.HarnessModelConnections(step, defs, llm)
+	if len(uses) == 0 {
+		return nil, nil
+	}
+	attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
+	for _, use := range uses {
+		if keys := ir.HarnessConflictingOptions(use.Provider, attempts[use.Attempt]); len(keys) > 0 {
+			return nil, fmt.Errorf("step %q: %w", step.Name, ir.HarnessOptionConflict(use, keys[0]))
+		}
+		if inContainer {
+			return nil, fmt.Errorf("step %q: %w", step.Name, ir.HarnessContainerConflict(use))
+		}
+	}
+	for _, use := range uses {
+		if use.Provider != connection.ConsumerClaude {
+			return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, use.Name, use.Provider, errNoAdapter)
+		}
+	}
+	if rCtx, ok := runtime.LookupDAGContext(ctx); !ok || rCtx.ModelGateway == nil || rCtx.Connections == nil {
+		return nil, fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
+	}
+	return uses, nil
+}
+
+// useClaudeConnection sets the options of an attempt of claude on the
+// model connection of use: connection is no flag, an inherited llm.model is
+// the model, and only the settings of the empty config directory load.
+func useClaudeConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
+	cfg.connection = use.Name
+	delete(cfg.flags, ir.HarnessConnectionKey)
+	if _, ok := cfg.flags["model"]; !ok && use.Model != "" {
+		cfg.flags["model"] = use.Model
+	}
+	cfg.flags[claudeSettingSourcesFlag] = "user"
+}
+
+// claudeConnection is the relay and the config directory of one attempt of
+// claude on a model connection.
+type claudeConnection struct {
+	name      string
+	relay     *aigateway.Relay
+	configDir string
+	removeDir func() error
+	// stepLog takes the lines of the relay, the gateway, and the CLI's
+	// stderr, which arrive from several goroutines.
+	stepLog io.Writer
+}
+
+// startClaudeConnection starts the relay of an attempt on the model
+// connection name, makes the step's logs mask its secret, and makes the
+// attempt's empty config directory. The relay ends with ctx.
+func (e *harnessExecutor) startClaudeConnection(ctx context.Context, name string) (*claudeConnection, error) {
+	rCtx := runtime.GetDAGContext(ctx)
+	conn, err := rCtx.Connections.Connection(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
+	}
+	protocol, err := conn.ProtocolFor(connection.ConsumerClaude)
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
+	}
+	stepLog := &lockedWriter{w: e.stderrWriter()}
+	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
+		return rCtx.ModelGateway.Transport(e.step.Name, conn, protocol, stepLog)
+	}, stepLog)
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
+	}
+	if e.maskSecrets != nil {
+		e.maskSecrets(relay.Secret())
+	}
+	configDir, removeDir, err := untrusted.FromContext(ctx).TempDir("dagu-claude-")
+	if err != nil {
+		_ = relay.Close()
+		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
+	}
+	return &claudeConnection{name: name, relay: relay, configDir: configDir, removeDir: removeDir, stepLog: stepLog}, nil
+}
+
+// environ returns env with the relay as the CLI's only route and
+// credential, and the attempt's config directory.
+func (c *claudeConnection) environ(env []string) []string {
+	env = slices.DeleteFunc(relayEnvironment(env, c.relay.URL(), c.relay.Secret()), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, claudeConfigDirEnv)
+	})
+	return append(env, claudeConfigDirEnv+"="+c.configDir)
+}
+
+// failed returns err of the attempt with the connection and the reason that
+// the gateway gave the attempt's latest request.
+func (c *claudeConnection) failed(err error) error {
+	if reason := c.relay.Failure(); reason != nil {
+		return fmt.Errorf("connection %q: %w: %w", c.name, reason, err)
+	}
+	return fmt.Errorf("connection %q: %w", c.name, err)
+}
+
+// close stops the relay and removes the config directory.
+func (c *claudeConnection) close(ctx context.Context) {
+	if err := c.relay.Close(); err != nil {
+		logger.Warn(ctx, "Model relay did not close", tag.Error(err))
+	}
+	if err := c.removeDir(); err != nil {
+		logger.Warn(ctx, "Config directory of the CLI was not removed", tag.Error(err))
+	}
+}
+
+// lockedWriter serializes the writes of several goroutines to w.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
 
 // relayEnvironment returns the environment of the CLI for an attempt with a
 // relay: the base URL of the relay, the relay secret as the placeholder key, and
 // NO_PROXY with 127.0.0.1 and localhost added, so that a proxy of the deployment
 // never gets a request for the relay. It drops each variable of the environment
 // that can give the CLI another route or another credential: the names that
-// start with ANTHROPIC_ or CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN. The
-// step gets no model route of the egress proxy.
+// start with ANTHROPIC_ or CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN, in
+// any letter case, as Windows reads them. The step gets no model route of
+// the egress proxy.
 func relayEnvironment(env []string, baseURL, secret string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
 		if strings.HasPrefix(key, "ANTHROPIC_") || strings.HasPrefix(key, "CLAUDE_CODE_USE_") || key == "CLAUDE_CODE_OAUTH_TOKEN" {
 			continue
 		}
@@ -32,8 +206,7 @@ func relayEnvironment(env []string, baseURL, secret string) []string {
 }
 
 // loopbackNoProxy adds 127.0.0.1 and localhost to NO_PROXY and no_proxy, so that a
-// proxy of the deployment never gets a request for the relay. A step that names
-// MCP servers only needs this and no model variable.
+// proxy of the deployment never gets a request for the relay.
 func loopbackNoProxy(env []string) []string {
 	var noProxy []string
 	out := make([]string, 0, len(env)+2)
