@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -29,9 +30,25 @@ type projectLayout struct {
 }
 
 // inPlaceFixture stands for the registry's records of the files that run in
-// place, by project name.
+// place, by project name, and of the files with an unsettled workspace
+// label, by path.
 type inPlaceFixture struct {
-	files map[string][]string
+	files     map[string][]string
+	unsettled map[string]unsettledFixture
+}
+
+type unsettledFixture struct {
+	label    string
+	hideOnly bool
+}
+
+func (f *inPlaceFixture) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+	for file, record := range f.unsettled {
+		if resolved, err := resolveExisting(file); err == nil && resolved == path {
+			return record.label, record.hideOnly, nil
+		}
+	}
+	return "", false, nil
 }
 
 func (f *inPlaceFixture) InPlaceOwner(_ context.Context, path string) (string, error) {
@@ -265,6 +282,116 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 	require.NoError(t, os.Remove(invoices))
 	_, err := weather.Get(t.Context(), "invoices")
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+}
+
+// A default-project file that migration recorded for an unsettled
+// workspace label does not load on an install that had workspaces. On one
+// that had none it loads, and a caller whose only role in the default
+// project is the fallback grant neither lists nor finds it. Once its label
+// is removed, the file loads for everyone.
+func TestProjectLookupUnsettledFiles(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	// gone is also a service DAG, which the saved service listing serves.
+	labelled := "labels:\n  - workspace: gone\nrestart_policy: always\n" + projectDAG
+	typo := filepath.Join(l.dags, "typo.yaml")
+	gone := filepath.Join(l.dags, "gone.yaml")
+	for _, path := range []string{typo, gone} {
+		require.NoError(t, os.WriteFile(path, []byte(labelled), 0o600))
+	}
+	writeDAG(t, filepath.Join(l.dags, "plain.yaml"))
+	l.inPlace.unsettled = map[string]unsettledFixture{
+		typo: {label: "workspace=nowhere"},
+		gone: {label: "workspace=gone", hideOnly: true},
+	}
+	def, err := l.owners.registry.Get(t.Context(), project.DefaultName)
+	require.NoError(t, err)
+	fallback := auth.ProjectGrant{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}
+	callers := map[string]context.Context{
+		"scheduler": t.Context(),
+		"real grant": auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer,
+			WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}},
+			ProjectGrants:   []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer}}}),
+		"admin": auth.WithUser(t.Context(), &auth.User{Role: auth.RoleAdmin, ProjectGrants: []auth.ProjectGrant{fallback}}),
+	}
+	fallbackOnly := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}},
+		ProjectGrants:   []auth.ProjectGrant{fallback}})
+	store := l.store(project.DefaultName)
+
+	listed := func(ctx context.Context) ([]string, []string) {
+		t.Helper()
+		catalog, err := store.Catalog(ctx)
+		require.NoError(t, err)
+		var names []string
+		for _, item := range catalog.Items {
+			names = append(names, item.ID)
+		}
+		return names, catalog.Issues
+	}
+
+	for name, ctx := range callers {
+		names, issues := listed(ctx)
+		assert.ElementsMatch(t, []string{"gone", "plain"}, names, name)
+		require.Len(t, issues, 1, name)
+		assert.Contains(t, issues[0], `"workspace=nowhere"`, name)
+		_, err := store.Get(ctx, "gone")
+		assert.NoError(t, err, name)
+		_, err = store.Get(ctx, "typo")
+		assert.ErrorContains(t, err, `does not load: migration could not place its workspace label "workspace=nowhere"`, name)
+	}
+
+	names, _ := listed(fallbackOnly)
+	assert.Equal(t, []string{"plain"}, names)
+	for _, target := range []string{"gone", gone} {
+		_, err := store.Get(fallbackOnly, target)
+		assert.ErrorIs(t, err, persis.ErrDAGNotFound, target)
+		assert.NotContains(t, err.Error(), "workspace", "a hidden file is not found, as one that does not exist")
+	}
+	_, err = store.Get(fallbackOnly, "plain")
+	assert.NoError(t, err)
+
+	// A nested file, reached only by path, is hidden the same way.
+	nested := filepath.Join(l.dags, "sub", "nested.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
+	require.NoError(t, os.WriteFile(nested, []byte(labelled), 0o600))
+	l.inPlace.unsettled[nested] = unsettledFixture{label: "workspace=gone", hideOnly: true}
+	_, err = store.Get(fallbackOnly, nested)
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	_, err = store.Get(t.Context(), nested)
+	assert.NoError(t, err, "a dag.run step reaches it by path")
+	services, ok := store.SavedServiceDAGs(fallbackOnly)
+	require.True(t, ok)
+	assert.Empty(t, services)
+	services, ok = store.SavedServiceDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, services, 1, "the blocked typo is left out for every caller")
+	assert.Equal(t, "gone", services[0].ID)
+
+	// A label that now names a project keeps the record until the file
+	// moves into that project.
+	require.NoError(t, os.WriteFile(typo, []byte("labels:\n  - workspace: weather\n"+projectDAG), 0o600))
+	_, err = store.Get(t.Context(), "typo")
+	assert.ErrorContains(t, err, "does not load")
+	_, issues := listed(t.Context())
+	assert.Len(t, issues, 1)
+
+	// A file that does not build keeps its record.
+	require.NoError(t, os.WriteFile(gone, []byte("labels:\n  - workspace: gone\ntimeout_sec: abc\n"+projectDAG), 0o600))
+	names, _ = listed(fallbackOnly)
+	assert.Equal(t, []string{"plain"}, names)
+
+	for _, path := range []string{typo, gone} {
+		writeDAG(t, path)
+	}
+	names, issues = listed(fallbackOnly)
+	assert.ElementsMatch(t, []string{"gone", "plain", "typo"}, names)
+	assert.Empty(t, issues)
+	for _, target := range []string{"gone", "typo", typo} {
+		_, err := store.Get(fallbackOnly, target)
+		assert.NoError(t, err, target)
+	}
 }
 
 func TestOwnersOf(t *testing.T) {

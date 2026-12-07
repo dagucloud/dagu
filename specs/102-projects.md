@@ -69,7 +69,11 @@ Some cases need a step, and the preview lists each before the upgrade:
 - An install whose paths overlap ([Overlapping Paths](#overlapping-paths))
   sets `paths.projects_dir` or moves a path.
 - A DAG that migration finds with an [unsettled label](#unsettled-labels)
-  loads once its label is removed or its file moves into a project.
+  on an install with workspaces loads once its label is removed or its
+  file moves into a project. On an install without workspaces, such a DAG
+  loads, and is shown to a user whose only role in the default project is
+  the [fallback grant](#access-after-migration) once its label is removed
+  or its file moves into a project.
 - A DAG that v2 found through a symbolic link out of `<dags_dir>`, and a
   library DAG that v2 scheduled because `alt_dags_dir` lay inside
   `dags_dir`, are scheduled again once their files move into a DAG
@@ -1112,7 +1116,46 @@ Rules:
   repository, and credentials, a token or an SSH key, in the UI or API.
 - They are kept with the project's settings. The credentials are encrypted
   with the server's key, and no response returns them.
+- A project's SSH key is given in its settings. A project's git sync reads
+  no key file on the server. Its repository URL carries no credentials.
+- No response, audit entry, or log shows the credentials that the
+  repository URL of `git_sync` may carry. An update that sends the URL
+  back as shown keeps them.
 - Users who may edit the project's DAGs pull and push its files.
+- API paths for git sync take `project`. Every user with a role in the
+  project reads its sync status and settings. The settings say whether
+  each credential is set and never return its value.
+- The server that saves a project's settings applies them at once, with
+  no restart. Another server applies them at its next start.
+  An update changes only the fields it gives, on the settings as stored,
+  so what another server sharing the data directory saved, such as a new
+  token, is kept.
+  A change of repository or branch removes the project's clone, which the
+  next pull makes again. The project's DAG files and sync state stay.
+  A save that fails keeps the clone.
+- After a change of path in the repository, the next pull reads each file
+  of the new path, as a pull reads a file the remote changed. A file that
+  only the old path has is handled as one the remote deleted: removed
+  when not edited locally, a conflict when edited. This holds for
+  `git_sync` too, also for a file whose new path another project syncs.
+  Such an edited file then stays, and `git_sync`'s sync status names it
+  until it is deleted.
+- A change of path starts that pull at once. Publish, delete, and move
+  never run on the new path before a pull of it finishes. One that comes
+  while the pull runs waits for it, as any sync call waits for a running
+  pull, and then runs. One that comes before the pull starts, or after
+  it failed, is refused with `409`: the error names the new path and says
+  to retry once a pull finishes, and the sync status names the new path.
+  A sync state written before it recorded the synced path counts as
+  synced at the configured path.
+- A project whose git sync is on with push off is read-only, as `git_sync`
+  makes the default project: DAG edits in it are refused. `git_sync`'s
+  mode applies to the default project alone. A user who may edit the
+  project's DAGs still pulls its sync by hand, since a pull is how its
+  files change in that mode; publish, delete, and move are refused.
+- An audit entry records each change of git sync settings, with the
+  repository, branch, path, and the names of the credentials that changed,
+  never their values.
 - A project's git sync keeps its clone in the project's state directory and
   copies files to and from the project's DAG directory. The DAG directory
   never holds `.git`.
@@ -1122,6 +1165,37 @@ Rules:
   repository that `git_sync` syncs, `git_sync` leaves that path out. When
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
+- A save that gives a project a path `git_sync` syncs hands the path's
+  files to the project. Before the project's first pull, `git_sync`
+  removes from the default project its copies under the path that have no
+  local edits, so no DAG is in both projects at once. The project's pull
+  then starts at once, whatever its auto sync settings. An audit entry
+  records each removed file. Files `git_sync` never synced stay. A server
+  stopped during the handoff removes the copies when it runs again.
+  `git_sync` also leaves out the project's inventory file when it lies
+  outside the project's path, but keeps its copy there, which holds no
+  DAG. A later save that keeps the path, such as one that rotates a
+  token, hands nothing over again.
+- Such a save is refused with `409`, and changes nothing, while a copy
+  under the path has edits not yet published. The error names each file
+  and says to publish or discard the edits, then save. It is also refused
+  with `409` while a change of `git_sync`'s own path waits for a pull,
+  since which copies lie under the path is not known until then, and with
+  `400` when the path names files `git_sync` syncs in another case than
+  the repository spells them, or is itself a DAG or page `git_sync` syncs,
+  since the project's pull would read none of them.
+- A copy that cannot be removed does not undo the save. The response
+  answers `200` with a warning that names the file and says to delete it
+  or retry. The server logs it, and `git_sync`'s sync status reports it as
+  an error until a later `git_sync` pass removes it. A copy edited while
+  the save runs is never removed: it is named the same way until it is
+  deleted.
+- A project's pull keeps a local file of any kind that the project's sync
+  never tracked, such as a DAG written before the sync was turned on or a
+  file left from another path or branch. When the remote has other
+  content at its path, the file becomes a conflict. A local DAG whose
+  extension, `.yaml` or `.yml`, differs from the remote's counts as at
+  its path: it takes the remote's extension rather than stand beside it.
 - A project's auto sync fetches its repository once per interval.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync
@@ -1196,6 +1270,7 @@ the default project's state moves too.
 | DAG labelled `workspace=X`, where `X` is a v2 workspace | Project `X`'s DAG. Its file stays where it is and runs in place. Its runs, logs, artifacts, DAG state, suspend flags, and DAG settings move to `X`'s state directories |
 | DAG without a `workspace` label | The default project's DAG. Its file stays in `<dags_dir>`. Its runs, logs, and state move to the default project's state directories |
 | On an install with workspaces, DAG whose `workspace` label is not a valid workspace name, has two values, or names no v2 workspace | Recorded, and does not load. Its file stays in `<dags_dir>`, and its runs and state move to the default project's state directories. See [Unsettled Labels](#unsettled-labels) |
+| On an install without workspaces, DAG with a `workspace` label | Recorded. The default project's DAG, which loads and is scheduled, hidden from a user whose only role there is the fallback grant. See [Unsettled Labels](#unsettled-labels) |
 | File with several documents | The first document decides the file's project. See [Files With Several Documents](#files-with-several-documents) |
 | DAG under `paths.alt_dags_dir` | A library DAG, in place |
 | Global base config (`paths.base_config`) | The default project's base config, at the same path |
@@ -1385,14 +1460,23 @@ Rules:
   with four exceptions: every user can read a library DAG that carried a
   `workspace` label; a user limited to workspaces can read default-project
   DAGs through MCP, as through the UI on v2; a user with a role in the
-  default project can read the past runs of a DAG with an
-  [unsettled label](#unsettled-labels); and a user with a role in a root
-  run's project can read the logs and artifacts of that run's sub-DAG runs
-  made before migration, which move with the run's record, also when the
-  sub-DAG is another project's. The report lists each of these.
+  default project can read the runs of a DAG with an
+  [unsettled label](#unsettled-labels), those made before migration and,
+  for a file that still loads, those made after; and a user with a role
+  in a root run's project can read the logs and artifacts of that run's
+  sub-DAG runs made before migration, which move with the run's record,
+  also when the sub-DAG is another project's. The report lists each of
+  these.
 - A user or API key limited to workspaces gets, for each workspace it had
   a role in, a grant with that role on the workspace's project, and a
   `viewer` grant on the default project. It keeps no server-wide role.
+- The fallback grant is the `viewer` grant on the default project that
+  stands for v2's view of the DAGs without a workspace: the one migration
+  gives a user or API key limited to workspaces, and the one that
+  `workspace_mappings` or `default_workspace_access: none` gives. It is
+  stored as such, and a change to an API key that leaves the grant as it
+  is keeps it so. Any other grant on the default project, and any
+  server-wide role, is a real role there.
 - A workspace name that migration changed reads, in `workspace_mappings`,
   as its project's name. A name in `workspace_mappings` names the project
   made from the v2 workspace of exactly that name, else the project of
@@ -1400,9 +1484,20 @@ Rules:
   `project_mappings` names the project of exactly that name, else the
   project of that name without regard to case.
 - Each group in `workspace_mappings` also gives `viewer` on the default
-  project, as v2 showed DAGs without a workspace to its users. So does
-  `default_workspace_access: none` for a user no group matches. `default`
+  project, as v2 showed DAGs without a workspace to its users. `default`
   always names the default project.
+- `default_workspace_access: none` gives a user no mapping matches `viewer`
+  on the default project, as on v2. `default_project_access: none` gives
+  that user no role.
+- When neither default access key is set, the built-in default of proxy
+  authentication keeps v2's meaning, `viewer` on the default project,
+  beside `workspace_mappings`, and, when no mappings are set, on a data
+  directory migrated from v2. Beside `project_mappings`, and on a data
+  directory created with projects on, it gives no role. OIDC
+  authentication's built-in default is `all` either way.
+- The server warns at startup for each workspace key it reads, and names
+  the project key and value to use instead. It does not suggest renaming
+  `default_workspace_access: none`, which has no project key equivalent.
 - While `workspace_mappings` is read, a matched global role applies in
   every project in place of the mapped grants, as on v2.
 
@@ -1431,7 +1526,9 @@ Rules:
   the error names the project. Moving the file to `<projects_dir>/X/` or
   removing the label fixes it.
 - A file that migration recorded for an
-  [unsettled label](#unsettled-labels) does not load.
+  [unsettled label](#unsettled-labels) on an install with workspaces does
+  not load. One recorded on an install without workspaces loads, hidden
+  as that section says.
 - Both rules read the first document of a file. A later document's
   `workspace` label is an ordinary label.
 
@@ -1447,8 +1544,25 @@ users with access to every workspace saw such a DAG.
   unsettled label. A recorded file does not load, and the error names the
   label. Loaded in the default project, the DAG would be visible to every
   user with a role there.
-- An install without workspaces has no such records, since no v2 user
-  there could be limited to a workspace.
+- On an install that had no workspace, as when every workspace was
+  deleted, every `workspace` label is unsettled, and
+  migration records each DAG file in `<dags_dir>` whose first document
+  has one. A recorded file loads and is scheduled in the default project,
+  as on v2. A user or API key whose only role in the default project is
+  the [fallback grant](#access-after-migration) does not see it: listings
+  and searches, through the UI, the API, and MCP, leave it out, and a
+  request for it gets `404`, as for a DAG that does not exist. Admins and
+  every other role there see it as before.
+- Only v2's default access keys and migration give the fallback grant, so
+  such a record changes nothing on an install that never ran v2.
+- Migration also records each DAG file in `<dags_dir>` that discovery
+  leaves out, in a subdirectory while discovery is not recursive or in a
+  hidden directory or one of `dag_discovery.skip_dirs`, whose first
+  document has a `workspace` label, whatever its value, as on an install
+  without workspaces. A link that discovery leaves out counts as the file
+  in `<dags_dir>` it leads to, whatever that file's name. No DAG
+  is listed or scheduled from such a file, but a lookup by path, as of a
+  `dag.run` step, still reaches it, and a fallback-only caller gets `404`.
 - Only migration records such files. A file added or labelled later is an
   ordinary default-project DAG, unless its label names a migrated project.
 - A record ends when the file's first document has no `workspace` label,
@@ -1456,7 +1570,8 @@ users with access to every workspace saw such a DAG.
   ends it on the projects page. The DAG then loads where its file is. The
   record stays while the file is absent.
 - A later document of a file is never recorded, and its label is ordinary.
-- The preview and the report list each recorded file.
+- The preview and the report list each recorded file, and how to settle
+  it.
 
 #### Files With Several Documents
 
@@ -1494,7 +1609,8 @@ attention:
 - each `dag.run` target that contains a variable, which migration cannot
   resolve
 - each DAG file recorded for an unsettled `workspace` label, which does not
-  load
+  load, or, on an install without workspaces, which users whose only role
+  in the default project is the fallback grant do not see
 - each later document of a file whose `workspace` label differs from the
   first document's
 - each workspace DAG whose name a DAG in `<projects_dir>/X/` already has,
@@ -1611,8 +1727,9 @@ delete of a project runs for more than 10 seconds.
 - A default-project DAG whose `workspace` label names a migrated project,
   by its name or by the v2 workspace name it came from, does not load, and
   the error names the project.
-- A DAG file that migration recorded for an unsettled `workspace` label
-  does not load, and the error names the label.
+- A DAG file that migration recorded for an unsettled `workspace` label,
+  on an install with workspaces, does not load, and the error names the
+  label.
 - An explicit start of a library DAG in a project that has a DAG of the
   same name is refused.
 - A library DAG with a `schedule` loads with a validation warning and is
@@ -1627,6 +1744,59 @@ delete of a project runs for more than 10 seconds.
   it.
 - A v3.0 worker does not connect to a coordinator older than v3.0, and logs
   why.
+
+### Git Sync
+
+A change of a project's git sync settings is refused with `400`, and
+changes nothing, when:
+
+- its path or inventory file is not inside the repository: it starts
+  with `/` or a drive, or `..` leads out of the repository's root;
+- its path or inventory file holds `\`: folders are separated with `/`,
+  so the path reads the same on every server;
+- its path or inventory file lies in a `.git` folder, in any case, where
+  a clone keeps Git's own files;
+- its inventory file is the repository's root;
+- its path or inventory file names files that `git_sync` syncs in another
+  case than the repository spells them;
+- its path is itself a DAG or page that `git_sync` syncs, not a folder;
+- its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
+  `git_sync` syncs for the default project from the same repository;
+- its repository is `git_sync`'s named with another host name or port,
+  such as `ssh.github.com` for `github.com` or a host alias of the SSH
+  config, which `git_sync` would not leave out;
+- its path is, holds, or lies in the path that another project syncs from
+  the same branch of the same repository, as this server knows it or as
+  another server sharing the data directory saved it;
+- its inventory file lies in the path that another project syncs from the
+  same branch of the same repository, or its path holds the inventory file
+  of such a project, so one project's users could change the other's node
+  inventories;
+- its repository URL carries a token or password.
+
+The error names the conflict and how to fix it.
+
+- A change of `git_sync`'s settings through the API is refused with `400`
+  when a project's git sync, other than one already stopped by a
+  conflict, would conflict with it in the same ways.
+- When `git_sync` conflicts with a project's saved git sync in those
+  ways, as when `git_sync` is turned on in `config.yaml` after the
+  project's settings were saved, the project's git sync does not run. The
+  server logs the conflict once. `git_sync` keeps running and keeps the
+  project's path. The project's sync status reports the conflict and how
+  to fix it, and each pull or push of the project answers `409` with the
+  same text.
+- When two projects' saved git syncs conflict in those ways, as when
+  servers sharing the data directory saved them at once, the project
+  first by name runs and the other is handled as one in conflict with
+  `git_sync`.
+- A sync status and error never show the credentials that the repository
+  URL carries; a URL that does not parse is named without all that may be
+  them. A last error saved with a repository URL that has since changed
+  shows no credentials of that URL either. Neither shows the token, also
+  where the server's error response repeats it.
+- A pull or push of a project whose git sync is off answers `503`, and the
+  error says that an admin turns it on in the project's settings.
 
 ### Startup
 

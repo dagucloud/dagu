@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -80,6 +81,56 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 
 	assert.Equal(t, []attentionItem{{Kind: attentionSharedName, DAG: "report", Projects: []string{"billing", "default"}}},
 		readAttention(t, in))
+}
+
+// A workspace DAG takes only the runs labelled with its workspace from a
+// run directory it shares with a default DAG: one whose name the run store
+// keeps with its own, as report.yaml with report, or one whose file does
+// not build. Each run takes its logs and queue item along. The rest of the
+// state of a name of its own, as report.yaml, moves with it; that of a name
+// the default DAG has too stays.
+func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
+	t.Parallel()
+	for name, files := range map[string]struct{ defaultDAG, billingName, stateTo string }{
+		"SharedRunDirectory": {"steps:\n  - run: echo default\n", "report.yaml", "billing"},
+		"BrokenDefaultFile":  {"timeout_sec: abc\nsteps:\n  - run: echo default\n", "report", "default"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newWorkspaceInstall(t)
+			in.writeFile(t, "dags/report.yaml", files.defaultDAG)
+			in.writeFile(t, "dags/billing-report.yaml", "name: "+files.billingName+
+				"\nlabels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
+			runs := filepath.Join(in.root, "data", "dag-runs")
+			billingRun := in.writeRun(t, runs, files.billingName, "run_b", []string{"workspace=billing"}, 1)
+			defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+			item := filepath.Join("queue", files.billingName, "item_low_20260102_000000_000000000Z_run_b.json")
+			writeFile(t, filepath.Join(in.root, "data", item))
+			key := hex.EncodeToString([]byte(files.billingName))
+			nameState := []string{
+				"slot-index/" + key + "/2026-01-02.jsonl",
+				"dag-state/v1/dag/" + key + "/6b.json",
+			}
+			for _, rel := range nameState {
+				writeFile(t, filepath.Join(in.root, "data", rel))
+			}
+
+			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+			state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+			runDir := func(project, run string) string {
+				return filepath.Join(state, project, "runs", "report", "dag-runs", "2026", "01", "02", run)
+			}
+			assert.DirExists(t, runDir("billing", billingRun))
+			assert.DirExists(t, runDir("default", defaultRun))
+			assert.NoDirExists(t, runDir("billing", defaultRun))
+			assert.FileExists(t, filepath.Join(state, "billing", "logs", files.billingName, billingRun+"-1", "run.log"))
+			assert.FileExists(t, filepath.Join(state, "billing", "state", item))
+			for _, rel := range nameState {
+				assert.FileExists(t, filepath.Join(state, files.stateTo, "state", rel))
+			}
+		})
+	}
 }
 
 // Files of one name in two projects, which recursive discovery finds, keep
@@ -204,7 +255,7 @@ func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, lab
 	root := filedagrun.NewDataRoot(runs, name)
 	run, err := root.CreateDAGRun(at, runID)
 	require.NoError(t, err)
-	matches, err := filepath.Glob(filepath.Join(runs, name, "dag-runs", "2026", "01", "02", filedagrun.DAGRunDirPrefix+"*_"+runID))
+	matches, err := filepath.Glob(filepath.Join(runs, filedagrun.DAGDirName(runs, name), "dag-runs", "2026", "01", "02", filedagrun.DAGRunDirPrefix+"*_"+runID))
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 	runDir := filepath.Base(matches[0])

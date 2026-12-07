@@ -1753,26 +1753,183 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 }
 
 // The watcher is closed only after the reader stops adding and removing
-// watches. On Windows, fsnotify's Remove waits for the watcher's goroutine,
-// which Close ends, so a Remove that races Close never returns and the
-// reader never stops.
+// watches, and before Stop returns. On Windows, fsnotify's Remove waits for
+// the watcher's goroutine, which Close ends, so a Remove that races Close
+// never returns and the reader never stops. A reader still running after
+// Stop could also write into a directory its owner is removing.
 func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 	dir := t.TempDir()
 	watcher := newRemoveHoldingWatcher()
 	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }))
 	require.NoError(t, er.Init(t.Context()))
-	done := make(chan struct{})
-	go func() { defer close(done); er.Start(t.Context()) }()
+	go er.Start(t.Context())
 
 	// The reader removes the watch of a directory that is removed.
 	watcher.events <- fsnotify.Event{Name: er.targetDir, Op: fsnotify.Remove}
 	<-watcher.removing
+	// The Remove ends only once Stop has begun.
+	go func() { <-er.quit; close(watcher.release) }()
 	er.Stop()
 	assert.False(t, watcher.closedInUse.Load(), "the watcher was closed during a Remove")
-	close(watcher.release)
-	<-done
-	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed once the reader stops")
+	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed when Stop returns")
+}
+
+// Stop cuts short the refresh in progress: it ends the DAG load under way
+// and loads no other DAG, so a reader stopped before its context ends
+// stops at once.
+func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
+	dir := t.TempDir()
+	store := &holdingMetadataStore{Store: NewStore(dir, WithSkipExamples(true)), loading: make(chan struct{}, 1)}
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	go er.Start(t.Context())
+
+	// Written after Init, the DAGs are new to the refresh that an overflow
+	// starts at once, so it loads them.
+	writeDAGFile(t, dir, "extract.yaml", "extract")
+	writeDAGFile(t, dir, "load.yaml", "load")
+	watcher.errors <- fsnotify.ErrEventOverflow
+	select {
+	case <-store.loading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh loaded no DAG")
+	}
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); er.Stop() }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waited for the refresh in progress to end")
+	}
+	assert.Equal(t, int32(1), store.held.Load(), "a DAG was loaded after Stop")
+}
+
+// A refresh that Stop cancels during a watch Add, as on a stalled file
+// system, changes no other watch and loads no DAG. The refresh adds the
+// watches of a and b, in that order, and then removes the one of gone.
+func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
+	for _, tc := range []struct{ name, held string }{
+		{name: "BeforeAnotherAdd", held: "a"},
+		{name: "BeforeARemove", held: "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, sub := range []string{"a", "b", "gone"} {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, sub), 0o750))
+			}
+			store := &holdingMetadataStore{
+				Store:   NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)),
+				loading: make(chan struct{}, 1),
+			}
+			held := filepath.Join(dir, tc.held)
+			watcher := newHoldingWatcher(func(op, name string) bool { return op == "add" && name == held })
+			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
+				WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+			require.NoError(t, er.Init(t.Context()))
+			watcher.armed.Store(true)
+			require.NoError(t, os.Remove(filepath.Join(dir, "gone")))
+			writeDAGFile(t, dir, "extract.yaml", "extract")
+			go er.Start(t.Context())
+
+			// After an overflow, the refresh adds every watch again.
+			watcher.errors <- fsnotify.ErrEventOverflow
+			select {
+			case <-watcher.holding:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the refresh did not reach the held watch")
+			}
+			// The Add ends only once Stop has begun.
+			go func() { <-er.quit; close(watcher.release) }()
+			er.Stop()
+			assert.Zero(t, watcher.after.Load(), "a watch was changed after Stop")
+			assert.Zero(t, store.held.Load(), "a DAG was loaded after Stop")
+		})
+	}
+}
+
+// A reader that Stop cancels while it removes the watches below a removed
+// directory removes no other watch.
+func TestEntryReaderStopEndsWatchRemovals(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "x", "y"), 0o750))
+	watcher := newHoldingWatcher(func(op, _ string) bool { return op == "remove" })
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)), true, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	watcher.armed.Store(true)
+	go er.Start(t.Context())
+
+	// The watches of x and x/y lie below the removed x.
+	watcher.events <- fsnotify.Event{Name: filepath.Join(er.targetDir, "x"), Op: fsnotify.Remove}
+	select {
+	case <-watcher.holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader removed no watch")
+	}
+	// The Remove ends only once Stop has begun.
+	go func() { <-er.quit; close(watcher.release) }()
+	er.Stop()
+	assert.Zero(t, watcher.after.Load(), "a watch was changed after Stop")
+}
+
+// holdingWatcher holds the first Add or Remove that holds reports, by
+// "add" or "remove" and the path, until release closes. It counts the Adds
+// and Removes that begin after that call returns. It holds nothing until
+// armed is set.
+type holdingWatcher struct {
+	silentWatcher
+	holds    func(op, name string) bool
+	armed    atomic.Bool
+	held     atomic.Bool
+	holding  chan struct{}
+	release  chan struct{}
+	released atomic.Bool
+	after    atomic.Int32
+}
+
+func newHoldingWatcher(holds func(op, name string) bool) *holdingWatcher {
+	return &holdingWatcher{
+		silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
+		holds:         holds,
+		holding:       make(chan struct{}, 1),
+		release:       make(chan struct{}),
+	}
+}
+
+func (w *holdingWatcher) Add(name string) error    { return w.call("add", name) }
+func (w *holdingWatcher) Remove(name string) error { return w.call("remove", name) }
+
+func (w *holdingWatcher) call(op, name string) error {
+	if w.released.Load() {
+		w.after.Add(1)
+	}
+	if w.armed.Load() && w.holds(op, name) && w.held.CompareAndSwap(false, true) {
+		w.holding <- struct{}{}
+		<-w.release
+		w.released.Store(true)
+	}
+	return nil
+}
+
+// holdingMetadataStore holds each load of DAG metadata until the context of
+// the load ends, and counts the loads it held.
+type holdingMetadataStore struct {
+	*Store
+	held    atomic.Int32
+	loading chan struct{}
+}
+
+func (s *holdingMetadataStore) GetMetadata(ctx context.Context, _ string) (*ir.DAG, error) {
+	s.held.Add(1)
+	select {
+	case s.loading <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // A reader stopped without being started closes its watcher at once.
@@ -1801,19 +1958,48 @@ func TestEntryReaderRefreshesAfterEventOverflow(t *testing.T) {
 	expectEvent(t, events, persis.DAGChangeAdded, "dropped")
 }
 
-// A reader stopped before Init closes the watcher Init opens once Start
-// returns.
-func TestEntryReaderStopBeforeInitClosesWatcher(t *testing.T) {
+// A reader stopped before Init loads the DAGs but opens no watcher, which
+// nothing would close once a caller that sees the stop skips Start.
+func TestEntryReaderStopBeforeInitOpensNoWatcher(t *testing.T) {
 	for _, recursive := range []bool{false, true} {
 		dir := t.TempDir()
-		watcher := newRemoveHoldingWatcher()
+		writeDAGFile(t, dir, "loaded.yaml", "loaded")
+		var opened atomic.Int32
 		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "", "",
-			WithWatcher(func() filenotify.FileWatcher { return watcher }))
+			WithWatcher(func() filenotify.FileWatcher {
+				opened.Add(1)
+				return newSilentWatcher()
+			}))
 		er.Stop()
-		require.NoError(t, er.Init(t.Context()))
-		er.Start(t.Context())
-		assert.Equal(t, int32(1), watcher.closes.Load(), "recursive=%v", recursive)
+		require.NoError(t, er.Init(t.Context()), "recursive=%v", recursive)
+		assert.Zero(t, opened.Load(), "recursive=%v", recursive)
+		require.Len(t, er.Entries(), 1, "recursive=%v", recursive)
+		assert.Equal(t, "loaded", er.Entries()[0].DAG.Name, "recursive=%v", recursive)
 	}
+}
+
+// A reader whose Start has returned owns no watcher, so a Stop after it
+// closes the watcher of a later Init, as when a scheduler reuses the reader
+// before the previous one's Stop runs.
+func TestEntryReaderStopAfterStartClosesLaterWatcher(t *testing.T) {
+	dir := t.TempDir()
+	var watchers []*removeHoldingWatcher
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher {
+			w := newRemoveHoldingWatcher()
+			watchers = append(watchers, w)
+			return w
+		}))
+	require.NoError(t, er.Init(t.Context()))
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	er.Start(ended)
+
+	require.NoError(t, er.Init(t.Context()))
+	er.Stop()
+	require.Len(t, watchers, 2)
+	assert.Equal(t, int32(1), watchers[0].closes.Load(), "the first watcher")
+	assert.Equal(t, int32(1), watchers[1].closes.Load(), "the later watcher")
 }
 
 // removeHoldingWatcher holds each Remove until release closes, and records

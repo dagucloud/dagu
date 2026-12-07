@@ -211,6 +211,21 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 		WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
 	assert.Contains(t, errorMessage(t, resp), "until its DAG named etl can be read")
+
+	// So does one that migration blocked for its workspace label, which a
+	// direct lookup still answers with 404.
+	writeProjectSpec(t, server, "default", "etl", "labels:\n  - workspace: nowhere\n"+libraryTestDAG)
+	etl, err := filepath.EvalSymlinks(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	registry := projectregistry.New(server.Config.Paths.DataDir)
+	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{etl: "workspace=nowhere"}, nil))
+	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
+	assert.Contains(t, errorMessage(t, resp), `could not place its workspace label "workspace=nowhere"`)
+	resp = projectGet(t, server, adminToken, "/api/v1/dags/etl")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), errorMessage(t, resp))
+	require.NoError(t, registry.RecordUnsettled(context.Background(), nil, nil))
 	require.NoError(t, os.Remove(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml")))
 
 	// Without library, a name the project lacks never starts the library

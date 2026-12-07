@@ -54,6 +54,10 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 	}
 }
 
+// tokenAuthUser is the user name sent with a token. For GitHub, it can be
+// anything.
+const tokenAuthUser = "git"
+
 // getAuth returns the appropriate authentication method based on config.
 func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 	switch c.cfg.Auth.Type {
@@ -62,7 +66,7 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 			return nil, &ValidationError{Field: "auth.token", Message: "token is required for token auth"}
 		}
 		return &http.BasicAuth{
-			Username: "git", // For GitHub, username can be anything
+			Username: tokenAuthUser,
 			Password: c.cfg.Auth.Token,
 		}, nil
 
@@ -161,10 +165,7 @@ func (c *GitClient) Clone(ctx context.Context) error {
 
 	repo, err := git.PlainCloneContext(ctx, c.repoPath, false, opts)
 	if err != nil {
-		if err == transport.ErrAuthenticationRequired {
-			return ErrAuthFailed
-		}
-		return &NetworkError{Operation: "clone", Cause: err}
+		return c.wrapAuthError(err, "clone")
 	}
 
 	c.repo = repo
@@ -752,16 +753,13 @@ func (c *GitClient) ListTrackedFiles() ([]TrackedFile, error) {
 		return nil, fmt.Errorf("failed to get tree: %w", err)
 	}
 
-	if filepath.IsAbs(c.cfg.Path) || filepath.VolumeName(c.cfg.Path) != "" {
+	if !repoPathInside(c.cfg.Path) {
 		return nil, &ValidationError{Field: "path", Message: "must stay within the repository"}
 	}
 
 	root := path.Clean(filepath.ToSlash(c.cfg.Path))
 	if root == "." {
 		root = ""
-	}
-	if path.IsAbs(root) || root == ".." || strings.HasPrefix(root, "../") {
-		return nil, &ValidationError{Field: "path", Message: "must stay within the repository"}
 	}
 	prefix := strings.TrimSuffix(root, "/")
 	if prefix != "" {
@@ -1025,5 +1023,5 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: err}
+	return &NetworkError{Operation: operation, Cause: redactCredentials(err, c.cfg)}
 }

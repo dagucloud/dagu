@@ -172,13 +172,26 @@ func takesDAGFile(commandName string) bool {
 	}
 }
 
+// loadsDAGFile reports whether the command loads the DAG that its first
+// argument names, to run, plan, or check it, rather than only reading the
+// runs stored for that name.
+func loadsDAGFile(commandName string) bool {
+	switch commandName {
+	case "start", "enqueue", "dry", "restart", "backfill start", "calendar fires":
+		return true
+	default:
+		return false
+	}
+}
+
 // checkDAGFile refuses a DAG argument whose file, found as the loader finds
 // it, lies in the DAG directory of a project other than the addressed one. A
 // file in the library, or in no project's DAG directory, is the addressed
-// project's to run.
+// project's to run. A command that loads the DAG also refuses a file that
+// does not load until its workspace label is settled.
 func (c *Context) checkDAGFile(args []string) error {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 ||
-		!takesDAGFile(commandFamilyName(c.Command)) {
+	name := commandFamilyName(c.Command)
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.projectPaths().DAGsDir)
@@ -187,11 +200,40 @@ func (c *Context) checkDAGFile(args []string) error {
 		return nil
 	}
 	owner, err := c.projectOf(path)
-	if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
-		args[0], owner, c.project.Name, owner)
+	if owner != "" && !strings.EqualFold(owner, c.project.Name) {
+		return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
+			args[0], owner, c.project.Name, owner)
+	}
+	// A start from a past run runs the definition saved with that run.
+	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
+		return nil
+	}
+	return c.refuseBlocked(path)
+}
+
+// refuseBlocked refuses the DAG file that target names, a path or a DAG
+// name found as the loader finds it, when migration recorded the file for
+// a workspace label it could not place in a project. Such a file does not
+// load until the label is settled, and the error names the label. It
+// refuses nothing while projects are off.
+func (c *Context) refuseBlocked(target string) error {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return nil
+	}
+	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
+	if err != nil || !fileutil.FileExists(path) {
+		return nil
+	}
+	owner, err := c.serverStores.DAGOwners().Of(c, path)
+	if err != nil || owner.UnsettledLabel == "" {
+		return err
+	}
+	// The lookup refuses the file with the error that names its label.
+	_, err = c.projectStores.DAGRepository.GetMetadata(c, path)
+	return err
 }
 
 // projectOf returns the name of the project the file at path belongs to,

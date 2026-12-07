@@ -476,26 +476,88 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 }
 
 // A coordinator that stops answering, as while it restarts, leaves the
-// child's outcome unknown, so the parent keeps waiting for the child however
-// long the outage lasts.
-func TestRunnerRunWaitsOutCoordinatorOutage(t *testing.T) {
+// child's outcome unknown, so the parent waits for the child through each
+// outage shorter than the unavailable limit, and an answer between outages
+// restarts the limit. An outage past the limit has a lasting cause, such as
+// a project the coordinator never opens, and ends the wait, also when the
+// coordinator accepts lookups but never answers them.
+func TestRunnerRunCoordinatorOutage(t *testing.T) {
 	t.Parallel()
 
-	dispatcher := &outageDispatcher{
-		mockDispatcher: &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
-			{Found: false},
-			{Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}},
-		}},
-		outagePolls: 20,
+	const unavailableLimit = 200 * time.Millisecond
+	running := &dispatch.DAGRunStatusResult{Found: true, Status: &ir.DAGRunStatus{Status: ir.Running}}
+	succeeded := &dispatch.DAGRunStatusResult{Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}}
+	tests := []struct {
+		name    string
+		outage  time.Duration
+		outages int
+		stall   bool
+		// answers holds the answer after each outage.
+		answers []*dispatch.DAGRunStatusResult
+		wantErr error
+	}{
+		{
+			name:    "OutagesLongerThanLimitTogether",
+			outage:  unavailableLimit / 2,
+			outages: 3,
+			answers: []*dispatch.DAGRunStatusResult{running, running, succeeded},
+		},
+		{
+			name:    "OutagePastLimit",
+			outage:  time.Hour,
+			outages: 1,
+			wantErr: dispatch.ErrCoordinatorUnavailable,
+		},
+		{
+			name:    "UnansweredLookup",
+			outage:  time.Hour,
+			outages: 1,
+			stall:   true,
+			wantErr: dispatch.ErrCoordinatorUnavailable,
+		},
 	}
-	result, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
-		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
-		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
-		RunID:      "child-1",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, ir.Succeeded, result.Status)
-	assert.Zero(t, dispatcher.outagePolls)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The deadline ends a wait that stops polling, or a lookup that
+			// stalls, instead of hanging the test.
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			dispatcher := &outageDispatcher{
+				// The first answer is to the lookup made before the dispatch.
+				mockDispatcher: &mockDispatcher{statuses: append([]*dispatch.DAGRunStatusResult{{Found: false}}, tt.answers...)},
+				outage:         tt.outage,
+				outages:        tt.outages,
+			}
+			if tt.stall {
+				dispatcher.stall = ctx.Done()
+			}
+			runner := subflow.New(
+				dispatcher,
+				config.ExecutionModeDistributed,
+				subflow.WithPollInterval(time.Millisecond),
+				subflow.WithLogInterval(time.Hour),
+				subflow.WithCancellationTimeout(time.Millisecond),
+				subflow.WithUnavailableLimit(unavailableLimit),
+			)
+			result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+			require.NoError(t, ctx.Err(), "the wait must end before the test deadline")
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				// The parent no longer watches the child, which may run on.
+				assert.ErrorContains(t, err, "child-1 for 200ms, so it may still be running")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, ir.Succeeded, result.Status)
+			assert.Zero(t, dispatcher.outages)
+		})
+	}
 }
 
 func TestRunnerRunPreservesDAGBaseConfigWithWorkspace(t *testing.T) {
@@ -895,11 +957,17 @@ func (m *mockDispatcher) RequestCancel(_ context.Context, name, id string, root 
 	return nil
 }
 
-// outageDispatcher fails outagePolls status lookups after the child's
-// dispatch with the coordinator unavailable, then lets mockDispatcher answer.
+// outageDispatcher fails status lookups after the child's dispatch with the
+// coordinator unavailable for outages periods of outage each. Between and
+// after them, mockDispatcher answers one lookup. With stall set, a lookup in
+// an outage gets no answer until its context ends or stall closes, as from a
+// coordinator that accepts calls but never answers.
 type outageDispatcher struct {
 	*mockDispatcher
-	outagePolls int
+	outage      time.Duration
+	outages     int
+	stall       <-chan struct{}
+	outageStart time.Time
 }
 
 func (d *outageDispatcher) GetDAGRunStatus(
@@ -908,9 +976,22 @@ func (d *outageDispatcher) GetDAGRunStatus(
 	id string,
 	root *ir.DAGRunRef,
 ) (*dispatch.DAGRunStatusResult, error) {
-	if len(d.dispatches) > 0 && d.outagePolls > 0 {
-		d.outagePolls--
-		return nil, fmt.Errorf("health check failed: %w", dispatch.ErrCoordinatorUnavailable)
+	if len(d.dispatches) > 0 && d.outages > 0 {
+		if d.outageStart.IsZero() {
+			d.outageStart = time.Now()
+		}
+		if time.Since(d.outageStart) < d.outage {
+			if d.stall != nil {
+				select {
+				case <-ctx.Done():
+				case <-d.stall:
+				}
+				return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, context.DeadlineExceeded)
+			}
+			return nil, fmt.Errorf("health check failed: %w", dispatch.ErrCoordinatorUnavailable)
+		}
+		d.outages--
+		d.outageStart = time.Time{}
 	}
 	return d.mockDispatcher.GetDAGRunStatus(ctx, name, id, root)
 }

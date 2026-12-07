@@ -29,7 +29,7 @@ func versionPlanner(
 ) func(context.Context, int) ([]move, error) {
 	planners := map[int]func(context.Context) ([]move, error){
 		2: stateMovePlanner(cfg),
-		3: workspaceMovePlanner(cfg, sameFileSystem),
+		3: workspaceMovePlanner(cfg, sameFileSystem, held),
 		4: workspaceSettingsPlanner(cfg, held),
 		5: serverQueuesPlanner(cfg, held),
 	}

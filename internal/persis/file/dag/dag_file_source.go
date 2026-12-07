@@ -87,6 +87,12 @@ func (s *dagFileSource) snapshot(ctx context.Context, fileName string) (dagFileS
 		if errors.Is(err, ErrExternalSymlinkDisabled) || !errors.Is(err, os.ErrNotExist) {
 			return dagFileSnapshot{}, err
 		}
+		// A file that does not load until its workspace label is settled
+		// exists, so waiting for it changes nothing. It is left out, and
+		// the full refresh reports it once.
+		if _, ok := errors.AsType[*unsettledError](err); ok {
+			return dagFileSnapshot{exists: false}, nil
+		}
 		if attempt >= dagFileSnapshotRetries {
 			return dagFileSnapshot{exists: false}, nil
 		}

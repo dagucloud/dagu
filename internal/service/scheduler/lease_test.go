@@ -16,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/stretchr/testify/require"
 )
@@ -377,4 +378,91 @@ func TestStartNeedsRegistrationWithProjects(t *testing.T) {
 	sc.units = &projectUnits{}
 
 	require.ErrorContains(t, sc.Start(context.Background()), "read-only")
+}
+
+// A scheduler that Stop ends while startup loads its entry reader, in Init
+// or in Entries, neither of which always ends when its context does, saves
+// no watermark state once the load returns: a standby may hold the lock by
+// then, and the stale DAG list would prune the watermarks it saved.
+func TestStopDuringReaderLoadSavesNoState(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		entries bool
+	}{
+		{name: "Init"},
+		{name: "Entries", entries: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newHASchedulerFixture(t)
+			reader := &heldLoadReader{entries: tc.entries, holding: make(chan struct{}), release: make(chan struct{})}
+			// The watermark of a DAG the stopped scheduler's reader has not seen.
+			state := newMockState(time.Now().Truncate(time.Minute))
+			state.DAGs["added"] = schedulerstate.DAGWatermark{}
+			store := &mockStateStore{state: state}
+			sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+				EntryReader:         reader,
+				DAGRunManager:       fixture.dagRunMgr,
+				DAGRepository:       fixture.dagRepository,
+				DAGRunRepository:    fixture.dagRunRepository,
+				QueueStore:          fixture.queueStore,
+				ProcRepository:      fixture.procRepository,
+				SchedulerStateStore: store,
+			}, TestHooks{})
+			require.NoError(t, err)
+			sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+			errCh := make(chan error, 1)
+			go func() { errCh <- sc.Start(context.Background()) }()
+			select {
+			case <-reader.holding:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "startup did not load the entry reader")
+			}
+			sc.Stop(context.Background())
+			close(reader.release)
+
+			select {
+			case err := <-errCh:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "Start did not return after Stop")
+			}
+			require.Nil(t, store.lastSaved(), "a stopped scheduler saved watermark state")
+		})
+	}
+}
+
+// heldLoadReader holds its first Init, or its first Entries when entries is
+// set, until release closes. It has no entries.
+type heldLoadReader struct {
+	staticEntryReader
+	entries bool
+	holding chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *heldLoadReader) Init(context.Context) error {
+	if !r.entries {
+		r.hold()
+	}
+	return nil
+}
+
+func (r *heldLoadReader) Entries() []DAGEntry {
+	if r.entries {
+		r.hold()
+	}
+	return nil
+}
+
+func (r *heldLoadReader) hold() {
+	r.once.Do(func() {
+		close(r.holding)
+		<-r.release
+	})
 }
