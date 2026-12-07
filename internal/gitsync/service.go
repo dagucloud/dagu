@@ -385,6 +385,15 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 		return result, err
 	}
 
+	// The pulled commit may have moved the Wiki between docs/ and wiki/.
+	if s.repoWikiDir, err = s.selectRepoWikiDir(); err != nil {
+		result.Success = false
+		result.Message = "Failed to prepare repository"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		s.updateLastSyncError(err)
+		return result, err
+	}
+
 	// Get current commit
 	currentCommit, _ := s.gitClient.GetHeadCommit()
 
@@ -483,6 +492,9 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	repoFileSet := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		repoFileSet[item.id] = struct{}{}
+	}
+	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
+		return localSyncResult{}, err
 	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, pullResult.CurrentCommit)
 	if err != nil {
@@ -769,6 +781,52 @@ func (s *serviceImpl) trackedItemRepoPaths() (map[string][]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// forgetMovedWikiEdits drops the record of an edited Wiki item whose local file
+// another remote item now maps to, as when docs/ moves to wiki/. The new item
+// then finds a local file it never synced and keeps it, as a conflict if it
+// differs. Unchanged items are left for syncRemoteDeletes.
+func (s *serviceImpl) forgetMovedWikiEdits(state *State, items []repoSyncItem, repoFileSet map[string]struct{}) error {
+	destinations := make(map[string]struct{})
+	for _, item := range items {
+		if item.kind != SyncItemKindWikiPage && item.kind != SyncItemKindWikiPageAsset {
+			continue
+		}
+		if itemState := state.Items[item.id]; itemState != nil && itemState.Status != StatusUntracked {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+		if err != nil {
+			return err
+		}
+		destinations[filePath] = struct{}{}
+	}
+
+	for itemID, itemState := range state.Items {
+		if _, exists := repoFileSet[itemID]; exists || itemState.HandedOff ||
+			itemState.Status == StatusUntracked || itemState.Status == StatusMissing {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+		if err != nil {
+			return err
+		}
+		if _, moved := destinations[filePath]; !moved {
+			continue
+		}
+		if itemState.Status == StatusSynced {
+			matchesBase, err := s.localItemMatchesBase(itemID, itemState)
+			if err != nil {
+				return fmt.Errorf("failed to verify moved sync item %q: %w", itemID, err)
+			}
+			if matchesBase {
+				continue
+			}
+		}
+		delete(state.Items, itemID)
+	}
+	return nil
 }
 
 // syncRemoteDeletes removes unchanged local copies of tracked items that the

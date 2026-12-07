@@ -587,6 +587,97 @@ func TestPullPreservesModifiedItemDeletedRemotely(t *testing.T) {
 	}
 }
 
+func TestPullKeepsWikiEditWhenRemoteMovesPage(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, from, to, remote string
+	}{
+		{name: "DocsToWiki", from: "docs", to: "wiki", remote: "remote\n"},
+		{name: "DocsToWikiWithRemoteChange", from: "docs", to: "wiki", remote: "changed\n"},
+		{name: "WikiToDocs", from: "wiki", to: "docs", remote: "remote\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			root := t.TempDir()
+			remotePath := filepath.Join(root, "remote")
+			remoteRepo := initPullExternalTestRepo(t, remotePath)
+			commitPullExternalTestFile(t, remoteRepo, remotePath, tc.from+"/runbook.md", "remote\n", "add page")
+
+			dataDir := filepath.Join(root, "data")
+			clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+			wikiPath := filepath.Join(root, "content")
+			svc := gitsync.NewService(&gitsync.Config{
+				Enabled:    true,
+				Repository: remotePath,
+				Branch:     "main",
+			}, filepath.Join(root, "dags"), wikiPath, "", dataDir)
+
+			_, err := svc.Pull(ctx)
+			require.NoError(t, err)
+			localPath := filepath.Join(wikiPath, "runbook.md")
+			require.NoError(t, os.WriteFile(localPath, []byte("edited\n"), 0600))
+			commitPullExternalTestFile(t, remoteRepo, remotePath, tc.to+"/runbook.md", tc.remote, "add moved page")
+			removePullExternalTestFile(t, remoteRepo, tc.from+"/runbook.md", "remove old page")
+
+			oldID, newID := tc.from+"/runbook", tc.to+"/runbook"
+			// The conflict must also survive the next pull.
+			for range 2 {
+				_, err = svc.Pull(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, "edited\n", readPullExternalTestFile(t, localPath))
+
+				status, err := svc.GetStatus(ctx)
+				require.NoError(t, err)
+				assert.NotContains(t, status.Items, oldID)
+				require.Contains(t, status.Items, newID)
+				assert.Equal(t, gitsync.StatusConflict, status.Items[newID].Status)
+			}
+
+			diff, err := svc.GetSyncItemDiff(ctx, newID)
+			require.NoError(t, err)
+			assert.False(t, diff.RemoteDeleted)
+			assert.Equal(t, "edited\n", diff.LocalContent)
+			assert.Equal(t, tc.remote, diff.RemoteContent)
+
+			require.NoError(t, svc.Discard(ctx, newID))
+			assert.Equal(t, tc.remote, readPullExternalTestFile(t, localPath))
+		})
+	}
+}
+
+func TestPullFollowsRemoteWikiMove(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "docs/runbook.md", "remote\n", "add page")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	wikiPath := filepath.Join(root, "content")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, filepath.Join(root, "dags"), wikiPath, "", dataDir)
+
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "wiki/runbook.md", "remote\n", "add moved page")
+	removePullExternalTestFile(t, remoteRepo, "docs/runbook.md", "remove old page")
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Conflicts)
+	assert.Contains(t, result.Synced, "wiki/runbook")
+	assert.Equal(t, "remote\n", readPullExternalTestFile(t, filepath.Join(wikiPath, "runbook.md")))
+}
+
 func TestPullFollowsRemoteDAGRename(t *testing.T) {
 	t.Parallel()
 
