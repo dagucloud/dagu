@@ -70,7 +70,12 @@ export function useProjectState({
           params: { query: { remoteNode } },
         });
         if (cancelled) return;
-        if (response.response.status === 404) {
+        // Only a local admin may list a remote node's projects. For anyone
+        // else the page works there as without projects: requests name none,
+        // which addresses the node's default project, and the server-wide
+        // role decides, as the server checks it for a remote node.
+        const status = response.response.status;
+        if (status === 404 || (status === 403 && remoteNode !== 'local')) {
           setListing({ remoteNode, enabled: false, projects: [], error: null });
           return;
         }

@@ -32,9 +32,9 @@ function listed(...projects: Project[]) {
   return { data: { projects }, response: { status: 200 } };
 }
 
-function renderState(enabled = true) {
+function renderState(enabled = true, remoteNode = 'local') {
   return renderHook(() =>
-    useProjectState({ enabled, remoteNode: 'local', canFetch: true })
+    useProjectState({ enabled, remoteNode, canFetch: true })
   );
 }
 
@@ -117,6 +117,20 @@ describe('useProjectState', () => {
 
     await waitFor(() => expect(result.current.enabled).toBe(false));
     expect(result.current.project).toBe('');
+  });
+
+  // Only a local admin may list a remote node's projects.
+  it('works without projects on a remote node that refuses the list', async () => {
+    localStorage.setItem('dagu-selected-project', 'infra');
+    clientGET.mockResolvedValue({
+      error: { message: 'forbidden' },
+      response: { status: 403 },
+    });
+    const { result } = renderState(true, 'edge');
+
+    await waitFor(() => expect(result.current.enabled).toBe(false));
+    expect(result.current.project).toBe('');
+    expect(result.current.error).toBeNull();
   });
 
   it('reports a list that fails, and reads it again on refresh', async () => {
