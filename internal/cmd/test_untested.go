@@ -55,8 +55,15 @@ func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) er
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
-		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
 		isTested := tested.has(dag.resolved)
+		if err := fileCtx.refuseBlocked(dag.path); err != nil {
+			// Its test file reports a tested DAG that does not load.
+			if !isTested {
+				report.writeUnloadedDAG(dag.report, []dagtest.Finding{{Message: err.Error()}})
+			}
+			continue
+		}
+		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
 		if isTested {
 			// Its test file reports a DAG that fails to load.
 			findings = nil

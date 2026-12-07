@@ -285,15 +285,19 @@ func (h projectsHome) labelledDAG(t *testing.T, name string) string {
 	return path
 }
 
-// block records the DAG file at path as migration records a file whose
-// workspace label it could not place, which does not load until the label
+// block records the DAG files at paths as migration records files whose
+// workspace label it could not place, which do not load until the label
 // is settled.
-func (h projectsHome) block(t *testing.T, path string) {
+func (h projectsHome) block(t *testing.T, paths ...string) {
 	t.Helper()
-	resolved, err := filepath.EvalSymlinks(path)
-	require.NoError(t, err)
+	blocked := make(map[string]string, len(paths))
+	for _, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		blocked[resolved] = "workspace=nowhere"
+	}
 	registry := projectregistry.New(filepath.Join(h.home, "data"))
-	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{resolved: "workspace=nowhere"}, nil))
+	require.NoError(t, registry.RecordUnsettled(context.Background(), blocked, nil))
 }
 
 // A command that loads the DAG its argument names, to run, plan, or stop
@@ -333,15 +337,38 @@ func TestProjectBlockedDAGReplay(t *testing.T) {
 func TestProjectBlockedDAGFiles(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
-	path := h.blockedDAG(t, "typo")
+	tested, untested := h.labelledDAG(t, "typo"), h.labelledDAG(t, "untested")
+	h.block(t, tested, untested)
 	require.NoError(t, os.WriteFile(filepath.Join(h.dags, "typo.test.yaml"), []byte("cases:\n  - name: runs\n    expect:\n      status: succeeded\n"), 0o600))
+	const label = `workspace label "workspace=nowhere"`
 
-	_, _, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", path)
-	require.ErrorContains(t, err, `workspace label "workspace=nowhere"`)
+	_, _, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", tested)
+	require.ErrorContains(t, err, label)
 
-	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--format=json", filepath.Join(h.dags, "typo.test.yaml"))
+	_, _, err = h.runDagu(t, []*cobra.Command{Test()}, "test", "--init", untested)
+	require.ErrorContains(t, err, label)
+	assert.NoFileExists(t, filepath.Join(h.dags, "untested.test.yaml"))
+
+	// The tested DAG is reported through its test file, the other as a DAG
+	// that does not load.
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--format=json", h.dags)
 	require.Error(t, err)
-	assert.Contains(t, stdout, `workspace label \"workspace=nowhere\"`)
+	var report struct {
+		InvalidFiles []struct {
+			File   string `json:"file"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		} `json:"invalid_files"`
+		UntestedDAGs []string `json:"untested_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	assert.NotContains(t, report.UntestedDAGs, testReportPath(untested))
+	require.Len(t, report.InvalidFiles, 2)
+	for _, file := range report.InvalidFiles {
+		require.Len(t, file.Errors, 1, file.File)
+		assert.Contains(t, file.Errors[0].Message, label, file.File)
+	}
 }
 
 // TestProjectTestFiles proves Spec 102 criterion 47: dagu test with no
