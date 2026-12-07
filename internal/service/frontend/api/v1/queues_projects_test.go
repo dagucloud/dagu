@@ -146,6 +146,34 @@ func TestSharedQueue_ListsVisibleProjects(t *testing.T) {
 	assert.InDelta(t, 100, unreadable.Summary.UtilizationPercentage, 0.01, "every slot holder counts")
 }
 
+// The activity leaves a run of a shared queue out as a service DAG's run by
+// the service DAGs of the run's own project, not of the project it reads.
+func TestSharedQueue_ActivitySkipsServiceDAGsOfEachProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Queues.Enabled = true
+		cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}
+	})
+	const serviceDAG = "queue: shared\nrestart_policy: always\nrestart_wait_sec: 5\n" + projectTestDAG
+	writeProjectSpec(t, server, "payments", "etl", serviceDAG)
+	writeProjectSpec(t, server, "infra", "etl", sharedQueueDAG)
+	writeProjectSpec(t, server, "infra", "report", serviceDAG)
+	// A listing reads the DAG files that changed outside the store.
+	for _, name := range []string{"payments", "infra"} {
+		server.Client().Get("/api/v1/dags?project=" + name).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	}
+	enqueueProjectRun(t, server, token, "infra", "etl")
+	enqueueProjectRun(t, server, token, "infra", "etl")
+	enqueueProjectRun(t, server, token, "infra", "report")
+
+	resp := server.Client().Get("/api/v1/dag-run-activity?project=payments&excludeServiceDAGRuns=true").
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var activity api.GetDAGRunActivity200JSONResponse
+	resp.Unmarshal(t, &activity)
+	require.Len(t, activity.Queues, 1)
+	assert.Equal(t, 2, activity.Queues[0].Queued, "infra's etl runs wait; its report is a service DAG")
+}
+
 // admit admits the queued runs with the given IDs to slots of the queue
 // shared, as the scheduler does when it starts them.
 func admit(t *testing.T, server test.Server, runIDs ...string) {
