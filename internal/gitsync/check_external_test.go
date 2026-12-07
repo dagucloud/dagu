@@ -132,27 +132,43 @@ func TestDisplayURL(t *testing.T) {
 	}
 }
 
-// The sync status leaves the URL's credentials out of a last error that an
-// earlier version saved with them.
+// The sync status leaves URL credentials out of a last error that an
+// earlier version saved with them, also when the repository URL has
+// changed since.
 func TestStatusHidesSavedURLCredentials(t *testing.T) {
 	t.Parallel()
-	repo := "https://ci:s3/cret-token@github.com/acme/dags.git"
-	dataDir := filepath.Join(t.TempDir(), "data")
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "gitsync"), 0o750))
-	saved, err := json.Marshal(map[string]any{
-		"version": 1, "repository": repo, "branch": "main", "lastSyncStatus": "error",
-		"lastError": `network error during clone: parse "` + repo + `": invalid port ":s3" after host`,
-	})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "gitsync", "state.json"), saved, 0o600))
-	dagsDir := filepath.Join(t.TempDir(), "dags")
-	svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: repo, Branch: "main"},
-		dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	const malformed = "https://ci:s3/cret-token@github.com/acme/dags.git"
+	for _, tc := range []struct {
+		repo, lastError, want string
+	}{{
+		repo:      malformed,
+		lastError: `network error during clone: parse "` + malformed + `": invalid port ":s3" after host`,
+		want:      "the repository URL is not a valid Git URL: https://github.com/acme/dags.git",
+	}, {
+		repo:      "git@github.com:acme/dags.git",
+		lastError: `network error during fetch: unexpected client error: GET "https://s3cret-token@github.com/acme/old.git/info/refs": 500`,
+		want:      `network error during fetch: unexpected client error: GET "https://REDACTED@github.com/acme/old.git/info/refs": 500`,
+	}, {
+		repo:      "https://github.com/acme/dags.git",
+		lastError: `network error during fetch: dial "ssh://ci:s3cret@git.example.com/acme/dags.git" and "ssh://git@git.example.com/acme/dags.git"`,
+		want:      `network error during fetch: dial "ssh://REDACTED@git.example.com/acme/dags.git" and "ssh://git@git.example.com/acme/dags.git"`,
+	}} {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "gitsync"), 0o750))
+		saved, err := json.Marshal(map[string]any{
+			"version": 1, "repository": tc.repo, "branch": "main", "lastSyncStatus": "error", "lastError": tc.lastError,
+		})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "gitsync", "state.json"), saved, 0o600))
+		dagsDir := filepath.Join(t.TempDir(), "dags")
+		svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: tc.repo, Branch: "main"},
+			dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
 
-	status, err := svc.GetStatus(t.Context())
-	require.NoError(t, err)
-	require.NotNil(t, status.LastError)
-	assert.Equal(t, "the repository URL is not a valid Git URL: https://github.com/acme/dags.git", *status.LastError)
+		status, err := svc.GetStatus(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, status.LastError, tc.repo)
+		assert.Equal(t, tc.want, *status.LastError, tc.repo)
+	}
 }
 
 // A failed pull reports its error, and the sync status its last error,

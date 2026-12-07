@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -195,12 +196,31 @@ func redactURLCredentials(err error, repo string) error {
 	return &redactedError{msg: msg, err: err}
 }
 
+// urlUserinfo matches the scheme and user information of a URL in a text,
+// up to the last "@" before the host.
+var urlUserinfo = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*)://([^\s/?#"'<>]*)@`)
+
 // redactCredentialText returns text without the credentials that repo, the
 // repository URL, carries: the password, or the user name of an HTTP or
 // HTTPS URL without one, which may be a token, in each form a URL may
 // spell it. When repo does not parse and may carry credentials, the text
-// only says so, since a parse error repeats parts of them.
+// only says so, since a parse error repeats parts of them. The text also
+// leaves out such credentials of any other URL in it, as a saved error
+// may name a repository URL that has since changed.
 func redactCredentialText(text, repo string) string {
+	return urlUserinfo.ReplaceAllStringFunc(redactRepoCredentials(text, repo), func(match string) string {
+		parts := urlUserinfo.FindStringSubmatch(match)
+		scheme, userinfo := parts[1], parts[2]
+		if !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") && !strings.Contains(userinfo, ":") {
+			return match
+		}
+		return scheme + "://REDACTED@"
+	})
+}
+
+// redactRepoCredentials returns text without the credentials that repo
+// carries, as redactCredentialText describes.
+func redactRepoCredentials(text, repo string) string {
 	if strings.HasPrefix(repo, "git@") {
 		return text
 	}
