@@ -23,6 +23,14 @@ type queueReadIndex struct {
 	Revision int64    `json:"revision"`
 	High     []string `json:"high,omitempty"`
 	Low      []string `json:"low,omitempty"`
+	// Projects holds, by item ID, the project of each item of a project
+	// other than the default one, in a store that keeps every project's
+	// items, so a reader tells one project's items from another's without
+	// reading them.
+	Projects map[string]string `json:"projects,omitempty"`
+	// ProjectsRecorded reports that Projects covers every item. A store
+	// that keeps one project's items leaves it unset.
+	ProjectsRecorded bool `json:"projectsRecorded,omitempty"`
 }
 
 type queueReadIndexCache struct {
@@ -71,10 +79,18 @@ func (idx *queueReadIndex) touch() {
 	idx.Revision = now
 }
 
-func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID string) bool {
+// append adds the item of the project with the given ID, "" for the
+// default project.
+func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string) bool {
 	itemID = normalizeQueueItemID(itemID)
 	if itemID == "" || idx.findItemOffset(itemID) >= 0 {
 		return false
+	}
+	if project != "" {
+		if idx.Projects == nil {
+			idx.Projects = make(map[string]string)
+		}
+		idx.Projects[itemID] = project
 	}
 	entry := queueIndexEntryName(itemID)
 	switch priority {
@@ -101,6 +117,7 @@ func (idx *queueReadIndex) removeItemID(itemID string) bool {
 		removed = true
 	}
 	if removed {
+		delete(idx.Projects, itemID)
 		idx.touch()
 	}
 	return removed
@@ -140,6 +157,57 @@ func (idx *queueReadIndex) resolveStart(cursor queueReadCursor) (int, error) {
 		return offset + 1, nil
 	}
 	return 0, pagination.ErrInvalidCursor
+}
+
+// resumeAt is resolveStart, except that once the item the cursor names has
+// left the queue, it resumes at the place that item held in line, which its
+// ID gives: its priority, then when it was queued.
+func (idx *queueReadIndex) resumeAt(cursor queueReadCursor) (int, error) {
+	start, err := idx.resolveStart(cursor)
+	if err == nil || !queueItemIDPattern.MatchString(cursor.AfterItemID) {
+		return start, err
+	}
+	entry := queueIndexEntryName(cursor.AfterItemID)
+	if queuePriorityFromItemID(cursor.AfterItemID) == queue.QueuePriorityHigh {
+		return sort.SearchStrings(idx.High, entry), nil
+	}
+	return len(idx.High) + sort.SearchStrings(idx.Low, entry), nil
+}
+
+// sharedIndexPage is a page of a queue that every project shares, as its
+// index alone gives it.
+type sharedIndexPage struct {
+	// ids are the items picked, and last is the offset of the last one.
+	ids  []string
+	last int
+	// more reports that more items to pick follow the page.
+	more bool
+	// hidden counts the items of the other projects in the whole queue.
+	hidden int
+}
+
+// sharedPage picks, from offset start on, up to limit items that visible
+// accepts by their project, and counts the items of the other projects in
+// the whole queue. Items in skip are passed over and not counted.
+func (idx *queueReadIndex) sharedPage(start, limit int, visible func(string) bool, skip map[string]struct{}) sharedIndexPage {
+	var page sharedIndexPage
+	for pos := range idx.total() {
+		id, _ := idx.itemIDAt(pos)
+		if _, ok := skip[id]; ok {
+			continue
+		}
+		switch {
+		case !visible(idx.Projects[id]):
+			page.hidden++
+		case pos < start:
+		case len(page.ids) >= limit:
+			page.more = true
+		default:
+			page.ids = append(page.ids, id)
+			page.last = pos
+		}
+	}
+	return page
 }
 
 func (idx *queueReadIndex) slice(start, limit int) []string {
@@ -251,7 +319,7 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 		return nil, err
 	}
 
-	loaded, ok := queueIndexFromRecord(rec)
+	loaded, ok := s.queueIndexFromRecord(rec)
 	if !ok {
 		return s.rebuildQueueIndexLocked(ctx, name)
 	}
@@ -297,10 +365,42 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		if !ok || itemID == "" {
 			continue
 		}
-		idx.append(queuePriorityFromItemID(itemID), itemID)
+		project := ""
+		if s.projects {
+			var gone bool
+			project, gone, err = s.itemProject(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if gone {
+				continue
+			}
+		}
+		idx.append(queuePriorityFromItemID(itemID), itemID, project)
 	}
+	idx.ProjectsRecorded = s.projects
 	idx.touch()
 	return idx, nil
+}
+
+// itemProject returns the ID of the project whose run the record queues,
+// and whether the record is gone. A corrupt record names no project, so it
+// counts as the default project's.
+func (s *QueueStore) itemProject(ctx context.Context, recordID string) (string, bool, error) {
+	rec, err := s.col.Get(ctx, recordID)
+	switch {
+	case errors.Is(err, persis.ErrNotFound):
+		return "", true, nil
+	case errors.Is(err, persis.ErrCorrupt):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	item, err := queueItemFromRecord(rec)
+	if err != nil {
+		return "", false, nil
+	}
+	return item.project, false, nil
 }
 
 func (s *QueueStore) saveQueueIndexLocked(
@@ -415,9 +515,9 @@ func (s *QueueStore) queueIndexRecordVersion(ctx context.Context, name string) (
 	return collectionRecordVersion(ctx, s.col, queueIndexRecordID(name))
 }
 
-func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID string) {
+func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID, project string) {
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(priority, itemID)
+		return idx.append(priority, itemID, project)
 	}); err != nil {
 		s.invalidateQueueIndexLocked(ctx, name)
 	}
@@ -457,7 +557,7 @@ func (s *QueueStore) mutateQueueIndexLocked(
 			return err
 		}
 
-		idx, valid := queueIndexFromRecord(current)
+		idx, valid := s.queueIndexFromRecord(current)
 		if !valid {
 			idx, err = s.buildQueueIndexLocked(ctx, name)
 			if err != nil {
@@ -473,12 +573,19 @@ func (s *QueueStore) mutateQueueIndexLocked(
 	})
 }
 
-func queueIndexFromRecord(rec *persis.Record) (*queueReadIndex, bool) {
+// queueIndexFromRecord decodes the index in rec, and reports false when it
+// is not usable: unreadable, of another version, or, in a store that keeps
+// every project's items, without their projects, as an older process
+// writes it.
+func (s *QueueStore) queueIndexFromRecord(rec *persis.Record) (*queueReadIndex, bool) {
 	if rec == nil {
 		return nil, false
 	}
 	var idx queueReadIndex
 	if err := persis.Decode(rec, &idx); err != nil || idx.Version != queueIndexVersion {
+		return nil, false
+	}
+	if s.projects && !idx.ProjectsRecorded {
 		return nil, false
 	}
 	idx.ensureDefaults()

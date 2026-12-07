@@ -38,15 +38,20 @@ type ServerQueueStore struct {
 	*QueueStore
 }
 
+var _ queue.SharedQueues = (*ServerQueueStore)(nil)
+
 // NewServerQueueStore creates a ServerQueueStore backed by col.
 func NewServerQueueStore(col persis.Collection) *ServerQueueStore {
-	return &ServerQueueStore{QueueStore: NewQueueStore(col)}
+	s := NewQueueStore(col)
+	s.projects = true
+	return &ServerQueueStore{QueueStore: s}
 }
 
 // admittedPayload is the record of an admitted run.
 type admittedPayload struct {
 	Project    string       `json:"project,omitempty"`
 	DAGRun     ir.DAGRunRef `json:"dagRun"`
+	Item       string       `json:"item,omitempty"`
 	AdmittedAt time.Time    `json:"admittedAt"`
 }
 
@@ -60,7 +65,7 @@ func (s *ServerQueueStore) Admit(ctx context.Context, name string, run queue.Adm
 		run.AdmittedAt = time.Now()
 	}
 	at := run.AdmittedAt.UTC()
-	data, err := persis.Encode(admittedPayload{Project: run.ProjectID, DAGRun: run.DAGRun, AdmittedAt: at})
+	data, err := persis.Encode(admittedPayload{Project: run.ProjectID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
 	if err != nil {
 		return false, fmt.Errorf("queue store: encode admitted run: %w", err)
 	}
@@ -110,6 +115,20 @@ func (s *ServerQueueStore) Release(ctx context.Context, name string, run queue.A
 // record that cannot be read names no run, so no run can release it; it is
 // removed, and the removal logged, rather than left to hold a slot.
 func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.AdmittedRun, error) {
+	return s.admitted(ctx, name, true)
+}
+
+// ListAdmitted returns the runs admitted to the named queue, oldest first,
+// as Admitted does, but writes nothing: it leaves out a record that cannot
+// be read, which Admitted removes.
+func (s *ServerQueueStore) ListAdmitted(ctx context.Context, name string) ([]queue.AdmittedRun, error) {
+	return s.admitted(ctx, name, false)
+}
+
+// admitted returns the runs admitted to the named queue, oldest first. With
+// repair, it removes each record that cannot be read; otherwise it leaves
+// such a record out.
+func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair bool) ([]queue.AdmittedRun, error) {
 	ids, err := s.queueRecordIDs(ctx, queuePrefix(name)+admittedRecordPrefix)
 	if err != nil {
 		return nil, err
@@ -128,6 +147,9 @@ func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.A
 		if err == nil && (payload.DAGRun.Name == "" || payload.DAGRun.ID == "") {
 			err = errors.New("no dag-run reference")
 		}
+		if err != nil && !repair {
+			continue
+		}
 		if err != nil {
 			var delErr error
 			if readable {
@@ -144,10 +166,87 @@ func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.A
 				tag.Queue(name), tag.ID(id), tag.Error(err))
 			continue
 		}
-		runs = append(runs, queue.AdmittedRun{ProjectID: payload.Project, DAGRun: payload.DAGRun, AdmittedAt: payload.AdmittedAt})
+		runs = append(runs, queue.AdmittedRun{
+			ProjectID: payload.Project, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
+		})
 	}
 	slices.SortStableFunc(runs, func(a, b queue.AdmittedRun) int { return a.AdmittedAt.Compare(b.AdmittedAt) })
 	return runs, nil
+}
+
+// ListShared implements queue.SharedQueues. It reads the records of the
+// items it returns, and knows every other item from the queue's index.
+func (s *ServerQueueStore) ListShared(
+	ctx context.Context,
+	name, cursor string,
+	limit int,
+	visible func(projectID string) bool,
+) (pagination.CursorResult[queue.QueuedItemData], int, error) {
+	var none pagination.CursorResult[queue.QueuedItemData]
+	decoded, err := decodeQueueCursor(name, cursor)
+	if err != nil {
+		return none, 0, err
+	}
+	starting, err := s.startingItems(ctx, name)
+	if err != nil {
+		return none, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.loadOrRebuildQueueIndexLocked(ctx, name)
+	if err != nil {
+		return none, 0, err
+	}
+	for attempt := range 2 {
+		start, err := idx.resumeAt(decoded)
+		if err != nil {
+			return none, 0, err
+		}
+		page := idx.sharedPage(start, limit, visible, starting)
+		items, missing, err := s.queueItemsByID(ctx, name, page.ids)
+		if err != nil {
+			return none, 0, err
+		}
+		if missing && attempt == 0 {
+			if idx, err = s.rebuildQueueIndexLocked(ctx, name); err != nil {
+				return none, 0, err
+			}
+			continue
+		}
+		// The index names each item's project; an item that a stale index
+		// names wrongly is left out rather than shown to another project.
+		items = slices.DeleteFunc(items, func(item queue.QueuedItemData) bool {
+			p, ok := item.(queue.ProjectItem)
+			return !ok || !visible(p.ProjectID())
+		})
+		result := pagination.CursorResult[queue.QueuedItemData]{Items: items, HasMore: page.more}
+		switch {
+		case !page.more:
+		case len(page.ids) > 0:
+			result.NextCursor = encodeQueueCursor(name, page.last+1, page.ids[len(page.ids)-1])
+		default:
+			// A page of no items resumes where it started.
+			result.NextCursor = cursor
+		}
+		return result, page.hidden, nil
+	}
+	return none, 0, nil
+}
+
+// startingItems returns the IDs of the items in the named queue whose runs
+// hold one of its slots.
+func (s *ServerQueueStore) startingItems(ctx context.Context, name string) (map[string]struct{}, error) {
+	runs, err := s.ListAdmitted(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]struct{}, len(runs))
+	for _, run := range runs {
+		if run.ItemID != "" {
+			ids[run.ItemID] = struct{}{}
+		}
+	}
+	return ids, nil
 }
 
 func admittedRecordID(name string, run queue.AdmittedRun) string {
@@ -544,7 +643,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 		indexErr := to.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 			changed := false
 			for _, c := range copies {
-				changed = idx.append(c.priority, c.id) || changed
+				changed = idx.append(c.priority, c.id, project) || changed
 			}
 			return changed
 		})
@@ -561,23 +660,15 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 	return len(moved), err
 }
 
-// QueueList lists the local queues with an item, and the shared ones with
-// an item of the project.
+// QueueList lists the project's own queues with an item. It leaves out the
+// shared queues, whose runs of every project ListShared reads, and reads
+// none of their items.
 func (v *projectQueues) QueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names = slices.DeleteFunc(names, v.isShared)
-	summaries, err := v.sharedSummaries(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, summary := range summaries {
-		names = append(names, summary.Name)
-	}
-	slices.Sort(names)
-	return names, nil
+	return slices.DeleteFunc(names, v.isShared), nil
 }
 
 func (v *projectQueues) Summaries(ctx context.Context) ([]queue.Summary, error) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
@@ -46,10 +48,10 @@ func TestServerQueueProjects(t *testing.T) {
 
 	names, err := def.QueueList(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"shared"}, names)
+	assert.Empty(t, names, "a shared queue is not a project's own")
 	names, err = weather.QueueList(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"etl", "shared"}, names)
+	assert.Equal(t, []string{"etl"}, names)
 
 	page, err := weather.ListCursor(ctx, "shared", "", 10)
 	require.NoError(t, err)
@@ -230,4 +232,128 @@ func TestServerQueueReleaseKeepsNewerAdmission(t *testing.T) {
 	admitted, err := server.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	assert.Len(t, admitted, 1, "a late release keeps the newer admission")
+}
+
+// readLog records the IDs of the records a collection reads.
+type readLog struct {
+	*file.Collection
+	mu   sync.Mutex
+	read []string
+}
+
+func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
+	c.mu.Lock()
+	c.read = append(c.read, id)
+	c.mu.Unlock()
+	return c.Collection.Get(ctx, id)
+}
+
+func (c *readLog) reset() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	read := c.read
+	c.read = nil
+	return read
+}
+
+// sharedQueueFixture is a shared queue that holds, in line, the runs
+// a-seen, b-other, c-default, d-seen, e-other, and f-seen of the projects
+// their IDs name, with b-other admitted to a slot.
+type sharedQueueFixture struct {
+	server *store.ServerQueueStore
+	col    *readLog
+	seen   queue.QueueStore
+}
+
+func newSharedQueueFixture(t *testing.T) sharedQueueFixture {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	col := &readLog{Collection: file.NewCollection(filepath.Join(root, "server"))}
+	server := store.NewServerQueueStore(col)
+	views := map[string]queue.QueueStore{}
+	for _, p := range []string{"seen", "other", ""} {
+		local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "own-"+p)))
+		views[p] = server.ForProject(p, local, []string{"shared"})
+	}
+	// Run IDs sort in the order they are queued, so the line keeps that
+	// order even when two runs are queued at the same instant.
+	for _, run := range []struct{ project, id string }{
+		{"seen", "a-seen"}, {"other", "b-other"}, {"", "c-default"},
+		{"seen", "d-seen"}, {"other", "e-other"}, {"seen", "f-seen"},
+	} {
+		require.NoError(t, views[run.project].Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", run.id)))
+	}
+	items, err := server.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, items, 6)
+	_, err = server.Admit(ctx, "shared", queue.AdmittedRun{
+		ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "b-other"), ItemID: items[1].ID(), AdmittedAt: time.Now(),
+	})
+	require.NoError(t, err)
+	col.reset()
+	return sharedQueueFixture{server: server, col: col, seen: views["seen"]}
+}
+
+func seenOnly(project string) bool { return project == "seen" }
+
+func runIDs(t *testing.T, items []queue.QueuedItemData) []string {
+	t.Helper()
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ref, err := item.Data()
+		require.NoError(t, err)
+		ids = append(ids, ref.ID)
+	}
+	return ids
+}
+
+// A caller who sees some projects pages through a shared queue's waiting
+// runs of those projects in line, and every page counts the same waiting
+// runs of the other projects, without reading their items. The admitted
+// run is starting, so it neither waits nor counts. A page resumes in line
+// after its last run even once that run has left the queue.
+func TestServerQueueListShared(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+
+	page, hidden, err := f.server.ListShared(ctx, "shared", "", 2, seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-seen", "d-seen"}, runIDs(t, page.Items))
+	assert.Equal(t, 2, hidden, "c-default and e-other wait in other projects")
+	require.True(t, page.HasMore)
+	for _, id := range f.col.reset() {
+		assert.NotContains(t, id, "-other", "read an item of a project the caller cannot see")
+		assert.NotContains(t, id, "-default", "read an item of a project the caller cannot see")
+	}
+
+	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "d-seen"))
+	require.NoError(t, err)
+	page, hidden, err = f.server.ListShared(ctx, "shared", page.NextCursor, 2, seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"f-seen"}, runIDs(t, page.Items), "the page resumes after the run that left")
+	assert.Equal(t, 2, hidden, "every page counts the whole queue")
+	assert.False(t, page.HasMore)
+
+	page, hidden, err = f.server.ListShared(ctx, "shared", "", 0, seenOnly)
+	require.NoError(t, err)
+	assert.Empty(t, page.Items)
+	assert.True(t, page.HasMore, "a page of no runs tells that some wait")
+	assert.Equal(t, 2, hidden)
+}
+
+// An index that an older process wrote names no item's project, so the
+// next page reads it again from the items, once.
+func TestServerQueueListSharedRebuildsOlderIndex(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	data, err := persis.Encode(map[string]any{"version": 1, "revision": 1, "high": []string{}})
+	require.NoError(t, err)
+	now := time.Now()
+	require.NoError(t, f.col.Put(ctx, &persis.Record{ID: "shared/.queue-index", Data: data, CreatedAt: now, UpdatedAt: now}))
+
+	page, hidden, err := f.server.ListShared(ctx, "shared", "", 10, seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen"}, runIDs(t, page.Items))
+	assert.Equal(t, 2, hidden)
 }

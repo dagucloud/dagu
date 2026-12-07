@@ -108,9 +108,31 @@ type ProjectItem interface {
 type AdmittedRun struct {
 	// ProjectID is the ID of the run's project, or "" for the default
 	// project.
-	ProjectID  string
-	DAGRun     ir.DAGRunRef
+	ProjectID string
+	DAGRun    ir.DAGRunRef
+	// ItemID is the ID of the queued item the run was admitted from, or ""
+	// for a run that holds a slot without one, such as a run already in
+	// progress when the scheduler starts.
+	ItemID     string
 	AdmittedAt time.Time
+}
+
+// SharedQueues reads the queues defined in config.yaml, which every project
+// shares while projects are on, for a caller who may see the runs of only
+// some projects.
+type SharedQueues interface {
+	// ListShared returns up to limit items, in queue order from cursor on,
+	// of the runs that wait in the named queue and belong to a project that
+	// visible accepts by ID ("" for the default project). A run that holds
+	// one of the queue's slots is starting and is left out. It also returns
+	// how many runs of the other projects wait in the whole queue, which it
+	// counts without reading their items. The page's cursor names only an
+	// item it returns, and resumes after that item's place in line even
+	// once the item has left the queue.
+	ListShared(ctx context.Context, name, cursor string, limit int, visible func(projectID string) bool) (pagination.CursorResult[QueuedItemData], int, error)
+	// ListAdmitted returns the runs that hold the named queue's slots,
+	// oldest first. It writes nothing.
+	ListAdmitted(ctx context.Context, name string) ([]AdmittedRun, error)
 }
 
 // RetryAdmissionIdentity binds a queue item to one persisted checkpoint and
