@@ -9828,6 +9828,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SyncResultResponse"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -9983,7 +9989,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict detected"
+          description: "Conflict detected, or the sync path changed and no pull of it has finished; retry once it does"
           content:
             application/json:
               schema:
@@ -10121,6 +10127,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -10182,7 +10194,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict detected"
+          description: "Conflict detected, or the sync path changed and no pull of it has finished; retry once it does"
           content:
             application/json:
               schema:
@@ -10239,6 +10251,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -10289,6 +10307,12 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Sync item not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
           content:
             application/json:
               schema:
@@ -25654,7 +25678,7 @@ components:
           description: "Error message from last failed sync"
         pendingPath:
           type: string
-          description: "The configured path in the repository, set while the last pull synced another path. Publish, delete, and move are refused until a pull of it finishes; a change of path starts that pull."
+          description: "The configured path in the repository, set while the last pull synced another path. Publish, delete, and move answer 409 until a pull of it finishes; a change of path starts that pull."
         items:
           type: array
           description: "Sync state for each item"

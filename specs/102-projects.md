@@ -1058,7 +1058,7 @@ Rules:
   `git_sync` too.
 - A change of path starts that pull at once. Until it finishes, the sync
   status names the new path, and publish, delete, and move are refused
-  with `400`: the error names the new path and says to retry once the pull
+  with `409`: the error names the new path and says to retry once the pull
   finishes. A sync state written before it recorded the synced path counts
   as synced at the configured path.
 - A project whose git sync is on with push off is read-only, as `git_sync`

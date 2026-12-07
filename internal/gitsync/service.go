@@ -2527,10 +2527,10 @@ func (s *serviceImpl) requirePulledPath(state *State) error {
 		where = "the repository root"
 	}
 	if s.pathPulls.Load() > 0 {
-		return &ValidationError{Field: "path", Message: fmt.Sprintf(
+		return &pathPullError{msg: fmt.Sprintf(
 			"the sync path changed to %s and a pull of it is running; retry once it finishes", where)}
 	}
-	return &ValidationError{Field: "path", Message: fmt.Sprintf(
+	return &pathPullError{msg: fmt.Sprintf(
 		"the sync path changed to %s and no pull of it has finished; pull, then retry", where)}
 }
 

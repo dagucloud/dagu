@@ -10737,7 +10737,7 @@ export interface components {
             lastSyncStatus?: string;
             /** @description Error message from last failed sync */
             lastError?: string;
-            /** @description The configured path in the repository, set while the last pull synced another path. Publish, delete, and move are refused until a pull of it finishes; a change of path starts that pull. */
+            /** @description The configured path in the repository, set while the last pull synced another path. Publish, delete, and move answer 409 until a pull of it finishes; a change of path starts that pull. */
             pendingPath?: string;
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];
@@ -24200,6 +24200,15 @@ export interface operations {
                     "application/json": components["schemas"]["SyncResultResponse"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -24402,7 +24411,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict detected */
+            /** @description Conflict detected, or the sync path changed and no pull of it has finished; retry once it does */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24576,6 +24585,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -24642,7 +24660,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict detected */
+            /** @description Conflict detected, or the sync path changed and no pull of it has finished; retry once it does */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24706,6 +24724,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -24760,6 +24787,15 @@ export interface operations {
             };
             /** @description Sync item not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

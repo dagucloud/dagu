@@ -1818,12 +1818,11 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	status, err := svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "new", status.PendingPath)
-	var validation *gitsync.ValidationError
 	_, err = svc.Publish(env.ctx, "kept", "", false)
-	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
-	require.ErrorAs(t, svc.Delete(env.ctx, "kept", "", false), &validation)
-	require.ErrorAs(t, svc.Move(env.ctx, "kept", "moved", "", false), &validation)
+	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+	assert.EqualError(t, err, `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
+	require.ErrorIs(t, svc.Delete(env.ctx, "kept", "", false), gitsync.ErrPathPullPending)
+	require.ErrorIs(t, svc.Move(env.ctx, "kept", "moved", "", false), gitsync.ErrPathPullPending)
 
 	require.NoError(t, svc.Start(env.ctx))
 	t.Cleanup(func() { _ = svc.Stop() })

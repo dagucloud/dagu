@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 )
 
 type mockSyncService struct {
+	publishFn        func(ctx context.Context, itemID string) (*gitsync.SyncResult, error)
 	publishAllFn     func(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error)
 	getStatusFn      func(context.Context) (*gitsync.OverallStatus, error)
 	forgetFn         func(ctx context.Context, itemIDs []string) ([]string, error)
@@ -31,7 +33,10 @@ type mockSyncService struct {
 
 func (m *mockSyncService) Pull(_ context.Context) (*gitsync.SyncResult, error) { return nil, nil }
 
-func (m *mockSyncService) Publish(_ context.Context, _ string, _ string, _ bool) (*gitsync.SyncResult, error) {
+func (m *mockSyncService) Publish(ctx context.Context, itemID string, _ string, _ bool) (*gitsync.SyncResult, error) {
+	if m.publishFn != nil {
+		return m.publishFn(ctx, itemID)
+	}
 	return nil, nil
 }
 
@@ -1075,4 +1080,50 @@ func TestSyncConfigHidesURLCredentials(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "https://github.com/acme/ops.git", svc.cfg.Repository)
+}
+
+// A write refused while a changed sync path waits for its pull answers 409,
+// which a client retries, with the service's text.
+func TestSyncWritesWaitForPathPull(t *testing.T) {
+	t.Parallel()
+	pending := fmt.Errorf("the sync path changed to %q and a pull of it is running; retry once it finishes: %w",
+		"ops", gitsync.ErrPathPullPending)
+	a := newSyncAPIForTest(&mockSyncService{
+		publishFn: func(context.Context, string) (*gitsync.SyncResult, error) { return nil, pending },
+		publishAllFn: func(context.Context, string, []string) (*gitsync.SyncResult, error) {
+			return nil, pending
+		},
+		deleteFn: func(context.Context, string, string, bool) error { return pending },
+		deleteBatchFn: func(context.Context, []string, string, bool) ([]string, error) {
+			return nil, pending
+		},
+		deleteAllMissing: func(context.Context, string) ([]string, error) { return nil, pending },
+		moveFn:           func(context.Context, string, string, string, bool) error { return pending },
+	})
+	ctx := context.Background()
+
+	publish, err := a.PublishSyncItem(ctx, apigen.PublishSyncItemRequestObject{ItemId: "etl"})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.PublishSyncItem409JSONResponse{ItemId: "etl", Message: pending.Error()}, publish)
+	publishAll, err := a.SyncPublishAll(ctx, apigen.SyncPublishAllRequestObject{
+		Body: &apigen.SyncPublishAllRequest{ItemIds: &[]string{"etl"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SyncPublishAll409JSONResponse{Code: apigen.ErrorCodeConflict, Message: pending.Error()}, publishAll)
+	deleted, err := a.DeleteSyncItem(ctx, apigen.DeleteSyncItemRequestObject{ItemId: "etl"})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.DeleteSyncItem409JSONResponse{Code: apigen.ErrorCodeConflict, Message: pending.Error()}, deleted)
+	batch, err := a.SyncDeleteBatch(ctx, apigen.SyncDeleteBatchRequestObject{
+		Body: &apigen.SyncDeleteBatchJSONRequestBody{ItemIds: []string{"etl"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SyncDeleteBatch409JSONResponse{Code: apigen.ErrorCodeConflict, Message: pending.Error()}, batch)
+	missing, err := a.SyncDeleteMissing(ctx, apigen.SyncDeleteMissingRequestObject{})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SyncDeleteMissing409JSONResponse{Code: apigen.ErrorCodeConflict, Message: pending.Error()}, missing)
+	moved, err := a.MoveSyncItem(ctx, apigen.MoveSyncItemRequestObject{
+		ItemId: "etl", Body: &apigen.MoveSyncItemJSONRequestBody{NewItemId: "load"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.MoveSyncItem409JSONResponse{ItemId: "etl", Message: pending.Error()}, moved)
 }

@@ -48,7 +48,21 @@ var (
 
 	// ErrNetworkError is returned when a network operation fails.
 	ErrNetworkError = errors.New("network error")
+
+	// ErrPathPullPending is returned by a change of the remote while no
+	// pull of a changed sync path has finished. The change succeeds once
+	// that pull has.
+	ErrPathPullPending = errors.New("no pull of the changed sync path has finished")
 )
+
+// pathPullError is ErrPathPullPending naming the path that waits.
+type pathPullError struct {
+	msg string
+}
+
+func (e *pathPullError) Error() string { return e.msg }
+
+func (e *pathPullError) Unwrap() error { return ErrPathPullPending }
 
 // ConflictError represents a conflict error with details.
 type ConflictError struct {
