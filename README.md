@@ -749,7 +749,7 @@ When using `builtin` auth, five roles control access:
 
 API keys can be created with independent role assignments. Audit logging tracks all actions.
 
-Published A2A agents (`a2a.enabled`, [Spec 111](./specs/111-a2a-agents.md)) accept only bearer API keys that allow the `a2a` surface, which is not part of a key's default surfaces. Select it when creating the key; REST and MCP keys do not reach `/a2a/agents/{id}`.
+Published A2A agents (`a2a.enabled`, [Spec 111](./specs/111-a2a-agents.md)) are served at `public_url` (origin only) + base path + `/a2a/agents/{id}`. They accept only built-in API keys that allow the `a2a` surface (other authentication modes answer 401), which is not part of a key's default surfaces. Select it when creating the key; REST and MCP keys do not reach `/a2a/agents/{id}`.
 
 ### TLS and Secrets
 

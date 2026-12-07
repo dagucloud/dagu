@@ -343,6 +343,16 @@ func TestEndpointStatus(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	g.backend.mayRun = true
 
+	// Without permission to run the agent, a batch or a malformed body is
+	// answered like a message: as if the agent did not exist.
+	g.backend.mayRun = false
+	for _, raw := range []string{`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`} {
+		resp = g.post(t, "incident", "", []byte(raw))
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode, raw)
+	}
+	g.backend.mayRun = true
+
 	huge := bytes.Repeat([]byte("a"), MaxBodyBytes+1)
 	resp = g.post(t, "incident", "", huge)
 	_ = resp.Body.Close()

@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -56,6 +57,7 @@ type a2aEnv struct {
 
 type a2aKey struct {
 	secret string
+	id     string
 }
 
 func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
@@ -125,7 +127,7 @@ func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID strin
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.CreateAPIKeyResponse
 	resp.Unmarshal(t, &body)
-	return a2aKey{secret: body.Key}
+	return a2aKey{secret: body.Key, id: body.ApiKey.Id}
 }
 
 func (e *a2aEnv) get(t *testing.T, path, token string, status int) *test.Response {
@@ -473,4 +475,35 @@ func TestA2ABlockingWaitReturnsCurrentTaskAtLimit(t *testing.T) {
 	assert.Equal(t, "TASK_STATE_SUBMITTED", task.Status.State, "the queued run has not started")
 	assert.GreaterOrEqual(t, elapsed, 2*time.Second, "waits up to a2a.max_wait")
 	assert.Less(t, elapsed, 10*time.Second)
+}
+
+// A run whose attempt exists but whose status never appeared is never admitted
+// again: the replay answers InternalError and leaks nothing.
+func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	dag, err := env.server.DAGRepository.GetDetails(env.server.Context, "hello", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: "api_key:" + alice.id}, "stuck")
+	_, err = env.server.DAGRunRepository.CreateAttempt(env.server.Context, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	var out struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
+		"params": a2aMessage("stuck", map[string]any{"PROMPT": "x"}, nil),
+	}).WithBearerToken(alice.secret).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &out)
+	require.NotNil(t, out.Error)
+	assert.Equal(t, -32603, out.Error.Code)
+	assert.Equal(t, "internal error", out.Error.Message)
+	assert.NotContains(t, out.Error.Message, "status")
+
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Empty(t, items, "no run is queued for the half-admitted message")
 }

@@ -77,13 +77,21 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	if err != nil {
-		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
+	// Only a single GetTask or CancelTask is answered to a caller who may not
+	// run the agent; any other body, a batch or a malformed one included, is
+	// answered as if the agent did not exist.
 	var call struct {
 		Method string `json:"method"`
 	}
-	if json.Unmarshal(body, &call) == nil && call.Method == "SendMessage" && !s.Backend.MayRun(r.Context(), entry) {
+	known := json.Unmarshal(body, &call) == nil && (call.Method == "GetTask" || call.Method == "CancelTask")
+	if !known && !s.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
 	}

@@ -22,13 +22,14 @@ All paths are under the server's base path.
 | `POST /a2a/agents/{id}` | A2A 1.0 JSON-RPC |
 
 - While `a2a.enabled` is false, every path under `/a2a/` answers HTTP 404, not the UI.
-- `{id}` is the base name of a publishing file. An unknown agent, an invalid publishing file, and a deleted file answer HTTP 404 on both paths. Deleting the file revokes both paths and deletes no run.
+- `{id}` is the base name of a publishing file. An unknown agent, an invalid publishing file, and a deleted file answer HTTP 404 on both paths, so a client cannot tell an invalid file from a missing agent; an operator finds the reason with `dagu validate` on the file or in the server log. Every request loads the agent's DAG once, as a REST enqueue does; the handler does not load it again. Deleting the file revokes both paths and deletes no run.
 - A request body over 1 MiB is refused with HTTP 413 before any parsing or admission.
 - The JSON-RPC handler is the SDK's `a2asrv.NewJSONRPCHandler` with a Dagu-owned `RequestHandler`. The server keeps no task state of its own.
 
 ### Credentials
 
 - A request carries `Authorization: Bearer <API key>`. Sessions, JWTs, Basic credentials, and query tokens are not accepted.
+- Only built-in API keys are accepted, so the server must run with built-in authentication; with any other authentication mode every request answers 401.
 - The key must allow the `a2a` surface. A key whose surfaces are empty or legacy (`rest_api`, `mcp`) does not. A missing, invalid, or wrong-surface key answers HTTP 401 with `WWW-Authenticate: Bearer`. Authentication precedes every other check, so 401 does not reveal whether an agent exists.
 - The `a2a` surface does not open the REST API or MCP, and adding it to a key changes nothing else about that key. Existing keys keep their surfaces.
 - The subject of a request is the owner user of a `user_owned` key (type `user`) or the service account of a `service_account` key (type `service_account`). It is never the key. The role and workspace access of the key are read on each request.
@@ -41,6 +42,7 @@ All paths are under the server's base path.
 | `GetTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
+- A card, `SendMessage`, or any request other than a single `GetTask` or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
 - A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent.
 - `GetTask` does not require permission to run the DAG.
 
@@ -48,9 +50,9 @@ All paths are under the server's base path.
 
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
-- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + base path + `/a2a/agents/{id}`.
+- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + base path + `/a2a/agents/{id}`. `public_url` is the origin only; the base path is added from `base_path`.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, and its output types.
-- One skill with the agent's ID, name, description, and tags.
+- One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
 - `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema), `outputs` (name to type), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
@@ -60,7 +62,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
 3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId` when the message has a `contextId`.
-4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A run left admitted but never queued is not enqueued again.
+4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed can read as other params. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A run left admitted but never queued is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
 5. **Retired agent.** A matching replay answers as above. A new message answers `UnsupportedOperationError` and starts no run.
 6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, `a2a.max_wait` passes, or the client disconnects, and answers with the task as it is. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
 7. **Failure.** A store or queue failure answers `InternalError` with no cause in the message. The cause is logged.
@@ -82,6 +84,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted. JSON and string types are kept.
 - When the encoded result is larger than the DAG's `max_output_size`, the artifact is omitted and the status message says so.
 - Failed, canceled, and rejected tasks carry no artifact and a fixed status message. No step, path, log, or error text is exposed.
+- Cost: a blocking `SendMessage` holds one connection and one goroutine for at most `a2a.max_wait`, and reads the status at most a few dozen times. Waiters multiply that read by the number of concurrent blocking calls, and `a2a.max_wait` is the only bound; the server adds no cap.
 - A task's availability and the deduplication window last as long as the run is retained.
 
 ### CancelTask
@@ -97,7 +100,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### Audit
 
-`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry.
+`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
 
 ## Failure Answers
 

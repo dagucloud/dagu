@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -19,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -51,17 +51,15 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
 	a := b.api
 	if !b.MayRun(ctx, entry) {
-		return errInsufficientPermissions
+		return a2ainbound.ErrAgentNotFound
 	}
-	dag, err := a.dagRepository.GetDetails(ctx, entry.DAG, persis.DAGLoadOptions{AllowBuildErrors: true})
-	if err != nil {
-		return fmt.Errorf("load DAG of agent %s: %w", entry.ID, err)
-	}
+	// The registry loaded the target for this request, as a REST enqueue does.
+	dag := entry.Target
 	if err := a.checkProjectDAGRun(ctx, entry.DAG, dag); err != nil {
 		return err
 	}
 	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
-	_, err = a.dagRunRepository.FindAttempt(ctx, ref)
+	_, err := a.dagRunRepository.FindAttempt(ctx, ref)
 	switch {
 	case err == nil, errors.Is(err, dagrun.ErrNoStatusData):
 		return b.replay(ctx, dag, ref, adm)
@@ -222,6 +220,27 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 	// The run can have ended while the cancel was on its way.
 	if again, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil && again.Status.Status.IsTerminal() {
 		return a2ainbound.ErrNotCancelable
+	}
+	return cancelError(err)
+}
+
+// cancelError maps what the REST dequeue and stop answer to the errors of
+// CancelTask: a missing or forbidden run is not found, a run in another state
+// is not cancelable, and anything else is an internal failure.
+func cancelError(err error) error {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	switch apiErr.HTTPStatus {
+	case http.StatusNotFound, http.StatusForbidden:
+		return a2ainbound.ErrTaskNotFound
+	case http.StatusConflict:
+		return a2ainbound.ErrNotCancelable
+	case http.StatusBadRequest:
+		if apiErr.Code == api.ErrorCodeNotRunning || strings.HasPrefix(apiErr.Message, "DAGRun status is not queued") {
+			return a2ainbound.ErrNotCancelable
+		}
 	}
 	return err
 }

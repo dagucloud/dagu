@@ -26,6 +26,7 @@ const a2aRealm = "Dagu A2A"
 func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	base := pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, "a2a")
 	if !srv.config.Server.A2A.Enabled {
+		r.Handle(base, http.NotFoundHandler())
 		r.Handle(base+"/*", http.NotFoundHandler())
 		return
 	}
@@ -46,6 +47,7 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
 	})
+	r.Handle(base, http.NotFoundHandler())
 	r.Handle(base+"/*", http.NotFoundHandler())
 }
 
@@ -76,8 +78,9 @@ func (srv *Server) a2aAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		ctx := authmodel.WithAPIKey(authmodel.WithUser(r.Context(), user), key)
-		ctx = a2ainbound.WithSubject(ctx, a2aSubject(key, user))
-		ctx = a2aAuditContext(ctx, key, user)
+		subject := a2aSubject(key, user)
+		ctx = a2ainbound.WithSubject(ctx, subject)
+		ctx = a2aAuditContext(ctx, key, user, subject)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -91,7 +94,7 @@ func a2aSubject(key *authmodel.APIKey, user *authmodel.User) a2ainbound.Subject 
 	return a2ainbound.Subject{Type: "service_account", ID: user.ID}
 }
 
-func a2aAuditContext(ctx context.Context, key *authmodel.APIKey, user *authmodel.User) context.Context {
+func a2aAuditContext(ctx context.Context, key *authmodel.APIKey, user *authmodel.User, subject a2ainbound.Subject) context.Context {
 	source := &audit.SourceContext{
 		Source:        "a2a",
 		Surface:       string(authmodel.APIKeySurfaceA2A),
@@ -100,7 +103,7 @@ func a2aAuditContext(ctx context.Context, key *authmodel.APIKey, user *authmodel
 		Transport:     "http",
 		SubjectID:     user.ID,
 		SubjectName:   user.Username,
-		SubjectType:   "user",
+		SubjectType:   subject.Type,
 	}
 	audit.ApplyAPIKeyCredential(source, key)
 	return audit.WithSourceContext(ctx, source)

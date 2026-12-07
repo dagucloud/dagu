@@ -48,6 +48,9 @@ const (
 var (
 	// ErrTaskNotFound means the run is unknown, hidden, or not the caller's.
 	ErrTaskNotFound = errors.New("task not found")
+	// ErrAgentNotFound means the caller may not run the agent, which answers
+	// as an agent that does not exist.
+	ErrAgentNotFound = errors.New("agent not found")
 	// ErrNotCancelable means the run is terminal.
 	ErrNotCancelable = errors.New("task is terminal")
 	// ErrRetired means the agent accepts no new message.
