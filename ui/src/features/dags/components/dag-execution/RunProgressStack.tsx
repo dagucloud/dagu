@@ -9,11 +9,13 @@ import { Status } from '@/api/v1/schema';
 import LoadingIndicator from '@/components/ui/loading-indicator';
 import { getNotificationRoot } from '@/components/ui/notification-root';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import { ProjectScopeProvider } from '@/contexts/ProjectContext';
 import { RunStatusChip } from '@/features/dag-runs/components/common/RunStatusChip';
 import { Button } from '@/components/ui/button';
 import { useBoundedDAGRunDetails } from '@/features/dag-runs/hooks/useBoundedDAGRunDetails';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { useI18n } from '@/i18n/I18nProvider';
+import { projectLink } from '@/lib/project';
 
 type RunProgressItem = {
   id: string;
@@ -22,6 +24,8 @@ type RunProgressItem = {
   fileName?: string;
   dagRunId: string;
   remoteNode: string;
+  /** The project the run started in, or '' while projects are off. */
+  project: string;
 };
 
 export type AddRunProgressInput = Omit<RunProgressItem, 'id'>;
@@ -35,7 +39,7 @@ function shouldAutoDismiss(status: Status | undefined): boolean {
 }
 
 function runKey(run: AddRunProgressInput): string {
-  return `${run.remoteNode}:${run.dagName}:${run.dagRunId}`;
+  return `${run.remoteNode}:${run.project}:${run.dagName}:${run.dagRunId}`;
 }
 
 export function pushRunProgress(run: AddRunProgressInput): void {
@@ -82,11 +86,14 @@ function RunProgressStack() {
     (run: RunProgressItem) => {
       dismissRun(run.id);
       navigate(
-        buildDAGPageURL({
-          fileName: run.fileName ?? run.dagName,
-          remoteNode: run.remoteNode,
-          run: run.dagRunId,
-        })
+        projectLink(
+          buildDAGPageURL({
+            fileName: run.fileName ?? run.dagName,
+            remoteNode: run.remoteNode,
+            run: run.dagRunId,
+          }),
+          run.project
+        )
       );
     },
     [dismissRun, navigate]
@@ -100,12 +107,14 @@ function RunProgressStack() {
       className="flex flex-col-reverse gap-2"
     >
       {runs.map((run) => (
-        <RunProgressCard
-          key={run.id}
-          run={run}
-          onOpen={() => openRun(run)}
-          onDismiss={() => dismissRun(run.id)}
-        />
+        // A card reads its run in the project the run started in.
+        <ProjectScopeProvider key={run.id} project={run.project}>
+          <RunProgressCard
+            run={run}
+            onOpen={() => openRun(run)}
+            onDismiss={() => dismissRun(run.id)}
+          />
+        </ProjectScopeProvider>
       ))}
     </div>,
     getNotificationRoot()

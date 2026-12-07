@@ -28,6 +28,7 @@ import { components, Status } from '../../../../api/v1/schema';
 import { useCanManageProfiles } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -163,6 +164,7 @@ function DAGActions({
 
   const client = useClient();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const { profiles: runtimeProfiles, isLoading: profilesLoading } = useProfiles(
     { enabled: canManageProfiles }
   );
@@ -320,7 +322,7 @@ function DAGActions({
     if (!dagName || !dagRunId) {
       return;
     }
-    pushRunProgress({ dagName, fileName, dagRunId, remoteNode });
+    pushRunProgress({ dagName, fileName, dagRunId, remoteNode, project });
   }
 
   // Determine which buttons should be enabled based on current status
