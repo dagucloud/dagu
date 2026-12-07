@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	sshFieldHost       = "host"
+	sshFieldIP         = "ip"
 	sshFieldKey        = "key"
 	sshFieldPassword   = "password"
 	sshFieldPassphrase = "passphrase"
@@ -61,6 +63,13 @@ func stepSSHConfig(path string, cfg map[string]any) (*ir.SSHConfig, error) {
 			return nil, err
 		}
 		result.Bastion = &ir.BastionConfig{SSHAuth: auth}
+	}
+	host, _ := cfg[sshFieldHost].(string)
+	if host == "" {
+		host, _ = cfg[sshFieldIP].(string)
+	}
+	if _, vsock, _ := ir.ParseVsockHost(host); vsock && result.Bastion != nil {
+		return nil, ir.NewValidationError(path+".bastion", nil, ir.ErrVsockBastion)
 	}
 	return result, nil
 }

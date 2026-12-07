@@ -1557,6 +1557,14 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
+	// Check the effective SSH config after base-config inheritance, since a
+	// DAG can inherit a bastion from its base while overriding host to vsock.
+	if s.result.SSH != nil && s.result.SSH.Bastion != nil {
+		if _, vsock, _ := ir.ParseVsockHost(s.result.SSH.Host); vsock {
+			s.errs = append(s.errs, ir.NewValidationError("ssh.bastion", nil, ir.ErrVsockBastion))
+		}
+	}
+
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {
 		s.errs = append(s.errs, ir.NewValidationError(
 			"restart_wait_sec",
@@ -3497,6 +3505,10 @@ func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {
 	bastion, err := buildBastionConfig(d.SSH.Bastion)
 	if err != nil {
 		return nil, err
+	}
+	// A host that holds a variable is checked when the client is created.
+	if _, vsock, _ := ir.ParseVsockHost(d.SSH.Host); vsock && bastion != nil {
+		return nil, ir.NewValidationError("ssh.bastion", nil, ir.ErrVsockBastion)
 	}
 
 	return &ir.SSHConfig{
