@@ -239,20 +239,6 @@ type serviceImpl struct {
 	// error excluded returned. mu guards both.
 	excludedNow []string
 	excludedErr error
-
-	// untrackedAsConflicts makes a pull take every untracked local file
-	// as local work.
-	untrackedAsConflicts bool
-}
-
-// WithUntrackedAsConflicts makes a pull take a local file that the service
-// never tracked, of any kind, as local work: when the remote has other
-// content at its path, the file becomes a conflict instead of being
-// overwritten.
-func WithUntrackedAsConflicts() ServiceOption {
-	return func(s *serviceImpl) {
-		s.untrackedAsConflicts = true
-	}
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
@@ -552,7 +538,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		// A DAG never synced may sit under the other extension, where the
 		// remote's file would hide it from DAG lookup. Kept as untracked, it
 		// takes the remote's extension below and becomes a conflict.
-		if itemState == nil && s.untrackedAsConflicts && item.kind == SyncItemKindDAG {
+		if itemState == nil && item.kind == SyncItemKindDAG {
 			if other := s.untrackedDAGExtension(item); other != "" {
 				itemState = &SyncItemState{Status: StatusUntracked, Kind: SyncItemKindDAG, FileExtension: other}
 				state.Items[item.id] = itemState
@@ -640,18 +626,11 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 
 		remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
 			(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
-		localChanged := itemState != nil && (itemState.Status == StatusModified || itemState.Status == StatusConflict)
-		// A file or calendar already present that Git Sync never synced
-		// holds local work, so differing content is a conflict.
-		if itemState == nil && (item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
-			localChanged = true
-		}
-		// So does any file never synced, with untrackedAsConflicts, also
-		// one that a status read recorded as untracked.
+		// A local file of any kind that Git Sync never synced holds local
+		// work, also one that a status read recorded as untracked, so
+		// differing content is a conflict.
 		neverSynced := itemState == nil || itemState.Status == StatusUntracked
-		if s.untrackedAsConflicts && neverSynced {
-			localChanged = true
-		}
+		localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict
 		if localChanged {
 			if remoteChanged {
 				var remoteAuthor, remoteMessage string

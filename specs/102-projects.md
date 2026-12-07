@@ -1164,9 +1164,9 @@ Rules:
   an error until a later `git_sync` pass removes it. A copy edited while
   the save runs is never removed: it is named the same way until it is
   deleted.
-- A project's pull keeps a local file of any kind that the project's sync
-  never tracked, such as a DAG written before the sync was turned on or a
-  file left from another path or branch. When the remote has other
+- A project's pull, `git_sync`'s included, keeps a local file of any kind
+  that its sync never tracked, such as a DAG written before the sync was
+  turned on or a file left from another path or branch. When the remote has other
   content at its path, the file becomes a conflict. A local DAG whose
   extension, `.yaml` or `.yml`, differs from the remote's counts as at
   its path: it takes the remote's extension rather than stand beside it.
