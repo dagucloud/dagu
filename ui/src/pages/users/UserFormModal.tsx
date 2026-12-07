@@ -283,7 +283,10 @@ export function UserFormModal({
               onChange={setProjectAccess}
               projects={projects.projects}
               managedRole={roleManaged ? user.role : undefined}
-              roleDisabled={roleManaged && workspaceAccessManaged}
+              roleDisabled={
+                roleManaged &&
+                (workspaceAccessManaged || user.role !== UserRole.viewer)
+              }
               grantsDisabled={workspaceAccessManaged}
             />
           ) : (

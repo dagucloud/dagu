@@ -60,49 +60,42 @@ export function projectAccessOf(
   };
 }
 
+type AccessFields = {
+  role?: UserRole;
+  workspaceAccess?: WorkspaceAccess;
+  projectGrants?: ProjectGrant[];
+};
+
 function sameGrants(a: ProjectGrant[], b: ProjectGrant[]): boolean {
   return JSON.stringify(sortGrants(a)) === JSON.stringify(sortGrants(b));
 }
 
 /**
  * The fields of a create or update request that carry access, given the
- * access saved before for an update. The saved workspace grants, which the
- * editor does not show, are kept while access has no server-wide role.
- * Unchanged project grants are left out, so an edit made in the meantime
- * stays.
+ * access saved before for an update. Fields the edit leaves as saved are
+ * left out, so a change made in the meantime stays, and so do the workspace
+ * grants, which the editor does not show.
  */
 export function projectAccessPayload(
   access: ProjectAccess,
   saved?: {
+    role: UserRole;
     workspaceAccess?: WorkspaceAccess;
     projectGrants?: ProjectGrant[];
   }
-): {
-  role: UserRole;
-  workspaceAccess: WorkspaceAccess;
-  projectGrants?: ProjectGrant[];
-} {
-  const projectGrants =
-    saved && sameGrants(access.grants, saved.projectGrants ?? [])
-      ? undefined
-      : access.grants;
-  if (access.role !== null) {
-    return {
-      role: access.role,
-      workspaceAccess: { all: true, grants: [] },
-      projectGrants,
-    };
+): AccessFields {
+  const before =
+    saved &&
+    projectAccessOf(saved.role, saved.workspaceAccess, saved.projectGrants);
+  const payload: AccessFields = {};
+  if (!before || access.role !== before.role) {
+    payload.role = access.role ?? UserRole.viewer;
+    payload.workspaceAccess = { all: access.role !== null, grants: [] };
   }
-  const workspaceAccess = saved?.workspaceAccess;
-  return {
-    role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants:
-        workspaceAccess && !workspaceAccess.all ? workspaceAccess.grants : [],
-    },
-    projectGrants,
-  };
+  if (!before || !sameGrants(access.grants, before.grants)) {
+    payload.projectGrants = access.grants;
+  }
+  return payload;
 }
 
 /** Whether access gives a role somewhere, as the server requires. */

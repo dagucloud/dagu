@@ -463,9 +463,8 @@ describe('UsersPage', () => {
     });
   });
 
-  // The editor shows no workspaces, so an edit keeps the grants saved there.
-  // Project grants it did not change are left out, so a revocation made
-  // since the form opened stays.
+  // An edit leaves out the access it did not change, so a revocation made
+  // since the form opened stays, and so do the workspace grants it hides.
   it('keeps the access of a user it edits', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -505,15 +504,9 @@ describe('UsersPage', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    const body = JSON.parse(request.body as string);
-    expect(body).toMatchObject({
-      role: UserRole.viewer,
-      workspaceAccess: {
-        all: false,
-        grants: [{ workspace: 'payments', role: UserRole.operator }],
-      },
+    expect(JSON.parse(request.body as string)).toEqual({
+      username: 'oidc-user@example.com',
     });
-    expect(body).not.toHaveProperty('projectGrants');
   });
 
   // A role set by SSO stays, but local access may still drop it server-wide.
