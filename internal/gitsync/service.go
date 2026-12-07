@@ -482,12 +482,6 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 
 	state, _ := s.stateManager.GetState()
 	s.ensureSyncItemFileExtensions(state)
-	// A pull that keeps untracked files records them first, as a status
-	// read does, so one under the other DAG extension than the remote's is
-	// seen as the same item.
-	if s.untrackedAsConflicts {
-		_ = s.scanLocalItems(state)
-	}
 
 	// Reconcile: detect missing/reappeared files before processing
 	s.reconcile(state)
@@ -555,6 +549,15 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 			continue
 		}
 		localExtension := item.extension
+		// A DAG never synced may sit under the other extension, where the
+		// remote's file would hide it from DAG lookup. Kept as untracked, it
+		// takes the remote's extension below and becomes a conflict.
+		if itemState == nil && s.untrackedAsConflicts && item.kind == SyncItemKindDAG {
+			if other := s.untrackedDAGExtension(item); other != "" {
+				itemState = &SyncItemState{Status: StatusUntracked, Kind: SyncItemKindDAG, FileExtension: other}
+				state.Items[item.id] = itemState
+			}
+		}
 		if itemState != nil && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindWikiPage) {
 			previousExtension := s.syncItemFileExtension(item.id, itemState)
 			if previousExtension != item.extension {
@@ -3950,6 +3953,31 @@ func (s *serviceImpl) ensureSyncItemFileExtensions(state *State) bool {
 		}
 	}
 	return changed
+}
+
+// untrackedDAGExtension returns the other DAG extension than the remote
+// item's when a local file exists under it and none under the remote's,
+// and "" otherwise.
+func (s *serviceImpl) untrackedDAGExtension(item repoSyncItem) string {
+	other := dagYAMLExtension
+	if item.extension == dagYAMLExtension {
+		other = dagYMLExtension
+	}
+	remotePath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+	if err != nil {
+		return ""
+	}
+	otherPath, err := s.safeItemFilePath(item.id, item.kind, other)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(remotePath); !os.IsNotExist(err) {
+		return ""
+	}
+	if info, err := os.Lstat(otherPath); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return other
 }
 
 func (s *serviceImpl) migrateLocalDAGExtension(dagID, oldExtension, newExtension string) error {
