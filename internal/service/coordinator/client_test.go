@@ -2465,7 +2465,8 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 
 // An error a coordinator answers with, other than Unavailable, is not an
 // unavailable coordinator, and it stands when another coordinator, tried
-// before or after it, does not answer.
+// before or after it, does not answer. Members are tried in random order, so
+// the lookup repeats until both orders are almost surely covered.
 func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 	t.Parallel()
 
@@ -2504,9 +2505,11 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 			}}
 			client := coordinator.New(monitor, coordinator.DefaultConfig())
 
-			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
-			require.ErrorContains(t, err, "failed to read status")
-			assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+			for range 16 {
+				_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+				require.ErrorContains(t, err, "failed to read status")
+				require.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+			}
 		})
 	}
 }
@@ -2514,7 +2517,9 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 // A lookup that no coordinator can serve now reports the coordinator
 // unavailable, so a caller can tell an unknown status from one the
 // coordinator refused. A restarted coordinator answers Unavailable for a
-// project until the project's stores open.
+// project until the project's stores open. A caller's deadline that passes
+// before any coordinator answers also reports it unavailable, whether it
+// ends a call or stops the client from trying the next coordinator.
 func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -2533,9 +2538,26 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 	t.Cleanup(opening.Stop)
 	openingHost, openingPort := parseHostPort(openingAddr)
 
+	neverAnswers := &mockCoordinatorService{
+		getRunStatusFunc: func(ctx context.Context, _ *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	var stalledMembers []serviceregistry.HostInfo
+	for _, id := range []string{"a", "b"} {
+		stalled, stalledAddr := startMockServer(t, neverAnswers)
+		t.Cleanup(stalled.Stop)
+		stalledHost, stalledPort := parseHostPort(stalledAddr)
+		stalledMembers = append(stalledMembers, serviceregistry.HostInfo{ID: id, Host: stalledHost, Port: stalledPort, Status: serviceregistry.ServiceStatusActive})
+	}
+
 	tests := []struct {
 		name    string
 		members []serviceregistry.HostInfo
+		scope   dispatch.ProjectScope
+		// deadline, when set, bounds the lookup.
+		deadline time.Duration
 	}{
 		{
 			name:    "refused connection",
@@ -2548,17 +2570,32 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 		{
 			name:    "project stores not open",
 			members: []serviceregistry.HostInfo{{Host: openingHost, Port: openingPort, Status: serviceregistry.ServiceStatusActive}},
+			scope:   dispatch.ProjectScope{ID: "p1"},
 		},
 		{
 			name: "no coordinator registered",
+		},
+		{
+			name:     "deadline before any answer",
+			members:  stalledMembers,
+			deadline: 100 * time.Millisecond,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			client := coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig())
-			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+			client := coordinator.InProject(coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig()), tt.scope)
+			ctx := guardedContext(t)
+			callCtx := ctx
+			if tt.deadline > 0 {
+				var cancel context.CancelFunc
+				callCtx, cancel = context.WithTimeout(ctx, tt.deadline)
+				defer cancel()
+			}
+			_, err := client.GetDAGRunStatus(callCtx, "test-dag", "run-123", nil)
+			// The guard's deadline would also read as unavailable.
+			require.NoError(t, ctx.Err(), "the lookup must end before the hang guard")
 			require.ErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
 		})
 	}
