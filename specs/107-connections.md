@@ -1295,8 +1295,9 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 - A worker enforces the binding it receives as a local run does.
 - A worker reports, with its polls and heartbeats, the connection consumers
   it runs: `mcp.call`, `http.request`, `mail`, `secret`, a `secrets` entry
-  with `provider: connection`, and `model`, a step that uses a model
-  connection ([Spec 094](094-ai-gateway.md#version-check)). The binding of
+  with `provider: connection`, `model`, a step that uses a model
+  connection, and `model.<cli>` for each CLI adapter it runs
+  ([Spec 094](094-ai-gateway.md#version-check)). The binding of
   a model connection names the protocols that the connection serves, and
   no base URL. The coordinator dispatches a DAG that declares
   connections only to a worker that runs every consumer the DAG and its

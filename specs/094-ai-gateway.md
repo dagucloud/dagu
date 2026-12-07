@@ -33,23 +33,30 @@ Implemented so far:
   step chooses one with no key and no base URL. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
+- [The Relay](#the-relay) for an attempt of `claude` in a `harness.run`
+  step in a local run: the relay of the attempt, its secret, its checks
+  and refusals, and its end with the attempt, in front of the gateway of
+  the local mode.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  `harness.run` step that uses a model connection goes to such a worker
-  too, and fails at set-up there as in a local run.
+  DAG with an attempt of `claude` on a model connection uses the consumer
+  `model.claude`, which no worker reports yet, so it never goes to a
+  worker. A `harness.run` step of another CLI that uses a model
+  connection goes to a worker that reports `model`, and fails at set-up
+  there as in a local run.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
-  set-up, after the reference resolves, and fails there.
+  set-up, after the reference resolves, where the checks of its CLI run.
 
-Not implemented yet: the operations of `openai-responses`, the relay and
-its secret for a CLI, the `ai.relay` keys of
+Not implemented yet: the operations of `openai-responses`, the relay on a
+worker and for a CLI other than `claude`, the `ai.relay` keys of
 [Configuration](#configuration), worker pools in the identity checks, and
-the gateway's use by `agent.run` and `harness.run`. The points that are not
+the gateway's use by `agent.run`. The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
@@ -546,10 +553,16 @@ Code repeats a 401 that lacks this header. See
   consumers of Spec 107 [Workers](107-connections.md#workers).
 - A DAG uses the consumer `model` when a step of it, or of a local DAG,
   uses a model connection by Spec 093 [Keys](093-model-connections.md#keys).
+- Each CLI adapter of Spec 093 has a consumer of its own, `model.<cli>`,
+  such as `model.claude`. A worker reports it when it runs that adapter. A
+  DAG uses it when an attempt of that CLI uses a model connection; an
+  attempt whose provider is a reference uses only `model`, and its
+  adapter is checked at set-up.
 - The coordinator dispatches such a DAG only to a worker that reports
-  `model`. A run that only other workers match waits or fails, saying the
-  matching workers must be upgraded, as Spec 107 states. A worker of an
-  older release never reports `model`, so it never gets such a run.
+  each consumer the DAG uses. A run that only other workers match waits
+  or fails, saying the matching workers must be upgraded, as Spec 107
+  states. A worker of an older release never reports a newer consumer, so
+  it never gets such a run.
 
 ### Local Mode
 
@@ -595,6 +608,10 @@ always present, with 0 when there is no value.
 The line is a line of the process log, with the message
 "model relay request" and the attribute `action=model_relay_request`. It
 does not go to the audit store, which a coordinator often lacks.
+
+A request that the relay refuses itself, with `relay_unauthorized` or
+`host_not_allowed`, never reaches the gateway, and any process of the host
+can send one, so it gets no audit line, only the line of the step log.
 
 ### The Egress Proxy
 
@@ -758,6 +775,7 @@ Each item has a default. The default applies until the owner decides.
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |
 | One audit line for each request. The volume can be high | One line for each request. No sampling and no count |
 | Whether Claude Code needs `count_tokens` and `GET /v1/models` through the gateway | Both served |
+| The connection-warming probe `HEAD /api/hello` that the Claude Code documentation says it sends to its base URL | Refused with `path_not_allowed`, as any request outside the list, with its line in the step log |
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
 | Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
