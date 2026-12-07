@@ -1780,20 +1780,23 @@ func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 // stops at once.
 func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	dir := t.TempDir()
-	writeDAGFile(t, dir, "extract.yaml", "extract")
-	writeDAGFile(t, dir, "load.yaml", "load")
 	store := &holdingMetadataStore{Store: NewStore(dir, WithSkipExamples(true)), loading: make(chan struct{}, 1)}
 	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
 	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
-	store.hold.Store(true)
 	go er.Start(t.Context())
 
-	// An overflow makes the reader refresh at once. The DAG files are too
-	// new for the refresh to reuse what Init loaded.
+	// Written after Init, the DAGs are new to the refresh that an overflow
+	// starts at once, so it loads them.
+	writeDAGFile(t, dir, "extract.yaml", "extract")
+	writeDAGFile(t, dir, "load.yaml", "load")
 	watcher.errors <- fsnotify.ErrEventOverflow
-	<-store.loading
+	select {
+	case <-store.loading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh loaded no DAG")
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); er.Stop() }()
 	select {
@@ -1804,19 +1807,15 @@ func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	assert.Equal(t, int32(1), store.held.Load(), "a DAG was loaded after Stop")
 }
 
-// holdingMetadataStore, once hold is set, holds each load of DAG metadata
-// until the context of the load ends, and counts the loads it held.
+// holdingMetadataStore holds each load of DAG metadata until the context of
+// the load ends, and counts the loads it held.
 type holdingMetadataStore struct {
 	*Store
-	hold    atomic.Bool
 	held    atomic.Int32
 	loading chan struct{}
 }
 
-func (s *holdingMetadataStore) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
-	if !s.hold.Load() {
-		return s.Store.GetMetadata(ctx, id)
-	}
+func (s *holdingMetadataStore) GetMetadata(ctx context.Context, _ string) (*ir.DAG, error) {
 	s.held.Add(1)
 	select {
 	case s.loading <- struct{}{}:
