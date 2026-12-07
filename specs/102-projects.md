@@ -613,11 +613,13 @@ Rules:
   reads each row once more.
 - At each heartbeat of a stream, every 10 seconds by default, the server
   authenticates the stream's credentials again and checks the caller's
-  access to the stream's project.
-  - When the caller lost that access, each project topic ends with a
-    `topic_error` event, code `invalid_project`, whose message says that
-    access ended and how to regain it: a grant from an administrator, or
-    another account. Server-wide topics stay.
+  access to the stream's project. The first snapshots of a stream that
+  took longer than a heartbeat to read are checked so before any is sent.
+  - When the caller lost that access, no snapshot that the check held back
+    is sent, and each project topic ends with a `topic_error` event, code
+    `invalid_project`, whose message says that access ended and how to
+    regain it: a grant from an administrator, or another account.
+    Server-wide topics stay.
   - When the credentials no longer authenticate, such as a deleted API key
     or an expired session, the stream closes. A client that reopens it gets
     the server's refusal of the credentials. Credentials that come to
