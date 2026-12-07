@@ -37,7 +37,8 @@ type queueReadIndex struct {
 	LowProjects  []int    `json:"lowProjects,omitempty"`
 	// In such a store, Runs gives by item ID the run of each entry of a
 	// known project whose ID does not end with its run's ID, as that of an
-	// item that resumes a run does.
+	// item that resumes a run does, and of each entry a reader read to tell
+	// it from a slot holder with its run ID.
 	Runs map[string]ir.DAGRunRef `json:"runs,omitempty"`
 	// ProjectsRecorded reports that the index gives the project of every
 	// entry. A store that keeps one project's items leaves it unset.
@@ -145,6 +146,24 @@ func (idx *queueReadIndex) recordRun(itemID string, dagRun ir.DAGRunRef) {
 		idx.Runs = make(map[string]ir.DAGRunRef)
 	}
 	idx.Runs[itemID] = dagRun
+}
+
+// keepRun records the run that the item queues, as read from the item,
+// when the index holds the item and does not have that run for it.
+func (idx *queueReadIndex) keepRun(itemID string, dagRun ir.DAGRunRef) bool {
+	itemID = normalizeQueueItemID(itemID)
+	entry := queueIndexEntryName(itemID)
+	if !hasEntry(idx.High, entry) && !hasEntry(idx.Low, entry) {
+		return false
+	}
+	if current, ok := idx.Runs[itemID]; ok && current == dagRun {
+		return false
+	}
+	if idx.Runs == nil {
+		idx.Runs = make(map[string]ir.DAGRunRef)
+	}
+	idx.Runs[itemID] = dagRun
+	return true
 }
 
 // hasEntry reports whether the sorted entries hold entry.
@@ -623,15 +642,21 @@ func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, p
 	}
 }
 
-// attributeQueueIndexItemsLocked records in the named queue's index the
-// runs and projects of items, by item ID, whose projects it did not know.
-// It tries once: a failure, or a write of another that came first, leaves
-// them for a later read to learn again.
-func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]projectRun) {
+// attributeQueueIndexItemsLocked records in the named queue's index what a
+// read learned from items, by item ID: the runs and projects of owners,
+// whose projects it did not know, and the runs of runs. It tries once: a
+// failure, or a write of another that came first, leaves them for a later
+// read to learn again.
+func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]projectRun, runs map[string]ir.DAGRunRef) {
 	_ = s.mutateQueueIndexOnceLocked(ctx, name, func(idx *queueReadIndex) bool {
 		changed := false
 		for itemID, owner := range owners {
 			if idx.attribute(itemID, owner.project, owner.dagRun) {
+				changed = true
+			}
+		}
+		for itemID, dagRun := range runs {
+			if idx.keepRun(itemID, dagRun) {
 				changed = true
 			}
 		}

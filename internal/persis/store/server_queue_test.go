@@ -545,6 +545,30 @@ func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
 	}
 }
 
+// A waiting run of another DAG that shares the run ID of its project's
+// slot holder is read once to tell it from the holder, and not again.
+func TestServerQueueReadSharedReadsSharedRunIDOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	held, other := startOther(t, f)
+	for _, dag := range []string{"report", "audit"} {
+		require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef(dag, held.DAGRun.ID)))
+	}
+	// readLine reads the line and returns the IDs of the records it read.
+	readLine := func() []string {
+		line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+		require.NoError(t, err)
+		assert.Equal(t, 3, line.Hidden(), "c-default and the runs of report and audit wait")
+		return f.col.reset()
+	}
+
+	f.col.reset()
+	readLine()
+	for _, id := range readLine() {
+		assert.NotContains(t, id, "item_", "read an item again to tell it from a slot holder")
+	}
+}
+
 // A page that finds an item gone builds the index again when it names the
 // same items as when the line was read, also once it was read again
 // unchanged, so the index stops naming the item.
