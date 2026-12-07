@@ -26,6 +26,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
@@ -327,6 +328,22 @@ func CheckWorkDir(workDir string) error {
 	default:
 		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
 	}
+}
+
+// TempDir makes a new empty folder that only the user of the step's processes
+// can use, and returns it with the func that removes it. With isolation, the
+// folder is in the HOME of the step and belongs to the restricted user. A
+// step without isolation, and a trusted step (a nil Step), get a folder in
+// the temp folder of the system.
+func (s *Step) TempDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.tempDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return fileutil.RemoveAll(dir) }, nil
 }
 
 // ShareReadOnly lets the restricted user read and run the regular file at path
