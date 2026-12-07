@@ -60,15 +60,32 @@ export function projectAccessOf(
   };
 }
 
-/** The fields of a create or update request that carry access. */
-export function projectAccessPayload(access: ProjectAccess): {
+/**
+ * The fields of a create or update request that carry access. The workspace
+ * grants of saved, which the editor does not show, are kept while access
+ * has no server-wide role.
+ */
+export function projectAccessPayload(
+  access: ProjectAccess,
+  saved?: WorkspaceAccess
+): {
   role: UserRole;
   workspaceAccess: WorkspaceAccess;
   projectGrants: ProjectGrant[];
 } {
+  if (access.role !== null) {
+    return {
+      role: access.role,
+      workspaceAccess: { all: true, grants: [] },
+      projectGrants: access.grants,
+    };
+  }
   return {
-    role: access.role ?? UserRole.viewer,
-    workspaceAccess: { all: access.role !== null, grants: [] },
+    role: UserRole.viewer,
+    workspaceAccess: {
+      all: false,
+      grants: saved && !saved.all ? saved.grants : [],
+    },
     projectGrants: access.grants,
   };
 }

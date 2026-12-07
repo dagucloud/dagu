@@ -463,6 +463,56 @@ describe('UsersPage', () => {
     });
   });
 
+  // The editor shows no workspaces, so an edit keeps the grants saved there.
+  it('keeps the workspace grants of a user it edits', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider value={appBarValue}>
+          <ProjectContext.Provider
+            value={{
+              enabled: true,
+              projects: [],
+              loaded: true,
+              error: null,
+              project: 'payments',
+              selectProject: () => undefined,
+              refresh: () => undefined,
+            }}
+          >
+            <UserFormModal
+              open
+              user={makeUser({
+                authProvider: UserAuthProvider.builtin,
+                projectGrants: [
+                  { project: 'payments', role: UserRole.operator },
+                ],
+              })}
+              onClose={() => undefined}
+              onSuccess={() => undefined}
+            />
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toMatchObject({
+      role: UserRole.viewer,
+      workspaceAccess: {
+        all: false,
+        grants: [{ workspace: 'payments', role: UserRole.operator }],
+      },
+      projectGrants: [{ project: 'payments', role: UserRole.operator }],
+    });
+  });
+
   it('renders proxy authorization as read-only when managed', () => {
     render(
       <ConfigContext.Provider value={makeConfig()}>

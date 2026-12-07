@@ -179,7 +179,7 @@ export function UserFormModal({
         appBarContext.selectedRemoteNode || 'local'
       );
       const access = projects.enabled
-        ? projectAccessPayload(projectAccess)
+        ? projectAccessPayload(projectAccess, user?.workspaceAccess)
         : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
       const payload = {
         username,
