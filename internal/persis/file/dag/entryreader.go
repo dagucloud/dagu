@@ -29,6 +29,10 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// errStopped is returned by Init once Stop has run: a stopped reader opens
+// no watcher. It wraps context.Canceled, since Stop cancels the reader.
+var errStopped = fmt.Errorf("the entry reader has stopped: %w", context.Canceled)
+
 // entryReaderImpl manages DAGs on local filesystem.
 type entryReaderImpl struct {
 	baseConfigPath         string
@@ -245,6 +249,7 @@ func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursi
 }
 
 // Init loads the initial DAG registry and starts watching the target directory.
+// Once Stop has run, it returns an error wrapping context.Canceled.
 func (er *entryReaderImpl) Init(ctx context.Context) error {
 	for _, path := range []*string{&er.targetDir, &er.baseConfigPath, &er.workspaceBaseConfigDir, &er.calendarsDir} {
 		if *path != "" {
@@ -265,6 +270,9 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 
 	er.lock.Lock()
 	defer er.lock.Unlock()
+	if er.stopped() {
+		return errStopped
+	}
 	er.watcher = er.newWatcher()
 	if err := er.addInitialWatches(ctx, []string{er.targetDir}); err != nil {
 		_ = er.watcher.Close()
@@ -281,15 +289,9 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 // Start forwards watcher events into registry updates until the reader stops.
 func (er *entryReaderImpl) Start(ctx context.Context) {
 	er.lock.Lock()
-	select {
-	case <-er.quit:
-		// Init may have opened the watcher after Stop ran.
-		if er.watcher != nil {
-			_ = er.watcher.Close()
-		}
+	if er.stopped() {
 		er.lock.Unlock()
 		return
-	default:
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	er.stopStart = cancel
@@ -624,6 +626,16 @@ func (er *entryReaderImpl) Stop() {
 	er.running.Wait()
 }
 
+// stopped reports whether Stop has run. The caller holds lock.
+func (er *entryReaderImpl) stopped() bool {
+	select {
+	case <-er.quit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Entries returns the currently loaded DAG metadata.
 func (er *entryReaderImpl) Entries() []persis.DAGEntry {
 	er.lock.Lock()
@@ -649,6 +661,10 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 	// Stop reads the watcher under lock, so it never closes the watcher
 	// while the watches are being added.
 	er.lock.Lock()
+	if er.stopped() {
+		er.lock.Unlock()
+		return errStopped
+	}
 	er.watcher = er.newWatcher()
 
 	scannedAt := time.Now()
