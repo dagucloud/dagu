@@ -343,7 +343,23 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 	if err != nil {
 		return "", nil, err
 	}
-	return dir, func() error { return fileutil.RemoveAll(dir) }, nil
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// removeOwnDir removes dir, a folder of the process's own user, also when a
+// process left a folder in it that its owner cannot write or read.
+func removeOwnDir(dir string) error {
+	if fileutil.RemoveAll(dir) == nil {
+		return nil
+	}
+	// WalkDir passes each folder to the func before it reads the folder.
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700) //nolint:gosec // a folder of the step's own user
+		}
+		return nil
+	})
+	return fileutil.RemoveAll(dir)
 }
 
 // ShareReadOnly lets the restricted user read and run the regular file at path

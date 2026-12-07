@@ -71,7 +71,8 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 }
 
 // A trusted step and a step without isolation get an empty private folder
-// in the system temp folder, which the remove func removes.
+// in the system temp folder, which the remove func removes with all it
+// holds.
 func TestTempDir(t *testing.T) {
 	t.Parallel()
 
@@ -87,6 +88,11 @@ func TestTempDir(t *testing.T) {
 			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), name)
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600), name)
+		// A process of the step can leave a folder that its owner cannot write.
+		locked := filepath.Join(dir, "locked")
+		require.NoError(t, os.Mkdir(locked, 0o700), name)
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "history.jsonl"), []byte("{}"), 0o600), name)
+		require.NoError(t, os.Chmod(locked, 0o500), name)
 		require.NoError(t, remove(), name)
 		assert.NoDirExists(t, dir, name)
 	}
