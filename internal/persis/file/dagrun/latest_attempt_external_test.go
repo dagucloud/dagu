@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -229,6 +230,25 @@ func TestStoreLatestAttemptWithoutStatus(t *testing.T) {
 			require.NotErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
 		})
 	}
+}
+
+// A day of runs that cannot be read leaves the latest run unknown, so the
+// lookup fails instead of reporting that the DAG has no run.
+func TestStoreLatestAttemptUnreadableDay(t *testing.T) {
+	persistestutil.SkipIfPOSIXPermissionErrorsUnsupported(t)
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
+	statusFile := createStatuslessRunDir(t, baseDir, "unreadable-day", time.Now(), "run-1")
+	dayDir := filepath.Dir(filepath.Dir(filepath.Dir(statusFile)))
+	require.NoError(t, os.Chmod(dayDir, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(dayDir, 0o750) })
+
+	_, err := repository.LatestAttempt(ctx, "unreadable-day", persis.DAGRunLatestAttemptOptions{})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
 }
 
 func TestUpdateLatestAttemptPointerHonorsCanceledContext(t *testing.T) {

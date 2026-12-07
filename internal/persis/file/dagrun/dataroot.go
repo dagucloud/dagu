@@ -678,11 +678,15 @@ YEAR_LOOP:
 			}
 			for _, day := range days {
 				dayPath := filepath.Join(monthPath, day)
-				runs, err := filepath.Glob(filepath.Join(dayPath, DAGRunDirPrefix+"*"))
+				// A day that cannot be read fails the listing, so its runs
+				// are not taken as absent.
+				runs, err := listDirsSorted(dayPath, true, reDAGRunDir)
 				if err != nil {
-					return nil, fmt.Errorf("failed to find matches for pattern %s: %w", dayPath, err)
+					return nil, fmt.Errorf("failed to list runs: %w", err)
 				}
-				founds = append(founds, runs...)
+				for _, run := range runs {
+					founds = append(founds, filepath.Join(dayPath, run))
+				}
 				if len(founds) >= itemLimit {
 					break YEAR_LOOP
 				}
