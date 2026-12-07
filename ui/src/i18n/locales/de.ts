@@ -105,8 +105,8 @@ export const baseGerman = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Ein Kanal allein sendet nichts. Für den Versand eine Regel einrichten.',
   'Go to Rules': 'Zu den Regeln',
-  'Choose where workflow updates go and when they are sent.':
-    'Wählen, wohin Ablauf-Meldungen gehen und wann sie gesendet werden.',
+  'Choose where this server sends workflow updates, and when.':
+    'Wählen, wohin dieser Server Ablauf-Meldungen sendet und wann.',
   'Applies to': 'Gilt für',
   'Global defaults': 'Globale Vorgaben',
   'Used unless a workspace or workflow has its own rules.':
@@ -2908,8 +2908,17 @@ export const baseGerman = {
   'Developer: also edit DAGs and run any command':
     'Entwickler: auch DAGs bearbeiten und beliebige Befehle ausführen',
   'What is sent?': 'Was wird gesendet?',
-  "Dagu Console emails alerts to the workspace's owners and admins.":
-    'Dagu Console schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
+  'Dagu Cloud alerts': 'Dagu-Cloud-Warnungen',
+  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
+    'Sendet Ihnen eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt, was dieser Server selbst nicht melden kann. Kostenlos für einen Server.',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'Dieser Server meldet nichts an Dagu Cloud, daher sendet Dagu Cloud keine Warnungen.',
+  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
+    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn dieser Server ausfällt. Melden Sie den Laufstatus, um auch fehlgeschlagene Workflows zu erhalten.',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt.',
   'Health, run status, and error messages':
     'Zustand, Laufstatus und Fehlermeldungen',
   'Not now': 'Nicht jetzt',
@@ -3118,10 +3127,6 @@ export const baseGerman = {
   'Retried {count}×': '{count}× wiederholt',
   'Get an email if this server stops':
     'E-Mail erhalten, wenn dieser Server ausfällt',
-  'Alerts from this server stop if the server goes down.':
-    'Fällt der Server aus, kommen von ihm keine Warnungen mehr.',
-  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
-    'Dagu Console sendet Ihnen eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Kostenlos für einen Server.',
   'Set up for free': 'Kostenlos einrichten',
   'Getting started': 'Erste Schritte',
   'Run a workflow': 'Ablauf ausführen',

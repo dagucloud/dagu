@@ -100,8 +100,8 @@ export const baseEnglish = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Adding a channel does not send notifications. Set up a rule to start delivery.',
   'Go to Rules': 'Go to Rules',
-  'Choose where workflow updates go and when they are sent.':
-    'Choose where workflow updates go and when they are sent.',
+  'Choose where this server sends workflow updates, and when.':
+    'Choose where this server sends workflow updates, and when.',
   'Applies to': 'Applies to',
   'Global defaults': 'Global defaults',
   'Used unless a workspace or workflow has its own rules.':
@@ -2877,8 +2877,17 @@ export const baseEnglish = {
   'Developer: also edit DAGs and run any command':
     'Developer: also edit DAGs and run any command',
   'What is sent?': 'What is sent?',
-  "Dagu Console emails alerts to the workspace's owners and admins.":
-    "Dagu Console emails alerts to the workspace's owners and admins.",
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    "Dagu Cloud emails alerts to the workspace's owners and admins.",
+  'Dagu Cloud alerts': 'Dagu Cloud alerts',
+  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
+    "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.",
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
+  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
+    "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.",
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    "Emails the workspace's owners and admins when a workflow fails or this server goes down.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
   'Not now': 'Not now',
@@ -3081,10 +3090,6 @@ export const baseEnglish = {
   'DAG name cannot contain spaces': 'DAG name cannot contain spaces',
   'Retried {count}×': 'Retried {count}×',
   'Get an email if this server stops': 'Get an email if this server stops',
-  'Alerts from this server stop if the server goes down.':
-    'Alerts from this server stop if the server goes down.',
-  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
-    'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.',
   'Set up for free': 'Set up for free',
   'Getting started': 'Getting started',
   'Run a workflow': 'Run a workflow',

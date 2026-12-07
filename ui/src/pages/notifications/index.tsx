@@ -54,7 +54,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
-import { MonitoringOffer } from '@/components/MonitoringOffer';
+import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
@@ -480,7 +480,9 @@ function NotificationHeader({
           </h1>
           <p className="text-sm text-muted-foreground">
             <I18nText
-              text={'Choose where workflow updates go and when they are sent.'}
+              text={
+                'Choose where this server sends workflow updates, and when.'
+              }
             />
           </p>
         </div>
@@ -493,6 +495,7 @@ function NotificationHeader({
           </Button>
         )}
       </div>
+      <CloudAlerts />
       <nav
         aria-label="Notifications"
         className="inline-flex items-center border-b border-border"
@@ -1488,7 +1491,6 @@ function NotificationRulesContent() {
                     }
                   />
                 </p>
-                <MonitoringOffer className="mx-auto mt-6 max-w-xl" />
               </div>
             )}
             <p className="flex items-start gap-2 text-sm text-muted-foreground">

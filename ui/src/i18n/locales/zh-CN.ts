@@ -100,8 +100,8 @@ export const baseChinese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     '添加通道不会发送通知。请设置规则以开始发送。',
   'Go to Rules': '前往规则',
-  'Choose where workflow updates go and when they are sent.':
-    '选择工作流通知的发送目标和触发时机。',
+  'Choose where this server sends workflow updates, and when.':
+    '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
   'Used unless a workspace or workflow has its own rules.':
@@ -2798,8 +2798,17 @@ export const baseChinese = {
   'Developer: also edit DAGs and run any command':
     '开发者：还可编辑 DAG 并运行任意命令',
   'What is sent?': '会发送什么？',
-  "Dagu Console emails alerts to the workspace's owners and admins.":
-    'Dagu Console 会通过电子邮件向工作区的所有者和管理员发送告警。',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
+  'Dagu Cloud alerts': 'Dagu Cloud 告警',
+  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
+    '工作流失败或此服务器宕机时发送邮件通知。服务器宕机时无法自行通知。一台服务器免费。',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
+  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
+    '此服务器宕机时向工作区的所有者和管理员发送邮件。如需同时接收失败工作流的通知，请报告运行状态。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    '工作流失败或此服务器宕机时，向工作区的所有者和管理员发送邮件。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
@@ -2997,10 +3006,6 @@ export const baseChinese = {
   'DAG name cannot contain spaces': 'DAG 名称不能包含空格',
   'Retried {count}×': '已重试 {count} 次',
   'Get an email if this server stops': '在此服务器停止时收到邮件',
-  'Alerts from this server stop if the server goes down.':
-    '此服务器宕机后，它发出的告警也会停止。',
-  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
-    '工作流失败或此服务器宕机时，Dagu Console 会发送邮件通知。一台服务器免费。',
   'Set up for free': '免费设置',
   'Getting started': '快速入门',
   'Run a workflow': '运行一个工作流',

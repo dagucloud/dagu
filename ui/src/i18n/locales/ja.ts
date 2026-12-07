@@ -103,8 +103,8 @@ export const baseJapanese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'チャネルの追加だけでは通知は送信されません。配信を開始するにはルールを設定してください。',
   'Go to Rules': 'ルールへ',
-  'Choose where workflow updates go and when they are sent.':
-    'ワークフローの通知先と通知するタイミングを設定します。',
+  'Choose where this server sends workflow updates, and when.':
+    'このサーバーがワークフローの通知を送る先とタイミングを設定します。',
   'Applies to': '適用範囲',
   'Global defaults': 'グローバルのデフォルト',
   'Used unless a workspace or workflow has its own rules.':
@@ -2907,8 +2907,17 @@ export const baseJapanese = {
   'Developer: also edit DAGs and run any command':
     '開発者: DAG の編集と任意のコマンド実行も可能',
   'What is sent?': '送信される内容',
-  "Dagu Console emails alerts to the workspace's owners and admins.":
-    'ワークスペースのオーナーと管理者にアラートのメールが届きます。',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
+  'Dagu Cloud alerts': 'Dagu Cloud のアラート',
+  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。サーバーの停止はサーバー自身では通知できません。1 台まで無料です。',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
+  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
+    'このサーバーが停止したときにワークスペースのオーナーと管理者へメールを送ります。失敗したワークフローも通知するには実行状況を報告してください。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    'ワークフローが失敗したときや、このサーバーが停止したときに、ワークスペースのオーナーと管理者へメールを送ります。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',
@@ -3114,10 +3123,6 @@ export const baseJapanese = {
   'DAG name cannot contain spaces': 'DAG 名にスペースは使用できません',
   'Retried {count}×': '{count} 回再試行',
   'Get an email if this server stops': 'このサーバーが停止したらメールで通知',
-  'Alerts from this server stop if the server goes down.':
-    'サーバーが停止すると、このサーバーからのアラートも止まります。',
-  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーが停止したときに Dagu Console がメールで通知します。1 台まで無料です。',
   'Set up for free': '無料で設定',
   'Getting started': 'はじめに',
   'Run a workflow': 'ワークフローを実行する',

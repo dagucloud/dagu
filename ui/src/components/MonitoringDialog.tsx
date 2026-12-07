@@ -206,7 +206,7 @@ export function MonitoringDialog({
           </DialogTitle>
           <DialogDescription>
             {ts(
-              "Dagu Console emails alerts to the workspace's owners and admins."
+              "Dagu Cloud emails alerts to the workspace's owners and admins."
             )}
           </DialogDescription>
         </DialogHeader>
