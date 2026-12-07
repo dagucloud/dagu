@@ -449,15 +449,21 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 	assert.Equal(t, 1, holding+waiting, "e-other holds its slot or waits, not both")
 }
 
-// A run queued again before its slot is released, as a retry is, holds the
-// slot and does not also wait: neither on its own project's pages nor in
-// the hidden count of the others. A run of another DAG that shares its run
-// ID waits.
+// A run queued again before its slot is released, as a retry or a resume
+// is, holds the slot and does not also wait: neither on its own project's
+// pages nor in the hidden count of the others. A run of another DAG that
+// shares its run ID waits.
 func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
 	held, other := startOther(t, f)
 	require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, held.DAGRun))
+	resumes, ok := other.(queue.RetryAdmissionStore)
+	require.True(t, ok)
+	_, err := resumes.EnsureRetryAdmission(ctx, "shared", queue.QueuePriorityHigh, held.DAGRun, queue.RetryAdmissionIdentity{
+		ID: "resume", AttemptID: "attempt-2", QueuedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	require.NoError(t, err)
 
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)

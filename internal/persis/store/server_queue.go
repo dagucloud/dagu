@@ -289,10 +289,9 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 // holdsSlot reports whether the item with the given ID, of the project,
 // queues a run that holds a slot, as a retry queued before its slot is
 // released does. The ID of an item queued for a run ends with the run's ID,
-// so only an item whose ID ends with a slot holder's run ID is read, to
-// learn its DAG: a run ID is unique only within its DAG. The item of a
-// retry that resumes a run ends with another ID, so it waits in the count
-// until the slot is released.
+// and that of a retry that resumes a run with a hash. Only an item of a
+// project that holds a slot whose ID ends with a slot holder's run ID or a
+// hash is read, to learn its run: a run ID is unique only within its DAG.
 func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string) bool {
 	runs := l.heldRunIDs[project]
 	if len(runs) == 0 {
@@ -302,7 +301,7 @@ func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string) bool
 	if m == nil {
 		return false
 	}
-	if _, ok := runs[m[4]]; !ok {
+	if _, ok := runs[m[4]]; !ok && !resumeItemSuffix.MatchString(m[4]) {
 		return false
 	}
 	ref, ok := l.store.queuedRun(ctx, queueRecordID(l.name, itemID))
