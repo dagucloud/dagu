@@ -222,6 +222,20 @@ type serviceImpl struct {
 	// error excluded returned. mu guards both.
 	excludedNow []string
 	excludedErr error
+
+	// untrackedAsConflicts makes a pull take every untracked local file
+	// as local work.
+	untrackedAsConflicts bool
+}
+
+// WithUntrackedAsConflicts makes a pull take a local file that the service
+// never tracked, of any kind, as local work: when the remote has other
+// content at its path, the file becomes a conflict instead of being
+// overwritten.
+func WithUntrackedAsConflicts() ServiceOption {
+	return func(s *serviceImpl) {
+		s.untrackedAsConflicts = true
+	}
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
@@ -583,7 +597,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		localChanged := itemState != nil && (itemState.Status == StatusModified || itemState.Status == StatusConflict)
 		// A file or calendar already present that Git Sync never synced
 		// holds local work, so differing content is a conflict.
-		if itemState == nil && (item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
+		if itemState == nil && (s.untrackedAsConflicts || item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
 			localChanged = true
 		}
 		if localChanged {

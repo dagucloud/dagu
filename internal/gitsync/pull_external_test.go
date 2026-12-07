@@ -662,6 +662,40 @@ func TestPullKeepsUntrackedLocalDAG(t *testing.T) {
 	assert.Equal(t, gitsync.StatusUntracked, status.Items["local"].Status)
 }
 
+// With WithUntrackedAsConflicts, a pull keeps a local DAG or Wiki page that
+// the sync never tracked when the remote has other content at its path:
+// the item becomes a conflict.
+func TestPullUntrackedAsConflicts(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "etl.yaml", "steps: [remote]\n", "add workflow")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "wiki/runbook.md", "# Remote\n", "add page")
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	local := map[string]string{
+		filepath.Join(dagsDir, "etl.yaml"):           "steps: [local]\n",
+		filepath.Join(dagsDir, "wiki", "runbook.md"): "# Local\n",
+	}
+	for file, content := range local {
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0750))
+		require.NoError(t, os.WriteFile(file, []byte(content), 0600))
+	}
+	svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"},
+		dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithUntrackedAsConflicts())
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"etl", "wiki/runbook"}, result.Conflicts)
+	for file, content := range local {
+		assert.Equal(t, content, readPullExternalTestFile(t, file))
+	}
+}
+
 func TestPullAfterRacyEdit(t *testing.T) {
 	t.Parallel()
 

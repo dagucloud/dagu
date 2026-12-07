@@ -384,7 +384,9 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 		running.err = errDAGDirMissing
 		return
 	}
-	var opts []gitsync.ServiceOption
+	// A file the project's sync never tracked holds local work, which a
+	// pull makes a conflict rather than overwrite.
+	opts := []gitsync.ServiceOption{gitsync.WithUntrackedAsConflicts()}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {
