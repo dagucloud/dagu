@@ -323,6 +323,39 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.False(t, hidden)
 	})
 
+	// A file read as YAML alone, as one that discovery leaves out or one
+	// that does not build, gives the label the loader reads: past a byte
+	// order mark or an empty leading document, and with a repeated value
+	// read once.
+	t.Run("RawRead", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		files := map[string]string{
+			"sub/bom":   "\ufefflabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
+			"sub/empty": "---\n---\nlabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
+			"repeated": "labels:\n  - workspace: billing\n  - workspace: billing\n" +
+				"timeout_sec: abc\nsteps:\n  - run: echo\n",
+		}
+		for rel, data := range files {
+			path := filepath.Join(in.cfg.Paths.DAGsDir, filepath.FromSlash(rel)+".yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		}
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		for _, rel := range []string{"sub/bom", "sub/empty"} {
+			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
+			assert.Equal(t, "workspace=gone", label, rel)
+			assert.True(t, hidden, rel)
+		}
+		label, _ := unsettled(in.cfg, "repeated")
+		assert.Empty(t, label)
+		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, "repeated.yaml"))
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, "billing", owner)
+	})
+
 	// An install that left no runs, accounts, or workspaces may still have
 	// run v2 with default_workspace_access: none, so its labelled files
 	// are recorded too; a hide-only record changes nothing elsewhere.

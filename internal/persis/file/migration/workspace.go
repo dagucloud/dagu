@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
@@ -390,16 +391,27 @@ type rawDAG struct {
 }
 
 // readRawDAG reads the first document of the DAG file at path as YAML
-// alone. A file that is no YAML says nothing.
+// alone, as the loader finds it. A file that is no YAML says nothing.
 func readRawDAG(path string) rawDAG {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		return rawDAG{}
 	}
-	var doc map[string]any
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+	docs, err := spec.Documents(data)
+	if err != nil {
+		// A later document that does not parse leaves the first one
+		// readable.
+		var doc map[string]any
+		data = yamlutil.ClearEmptyDocumentSeparators(yamlutil.TrimByteOrderMark(data))
+		if yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc) != nil {
+			return rawDAG{}
+		}
+		docs = []map[string]any{doc}
+	}
+	if len(docs) == 0 {
 		return rawDAG{}
 	}
+	doc := docs[0]
 	name, _ := doc["name"].(string)
 	queue, _ := doc["queue"].(string)
 	return rawDAG{label: rawWorkspaceLabel(doc), name: strings.TrimSpace(name), queue: strings.TrimSpace(queue)}
@@ -423,8 +435,13 @@ func rawWorkspaceLabel(doc map[string]any) string {
 			continue
 		}
 		for _, entry := range labels.Entries() {
-			if strings.EqualFold(strings.TrimSpace(entry.Key()), workspaceLabel) {
-				values = append(values, strings.TrimSpace(entry.Value()))
+			if !strings.EqualFold(strings.TrimSpace(entry.Key()), workspaceLabel) {
+				continue
+			}
+			// The loader reads values in lower case, and a value repeated
+			// names one workspace.
+			if value := strings.ToLower(strings.TrimSpace(entry.Value())); !slices.Contains(values, value) {
+				values = append(values, value)
 			}
 		}
 		// As the loader does, labels that are set replace the tags.
