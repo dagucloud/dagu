@@ -1351,7 +1351,7 @@ func (svc *Service) keepConnectedSessions(uri string, id uint64) bool {
 	defer svc.mu.Unlock()
 	watcher, ok := svc.watchers[uri]
 	if !ok || watcher.id != id {
-		// The last subscriber left already; its unsubscribe cancelled us.
+		// The last subscriber unsubscribed and stopped this watcher.
 		return false
 	}
 	// A session joins the server's list when it connects, before it can
