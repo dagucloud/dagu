@@ -3,7 +3,8 @@ name: WinGet
 # Submits the Windows installer of a stable release to microsoft/winget-pkgs,
 # from the manifests in scripts/packaging/windows/winget. The release workflow
 # calls it apart from the jobs that complete a release, so a rejected
-# submission leaves the release whole.
+# submission leaves the release whole. A manual run submits a stable release
+# that the release workflow did not submit.
 on:
   workflow_call:
     inputs:
@@ -18,6 +19,12 @@ on:
       # submitted.
       WINGET_GITHUB_TOKEN:
         required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Stable release tag to submit, such as v2.1.0"
+        required: true
+        type: string
 
 permissions: {}
 
@@ -28,6 +35,8 @@ jobs:
   # and never replaces.
   freeze:
     name: Freeze the WinGet installer
+    # WinGet gets stable releases only, as the release workflow decides.
+    if: ${{ !contains(inputs.tag, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
