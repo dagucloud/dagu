@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
@@ -202,11 +203,27 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 			otherRoots[planKey(resolve(dir))] = true
 		}
 	}
+	// The workspace base configs and the skills lie in the directories of
+	// these names at the top, which the file system may name in any case.
+	reservedNames := []string{workspace.BaseConfigDirName, spec.SkillsDirName}
+	var reserved []os.FileInfo
+	for _, name := range reservedNames {
+		if info, err := os.Stat(filepath.Join(walkRoot, name)); err == nil {
+			reserved = append(reserved, info)
+		}
+	}
 	// skipped reports whether the walk leaves out the directory at rel, in
 	// slash form.
 	skipped := func(rel string) bool {
-		return otherRoots[planKey(filepath.Join(walkRoot, filepath.FromSlash(rel)))] ||
-			strings.EqualFold(rel, workspace.BaseConfigDirName) || strings.EqualFold(rel, spec.SkillsDirName)
+		dir := filepath.Join(walkRoot, filepath.FromSlash(rel))
+		if otherRoots[planKey(dir)] {
+			return true
+		}
+		if !slices.ContainsFunc(reservedNames, func(name string) bool { return strings.EqualFold(rel, name) }) {
+			return false
+		}
+		info, err := os.Stat(dir)
+		return err == nil && slices.ContainsFunc(reserved, func(r os.FileInfo) bool { return os.SameFile(info, r) })
 	}
 	// linked returns the file the link at path leads to, when that file
 	// lies in the directory where the walk would record it.
@@ -349,14 +366,20 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			if raw.label == "" {
 				continue
 			}
+			// A name the loader rejects, as one with a path separator,
+			// keys no state; the file's name does, as when it has none.
+			name := raw.name
+			if ir.ValidateDAGName(name) != nil {
+				name = ""
+			}
 			scanned := scannedDAG{
-				name: cmp.Or(raw.name, fileName), fileName: fileName, path: path,
+				name: cmp.Or(name, fileName), fileName: fileName, path: path,
 				queue: raw.queue, label: raw.label,
 			}
 			// As the loader does, a valid label value names the workspace
 			// of exactly that value.
-			name := strings.TrimPrefix(raw.label, workspaceLabel+"=")
-			if i := slices.Index(workspaces, name); i >= 0 && workspace.ValidateName(name) == nil {
+			ws := strings.TrimPrefix(raw.label, workspaceLabel+"=")
+			if i := slices.Index(workspaces, ws); i >= 0 && workspace.ValidateName(ws) == nil {
 				scanned.workspace = workspaces[i]
 			}
 			dags = append(dags, scanned)

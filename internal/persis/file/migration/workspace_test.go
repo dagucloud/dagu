@@ -216,6 +216,20 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	assert.Equal(t, before, in.requireMigrated(t))
 }
 
+// A file that does not build moves no state by a name the loader rejects,
+// as one that leads out of the run directory of its name.
+func TestRunIgnoresInvalidRawName(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	require.NoError(t, os.WriteFile(filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml"), []byte(
+		"name: ../cleanup\nlabels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir,
+		"projects/default/runs/cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
+}
+
 // A DAG whose workspace label names no workspace is recorded: on an install
 // with workspaces, so that it does not load; on an install without any, so
 // that it loads hidden from fallback-only users.
@@ -382,6 +396,26 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
 		require.NoError(t, err)
 		assert.Empty(t, owner)
+	})
+
+	// Only the directory that holds the workspace base configs is no DAG
+	// directory; another of its name in other case is one where the file
+	// system tells case apart.
+	t.Run("ReservedDirCase", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		path := filepath.Join(in.cfg.Paths.DAGsDir, "Workspaces", "ops.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: gone\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hidden := unsettled(in.cfg, filepath.Join("Workspaces", "ops"))
+		if _, err := os.Stat(filepath.Join(in.cfg.Paths.DAGsDir, "workspaces")); err == nil {
+			assert.Empty(t, label, "the base config directory in other case")
+		} else {
+			assert.Equal(t, "workspace=gone", label)
+			assert.True(t, hidden)
+		}
 	})
 
 	// An install that left no runs, accounts, or workspaces may still have
