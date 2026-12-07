@@ -1775,21 +1775,25 @@ func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed when Stop returns")
 }
 
-// Stop cuts short the refresh in progress rather than waiting for it to
-// load every DAG, so a reader stopped before its context ends stops at
-// once.
+// Stop cuts short the refresh in progress: it ends the DAG load under way
+// and loads no other DAG, so a reader stopped before its context ends
+// stops at once.
 func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	dir := t.TempDir()
-	store := &blockingCatalogStore{Store: NewStore(dir, WithSkipExamples(true)), listing: make(chan struct{}, 1)}
+	writeDAGFile(t, dir, "extract.yaml", "extract")
+	writeDAGFile(t, dir, "load.yaml", "load")
+	store := &holdingMetadataStore{Store: NewStore(dir, WithSkipExamples(true)), loading: make(chan struct{}, 1)}
 	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
 	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
+	store.hold.Store(true)
 	go er.Start(t.Context())
 
-	// An overflow makes the reader refresh at once.
+	// An overflow makes the reader refresh at once. The DAG files are too
+	// new for the refresh to reuse what Init loaded.
 	watcher.errors <- fsnotify.ErrEventOverflow
-	<-store.listing
+	<-store.loading
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); er.Stop() }()
 	select {
@@ -1797,22 +1801,29 @@ func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop waited for the refresh in progress to end")
 	}
+	assert.Equal(t, int32(1), store.held.Load(), "a DAG was loaded after Stop")
 }
 
-// blockingCatalogStore holds each listing of its DAGs until the context of
-// the listing ends.
-type blockingCatalogStore struct {
+// holdingMetadataStore, once hold is set, holds each load of DAG metadata
+// until the context of the load ends, and counts the loads it held.
+type holdingMetadataStore struct {
 	*Store
-	listing chan struct{}
+	hold    atomic.Bool
+	held    atomic.Int32
+	loading chan struct{}
 }
 
-func (s *blockingCatalogStore) Catalog(ctx context.Context) (persis.DAGCatalog, error) {
+func (s *holdingMetadataStore) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
+	if !s.hold.Load() {
+		return s.Store.GetMetadata(ctx, id)
+	}
+	s.held.Add(1)
 	select {
-	case s.listing <- struct{}{}:
+	case s.loading <- struct{}{}:
 	default:
 	}
 	<-ctx.Done()
-	return persis.DAGCatalog{}, ctx.Err()
+	return nil, ctx.Err()
 }
 
 // A reader stopped without being started closes its watcher at once.

@@ -842,8 +842,16 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 			}
 			load.stamp = dagFileStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
 		}
+		// A canceled load, as when the reader stops, loads no more DAGs.
+		if err := ctx.Err(); err != nil {
+			return registryState{}, err
+		}
 		dag, err := er.dagRepository.GetMetadata(ctx, locator)
 		if err != nil {
+			// A load that the end of ctx cut short says nothing of the DAG.
+			if ctx.Err() != nil {
+				return registryState{}, ctx.Err()
+			}
 			issues = append(issues, fmt.Sprintf("reading %s failed: %s", key, err))
 			continue
 		}
