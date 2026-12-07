@@ -3027,7 +3027,6 @@ export const baseChinese = {
     '用 YAML 定义步骤，每个步骤运行一条命令。',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
-  'Add a notification channel': '添加通知频道',
   'Connect an account': '连接账户',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
@@ -3036,17 +3035,24 @@ export const baseChinese = {
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '内置示例模拟一个不稳定的 API 调用：第一次失败，自动重试后成功。',
   'Open the sample': '打开示例',
-  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
-    '添加 cron 计划，例如 schedule: "0 9 * * *"，调度器会按时启动工作流。',
-  'Dagu Cloud: watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Dagu Cloud：从外部监控此服务器，在其宕机或工作流失败时通知你。一台服务器免费。',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
-    '通知渠道：此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook，无需 Dagu Cloud。',
-  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
-    '本地 MCP：能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。免费。',
-  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
-    '远程 MCP：任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 连接，无需开放端口。需要付费计划或试用。',
-  'Local MCP with an API key': '使用 API 密钥的本地 MCP',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': '通知渠道',
+  'Local MCP': '本地 MCP',
+  'Free for one server': '一台服务器免费',
+  'Paid plan or trial': '付费计划或试用',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    '能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    '任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 以 OAuth 连接。无需开放端口或公网 IP。',
+  'Create an API key': '创建 API 密钥',
+  'Set up remote MCP': '设置远程 MCP',
+  'Create a workflow': '创建工作流',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    '在工作流的 YAML 中添加 cron 计划，调度器会按时启动它。',
   'Could not change remote MCP.': '无法更改远程 MCP。',
   'Remote MCP status unavailable': '无法获取远程 MCP 状态',
   Access: '访问',

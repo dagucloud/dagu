@@ -3112,7 +3112,6 @@ export const baseEnglish = {
     'Define steps in YAML. Each step runs a command.',
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
-  'Add a notification channel': 'Add a notification channel',
   'Connect an account': 'Connect an account',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
@@ -3121,17 +3120,24 @@ export const baseEnglish = {
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.',
   'Open the sample': 'Open the sample',
-  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
-    'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.',
-  'Dagu Cloud: watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Dagu Cloud: watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
-    'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.',
-  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
-    'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.',
-  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
-    'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.',
-  'Local MCP with an API key': 'Local MCP with an API key',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': 'Notification channel',
+  'Local MCP': 'Local MCP',
+  'Free for one server': 'Free for one server',
+  'Paid plan or trial': 'Paid plan or trial',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'Watches this server from outside: alerts when it goes down or a workflow fails.',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    'Clients that can reach this server, such as Claude Code, connect with an API key.',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
+  'Create an API key': 'Create an API key',
+  'Set up remote MCP': 'Set up remote MCP',
+  'Create a workflow': 'Create a workflow',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.",
   'Could not change remote MCP.': 'Could not change remote MCP.',
   'Remote MCP status unavailable': 'Remote MCP status unavailable',
   Access: 'Access',

@@ -3145,7 +3145,6 @@ export const baseJapanese = {
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
-  'Add a notification channel': '通知チャネルを追加',
   'Connect an account': 'アカウントを接続',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
@@ -3154,17 +3153,24 @@ export const baseJapanese = {
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
   'Open the sample': 'サンプルを開く',
-  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
-    'schedule: "0 9 * * *" のような cron スケジュールを追加すると、スケジューラーが時刻どおりにワークフローを開始します。',
-  'Dagu Cloud: watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Dagu Cloud: このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。1 台まで無料です。',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
-    '通知チャネル: このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。Dagu Cloud は不要です。',
-  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
-    'ローカル MCP: Claude Code など、このサーバーに届くクライアントが API キーで接続します。無料です。',
-  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
-    'リモート MCP: ChatGPT などどこにあるクライアントも、ポートを開けずに Dagu Cloud 経由で接続します。有料プランまたはトライアルが必要です。',
-  'Local MCP with an API key': 'API キーでローカル MCP',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': '通知チャネル',
+  'Local MCP': 'ローカル MCP',
+  'Free for one server': '1 台まで無料',
+  'Paid plan or trial': '有料プランまたはトライアル',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    'Claude Code など、このサーバーに届くクライアントが API キーで接続します。',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'ChatGPT などどこにあるクライアントも、Dagu Cloud 経由で OAuth で接続します。ポートの開放もパブリック IP も不要です。',
+  'Create an API key': 'API キーを作成',
+  'Set up remote MCP': 'リモート MCP を設定',
+  'Create a workflow': 'ワークフローを作成',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    'ワークフローの YAML に cron スケジュールを追加すると、スケジューラーが時刻どおりに起動します。',
   'Could not change remote MCP.': 'リモート MCP を変更できませんでした。',
   'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',
   Access: 'アクセス',

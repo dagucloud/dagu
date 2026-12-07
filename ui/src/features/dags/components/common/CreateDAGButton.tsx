@@ -20,9 +20,10 @@ import { I18nText } from '@/i18n/I18nText';
 
 /**
  * CreateDAGButton displays a button that opens a prompt to create a new DAG
- * and redirects to the DAG specification page after creation
+ * and redirects to the DAG specification page after creation. A label
+ * replaces the default "New" text.
  */
-function CreateDAGButton() {
+function CreateDAGButton({ label }: { label?: string } = {}) {
   const appBarContext = React.useContext(AppBarContext);
   const canWrite = useCanWrite();
   const client = useClient();
@@ -83,10 +84,16 @@ function CreateDAGButton() {
 
   return (
     <>
-      <I18nProps><Button aria-label="Create new DAG" variant="primary" onClick={() => setIsOpen(true)}>
-        <Plus className="h-4 w-4" />
-        <I18nText text={"New"} />
-      </Button></I18nProps>
+      {label ? (
+        <Button variant="primary" onClick={() => setIsOpen(true)}>
+          <I18nText text={label} />
+        </Button>
+      ) : (
+        <I18nProps><Button aria-label="Create new DAG" variant="primary" onClick={() => setIsOpen(true)}>
+          <Plus className="h-4 w-4" />
+          <I18nText text={"New"} />
+        </Button></I18nProps>
+      )}
 
       <DAGNameInputModal
         isOpen={isOpen}

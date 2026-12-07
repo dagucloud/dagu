@@ -41,67 +41,130 @@ function renderChecklist(
   return { onDismiss };
 }
 
-function stepItem(title: string): HTMLElement {
-  return screen.getByText(title).closest('li')!;
+// Picks a step in the list, and returns the panel that shows it.
+function pick(title: string): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: title }));
+  return screen.getByRole('region', { name: title });
 }
 
 describe('GettingStartedChecklist', () => {
-  it('links the account step to the workspace connections', () => {
-    renderChecklist([{ id: 'account', done: false, workspace: 'ops' }]);
-
-    expect(
-      within(stepItem('Connect an account')).getByRole('link', {
-        name: 'Open Connections',
-      })
-    ).toHaveAttribute('href', '/connections?workspace=ops');
-  });
-
-  it('offers an action for each step left', () => {
-    renderChecklist();
+  it('opens on the first step left', () => {
+    renderChecklist([
+      { id: 'run', done: true, exampleFile: 'example-06-retry-on-failure' },
+      { id: 'create', done: false },
+      { id: 'schedule', done: false },
+    ]);
 
     const checklist = screen.getByRole('region', { name: 'Getting started' });
-    expect(checklist).toHaveTextContent('0 of 5 done');
-    expect(within(checklist).getAllByRole('listitem')).toHaveLength(5);
+    expect(checklist).toHaveTextContent('1 of 3 done');
     expect(
-      within(stepItem('Run a workflow')).getByRole('link', {
+      screen.getByRole('button', { name: 'Run a workflow (Done)' })
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Create your own workflow' })
+    ).toHaveAttribute('aria-current', 'step');
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Create your own workflow' })
+      ).getByRole('button', { name: 'Create a workflow' })
+    ).toBeVisible();
+  });
+
+  it('shows the action of the step picked', () => {
+    renderChecklist();
+
+    expect(
+      within(pick('Run a workflow')).getByRole('link', {
         name: 'Open the sample',
       })
     ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
+    const schedule = pick('Put a workflow on a schedule');
+    expect(schedule).toHaveTextContent('schedule: "0 9 * * *"');
     expect(
-      within(stepItem('Create your own workflow')).getByRole('button', {
-        name: 'Create new DAG',
-      })
-    ).toBeVisible();
-    expect(
-      within(stepItem('Put a workflow on a schedule')).getByRole('link', {
-        name: 'Scheduling guide',
-      })
+      within(schedule).getByRole('link', { name: 'Scheduling guide' })
     ).toHaveAttribute(
       'href',
       'https://docs.dagu.sh/writing-workflows/scheduling'
     );
-    const alertItem = stepItem('Get alerted when something fails');
-    // Each action says what it gives, so the two are told apart.
-    expect(alertItem).toHaveTextContent(
-      'Dagu Cloud: watches this server from outside'
-    );
-    expect(alertItem).toHaveTextContent(
-      'Notification channel: this server sends failures to Slack'
-    );
-    const alert = within(alertItem);
+  });
+
+  // Each option keeps what it does and what it costs beside its action, so
+  // the two are told apart without reading line order.
+  it.each([
+    [
+      'Get alerted when something fails',
+      [
+        [
+          'Dagu Cloud',
+          'Free for one server',
+          'from outside',
+          'Connect to Dagu Cloud',
+          '/settings#monitoring',
+        ],
+        [
+          'Notification channel',
+          'Free',
+          'This server posts failures',
+          'Add channel',
+          '/notification-channels',
+        ],
+      ],
+    ],
+    [
+      'Connect an MCP client',
+      [
+        [
+          'Local MCP',
+          'Free',
+          'with an API key',
+          'Create an API key',
+          '/api-keys',
+        ],
+        [
+          'Remote MCP',
+          'Paid plan or trial',
+          'No open port or public IP',
+          'Set up remote MCP',
+          '/settings#remote-access',
+        ],
+      ],
+    ],
+  ])('offers the options of %s side by side', (title, options) => {
+    renderChecklist();
+
+    const panel = pick(title);
+    for (const [name, price, detail, action, href] of options) {
+      const option = within(panel).getByRole('group', { name });
+      expect(option).toHaveTextContent(price);
+      expect(option).toHaveTextContent(detail);
+      expect(
+        within(option).getByRole('link', { name: action })
+      ).toHaveAttribute('href', href);
+    }
+  });
+
+  it('offers only the options the user may take', () => {
+    renderChecklist([
+      { id: 'alert', done: false, canConnect: false, canAddChannel: true },
+    ]);
+
+    const panel = screen.getByRole('region', {
+      name: 'Get alerted when something fails',
+    });
     expect(
-      alert.getByRole('link', { name: 'Connect to Dagu Cloud' })
-    ).toHaveAttribute('href', '/settings#monitoring');
+      within(panel).queryByRole('group', { name: 'Dagu Cloud' })
+    ).not.toBeInTheDocument();
     expect(
-      alert.getByRole('link', { name: 'Add a notification channel' })
-    ).toHaveAttribute('href', '/notification-channels');
-    const ai = within(stepItem('Connect an MCP client'));
+      within(panel).getByRole('group', { name: 'Notification channel' })
+    ).toBeVisible();
+  });
+
+  it('links the account step to the workspace connections', () => {
+    renderChecklist([{ id: 'account', done: false, workspace: 'ops' }]);
+
     expect(
-      ai.getByRole('link', { name: 'Remote MCP through Dagu Cloud' })
-    ).toHaveAttribute('href', '/settings#remote-access');
-    expect(
-      ai.getByRole('link', { name: 'Local MCP with an API key' })
-    ).toHaveAttribute('href', '/api-keys');
+      screen.getByRole('link', { name: 'Open Connections' })
+    ).toHaveAttribute('href', '/connections?workspace=ops');
   });
 
   it('points at the Workflows page without the sample', () => {
@@ -110,34 +173,6 @@ describe('GettingStartedChecklist', () => {
     expect(
       screen.getByRole('link', { name: 'Open Workflows' })
     ).toHaveAttribute('href', '/dags');
-  });
-
-  it('shrinks a done step to its title', () => {
-    renderChecklist([
-      { id: 'run', done: true, exampleFile: 'example-06-retry-on-failure' },
-      { id: 'create', done: false },
-    ]);
-
-    expect(screen.getByText('1 of 2 done')).toBeVisible();
-    const done = stepItem('Run a workflow');
-    expect(done).toHaveTextContent('Run a workflow (Done)');
-    expect(within(done).queryByRole('link')).not.toBeInTheDocument();
-  });
-
-  it('offers only the alert actions the user may take', () => {
-    renderChecklist([
-      { id: 'alert', done: false, canConnect: false, canAddChannel: true },
-    ]);
-
-    expect(
-      screen.queryByRole('link', { name: 'Connect to Dagu Cloud' })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('link', { name: 'Add a notification channel' })
-    ).toBeVisible();
-    expect(stepItem('Get alerted when something fails')).not.toHaveTextContent(
-      'Dagu Cloud:'
-    );
   });
 
   it('dismisses', () => {
