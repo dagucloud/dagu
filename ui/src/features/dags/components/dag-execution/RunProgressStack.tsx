@@ -150,6 +150,8 @@ function RunProgressCard({
     },
     enabled: true,
     pollIntervalMs: 2000,
+    // Cards of several projects each hold a stream; an ended run frees it.
+    stopWhenDone: true,
   });
 
   React.useEffect(() => {

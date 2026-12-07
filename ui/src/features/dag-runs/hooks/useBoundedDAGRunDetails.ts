@@ -25,6 +25,8 @@ type UseBoundedDAGRunDetailsOptions = {
   target: DAGRunDetailsRequestTarget | null;
   enabled?: boolean;
   pollIntervalMs?: number;
+  /** Ends the live stream once the run ends; a later retry goes unseen. */
+  stopWhenDone?: boolean;
 };
 
 type UseBoundedDAGRunDetailsResult = {
@@ -59,6 +61,7 @@ export function useBoundedDAGRunDetails({
   target: requested,
   enabled = true,
   pollIntervalMs = 0,
+  stopWhenDone = false,
 }: UseBoundedDAGRunDetailsOptions): UseBoundedDAGRunDetailsResult {
   const project = useRequestProject();
   const target = useMemo(
@@ -68,22 +71,23 @@ export function useBoundedDAGRunDetails({
   const isSubDAGRunTarget = Boolean(
     target?.subDAGRunId && target?.parentName && target?.parentDAGRunId
   );
+  const [data, setData] = useState<DAGRunDetails | null>(null);
+  const live = enabled && (!stopWhenDone || shouldKeepPolling(data));
   const dagRunSSE = useDAGRunSSE(
     target?.name ?? '',
     target?.dagRunId ?? '',
-    enabled && target != null && !isSubDAGRunTarget,
+    live && target != null && !isSubDAGRunTarget,
     target?.remoteNode
   );
   const subDAGRunSSE = useSubDAGRunSSE(
     target?.parentName ?? '',
     target?.parentDAGRunId ?? '',
     target?.subDAGRunId ?? '',
-    enabled && target != null && isSubDAGRunTarget,
+    live && target != null && isSubDAGRunTarget,
     target?.remoteNode
   );
   const sseState = isSubDAGRunTarget ? subDAGRunSSE : dagRunSSE;
 
-  const [data, setData] = useState<DAGRunDetails | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
