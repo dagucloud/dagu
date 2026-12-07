@@ -106,7 +106,8 @@ function queueRefreshToken(
     name: queue.name,
     queuedCount: queue.queuedCount,
     running: (queue.running ?? []).map(
-      (dagRun) => `${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
+      (dagRun) =>
+        `${dagRun.project ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
     ),
   });
 }
