@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
@@ -34,6 +35,10 @@ type queueReadIndex struct {
 	Projects     []string `json:"projects,omitempty"`
 	HighProjects []int    `json:"highProjects,omitempty"`
 	LowProjects  []int    `json:"lowProjects,omitempty"`
+	// In such a store, Runs gives by item ID the run of each entry of a
+	// known project whose ID does not end with its run's ID, as that of an
+	// item that resumes a run does.
+	Runs map[string]ir.DAGRunRef `json:"runs,omitempty"`
 	// ProjectsRecorded reports that the index gives the project of every
 	// entry. A store that keeps one project's items leaves it unset.
 	ProjectsRecorded bool `json:"projectsRecorded,omitempty"`
@@ -89,18 +94,18 @@ func (idx *queueReadIndex) touch() {
 	idx.Revision = now
 }
 
-// append adds the item of the project with the given ID, "" for the
-// default project.
-func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string) bool {
-	return idx.add(priority, itemID, project, true)
+// append adds the item that queues the run of the project with the given
+// ID, "" for the default project.
+func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef) bool {
+	return idx.add(priority, itemID, project, dagRun, true)
 }
 
 // appendUnattributed adds an item whose project is not known.
 func (idx *queueReadIndex) appendUnattributed(priority queue.QueuePriority, itemID string) bool {
-	return idx.add(priority, itemID, "", false)
+	return idx.add(priority, itemID, "", ir.DAGRunRef{}, false)
 }
 
-func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project string, known bool) bool {
+func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef, known bool) bool {
 	itemID = normalizeQueueItemID(itemID)
 	if itemID == "" {
 		return false
@@ -119,8 +124,23 @@ func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project str
 	default:
 		return false
 	}
+	if idx.ProjectsRecorded && known {
+		idx.recordRun(itemID, dagRun)
+	}
 	idx.touch()
 	return true
+}
+
+// recordRun keeps the run that the item queues when the item's ID does not
+// end with the run's ID.
+func (idx *queueReadIndex) recordRun(itemID string, dagRun ir.DAGRunRef) {
+	if strings.HasSuffix(itemID, "_"+dagRun.ID) {
+		return
+	}
+	if idx.Runs == nil {
+		idx.Runs = make(map[string]ir.DAGRunRef)
+	}
+	idx.Runs[itemID] = dagRun
 }
 
 // hasEntry reports whether the sorted entries hold entry.
@@ -179,9 +199,11 @@ func (idx *queueReadIndex) projectAt(offset int) (string, bool) {
 }
 
 // attribute records the project of the item, "" for the default project,
-// when the index holds the item and does not know its project.
-func (idx *queueReadIndex) attribute(itemID, project string) bool {
-	entry := queueIndexEntryName(normalizeQueueItemID(itemID))
+// and the run it queues, when the index holds the item and does not know
+// its project.
+func (idx *queueReadIndex) attribute(itemID, project string, dagRun ir.DAGRunRef) bool {
+	itemID = normalizeQueueItemID(itemID)
+	entry := queueIndexEntryName(itemID)
 	for _, side := range []struct {
 		entries []string
 		refs    []int
@@ -192,6 +214,7 @@ func (idx *queueReadIndex) attribute(itemID, project string) bool {
 				return false
 			}
 			side.refs[pos] = idx.projectRef(project)
+			idx.recordRun(itemID, dagRun)
 			return true
 		}
 	}
@@ -227,6 +250,7 @@ func (idx *queueReadIndex) removeItemID(itemID string) bool {
 		removed = true
 	}
 	if removed {
+		delete(idx.Runs, itemID)
 		idx.touch()
 	}
 	return removed
@@ -432,15 +456,15 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		}
 		priority := queuePriorityFromItemID(itemID)
 		if !s.projects {
-			idx.append(priority, itemID, "")
+			idx.append(priority, itemID, "", ir.DAGRunRef{})
 			continue
 		}
 		// An item that cannot be read or decoded now stays in line, its
 		// project left for a reader to learn.
-		switch project, known, gone := s.itemProject(ctx, id); {
+		switch owner, known, gone := s.itemOwner(ctx, id); {
 		case gone:
 		case known:
-			idx.append(priority, itemID, project)
+			idx.append(priority, itemID, owner.project, owner.dagRun)
 		default:
 			idx.appendUnattributed(priority, itemID)
 		}
@@ -449,23 +473,23 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 	return idx, nil
 }
 
-// itemProject returns the ID of the project whose run the record queues,
+// itemOwner returns the run that the record queues and its project,
 // whether that is known, and whether the record is gone. A record that
-// cannot be read or decoded leaves its project unknown: its run may be any
+// cannot be read or decoded leaves its run unknown: it may be any
 // project's.
-func (s *QueueStore) itemProject(ctx context.Context, recordID string) (project string, known, gone bool) {
+func (s *QueueStore) itemOwner(ctx context.Context, recordID string) (owner projectRun, known, gone bool) {
 	rec, err := s.col.Get(ctx, recordID)
 	if errors.Is(err, persis.ErrNotFound) {
-		return "", false, true
+		return projectRun{}, false, true
 	}
 	if err != nil {
-		return "", false, false
+		return projectRun{}, false, false
 	}
 	item, err := queueItemFromRecord(rec)
 	if err != nil || item.dataErr != nil {
-		return "", false, false
+		return projectRun{}, false, false
 	}
-	return item.project, true, false
+	return projectRun{project: item.project, dagRun: item.dagRun}, true, false
 }
 
 func (s *QueueStore) saveQueueIndexLocked(
@@ -592,22 +616,22 @@ func (s *QueueStore) queueIndexRecordVersion(ctx context.Context, name string) (
 	return collectionRecordVersion(ctx, s.col, queueIndexRecordID(name))
 }
 
-func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID, project string) {
+func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef) {
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(priority, itemID, project)
+		return idx.append(priority, itemID, project, dagRun)
 	}); err != nil {
 		s.invalidateQueueIndexLocked(ctx, name)
 	}
 }
 
 // attributeQueueIndexItemsLocked records in the named queue's index the
-// projects of items, by item ID, that it did not know. A failure leaves
-// them for a later read to learn again.
-func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, projects map[string]string) {
+// runs and projects of items, by item ID, whose projects it did not know.
+// A failure leaves them for a later read to learn again.
+func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]projectRun) {
 	_ = s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 		changed := false
-		for itemID, project := range projects {
-			if idx.attribute(itemID, project) {
+		for itemID, owner := range owners {
+			if idx.attribute(itemID, owner.project, owner.dagRun) {
 				changed = true
 			}
 		}

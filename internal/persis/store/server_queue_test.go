@@ -494,6 +494,48 @@ func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	assert.Equal(t, 2, line.Hidden(), "c-default and report's run wait")
 }
 
+// The line tells a resume of another project's slot holder from a resume
+// of a run that waits by the queue's index, without reading either item,
+// whether the index was written as the runs were queued or rebuilt.
+func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	held, other := startOther(t, f)
+	resumes, ok := other.(queue.RetryAdmissionStore)
+	require.True(t, ok)
+	for _, run := range []ir.DAGRunRef{held.DAGRun, ir.NewDAGRunRef("etl", "g-other")} {
+		_, err := resumes.EnsureRetryAdmission(ctx, "shared", queue.QueuePriorityHigh, run, queue.RetryAdmissionIdentity{
+			ID: "resume-" + run.ID, AttemptID: "attempt-2", QueuedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		require.NoError(t, err)
+	}
+	var index *persis.Record
+	for _, id := range f.col.reset() {
+		if strings.HasSuffix(id, ".queue-index") {
+			rec, err := f.col.Collection.Get(ctx, id)
+			require.NoError(t, err)
+			index = rec
+		}
+	}
+	require.NotNil(t, index)
+	// readLine reads the line and returns the IDs of the records it read.
+	readLine := func() []string {
+		line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+		require.NoError(t, err)
+		assert.Equal(t, 2, line.Hidden(), "c-default and g-other wait; e-other holds its slot")
+		return f.col.reset()
+	}
+
+	for _, id := range readLine() {
+		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
+	}
+	require.NoError(t, f.col.Collection.CompareAndDelete(ctx, index))
+	readLine()
+	for _, id := range readLine() {
+		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
+	}
+}
+
 // A page that reads the line again, after a run left the queue, keeps the
 // hidden count the line was read with. A slot holder released and queued
 // again since then still holds its slot in the line, so it does not also

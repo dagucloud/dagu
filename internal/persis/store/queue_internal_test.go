@@ -227,11 +227,11 @@ func TestQueueIndexRefusesHeldItem(t *testing.T) {
 	high := newQueueItemID(queue.QueuePriorityHigh, "run-1", at)
 	low := newQueueItemID(queue.QueuePriorityLow, "run-2", at)
 	idx := newQueueReadIndex()
-	require.True(t, idx.append(queue.QueuePriorityLow, low, ""))
-	require.True(t, idx.append(queue.QueuePriorityHigh, high, ""))
+	require.True(t, idx.append(queue.QueuePriorityLow, low, "", ir.NewDAGRunRef("etl", "run-2")))
+	require.True(t, idx.append(queue.QueuePriorityHigh, high, "", ir.NewDAGRunRef("etl", "run-1")))
 
-	assert.False(t, idx.append(queue.QueuePriorityHigh, high, "p1"))
-	assert.False(t, idx.append(queue.QueuePriorityLow, high, ""))
+	assert.False(t, idx.append(queue.QueuePriorityHigh, high, "p1", ir.NewDAGRunRef("etl", "run-1")))
+	assert.False(t, idx.append(queue.QueuePriorityLow, high, "", ir.NewDAGRunRef("etl", "run-1")))
 	assert.False(t, idx.appendUnattributed(queue.QueuePriorityLow, low+".json"))
 	assert.Equal(t, 2, idx.total())
 }

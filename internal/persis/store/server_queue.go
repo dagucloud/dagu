@@ -187,13 +187,13 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 	}
 	line.admitted = admitted
 	line.starting = make(map[string]struct{}, len(admitted))
-	line.holders = make(map[admittedRef]struct{}, len(admitted))
+	line.holders = make(map[projectRun]struct{}, len(admitted))
 	line.heldRunIDs = make(map[string]map[string]struct{})
 	for _, run := range admitted {
 		if run.ItemID != "" {
 			line.starting[run.ItemID] = struct{}{}
 		}
-		line.holders[admittedRef{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
+		line.holders[projectRun{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
 		if line.heldRunIDs[run.ProjectID] == nil {
 			line.heldRunIDs[run.ProjectID] = make(map[string]struct{})
 		}
@@ -204,8 +204,8 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 	return line, nil
 }
 
-// admittedRef names a run that holds a slot: its project and its dag-run.
-type admittedRef struct {
+// projectRun names a run: its project and its dag-run.
+type projectRun struct {
 	project string
 	dagRun  ir.DAGRunRef
 }
@@ -219,7 +219,7 @@ type sharedLine struct {
 	admitted []queue.AdmittedRun
 	// starting holds the items of the admitted runs, and holders the runs.
 	starting map[string]struct{}
-	holders  map[admittedRef]struct{}
+	holders  map[projectRun]struct{}
 	index    *queueReadIndex
 	// heldRunIDs holds the admitted runs' IDs by project, which pick out
 	// the items of other projects that may queue a run holding a slot.
@@ -248,10 +248,10 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 
 // walk returns the index offsets of the visible projects' waiting items in
 // idx, and how many of the other projects' runs wait. It records in the
-// index the projects it learns of items whose project the index did not
-// know, so later reads need not read those items.
+// index the runs and projects it learns of items whose project the index
+// did not know, so later reads need not read those items.
 func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int) {
-	learned := make(map[string]string)
+	learned := make(map[string]projectRun)
 	defer func() {
 		if len(learned) > 0 {
 			l.store.mu.Lock()
@@ -265,18 +265,20 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 			continue
 		}
 		project, known := idx.projectAt(pos)
+		run, runKnown := idx.Runs[id]
 		if !known {
-			var gone bool
-			if project, known, gone = l.store.itemProject(ctx, queueRecordID(l.name, id)); gone {
+			owner, learnedOwner, gone := l.store.itemOwner(ctx, queueRecordID(l.name, id))
+			if gone {
 				continue
 			}
-			if known {
-				learned[id] = project
+			if learnedOwner {
+				learned[id] = owner
+				project, known, run, runKnown = owner.project, true, owner.dagRun, true
 			}
 		}
 		// A run whose project cannot be learned is counted, unnamed.
 		if !known || !l.visible(project) {
-			if !known || !l.holdsSlot(ctx, project, id) {
+			if !known || !l.holdsSlot(ctx, project, id, run, runKnown) {
 				hidden++
 			}
 			continue
@@ -288,27 +290,28 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 
 // holdsSlot reports whether the item with the given ID, of the project,
 // queues a run that holds a slot, as a retry queued before its slot is
-// released does. The ID of an item queued for a run ends with the run's ID,
-// and that of a retry that resumes a run with a hash. Only an item of a
-// project that holds a slot whose ID ends with a slot holder's run ID or a
-// hash is read, to learn its run: a run ID is unique only within its DAG.
-func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string) bool {
+// released does. run is the run the item queues when runKnown. Otherwise
+// the item's ID ends with its run's ID, and only an item of a project that
+// holds a slot whose ID ends with a slot holder's run ID is read, to learn
+// its run: a run ID is unique only within its DAG.
+func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string, run ir.DAGRunRef, runKnown bool) bool {
 	runs := l.heldRunIDs[project]
 	if len(runs) == 0 {
 		return false
 	}
-	m := queueItemIDPattern.FindStringSubmatch(itemID)
-	if m == nil {
-		return false
+	if !runKnown {
+		m := queueItemIDPattern.FindStringSubmatch(itemID)
+		if m == nil {
+			return false
+		}
+		if _, ok := runs[m[4]]; !ok {
+			return false
+		}
+		if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, itemID)); !runKnown {
+			return false
+		}
 	}
-	if _, ok := runs[m[4]]; !ok && !resumeItemSuffix.MatchString(m[4]) {
-		return false
-	}
-	ref, ok := l.store.queuedRun(ctx, queueRecordID(l.name, itemID))
-	if !ok {
-		return false
-	}
-	_, held := l.holders[admittedRef{project: project, dagRun: ref}]
+	_, held := l.holders[projectRun{project: project, dagRun: run}]
 	return held
 }
 
@@ -428,7 +431,7 @@ func (l *sharedLine) lists(item queue.QueuedItemData) bool {
 	if !ok || !l.visible(p.ProjectID()) {
 		return false
 	}
-	_, held := l.holders[admittedRef{project: p.ProjectID(), dagRun: *ref}]
+	_, held := l.holders[projectRun{project: p.ProjectID(), dagRun: *ref}]
 	return !held
 }
 
@@ -834,6 +837,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 	type indexed struct {
 		priority queue.QueuePriority
 		id       string
+		dagRun   ir.DAGRunRef
 	}
 	var copies []indexed
 	var err error
@@ -849,7 +853,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 			break
 		}
 		moved = append(moved, item.id)
-		copies = append(copies, indexed{priority: item.priority, id: id})
+		copies = append(copies, indexed{priority: item.priority, id: id, dagRun: item.dagRun})
 	}
 	// Another process may publish an index it built before the copies
 	// existed; adding them to the index read now, in one write, keeps them
@@ -859,7 +863,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 		indexErr := to.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 			changed := false
 			for _, c := range copies {
-				changed = idx.append(c.priority, c.id, project) || changed
+				changed = idx.append(c.priority, c.id, project, c.dagRun) || changed
 			}
 			return changed
 		})

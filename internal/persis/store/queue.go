@@ -78,7 +78,7 @@ func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.Qu
 	if err != nil {
 		return err
 	}
-	s.addQueueIndexItemLocked(ctx, name, priority, itemID, project)
+	s.addQueueIndexItemLocked(ctx, name, priority, itemID, project, dagRun)
 	return nil
 }
 
@@ -132,7 +132,7 @@ func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, prio
 	}
 	// Reconcile the index even when a previous publisher stopped after Create.
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(priority, itemID, project)
+		return idx.append(priority, itemID, project, dagRun)
 	}); err != nil {
 		return false, fmt.Errorf("queue store: index retry admission: %w", err)
 	}

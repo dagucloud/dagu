@@ -18,9 +18,6 @@ import (
 
 var (
 	queueItemIDPattern = regexp.MustCompile(`^item_(high|low)_(\d{8}_\d{6})_(\d{9})Z_(.*)$`)
-	// resumeItemSuffix matches the end of the ID of an item that resumes a
-	// run, which retryAdmissionItemID makes: a hash in place of the run ID.
-	resumeItemSuffix = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type queueItemPayload struct {
