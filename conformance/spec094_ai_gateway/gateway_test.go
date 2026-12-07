@@ -7,6 +7,7 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -97,16 +98,31 @@ func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]strin
 func expectNoKey(t *testing.T, dirs ...string) {
 	t.Helper()
 	for _, dir := range dirs {
-		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := fileutil.ReadFile(path)
-			require.NoError(t, err)
-			require.NotContains(t, string(data), modelKey, path)
-			return nil
-		}))
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, modelKey, path)
+		})
 	}
+}
+
+// eachFile calls visit with each file under dir and its text. It passes over
+// a file that a running service removes during the walk.
+func eachFile(t *testing.T, dir string, visit func(path, text string)) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fileutil.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		require.NoError(t, err)
+		visit(path, string(data))
+		return nil
+	}))
 }
 
 // A chat.completion step that names a model connection runs in a local run:

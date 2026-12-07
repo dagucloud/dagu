@@ -5,11 +5,9 @@ package spec094_ai_gateway_test
 
 import (
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // peerToken is the peer token of the coordinator and the worker, which have
@@ -133,15 +130,9 @@ func outboundIP(t *testing.T) net.IP {
 func holdsText(t *testing.T, dir, text string) bool {
 	t.Helper()
 	found := false
-	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || found {
-			return err
-		}
-		data, err := fileutil.ReadFile(path)
-		require.NoError(t, err)
-		found = strings.Contains(string(data), text)
-		return nil
-	}))
+	eachFile(t, dir, func(_, content string) {
+		found = found || strings.Contains(content, text)
+	})
 	return found
 }
 
