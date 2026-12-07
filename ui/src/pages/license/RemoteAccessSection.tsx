@@ -20,7 +20,7 @@ import { useQuery } from '@/hooks/api';
 import type { LicenseRemoteAccess } from '@/hooks/useLicenseRemoteAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { licenseLink, remoteAccessLevelLabels } from '@/lib/license';
+import { licenseLink, remoteMCPRoleLabels } from '@/lib/license';
 import { cn } from '@/lib/utils';
 import { LicenseCallout } from './LicenseAlerts';
 
@@ -36,41 +36,20 @@ export type OnLevel = Exclude<
   LicenseRemoteAccessLevel.off
 >;
 
-/** What each level lets a call do, as the configuration reference words it. */
-const choices: { level: OnLevel; allows: string }[] = [
-  {
-    level: LicenseRemoteAccessLevel.viewer,
-    allows: 'Read DAGs, runs, and logs.',
-  },
-  {
-    level: LicenseRemoteAccessLevel.operator,
-    allows:
-      'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.',
-  },
-  {
-    level: LicenseRemoteAccessLevel.developer,
-    allows:
-      'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.',
-  },
+/** The levels offered, from least to most a call may do. */
+const levels: OnLevel[] = [
+  LicenseRemoteAccessLevel.viewer,
+  LicenseRemoteAccessLevel.operator,
+  LicenseRemoteAccessLevel.developer,
 ];
 
-/** What MCP calls may do at each level, shown beside the level in effect. */
-const levelSummaries: Record<LicenseRemoteAccessLevel, string> = {
-  [LicenseRemoteAccessLevel.off]: 'MCP calls are refused.',
-  [LicenseRemoteAccessLevel.viewer]: 'MCP calls read DAGs, runs, and logs.',
-  [LicenseRemoteAccessLevel.operator]:
-    'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.',
-  [LicenseRemoteAccessLevel.developer]:
-    'MCP calls also change DAG definitions, so they can run any command on this machine.',
-};
-
-/** What the offer to turn remote access on says under each plan. */
+/** What the offer to turn remote MCP on says under each plan. */
 const offPromptDetails: Record<RemoteAccessPlan | 'unknown', string> = {
   trial:
-    'Included in your trial. Turn on remote access, then add the MCP URL to your client.',
-  paid: 'Included in your plan. Turn on remote access, then add the MCP URL to your client.',
-  free: 'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.',
-  unknown: 'Turn on remote access, then add the MCP URL to your client.',
+    'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.',
+  paid: 'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.',
+  free: 'Needs a paid plan or a trial. No card needed for the 14-day free trial.',
+  unknown: 'Turn on remote MCP, then add the MCP URL to your client.',
 };
 
 /**
@@ -169,7 +148,7 @@ export function RemoteAccessSection({
       setError(
         err instanceof Error && err.message
           ? err.message
-          : ts('Could not change remote access.')
+          : ts('Could not change remote MCP.')
       );
     } finally {
       setSaving(false);
@@ -184,11 +163,11 @@ export function RemoteAccessSection({
     >
       <div className="min-w-0 space-y-1">
         <h2 id="license-remote-access" className="text-sm font-medium">
-          {ts('Remote access')}
+          {ts('Remote MCP')}
         </h2>
         <p className="text-xs text-muted-foreground">
           {ts(
-            'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.'
+            'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
           )}
         </p>
       </div>
@@ -197,7 +176,7 @@ export function RemoteAccessSection({
           role="status"
           className="flex flex-wrap items-center gap-2 text-sm"
         >
-          <span>{ts('Remote access status unavailable')}</span>
+          <span>{ts('Remote MCP status unavailable')}</span>
           <Button size="sm" variant="outline" onClick={onRetry}>
             {ts('Retry')}
           </Button>
@@ -237,19 +216,15 @@ export function RemoteAccessSection({
                 action={trialLink('outline')}
               >
                 {ts(
-                  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.'
+                  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.'
                 )}
               </LicenseCallout>
             )}
             <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-sm">
-              <Row label={ts('Access')}>
+              <Row label={ts('Role')}>
                 <span className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0">
-                    {ts(remoteAccessLevelLabels[remoteAccess.level])}
-                    <span className="text-muted-foreground">
-                      {' · '}
-                      {ts(levelSummaries[remoteAccess.level])}
-                    </span>
+                    {ts(remoteMCPRoleLabels[remoteAccess.level])}
                   </span>
                   {remoteAccess.levelConfigured ? (
                     <span className="text-xs text-muted-foreground">
@@ -283,7 +258,7 @@ export function RemoteAccessSection({
                 <span className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-muted-foreground">
                     {ts(
-                      'Let MCP calls complete human tasks. Needs Operator or Developer access.'
+                      'Let MCP calls complete human tasks. Needs the Operator or Developer role.'
                     )}
                   </span>
                   {remoteAccess.approvalsConfigured ? (
@@ -529,7 +504,7 @@ function AgentActivity({ remoteNode }: { remoteNode: string }) {
   return (
     <div className="space-y-1.5">
       <h3 className="text-xs font-medium text-muted-foreground">
-        {ts('Agent activity')}
+        {ts('Recent MCP calls')}
       </h3>
       {calls.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -587,7 +562,7 @@ function parseDetails(details?: string): {
 
 /**
  * Lists the levels at which MCP calls through Dagu Cloud may reach this
- * server, with what each allows, and warns that developer runs any command.
+ * server, each named with what it allows.
  */
 export function RemoteAccessChoices({
   selected,
@@ -603,60 +578,24 @@ export function RemoteAccessChoices({
   const { ts } = useI18n();
   const name = useId();
   return (
-    <>
-      <fieldset className={cn('space-y-2', className)} disabled={disabled}>
-        <legend className="sr-only">{ts('Remote access')}</legend>
-        {choices.map((choice) => {
-          const id = `${name}-${choice.level}`;
-          return (
-            <label
-              key={choice.level}
-              htmlFor={id}
-              className={cn(
-                'flex cursor-pointer items-start gap-3 rounded-md border p-3',
-                selected === choice.level
-                  ? 'border-primary bg-primary/5'
-                  : 'border-border'
-              )}
-            >
-              <input
-                id={id}
-                type="radio"
-                name={name}
-                value={choice.level}
-                checked={selected === choice.level}
-                onChange={() => onSelect(choice.level)}
-                aria-labelledby={`${id}-title`}
-                aria-describedby={`${id}-allows`}
-                className="mt-1"
-              />
-              <span className="space-y-1">
-                <span id={`${id}-title`} className="block text-sm font-medium">
-                  {ts(remoteAccessLevelLabels[choice.level])}
-                </span>
-                <span
-                  id={`${id}-allows`}
-                  className="block text-sm text-muted-foreground"
-                >
-                  {ts(choice.allows)}
-                </span>
-              </span>
-            </label>
-          );
-        })}
-      </fieldset>
-      {selected === LicenseRemoteAccessLevel.developer && (
-        <p role="alert" className="flex items-start gap-2 text-sm text-warning">
-          <AlertTriangle
-            className="h-4 w-4 shrink-0 mt-0.5"
-            aria-hidden="true"
+    <fieldset className={cn('-mx-2', className)} disabled={disabled}>
+      <legend className="sr-only">{ts('Remote MCP role')}</legend>
+      {levels.map((level) => (
+        <label
+          key={level}
+          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/60"
+        >
+          <input
+            type="radio"
+            name={name}
+            value={level}
+            checked={selected === level}
+            onChange={() => onSelect(level)}
           />
-          {ts(
-            'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.'
-          )}
-        </p>
-      )}
-    </>
+          {ts(remoteMCPRoleLabels[level])}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -698,7 +637,7 @@ function RemoteAccessDialog({
       setError(
         err instanceof Error && err.message
           ? err.message
-          : ts('Could not change remote access.')
+          : ts('Could not change remote MCP.')
       );
     } finally {
       setSaving(false);
@@ -714,7 +653,7 @@ function RemoteAccessDialog({
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[560px]">
         <DialogHeader>
-          <DialogTitle>{ts('Choose remote access')}</DialogTitle>
+          <DialogTitle>{ts('Choose the remote MCP role')}</DialogTitle>
           <DialogDescription>
             {ts(
               'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.'
@@ -728,7 +667,7 @@ function RemoteAccessDialog({
         />
         <p className="text-sm text-muted-foreground">
           {ts(
-            'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.'
+            'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.'
           )}
         </p>
         {error && (

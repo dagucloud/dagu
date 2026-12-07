@@ -57,8 +57,8 @@ vi.mock('@/hooks/useConnectionAttention', () => ({
   }),
 }));
 
-vi.mock('@/components/MonitoringOffer', () => ({
-  MonitoringOffer: () => <p>Monitoring offer</p>,
+vi.mock('@/components/CloudAlerts', () => ({
+  CloudAlerts: () => <p>Dagu Cloud alerts</p>,
 }));
 
 import NotificationsPage, {
@@ -1297,18 +1297,19 @@ describe('NotificationRulesPage', () => {
     ).toBeChecked();
   });
 
-  // Rules deliver nothing once the server itself is down.
-  it('offers external monitoring while no rule exists', async () => {
-    const user = userEvent.setup();
+  // Rules deliver nothing once the server itself is down, so both tabs show
+  // what Dagu Cloud emails about, with or without rules.
+  it('shows Dagu Cloud alerts beside the rules and channels', () => {
+    renderPage();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
+
     renderRulesPage();
-    expect(screen.queryByText('Monitoring offer')).not.toBeInTheDocument();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Rule actions for slack-test' })
-    );
-    await user.click(screen.getByRole('menuitem', { name: 'Delete rule' }));
-
-    expect(screen.getByText('Monitoring offer')).toBeVisible();
+    renderChannelsPage({});
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
   });
 
   it('retains edits when saving fails', async () => {

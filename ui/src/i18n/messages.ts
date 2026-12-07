@@ -142,7 +142,7 @@ export const messages = {
     'home.remoteNodesDescription': 'Configure distributed execution targets.',
     'home.terminalDescription': 'Open a server-side shell.',
     'home.licenseDescription':
-      'License, Dagu Console connection, and monitoring.',
+      'License, Dagu Cloud connection, monitoring, and remote MCP.',
     'administration.security': 'Security',
     'administration.usersDescription': 'Manage accounts and roles.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
@@ -320,7 +320,7 @@ export const messages = {
     'home.administrationDescription': '打开访问和基础设施设置。',
     'home.remoteNodesDescription': '配置分布式执行目标。',
     'home.terminalDescription': '打开服务器端 Shell。',
-    'home.licenseDescription': '许可证、Dagu Console 连接和监控。',
+    'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
     'administration.security': '安全',
     'administration.usersDescription': '管理账户和角色。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
@@ -500,7 +500,8 @@ export const messages = {
     'home.administrationDescription': 'アクセスとインフラ設定を開きます。',
     'home.remoteNodesDescription': '分散実行先を設定します。',
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
-    'home.licenseDescription': 'ライセンス、Dagu Console との接続、監視。',
+    'home.licenseDescription':
+      'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
     'administration.security': 'セキュリティ',
     'administration.usersDescription': 'アカウントとロールを管理します。',
     'administration.apiKeysDescription':
@@ -688,7 +689,7 @@ export const messages = {
     'home.remoteNodesDescription': 'Ziele für verteilte Ausführung einrichten.',
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
-      'Lizenz, Verbindung zur Dagu Console und Überwachung.',
+      'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
     'administration.security': 'Sicherheit',
     'administration.usersDescription': 'Konten und Rollen verwalten.',
     'administration.apiKeysDescription':
@@ -882,7 +883,7 @@ export const messages = {
       'Configurer les cibles d’exécution distribuée.',
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
     'home.licenseDescription':
-      'Licence, connexion à Dagu Console et supervision.',
+      'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
     'administration.security': 'Sécurité',
     'administration.usersDescription': 'Gérer les comptes et les rôles.',
     'administration.apiKeysDescription':

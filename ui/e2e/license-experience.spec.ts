@@ -74,12 +74,10 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await expect(
     page.getByRole('heading', { name: 'Plan & features' })
   ).toBeVisible();
-  // A Community server starts the trial by connecting with it chosen.
+  // A Community server starts the trial by connecting, unless it is declined.
   await expect(
-    page.getByRole('checkbox', {
-      name: /Also try paid features free for 14 days/,
-    })
-  ).not.toBeChecked();
+    page.getByRole('checkbox', { name: 'Start free trial' })
+  ).toBeChecked();
   await expect(
     page.getByRole('link', { name: 'Start free trial' })
   ).toHaveCount(0);
@@ -150,7 +148,7 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   ).toBeVisible();
   await expect(
     page.getByRole('link', { name: 'Start free trial' })
-  ).toHaveAttribute('href', '/settings?trial=1#monitoring');
+  ).toHaveAttribute('href', '/settings#monitoring');
   await expect(
     page.getByRole('link', { name: 'Activate a key' })
   ).toHaveAttribute('href', '/settings#activate');
@@ -220,9 +218,9 @@ test('connects a community server with the trial through Dagu Console', async ({
   const offer = page.getByRole('region', {
     name: 'Connect to Dagu Cloud',
   });
-  await offer
-    .getByRole('checkbox', { name: /Also try paid features free for 14 days/ })
-    .click();
+  await expect(
+    offer.getByRole('checkbox', { name: 'Start free trial' })
+  ).toBeChecked();
   await offer.screenshot({
     path: testInfo.outputPath('monitoring-offer-trial.png'),
   });
@@ -255,7 +253,7 @@ test('connects a community server with the trial through Dagu Console', async ({
   ).toHaveAttribute('href', 'https://console.dagu.test/servers?server=srv-123');
 
   const card = page.getByRole('region', { name: 'Monitoring' });
-  await expect(card).toContainText('Health and run status');
+  await expect(card).toContainText('Health, run status, and error messages');
   await expect(card).toContainText('Last report');
   await card.screenshot({ path: testInfo.outputPath('monitoring-card.png') });
   await card.getByRole('button', { name: 'View last report' }).click();
@@ -324,16 +322,14 @@ test('starts monitoring when a server connects from the free offer', async ({
   });
   await expect(
     offer.getByRole('radio', {
-      name: 'Health and run status (recommended)',
+      name: 'Health, run status, and error messages',
     })
   ).toBeChecked();
   await offer.screenshot({
     path: testInfo.outputPath('monitoring-offer-desktop.png'),
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(offer).toContainText(
-    'Reporting starts as soon as the server connects.'
-  );
+  await expect(offer).toContainText('Dagu sends no telemetry.');
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth
@@ -343,10 +339,11 @@ test('starts monitoring when a server connects from the free offer', async ({
     path: testInfo.outputPath('monitoring-offer-mobile.png'),
   });
 
+  await offer.getByRole('checkbox', { name: 'Start free trial' }).click();
   const popup = page.waitForEvent('popup');
   await offer.getByRole('button', { name: 'Connect for free' }).click();
   await expect(await popup).toHaveURL(connectUrl);
-  expect(connectBody).toEqual({ report: 'runs' });
+  expect(connectBody).toEqual({ report: 'errors' });
   await expect(page.getByText('ABCD1234')).toBeVisible();
 
   license = {
@@ -363,7 +360,7 @@ test('starts monitoring when a server connects from the free offer', async ({
   approved = true;
   await expect(page.getByText('Connected to acme.')).toBeVisible();
   const card = page.getByRole('region', { name: 'Monitoring' });
-  await expect(card).toContainText('Health and run status');
+  await expect(card).toContainText('Health, run status, and error messages');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
