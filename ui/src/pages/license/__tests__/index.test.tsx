@@ -932,11 +932,6 @@ describe('LicensePage', () => {
           name: /Also try paid features free for 14 days/,
         })
       );
-      // The card no longer promises that paid features stay off.
-      expect(offer()).toHaveTextContent(
-        'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.'
-      );
-      expect(offer()).not.toHaveTextContent('Paid features stay off.');
       await userEvent.click(
         within(offer()).getByRole('button', { name: 'Connect and start trial' })
       );
@@ -998,12 +993,6 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
-      expect(offer()).toHaveTextContent(
-        'Reporting starts as soon as the server connects.'
-      );
-      expect(offer()).toHaveTextContent(
-        'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.'
-      );
       expect(offer()).toHaveTextContent(
         'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
       );
@@ -1072,29 +1061,6 @@ describe('LicensePage', () => {
         params: { query: { remoteNode: 'local' } },
         body: { report: 'errors' },
       });
-    });
-
-    it('promises failure emails only with run status', async () => {
-      approveAndConnect(unchosen);
-      const runsText =
-        "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.";
-      expect(
-        await within(offer()).findByText(runsText, { exact: false })
-      ).toBeVisible();
-
-      await userEvent.click(
-        within(offer()).getByRole('radio', { name: 'Health only' })
-      );
-
-      expect(
-        within(offer()).getByText(
-          "Dagu Console shows this server's health and emails you when the server stops reporting.",
-          { exact: false }
-        )
-      ).toBeVisible();
-      expect(
-        within(offer()).queryByText(runsText, { exact: false })
-      ).not.toBeInTheDocument();
     });
 
     it('shows a level set in the configuration in the offer', async () => {
@@ -1422,17 +1388,15 @@ describe('LicensePage', () => {
       });
       expect(runs).toBeChecked();
       expect(health).toHaveAccessibleDescription(
-        'Get emailed when the server stops reporting. Sends the Dagu version, OS, and scheduler state, but no DAG or step names.'
+        'Alerts when the server stops reporting'
       );
       expect(runs).toHaveAccessibleDescription(
-        'Also get failure emails, run history, and trends. Also sends DAG and step names, run statuses, and timings.'
+        'Failure alerts and run history'
       );
-      expect(errors).toHaveAccessibleDescription(
-        'Also see why each run failed. Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.'
-      );
+      expect(errors).toHaveAccessibleDescription('Why each run failed');
 
       // The field list covers the selected level and the levels below it.
-      await userEvent.click(within(dialog).getByText('Exactly what is sent'));
+      await userEvent.click(within(dialog).getByText('What is sent?'));
       const sections = () =>
         within(dialog)
           .getAllByRole('term')

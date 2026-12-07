@@ -142,31 +142,15 @@ export function ConnectSection({
     return (
       <section
         id="monitoring"
-        className="@container card-obsidian p-4 space-y-3 scroll-mt-4"
+        className="card-obsidian p-4 space-y-3 scroll-mt-4"
         aria-labelledby="license-free-monitoring"
       >
         <div className="space-y-1">
           <h2 id="license-free-monitoring" className="text-sm font-medium">
             {ts('Connect to Dagu Cloud')}
           </h2>
-          <p className="text-sm">
-            {(configured ?? report) === LicenseMonitoringLevel.health
-              ? ts(
-                  "Dagu Console shows this server's health and emails you when the server stops reporting."
-                )
-              : ts(
-                  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting."
-                )}
-            {configured !== LicenseMonitoringLevel.off && (
-              <> {ts('Reporting starts as soon as the server connects.')}</>
-            )}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {ts(
-              trial
-                ? 'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.'
-                : 'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.'
-            )}
+          <p className="text-sm text-muted-foreground">
+            {ts('Monitor this server from Dagu Console. Free for one server.')}
           </p>
         </div>
         {configured ? (
@@ -186,7 +170,6 @@ export function ConnectSection({
             selected={report}
             onSelect={setReport}
             disabled={disabled || starting}
-            className="@3xl:grid @3xl:grid-cols-3 @3xl:gap-2 @3xl:space-y-0"
           />
         )}
         {accessConfigured ? (
@@ -215,14 +198,10 @@ export function ConnectSection({
                   if (checked === true) setTrial(true);
                 }}
               />
-              <span className="space-y-0.5">
-                <span className="block">
-                  {ts('Use this server from MCP clients')}
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {ts(
-                    'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.'
-                  )}
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span>{ts('Use this server from MCP clients')}</span>
+                <span className="text-xs text-muted-foreground">
+                  {ts('Needs a plan or trial')}
                 </span>
               </span>
             </label>
@@ -243,14 +222,10 @@ export function ConnectSection({
             disabled={disabled || starting}
             onCheckedChange={(checked) => setTrial(checked === true)}
           />
-          <span className="space-y-0.5">
-            <span className="block">
-              {ts('Also try paid features free for 14 days')}
-            </span>
-            <span className="block text-xs text-muted-foreground">
-              {ts(
-                'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.'
-              )}
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span>{ts('Also try paid features free for 14 days')}</span>
+            <span className="text-xs text-muted-foreground">
+              {ts('No card needed')}
             </span>
           </span>
         </label>

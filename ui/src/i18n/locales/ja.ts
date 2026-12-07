@@ -2882,21 +2882,20 @@ export const baseJapanese = {
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '送信しないもの: ログ全体、出力、パラメータ、環境変数、ステップのコマンド、DAG の YAML、スケジュールの式、ワークフローのシークレットの値。',
   Recommended: '推奨',
-  'Get emailed when the server stops reporting.':
-    'サーバーからの報告が止まったときにメールが届きます。',
-  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
-    'Dagu のバージョン、OS、スケジューラーの状態を送信します。DAG 名やステップ名は送信しません。',
-  'Also get failure emails, run history, and trends.':
-    'さらに、ワークフロー失敗時のメール、実行履歴、傾向を利用できます。',
-  'Also sends DAG and step names, run statuses, and timings.':
-    'さらに、DAG 名とステップ名、実行の状態と時刻を送信します。',
-  'Also see why each run failed.': 'さらに、各実行の失敗理由を確認できます。',
-  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
-    'さらに、失敗したステップのエラーメッセージを送信します。ホスト名、パス、出力された内容が含まれることがあります。マスクされるのはワークフローのシークレットの値だけです。',
   Health: 'ヘルス',
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
-  'Exactly what is sent': '送信内容の詳細',
+  'Alerts when the server stops reporting':
+    'サーバーからの報告が止まったときに通知',
+  'Failure alerts and run history': '失敗の通知と実行履歴',
+  'Why each run failed': '各実行の失敗理由',
+  'What is sent?': '送信される内容',
+  'Monitor this server from Dagu Console. Free for one server.':
+    'Dagu Console でこのサーバーを監視します。1 台のサーバーまで無料です。',
+  'Needs a plan or trial': '有料プランまたはトライアルが必要',
+  'No card needed': 'カード不要',
+  "Dagu Console emails alerts to the workspace's owners and admins.":
+    'ワークスペースのオーナーと管理者にアラートのメールが届きます。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
@@ -2954,27 +2953,13 @@ export const baseJapanese = {
   'Included in Team and Pro': 'Team と Pro で利用可能',
   'Connect to Dagu Cloud': 'Dagu Cloud に接続',
   'Use this server from MCP clients': 'MCP クライアントからこのサーバーを使う',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP クライアントは Dagu Cloud の MCP エンドポイント経由で、ここで選んだロールまでこのサーバーを操作できます。有料プランまたはトライアルが必要です。',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'サーバー設定の cloud.remote_access がこれを指定しています。設定を変更して Dagu を再起動してください。',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
     'リモートアクセスには有料プランまたはトライアルが必要です。ないと Dagu Cloud は MCP 呼び出しを拒否します。',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console にこのサーバーの実行、失敗、傾向が表示され、ワークフローが失敗したときやサーバーからの報告が止まったときにメールが届きます。',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console にこのサーバーの稼働状況が表示され、サーバーからの報告が止まったときにメールが届きます。',
-  'Reporting starts as soon as the server connects.':
-    'サーバーが接続されるとすぐに報告が始まります。',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    '1 台のサーバーまで無料です。5 分ごとに報告し、実行履歴を 7 日間保持します。有料機能はオフのままです。',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    '1 台のサーバーまで無料で、14 日間は有料機能も使えます。トライアル終了後は 5 分ごとに報告し、実行履歴を 7 日間保持します。',
   'Connect for free': '無料で接続',
   'Connect and start trial': '接続してトライアルを開始',
   'Also try paid features free for 14 days': '有料機能も 14 日間無料で試す',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'Claude や ChatGPT からの MCP アクセス、監査ログ、ロールベースのアクセス制御、シングルサインオン、チャットと Webhook へのアラート。カードは不要で、トライアル終了後も無料モニタリングは続きます。',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
   'The Free plan supports up to 2 API keys.':

@@ -2931,22 +2931,21 @@ export const baseFrench = {
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Jamais envoyés\u00a0: journaux complets, sorties, paramètres, environnement, commandes des étapes, YAML des DAG, expressions de planification et valeurs des secrets des workflows.',
   Recommended: 'Recommandé',
-  'Get emailed when the server stops reporting.':
-    'Recevez un e-mail quand le serveur cesse d’envoyer ses rapports.',
-  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
-    'Envoie la version de Dagu, le système d’exploitation et l’état du planificateur, mais aucun nom de DAG ou d’étape.',
-  'Also get failure emails, run history, and trends.':
-    'Ajoute les e-mails d’échec, l’historique des exécutions et les tendances.',
-  'Also sends DAG and step names, run statuses, and timings.':
-    'Envoie aussi les noms des DAG et des étapes, ainsi que les statuts et les horaires des exécutions.',
-  'Also see why each run failed.':
-    'Indique aussi pourquoi chaque exécution a échoué.',
-  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
-    'Envoie aussi les messages d’erreur des étapes en échec, qui peuvent contenir des hôtes, des chemins ou des sorties affichées. Seules les valeurs des secrets des workflows sont masquées.',
   Health: 'État de santé',
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
-  'Exactly what is sent': 'Ce qui est envoyé exactement',
+  'Alerts when the server stops reporting':
+    'Alertes quand le serveur cesse d’envoyer ses rapports',
+  'Failure alerts and run history':
+    'Alertes d’échec et historique des exécutions',
+  'Why each run failed': 'Pourquoi chaque exécution a échoué',
+  'What is sent?': 'Qu’est-ce qui est envoyé\u00a0?',
+  'Monitor this server from Dagu Console. Free for one server.':
+    'Supervisez ce serveur depuis Dagu Console. Gratuit pour un serveur.',
+  'Needs a plan or trial': 'Nécessite une offre payante ou un essai',
+  'No card needed': 'Aucune carte bancaire requise',
+  "Dagu Console emails alerts to the workspace's owners and admins.":
+    'Dagu Console envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
@@ -3008,28 +3007,14 @@ export const baseFrench = {
   'Connect to Dagu Cloud': 'Connecter ce serveur à Dagu Cloud',
   'Use this server from MCP clients':
     'Utiliser ce serveur depuis des clients MCP',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'Les clients MCP accèdent à ce serveur via le point de terminaison MCP de Dagu Cloud, dans la limite du rôle choisi ici. Nécessite une offre payante ou un essai.',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'Ce réglage est défini par cloud.remote_access dans la configuration du serveur. Modifiez-le à cet endroit, puis redémarrez Dagu.',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
     'L’accès distant nécessite une offre payante ou un essai. Sans cela, Dagu Cloud refuse les appels MCP.',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console affiche les exécutions, les échecs et les tendances de ce serveur, et vous envoie un e-mail quand un workflow échoue ou que le serveur cesse d’envoyer ses rapports.',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console affiche l’état de santé de ce serveur et vous envoie un e-mail quand le serveur cesse d’envoyer ses rapports.',
-  'Reporting starts as soon as the server connects.':
-    'L’envoi des rapports commence dès que le serveur est connecté.',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    'Gratuit pour un serveur\u00a0: un rapport toutes les 5 minutes et 7 jours d’historique des exécutions. Les fonctionnalités payantes restent désactivées.',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    'Gratuit pour un serveur, avec 14 jours de fonctionnalités payantes. Après l’essai\u00a0: un rapport toutes les 5 minutes et 7 jours d’historique des exécutions.',
   'Connect for free': 'Connecter gratuitement',
   'Connect and start trial': 'Connecter et démarrer l’essai',
   'Also try paid features free for 14 days':
     'Essayer aussi les fonctionnalités payantes gratuitement pendant 14 jours',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'Accès MCP depuis Claude et ChatGPT, journaux d’audit, accès basé sur les rôles, authentification unique et alertes par chat et webhook. Aucune carte bancaire requise\u00a0; la supervision gratuite est conservée à la fin de l’essai.',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console cesse de superviser ce serveur, et sa place gratuite devient disponible pour un autre serveur.',
   'The Free plan supports up to 2 API keys.':

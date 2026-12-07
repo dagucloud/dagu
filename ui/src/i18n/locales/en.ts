@@ -2852,21 +2852,20 @@ export const baseEnglish = {
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.',
   Recommended: 'Recommended',
-  'Get emailed when the server stops reporting.':
-    'Get emailed when the server stops reporting.',
-  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
-    'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.',
-  'Also get failure emails, run history, and trends.':
-    'Also get failure emails, run history, and trends.',
-  'Also sends DAG and step names, run statuses, and timings.':
-    'Also sends DAG and step names, run statuses, and timings.',
-  'Also see why each run failed.': 'Also see why each run failed.',
-  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
-    'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.',
   Health: 'Health',
   'Run status': 'Run status',
   'Error messages': 'Error messages',
-  'Exactly what is sent': 'Exactly what is sent',
+  'Alerts when the server stops reporting':
+    'Alerts when the server stops reporting',
+  'Failure alerts and run history': 'Failure alerts and run history',
+  'Why each run failed': 'Why each run failed',
+  'What is sent?': 'What is sent?',
+  'Monitor this server from Dagu Console. Free for one server.':
+    'Monitor this server from Dagu Console. Free for one server.',
+  'Needs a plan or trial': 'Needs a plan or trial',
+  'No card needed': 'No card needed',
+  "Dagu Console emails alerts to the workspace's owners and admins.":
+    "Dagu Console emails alerts to the workspace's owners and admins.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
@@ -2924,28 +2923,14 @@ export const baseEnglish = {
   'Included in Team and Pro': 'Included in Team and Pro',
   'Connect to Dagu Cloud': 'Connect to Dagu Cloud',
   'Use this server from MCP clients': 'Use this server from MCP clients',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
     'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.",
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    "Dagu Console shows this server's health and emails you when the server stops reporting.",
-  'Reporting starts as soon as the server connects.':
-    'Reporting starts as soon as the server connects.',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.',
   'Connect for free': 'Connect for free',
   'Connect and start trial': 'Connect and start trial',
   'Also try paid features free for 14 days':
     'Also try paid features free for 14 days',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console stops monitoring this server, and its free slot becomes available to another server.',
   'The Free plan supports up to 2 API keys.':

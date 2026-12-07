@@ -2774,21 +2774,19 @@ export const baseChinese = {
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '从不发送：完整日志、输出、参数、环境变量、步骤命令、DAG YAML、计划表达式以及工作流密钥的值。',
   Recommended: '推荐',
-  'Get emailed when the server stops reporting.':
-    '服务器停止报告时向你发送电子邮件。',
-  'Sends the Dagu version, OS, and scheduler state, but no DAG or step names.':
-    '发送 Dagu 版本、操作系统和调度器状态，但不发送 DAG 名称或步骤名称。',
-  'Also get failure emails, run history, and trends.':
-    '还会提供工作流失败邮件、运行历史和趋势。',
-  'Also sends DAG and step names, run statuses, and timings.':
-    '还会发送 DAG 和步骤名称、运行状态和时间。',
-  'Also see why each run failed.': '还能查看每次运行失败的原因。',
-  'Also sends the error messages of failed steps, which can include hosts, paths, or printed output. Only the values of workflow secrets are masked.':
-    '还会发送失败步骤的错误消息，其中可能包含主机、路径或打印的输出。只有工作流密钥的值会被遮蔽。',
   Health: '健康状态',
   'Run status': '运行状态',
   'Error messages': '错误消息',
-  'Exactly what is sent': '具体发送的内容',
+  'Alerts when the server stops reporting': '服务器停止报告时发出告警',
+  'Failure alerts and run history': '失败告警和运行历史',
+  'Why each run failed': '每次运行失败的原因',
+  'What is sent?': '会发送什么？',
+  'Monitor this server from Dagu Console. Free for one server.':
+    '在 Dagu Console 中监控此服务器。一台服务器免费。',
+  'Needs a plan or trial': '需要付费方案或试用',
+  'No card needed': '无需银行卡',
+  "Dagu Console emails alerts to the workspace's owners and admins.":
+    'Dagu Console 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
     '发送“健康状态和运行状态”的全部内容，并附带每个失败运行的失败原因：最多 5 个失败步骤和处理程序的错误消息，或运行本身的错误消息，每条从末尾起最多 2 KB。步骤的错误消息末尾可能包含其 stderr 的最后几行，其中工作流密钥的值会被遮蔽。',
@@ -2845,27 +2843,13 @@ export const baseChinese = {
   'Included in Team and Pro': '包含在 Team 和 Pro 中',
   'Connect to Dagu Cloud': '连接到 Dagu Cloud',
   'Use this server from MCP clients': '从 MCP 客户端使用此服务器',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP 客户端通过 Dagu Cloud MCP 端点访问此服务器，权限不超过此处选择的角色。需要付费套餐或试用。',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 设置了此项。请在配置中更改并重启 Dagu。',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
     '远程访问需要付费套餐或试用。否则 Dagu Cloud 会拒绝 MCP 调用。',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console 会显示此服务器的运行、失败和趋势，并在工作流失败或服务器停止报告时向你发送电子邮件。',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console 会显示此服务器的健康状态，并在服务器停止报告时向你发送电子邮件。',
-  'Reporting starts as soon as the server connects.':
-    '服务器连接后立即开始报告。',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    '一台服务器免费：每 5 分钟报告一次，保留 7 天的运行历史。付费功能保持关闭。',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    '一台服务器免费，并可使用 14 天付费功能。试用结束后：每 5 分钟报告一次，保留 7 天的运行历史。',
   'Connect for free': '免费连接',
   'Connect and start trial': '连接并开始试用',
   'Also try paid features free for 14 days': '同时免费试用付费功能 14 天',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    '通过 Claude 和 ChatGPT 进行 MCP 访问、审计日志、基于角色的访问控制、单点登录，以及聊天和 Webhook 告警。无需银行卡；试用结束后免费监控仍会保留。',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console 将停止监控此服务器，其免费名额可供其他服务器使用。',
   'The Free plan supports up to 2 API keys.':
