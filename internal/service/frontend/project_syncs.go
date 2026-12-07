@@ -396,6 +396,9 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 		logger.Warn(p.ctx, "Failed to open the node inventories of a project for git sync",
 			slog.String("project", proj.Name), tag.Error(err))
 	}
+	if running.stores.DAGRepository != nil {
+		opts = append(opts, gitsync.WithDAGWriteLock(running.stores.DAGRepository.WithWriteLock))
+	}
 	// The clone and sync state live in the project's state directory, and
 	// the files go to its DAG directory, whose wiki is its wiki/ folder.
 	paths := running.stores.Paths

@@ -30,7 +30,10 @@ import (
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 )
 
-var _ persis.DAGDefinitionStore = (*Store)(nil)
+var (
+	_ persis.DAGDefinitionStore = (*Store)(nil)
+	_ persis.DAGSpecLocker      = (*Store)(nil)
+)
 
 // The lock that orders the writes of a DAG file.
 const (
@@ -838,6 +841,86 @@ func (store *Store) lockSpec(ctx context.Context, name string, resolved Resolved
 	return func() { _ = lock.Unlock() }, nil
 }
 
+// WithWriteLock runs fn while holding the write lock of the DAG file named or
+// addressed by nameOrPath, resolving both existing DAGs and new target paths.
+func (store *Store) WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	resolved, err := store.resolveLockTarget(ctx, nameOrPath)
+	if err != nil {
+		return err
+	}
+	unlock, err := store.lockSpec(ctx, nameOrPath, resolved)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+func (store *Store) resolveLockTarget(ctx context.Context, nameOrPath string) (ResolvedFile, error) {
+	resolved, err := store.locateDAG(ctx, nameOrPath)
+	if err == nil {
+		return resolved, nil
+	}
+	if ctx.Err() != nil {
+		return ResolvedFile{}, ctx.Err()
+	}
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked) {
+		return ResolvedFile{}, err
+	}
+	candidate := filepath.FromSlash(nameOrPath)
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(store.baseDir, candidate)
+	}
+	if !fileutil.IsYAMLFile(candidate) {
+		candidate = fileutil.EnsureYAMLExtension(candidate)
+	}
+	resolvedPath, err := canonicalPathForLock(candidate)
+	if err != nil {
+		return ResolvedFile{}, err
+	}
+	return ResolvedFile{
+		EntryPath:    filepath.Clean(candidate),
+		ResolvedPath: resolvedPath,
+	}, nil
+}
+
+func canonicalPathForLock(filePath string) (string, error) {
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		return filepath.Abs(resolved)
+	}
+	var missing []string
+	cur := filepath.Dir(absPath)
+	base := filepath.Base(absPath)
+	for {
+		if realCur, err := filepath.EvalSymlinks(cur); err == nil {
+			realCur, err = filepath.Abs(realCur)
+			if err != nil {
+				return "", err
+			}
+			parts := make([]string, 0, len(missing)+2)
+			parts = append(parts, realCur)
+			for i := len(missing) - 1; i >= 0; i-- {
+				parts = append(parts, missing[i])
+			}
+			parts = append(parts, base)
+			return filepath.Join(parts...), nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(absPath), nil
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 // write replaces a located DAG file and announces the change.
 func (store *Store) write(ctx context.Context, resolved ResolvedFile, yamlSpec []byte) error {
 	if err := fileutil.WriteFileAtomic(resolved.ResolvedPath, yamlSpec, defaultPerm); err != nil {
@@ -860,6 +943,16 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return fmt.Errorf("failed to create DAGs directory %s: %w", store.baseDir, err)
 	}
 	filePath := store.generateFilePath(name)
+	if resolvedPath, err := canonicalPathForLock(filePath); err == nil {
+		switch unlock, lockErr := store.lockSpec(ctx, name, ResolvedFile{EntryPath: filePath, ResolvedPath: resolvedPath}); {
+		case lockErr == nil:
+			defer unlock()
+		case ctx.Err() != nil:
+			return lockErr
+		default:
+			logger.Warn(ctx, "Creating DAG file without the spec lock", tag.Name(name), tag.Error(lockErr))
+		}
+	}
 	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
 		return persis.ErrDAGAlreadyExists
 	}
@@ -883,7 +976,18 @@ func (store *Store) Delete(ctx context.Context, name string) error {
 	if resolved.ExternalSymlink {
 		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
 	}
+	switch unlock, err := store.lockSpec(ctx, name, resolved); {
+	case err == nil:
+		defer unlock()
+	case ctx.Err() != nil:
+		return err
+	default:
+		logger.Warn(ctx, "Deleting DAG file without the spec lock", tag.Name(name), tag.Error(err))
+	}
 	if err := fileutil.Remove(resolved.EntryPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	store.removeDAGRecord(ctx, name)
@@ -1025,6 +1129,33 @@ func fileName(id string) string {
 	return dagindex.SuspendFlagName(id)
 }
 
+func (store *Store) lockResolvedPaths(ctx context.Context, name string, paths []string) (func(), error) {
+	clean := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			clean = append(clean, p)
+		}
+	}
+	slices.Sort(clean)
+	clean = slices.Compact(clean)
+	unlocks := make([]func(), 0, len(clean))
+	for _, p := range clean {
+		unlock, err := store.lockSpec(ctx, name, ResolvedFile{ResolvedPath: p})
+		if err != nil {
+			for i := len(unlocks) - 1; i >= 0; i-- {
+				unlocks[i]()
+			}
+			return nil, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	return func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}, nil
+}
+
 // Rename renames a DAG from oldID to newID.
 func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if err := persis.ValidateNewDAGName(newID); err != nil {
@@ -1044,6 +1175,16 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 		if relPath, ok := relativeToBase(store.baseDir, oldFilePath); ok {
 			newFilePath = fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(oldFilePath), filepath.Base(newID)))
 			exceptPath = relPath
+		}
+	}
+	if newResolvedPath, err := canonicalPathForLock(newFilePath); err == nil {
+		switch unlock, lockErr := store.lockResolvedPaths(ctx, oldID, []string{resolved.ResolvedPath, newResolvedPath}); {
+		case lockErr == nil:
+			defer unlock()
+		case ctx.Err() != nil:
+			return lockErr
+		default:
+			logger.Warn(ctx, "Renaming DAG file without the spec lock", tag.Name(oldID), tag.Error(lockErr))
 		}
 	}
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {

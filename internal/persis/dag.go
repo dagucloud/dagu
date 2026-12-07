@@ -106,6 +106,12 @@ type DAGDefinitionStore interface {
 	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
 }
 
+// DAGSpecLocker runs fn while holding the per-file write lock of a DAG
+// definition named by ID or path.
+type DAGSpecLocker interface {
+	WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error
+}
+
 // DAGLoadOptions controls how a DAG specification is built.
 type DAGLoadOptions struct {
 	// AllowBuildErrors returns a partially built DAG with its build errors attached.

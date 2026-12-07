@@ -239,6 +239,114 @@ type serviceImpl struct {
 	// error excluded returned. mu guards both.
 	excludedNow []string
 	excludedErr error
+
+	// dagLock acquires the DAG store's per-file write lock around local checks
+	// and writes for SyncItemKindDAG items, or is nil.
+	dagLock DAGLockFunc
+}
+
+// DAGLockFunc runs fn while holding the per-file write lock of a DAG
+// file named or addressed by target.
+type DAGLockFunc func(ctx context.Context, target string, fn func() error) error
+
+// WithDAGWriteLock configures the service to hold the DAG store's per-file
+// write lock around local check-then-write and check-then-remove operations.
+func WithDAGWriteLock(fn DAGLockFunc) ServiceOption {
+	return func(s *serviceImpl) {
+		s.dagLock = fn
+	}
+}
+
+func (s *serviceImpl) withItemWriteLock(ctx context.Context, kind SyncItemKind, target string, fn func() error) error {
+	if s.dagLock == nil || kind != SyncItemKindDAG || target == "" {
+		return fn()
+	}
+	return s.dagLock(ctx, target, fn)
+}
+
+func (s *serviceImpl) withDAGLocks(ctx context.Context, targets []string, fn func() error) error {
+	if s.dagLock == nil {
+		return fn()
+	}
+	clean := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if t == "" {
+			continue
+		}
+		clean = append(clean, filepath.Clean(t))
+	}
+	slices.Sort(clean)
+	clean = slices.Compact(clean)
+	return s.acquireDAGLocks(ctx, clean, fn)
+}
+
+func (s *serviceImpl) acquireDAGLocks(ctx context.Context, targets []string, fn func() error) error {
+	if len(targets) == 0 {
+		return fn()
+	}
+	return s.dagLock(ctx, targets[0], func() error {
+		return s.acquireDAGLocks(ctx, targets[1:], fn)
+	})
+}
+
+// verifyMatchesBaseLocked checks whether itemID's local copy still matches its
+// last synced hash while holding the DAG store's per-file write lock.
+func (s *serviceImpl) verifyMatchesBaseLocked(ctx context.Context, itemID string, itemState *SyncItemState) (bool, error) {
+	var filePath string
+	if itemState.Kind == SyncItemKindDAG {
+		var err error
+		filePath, err = s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+		if err != nil {
+			return false, err
+		}
+	}
+	var matchesBase bool
+	if err := s.withItemWriteLock(ctx, itemState.Kind, filePath, func() error {
+		var matchErr error
+		matchesBase, matchErr = s.localItemMatchesBase(itemID, itemState)
+		return matchErr
+	}); err != nil {
+		return false, err
+	}
+	return matchesBase, nil
+}
+
+func (s *serviceImpl) removeItemFileLocked(ctx context.Context, itemID string, itemState *SyncItemState, force bool) error {
+	if itemState.Kind != SyncItemKindDAG || s.dagLock == nil {
+		if !force && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) {
+			matchesBase, err := s.localItemMatchesBase(itemID, itemState)
+			if err != nil {
+				return fmt.Errorf("failed to verify sync item %q before deletion: %w", itemID, err)
+			}
+			if !matchesBase {
+				return &ValidationError{
+					Field:   itemID,
+					Message: "sync item has local modifications — use force to delete anyway",
+				}
+			}
+		}
+		return s.removeItemFile(itemID, itemState)
+	}
+	fileExtension := s.syncItemFileExtension(itemID, itemState)
+	filePath, err := s.safeItemFilePath(itemID, itemState.Kind, fileExtension)
+	if err != nil {
+		return err
+	}
+	return s.withItemWriteLock(ctx, itemState.Kind, filePath, func() error {
+		if !force && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) {
+			matchesBase, matchErr := s.localItemMatchesBase(itemID, itemState)
+			if matchErr != nil {
+				return fmt.Errorf("failed to verify sync item %q before deletion: %w", itemID, matchErr)
+			}
+			if !matchesBase {
+				return &ValidationError{
+					Field:   itemID,
+					Message: "sync item has local modifications — use force to delete anyway",
+				}
+			}
+		}
+		return s.removeItemFile(itemID, itemState)
+	})
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
@@ -447,7 +555,7 @@ type localSyncResult struct {
 	conflicts []string
 }
 
-func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult, commitHash string) (localSyncResult, error) {
+func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResult, commitHash string) (localSyncResult, error) {
 	checkedAt := time.Now()
 	var synced []string
 	var deleted []string
@@ -479,7 +587,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	s.ensureSyncItemFileExtensions(state)
 
 	// Reconcile: detect missing/reappeared files before processing
-	s.reconcile(state)
+	s.reconcile(ctx, state)
 
 	// Refresh hashes to detect local modifications before checking for conflicts
 	s.refreshLocalHashes(state, time.Now())
@@ -496,7 +604,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
-	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, pullResult.CurrentCommit)
+	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, pullResult.CurrentCommit)
 	if err != nil {
 		return localSyncResult{}, err
 	}
@@ -512,24 +620,41 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		if itemState != nil && itemState.Kind != item.kind {
 			// A remote kind change replaces the old item. Preserve local edits
 			// as a deletion conflict; unchanged items can switch immediately.
-			if itemState.Status == StatusSynced {
-				matchesBase, err := s.localItemMatchesBase(item.id, itemState)
+			var oldLocalPath string
+			if itemState.Kind == SyncItemKindDAG {
+				oldLocalPath, err = s.safeItemFilePath(item.id, itemState.Kind, s.syncItemFileExtension(item.id, itemState))
 				if err != nil {
-					return localSyncResult{}, fmt.Errorf("failed to verify sync item %q before replacement: %w", item.id, err)
-				}
-				if !matchesBase {
-					s.markRemoteDeleteConflict(itemState, pullResult.CurrentCommit)
-					conflicts = append(conflicts, item.id)
-					continue
+					return localSyncResult{}, err
 				}
 			}
-			if itemState.Status != StatusSynced && itemState.Status != StatusMissing {
-				s.markRemoteDeleteConflict(itemState, pullResult.CurrentCommit)
+			conflict := false
+			if err := s.withItemWriteLock(ctx, itemState.Kind, oldLocalPath, func() error {
+				if itemState.Status == StatusSynced || itemState.Status == StatusMissing {
+					matchesBase, err := s.localItemMatchesBase(item.id, itemState)
+					if err != nil {
+						return fmt.Errorf("failed to verify sync item %q before replacement: %w", item.id, err)
+					}
+					if !matchesBase {
+						s.markRemoteDeleteConflict(itemState, pullResult.CurrentCommit)
+						conflict = true
+						return nil
+					}
+				}
+				if itemState.Status != StatusSynced && itemState.Status != StatusMissing {
+					s.markRemoteDeleteConflict(itemState, pullResult.CurrentCommit)
+					conflict = true
+					return nil
+				}
+				if err := s.removeItemFile(item.id, itemState); err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("failed to replace sync item %q: %w", item.id, err)
+				}
+				return nil
+			}); err != nil {
+				return localSyncResult{}, err
+			}
+			if conflict {
 				conflicts = append(conflicts, item.id)
 				continue
-			}
-			if err := s.removeItemFile(item.id, itemState); err != nil && !os.IsNotExist(err) {
-				return localSyncResult{}, fmt.Errorf("failed to replace sync item %q: %w", item.id, err)
 			}
 			delete(state.Items, item.id)
 			itemState = nil
@@ -559,7 +684,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		if itemState != nil && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindWikiPage) {
 			previousExtension := s.syncItemFileExtension(item.id, itemState)
 			if previousExtension != item.extension {
-				if err := s.migrateLocalDAGExtension(item.id, previousExtension, item.extension); err != nil {
+				if err := s.migrateLocalDAGExtension(ctx, item.kind, item.id, previousExtension, item.extension); err != nil {
 					return localSyncResult{}, err
 				}
 				itemState.FileExtension = item.extension
@@ -577,28 +702,127 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		}
 		remoteExecutable := item.kind == SyncItemKindFile && item.executable
 
-		localHash, err := s.hashItemFile(item.id, item.kind, localPath)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return localSyncResult{}, fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
-			}
-			// Before creating a new local file, check if this content matches
-			// a missing item's hash (prevents duplicates after move+pull).
-			// Only same-kind entries qualify: identical bytes across kinds
-			// must not forget an unrelated item.
-			for otherID, otherState := range state.Items {
-				if otherID != item.id &&
-					otherState.Status == StatusMissing &&
-					otherState.LastSyncedHash == repoHash &&
-					otherState.Kind == item.kind {
-					// Auto-forget the stale missing entry
-					delete(state.Items, otherID)
-					break
+		if err := s.withItemWriteLock(ctx, item.kind, localPath, func() error {
+			localHash, err := s.hashItemFile(item.id, item.kind, localPath)
+			if err != nil {
+				if !os.IsNotExist(err) {
+					return fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
 				}
+				// Before creating a new local file, check if this content matches
+				// a missing item's hash (prevents duplicates after move+pull).
+				// Only same-kind entries qualify: identical bytes across kinds
+				// must not forget an unrelated item.
+				for otherID, otherState := range state.Items {
+					if otherID != item.id &&
+						otherState.Status == StatusMissing &&
+						otherState.LastSyncedHash == repoHash &&
+						otherState.Kind == item.kind {
+						// Auto-forget the stale missing entry
+						delete(state.Items, otherID)
+						break
+					}
+				}
+
+				if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
+					return fmt.Errorf("failed to write synced item %q: %w", item.id, err)
+				}
+				now := time.Now()
+				newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
+				if fi, err := os.Stat(localPath); err == nil {
+					updateStatCache(newState, fi, checkedAt)
+				}
+				state.Items[item.id] = newState
+				synced = append(synced, item.id)
+				return nil
+			}
+
+			localExecutable := remoteExecutable
+			if itemState != nil {
+				localExecutable = itemState.LastSyncedExecutable
+			}
+			if item.kind == SyncItemKindFile {
+				if info, statErr := os.Stat(localPath); statErr == nil {
+					localExecutable = executableMode(info.Mode(), localExecutable)
+				}
+			} else {
+				localExecutable = false
+			}
+			localMatchesRemote := localHash == repoHash && localExecutable == remoteExecutable
+
+			if localMatchesRemote {
+				if itemState == nil || itemState.Status != StatusSynced || itemState.BaseCommit != pullResult.CurrentCommit || itemState.LastSyncedHash != repoHash || itemState.LastSyncedExecutable != remoteExecutable {
+					now := time.Now()
+					newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
+					if fi, err := os.Stat(localPath); err == nil {
+						updateStatCache(newState, fi, checkedAt)
+					}
+					state.Items[item.id] = newState
+					synced = append(synced, item.id)
+				}
+				return nil
+			}
+
+			remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
+				(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
+			// Re-verify against LastSyncedHash inside the file lock so an editor
+			// save that landed after refreshLocalHashes is never overwritten.
+			neverSynced := itemState == nil || itemState.Status == StatusUntracked
+			editedSinceSync := itemState != nil && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) && !itemState.RemoteDeleted && localHash != itemState.LastSyncedHash
+			localChanged := neverSynced || editedSinceSync || itemState.Status == StatusModified || itemState.Status == StatusConflict
+			if localChanged {
+				if remoteChanged {
+					var remoteAuthor, remoteMessage string
+					if commitInfo, err := s.gitClient.GetCommitInfo(pullResult.CurrentCommit); err == nil && commitInfo != nil {
+						remoteAuthor = commitInfo.Author
+						remoteMessage = commitInfo.Message
+					}
+					now := time.Now()
+					baseCommit := pullResult.PreviousCommit
+					lastHash := repoHash
+					lastSyncedAt := (*time.Time)(nil)
+					lastExecutable := remoteExecutable
+					if !neverSynced {
+						baseCommit = itemState.BaseCommit
+						lastHash = itemState.LastSyncedHash
+						lastSyncedAt = itemState.LastSyncedAt
+						lastExecutable = itemState.LastSyncedExecutable
+					}
+					state.Items[item.id] = &SyncItemState{
+						Status:               StatusConflict,
+						Kind:                 item.kind,
+						FileExtension:        localExtension,
+						BaseCommit:           baseCommit,
+						LastSyncedHash:       lastHash,
+						LastSyncedAt:         lastSyncedAt,
+						LocalHash:            localHash,
+						LastSyncedExecutable: lastExecutable,
+						LocalExecutable:      localExecutable,
+						RemoteExecutable:     remoteExecutable,
+						RemoteCommit:         pullResult.CurrentCommit,
+						RemoteAuthor:         remoteAuthor,
+						RemoteMessage:        remoteMessage,
+						ConflictDetectedAt:   &now,
+					}
+					if fi, err := os.Stat(localPath); err == nil {
+						updateStatCache(state.Items[item.id], fi, checkedAt)
+					}
+					conflicts = append(conflicts, item.id)
+				} else if editedSinceSync {
+					now := time.Now()
+					itemState.Status = StatusModified
+					itemState.LocalHash = localHash
+					itemState.ModifiedAt = &now
+					itemState.PreviousStatus = ""
+					itemState.MissingAt = nil
+					if fi, err := os.Stat(localPath); err == nil {
+						updateStatCache(itemState, fi, checkedAt)
+					}
+				}
+				return nil
 			}
 
 			if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
-				return localSyncResult{}, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
+				return fmt.Errorf("failed to write synced item %q: %w", item.id, err)
 			}
 			now := time.Now()
 			newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
@@ -607,94 +831,10 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 			}
 			state.Items[item.id] = newState
 			synced = append(synced, item.id)
-			continue
+			return nil
+		}); err != nil {
+			return localSyncResult{}, err
 		}
-
-		localExecutable := remoteExecutable
-		if itemState != nil {
-			localExecutable = itemState.LastSyncedExecutable
-		}
-		if item.kind == SyncItemKindFile {
-			if info, statErr := os.Stat(localPath); statErr == nil {
-				localExecutable = executableMode(info.Mode(), localExecutable)
-			}
-		} else {
-			localExecutable = false
-		}
-		localMatchesRemote := localHash == repoHash && localExecutable == remoteExecutable
-
-		if localMatchesRemote {
-			if itemState == nil || itemState.Status != StatusSynced || itemState.BaseCommit != pullResult.CurrentCommit || itemState.LastSyncedHash != repoHash || itemState.LastSyncedExecutable != remoteExecutable {
-				now := time.Now()
-				newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
-				if fi, err := os.Stat(localPath); err == nil {
-					updateStatCache(newState, fi, checkedAt)
-				}
-				state.Items[item.id] = newState
-				synced = append(synced, item.id)
-			}
-			continue
-		}
-
-		remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
-			(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
-		// A local file of any kind that Git Sync never synced holds local
-		// work, also one that a status read recorded as untracked, so
-		// differing content is a conflict.
-		neverSynced := itemState == nil || itemState.Status == StatusUntracked
-		localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict
-		if localChanged {
-			if remoteChanged {
-				var remoteAuthor, remoteMessage string
-				if commitInfo, err := s.gitClient.GetCommitInfo(pullResult.CurrentCommit); err == nil && commitInfo != nil {
-					remoteAuthor = commitInfo.Author
-					remoteMessage = commitInfo.Message
-				}
-				now := time.Now()
-				baseCommit := pullResult.PreviousCommit
-				lastHash := repoHash
-				lastSyncedAt := (*time.Time)(nil)
-				lastExecutable := remoteExecutable
-				if !neverSynced {
-					baseCommit = itemState.BaseCommit
-					lastHash = itemState.LastSyncedHash
-					lastSyncedAt = itemState.LastSyncedAt
-					lastExecutable = itemState.LastSyncedExecutable
-				}
-				state.Items[item.id] = &SyncItemState{
-					Status:               StatusConflict,
-					Kind:                 item.kind,
-					FileExtension:        localExtension,
-					BaseCommit:           baseCommit,
-					LastSyncedHash:       lastHash,
-					LastSyncedAt:         lastSyncedAt,
-					LocalHash:            localHash,
-					LastSyncedExecutable: lastExecutable,
-					LocalExecutable:      localExecutable,
-					RemoteExecutable:     remoteExecutable,
-					RemoteCommit:         pullResult.CurrentCommit,
-					RemoteAuthor:         remoteAuthor,
-					RemoteMessage:        remoteMessage,
-					ConflictDetectedAt:   &now,
-				}
-				if fi, err := os.Stat(localPath); err == nil {
-					updateStatCache(state.Items[item.id], fi, checkedAt)
-				}
-				conflicts = append(conflicts, item.id)
-			}
-			continue
-		}
-
-		if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
-			return localSyncResult{}, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
-		}
-		now := time.Now()
-		newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
-		if fi, err := os.Stat(localPath); err == nil {
-			updateStatCache(newState, fi, checkedAt)
-		}
-		state.Items[item.id] = newState
-		synced = append(synced, item.id)
 	}
 
 	// Existing DAG and Wiki reconciliation remains unchanged.
@@ -832,7 +972,7 @@ func (s *serviceImpl) forgetMovedWikiEdits(state *State, items []repoSyncItem, r
 // syncRemoteDeletes removes unchanged local copies of tracked items that the
 // remote no longer contains. Locally changed items become conflicts so their
 // content is never lost; untracked items are local-only and left alone.
-func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]struct{}, remoteCommit string) ([]string, []string, error) {
+func (s *serviceImpl) syncRemoteDeletes(ctx context.Context, state *State, repoFileSet map[string]struct{}, remoteCommit string) ([]string, []string, error) {
 	var deleted []string
 	var conflicts []string
 	for itemID, itemState := range state.Items {
@@ -855,20 +995,33 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 			continue
 		}
 		if itemState.Status == StatusSynced {
-			matchesBase, err := s.localItemMatchesBase(itemID, itemState)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to verify remotely deleted sync item %q: %w", itemID, err)
+			var localPath string
+			if itemState.Kind == SyncItemKindDAG {
+				var err error
+				localPath, err = s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+				if err != nil {
+					return nil, nil, err
+				}
 			}
-			if !matchesBase {
-				s.markRemoteDeleteConflict(itemState, remoteCommit)
-				conflicts = append(conflicts, itemID)
-				continue
+			if err := s.withItemWriteLock(ctx, itemState.Kind, localPath, func() error {
+				matchesBase, err := s.localItemMatchesBase(itemID, itemState)
+				if err != nil {
+					return fmt.Errorf("failed to verify remotely deleted sync item %q: %w", itemID, err)
+				}
+				if !matchesBase {
+					s.markRemoteDeleteConflict(itemState, remoteCommit)
+					conflicts = append(conflicts, itemID)
+					return nil
+				}
+				if err := s.removeItemFile(itemID, itemState); err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("failed to remove remotely deleted sync item %q: %w", itemID, err)
+				}
+				delete(state.Items, itemID)
+				deleted = append(deleted, itemID)
+				return nil
+			}); err != nil {
+				return nil, nil, err
 			}
-			if err := s.removeItemFile(itemID, itemState); err != nil && !os.IsNotExist(err) {
-				return nil, nil, fmt.Errorf("failed to remove remotely deleted sync item %q: %w", itemID, err)
-			}
-			delete(state.Items, itemID)
-			deleted = append(deleted, itemID)
 			continue
 		}
 		s.markRemoteDeleteConflict(itemState, remoteCommit)
@@ -1261,7 +1414,7 @@ func statMatchesCache(dagState *SyncItemState, info os.FileInfo) bool {
 
 // reconcile detects missing files and reappeared files, updating state accordingly.
 // Returns true if any state was changed.
-func (s *serviceImpl) reconcile(state *State) bool {
+func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
 	changed := false
 	var toDelete []string
 	// The items lie under the path pulled last until a pull of a changed
@@ -1357,7 +1510,7 @@ func (s *serviceImpl) reconcile(state *State) bool {
 		// A file that a handoff could not remove, the status names until
 		// a removal here succeeds.
 		before := len(state.Items)
-		_, _ = s.removeHandedOff(state, s.isExcluded)
+		_, _ = s.removeHandedOff(ctx, state, s.isExcluded)
 		changed = changed || len(state.Items) != before
 	}
 
@@ -1589,7 +1742,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 }
 
 // Discard discards local changes for a sync item.
-func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
+func (s *serviceImpl) Discard(ctx context.Context, dagID string) error {
 	if err := s.validateEnabled(); err != nil {
 		return err
 	}
@@ -1616,20 +1769,22 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 	if err := s.gitClient.Open(); err != nil {
 		return err
 	}
+	fileExtension := s.syncItemFileExtension(dagID, dagState)
+	dagFilePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
+	if err != nil {
+		return err
+	}
 	if dagState.RemoteDeleted {
-		if err := s.removeItemFile(dagID, dagState); err != nil && !os.IsNotExist(err) {
+		if err := s.withItemWriteLock(ctx, dagState.Kind, dagFilePath, func() error {
+			return s.removeItemFile(dagID, dagState)
+		}); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove remotely deleted sync item: %w", err)
 		}
 		delete(state.Items, dagID)
 		return s.stateManager.Save(state)
 	}
 
-	fileExtension := s.syncItemFileExtension(dagID, dagState)
 	repoFilePath, err := s.safeItemRepoPath(dagID, dagState.Kind, fileExtension)
-	if err != nil {
-		return err
-	}
-	dagFilePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
 	if err != nil {
 		return err
 	}
@@ -1651,7 +1806,9 @@ func (s *serviceImpl) Discard(_ context.Context, dagID string) error {
 		commitHash = dagState.RemoteCommit
 	}
 	checkedAt := time.Now()
-	if err := s.writeItemFile(dagID, dagState.Kind, dagFilePath, repoContent, executable); err != nil {
+	if err := s.withItemWriteLock(ctx, dagState.Kind, dagFilePath, func() error {
+		return s.writeItemFile(dagID, dagState.Kind, dagFilePath, repoContent, executable)
+	}); err != nil {
 		return fmt.Errorf("failed to write sync item file: %w", err)
 	}
 
@@ -1777,7 +1934,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 		return ErrCannotDeleteUntracked
 	}
 	if dagState.Status == StatusSynced || dagState.Status == StatusMissing {
-		matchesBase, err := s.localItemMatchesBase(itemID, dagState)
+		matchesBase, err := s.verifyMatchesBaseLocked(ctx, itemID, dagState)
 		if err != nil {
 			return fmt.Errorf("failed to verify sync item %q before deletion: %w", itemID, err)
 		}
@@ -1817,7 +1974,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 		}
 		replacementPaths = trackedPaths[itemID]
 		if len(replacementPaths) == 0 {
-			if err := s.removeItemFile(itemID, dagState); err != nil && !os.IsNotExist(err) {
+			if err := s.removeItemFileLocked(ctx, itemID, dagState, force); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("failed to remove local file %q: %w", itemID, err)
 			}
 			delete(state.Items, itemID)
@@ -1843,7 +2000,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	if err != nil {
 		return err
 	}
-	if err := s.removeItemFile(itemID, dagState); err != nil && !os.IsNotExist(err) {
+	if err := s.removeItemFileLocked(ctx, itemID, dagState, force); err != nil && !os.IsNotExist(err) {
 		s.markRemoteDeleteConflict(dagState, commitHash)
 		s.updateSuccessStateWithCommit(state, commitHash)
 		return fmt.Errorf("remote deletion committed but local file %q could not be removed: %w", itemID, err)
@@ -1900,7 +2057,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 			return nil, ErrCannotDeleteUntracked
 		}
 		if dagState.Status == StatusSynced || dagState.Status == StatusMissing {
-			matchesBase, err := s.localItemMatchesBase(itemID, dagState)
+			matchesBase, err := s.verifyMatchesBaseLocked(ctx, itemID, dagState)
 			if err != nil {
 				return nil, fmt.Errorf("failed to verify sync item %q before deletion: %w", itemID, err)
 			}
@@ -1996,7 +2153,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 	var removeErr error
 	for _, t := range targets {
 		itemState := state.Items[t.itemID]
-		if err := s.removeItemFile(t.itemID, itemState); err != nil && !os.IsNotExist(err) {
+		if err := s.removeItemFileLocked(ctx, t.itemID, itemState, force); err != nil && !os.IsNotExist(err) {
 			if !t.remoteDeleted || len(t.replacementPaths) > 0 {
 				s.markRemoteDeleteConflict(itemState, commitHash)
 			}
@@ -2201,33 +2358,50 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 
 	// Read through the no-follow path before changing local or Git state.
-	checkedAt := time.Now()
-	content, fileInfo, readErr := s.readItemFileInfo(oldID, oldState.Kind, oldLocalPath)
-	oldFileExists := readErr == nil
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return fmt.Errorf("failed to read source file: %w", readErr)
+	var (
+		checkedAt     time.Time
+		content       []byte
+		fileInfo      os.FileInfo
+		oldFileExists bool
+	)
+	readMoveInputs := func() error {
+		checkedAt = time.Now()
+		var readErr error
+		content, fileInfo, readErr = s.readItemFileInfo(oldID, oldState.Kind, oldLocalPath)
+		oldFileExists = readErr == nil
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return fmt.Errorf("failed to read source file: %w", readErr)
+		}
+		if !oldFileExists {
+			if oldState.Status != StatusMissing {
+				return &ValidationError{
+					Field:   oldID,
+					Message: "source file does not exist on disk and destination file is not present",
+				}
+			}
+			content, fileInfo, readErr = s.readItemFileInfo(newID, oldState.Kind, newLocalPath)
+			if os.IsNotExist(readErr) {
+				return &ValidationError{
+					Field:   oldID,
+					Message: "source file does not exist on disk and destination file is not present",
+				}
+			}
+			if readErr != nil {
+				return fmt.Errorf("failed to read destination file: %w", readErr)
+			}
+		} else if _, _, err := s.inspectItemFile(newID, oldState.Kind, newLocalPath, false); err == nil {
+			return &ValidationError{Field: "newItemId", Message: "destination file already exists"}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("failed to inspect destination file: %w", err)
+		}
+		return nil
 	}
-	if !oldFileExists {
-		if oldState.Status != StatusMissing {
-			return &ValidationError{
-				Field:   oldID,
-				Message: "source file does not exist on disk and destination file is not present",
-			}
+	if oldState.Kind == SyncItemKindDAG {
+		if err := s.withDAGLocks(ctx, []string{oldLocalPath, newLocalPath}, readMoveInputs); err != nil {
+			return err
 		}
-		content, fileInfo, readErr = s.readItemFileInfo(newID, oldState.Kind, newLocalPath)
-		if os.IsNotExist(readErr) {
-			return &ValidationError{
-				Field:   oldID,
-				Message: "source file does not exist on disk and destination file is not present",
-			}
-		}
-		if readErr != nil {
-			return fmt.Errorf("failed to read destination file: %w", readErr)
-		}
-	} else if _, _, err := s.inspectItemFile(newID, oldState.Kind, newLocalPath, false); err == nil {
-		return &ValidationError{Field: "newItemId", Message: "destination file already exists"}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("failed to inspect destination file: %w", err)
+	} else if err := readMoveInputs(); err != nil {
+		return err
 	}
 
 	if err := s.gitClient.Open(); err != nil {
@@ -2254,14 +2428,39 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if err != nil {
 		return err
 	}
+	contentHash := ComputeContentHash(content)
+	var driftedAfterPush bool
+	var driftedHash string
 	if oldFileExists {
-		if err := s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath); err != nil {
-			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
+		var renameErr error
+		if oldState.Kind == SyncItemKindDAG {
+			renameErr = s.withDAGLocks(ctx, []string{oldLocalPath, newLocalPath}, func() error {
+				if _, _, err := s.inspectItemFile(newID, oldState.Kind, newLocalPath, false); err == nil {
+					return fmt.Errorf("destination file already exists")
+				} else if !os.IsNotExist(err) {
+					return fmt.Errorf("failed to inspect destination file: %w", err)
+				}
+				if curHash, hashErr := s.hashItemFile(oldID, oldState.Kind, oldLocalPath); hashErr == nil && curHash != contentHash {
+					driftedAfterPush = true
+					driftedHash = curHash
+				}
+				return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
+			})
+		} else {
+			renameErr = s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
+		}
+		if renameErr != nil {
+			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", renameErr)
 		}
 	}
 
-	contentHash := ComputeContentHash(content)
 	newItemState := s.newSyncedItemState(oldState.Kind, fileExtension, commitHash, contentHash, executable)
+	if driftedAfterPush {
+		now := time.Now()
+		newItemState.Status = StatusModified
+		newItemState.LocalHash = driftedHash
+		newItemState.ModifiedAt = &now
+	}
 	if fi, _, err := s.inspectItemFile(newID, oldState.Kind, newLocalPath, false); err == nil {
 		updateStatCache(newItemState, fi, checkedAt)
 	}
@@ -2277,7 +2476,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 }
 
 // GetStatus returns the overall sync status.
-func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
+func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	status := &OverallStatus{
 		Enabled: s.cfg.Enabled,
 	}
@@ -2314,7 +2513,7 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	newItems := len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files
-	reconciled := s.reconcile(state)
+	reconciled := s.reconcile(ctx, state)
 
 	// Refresh hashes for tracked items to detect local modifications.
 	hashesChanged := s.refreshLocalHashes(state, time.Now())
@@ -2636,7 +2835,7 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 // Release hands paths to another sync, as Service describes. An item whose
 // file cannot be removed stays tracked, marked handed off, so that a later
 // operation removes it; the returned error then names each such file.
-func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() error) ([]string, error) {
+func (s *serviceImpl) Release(ctx context.Context, paths []string, commit func() error) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -2680,8 +2879,20 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 		}
 		// Only the content tells an unpublished edit: one undone since
 		// leaves the item clean, whatever its status says.
-		clean, err := s.localItemMatchesBase(itemID, itemState)
-		if err != nil {
+		var filePath string
+		if itemState.Kind == SyncItemKindDAG {
+			var pathErr error
+			filePath, pathErr = s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+			if pathErr != nil {
+				return nil, pathErr
+			}
+		}
+		var clean bool
+		if err := s.withItemWriteLock(ctx, itemState.Kind, filePath, func() error {
+			var matchErr error
+			clean, matchErr = s.localItemMatchesBase(itemID, itemState)
+			return matchErr
+		}); err != nil {
 			return nil, err
 		}
 		if !clean {
@@ -2713,7 +2924,7 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 	}
 	// An item an earlier handoff left marked may be this service's again;
 	// a later pass, which reads the paths left out now, decides on it.
-	removed, removeErr := s.removeHandedOff(state, func(file string) bool {
+	removed, removeErr := s.removeHandedOff(ctx, state, func(file string) bool {
 		return repoPathUnder(path.Join(cleanRepoPath(s.cfg.Path), file), paths)
 	})
 	if err := s.stateManager.Save(state); err != nil {
@@ -2728,20 +2939,40 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 // mark, so the status names it until the file is deleted. It returns the
 // IDs whose files it removed, and an error naming each file it could not
 // remove and why. The caller holds mu.
-func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool) ([]string, error) {
+func (s *serviceImpl) removeHandedOff(ctx context.Context, state *State, owned func(file string) bool) ([]string, error) {
 	var removed, failed []string
 	for itemID, itemState := range state.Items {
-		file := itemID + s.syncItemFileExtension(itemID, itemState)
+		ext := s.syncItemFileExtension(itemID, itemState)
+		file := itemID + ext
 		if !itemState.HandedOff || !owned(file) {
 			continue
 		}
-		clean, err := s.localItemMatchesBase(itemID, itemState)
-		if err == nil && !clean {
-			failed = append(failed, file+" (edited since its last sync)")
-			continue
+		var filePath string
+		var pathErr error
+		if itemState.Kind == SyncItemKindDAG {
+			filePath, pathErr = s.safeItemFilePath(itemID, itemState.Kind, ext)
 		}
-		if err == nil {
-			err = s.removeItemFileRetrying(itemID, itemState)
+		var err error
+		if pathErr != nil {
+			err = pathErr
+		} else {
+			var edited bool
+			lockErr := s.withItemWriteLock(ctx, itemState.Kind, filePath, func() error {
+				clean, matchErr := s.localItemMatchesBase(itemID, itemState)
+				if matchErr != nil {
+					return matchErr
+				}
+				if !clean {
+					edited = true
+					return nil
+				}
+				return s.removeItemFileRetrying(itemID, itemState)
+			})
+			if edited {
+				failed = append(failed, file+" (edited since its last sync)")
+				continue
+			}
+			err = lockErr
 		}
 		if os.IsNotExist(err) {
 			delete(state.Items, itemID)
@@ -4017,7 +4248,7 @@ func (s *serviceImpl) untrackedDAGExtension(item repoSyncItem) string {
 	return other
 }
 
-func (s *serviceImpl) migrateLocalDAGExtension(dagID, oldExtension, newExtension string) error {
+func (s *serviceImpl) migrateLocalDAGExtension(ctx context.Context, kind SyncItemKind, dagID, oldExtension, newExtension string) error {
 	oldPath, err := s.safeDAGIDToFilePath(dagID, oldExtension)
 	if err != nil {
 		return err
@@ -4027,34 +4258,40 @@ func (s *serviceImpl) migrateLocalDAGExtension(dagID, oldExtension, newExtension
 		return err
 	}
 
-	content, err := s.readDAGFile(dagID, oldPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	run := func() error {
+		content, err := s.readDAGFile(dagID, oldPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return fmt.Errorf("failed to read DAG %q before changing its file extension: %w", dagID, err)
 		}
-		return fmt.Errorf("failed to read DAG %q before changing its file extension: %w", dagID, err)
-	}
 
-	if _, err := os.Stat(newPath); err == nil {
-		return &ValidationError{
-			Field:   dagID,
-			Message: "DAG exists with both .yaml and .yml extensions",
+		if _, err := os.Stat(newPath); err == nil {
+			return &ValidationError{
+				Field:   dagID,
+				Message: "DAG exists with both .yaml and .yml extensions",
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("failed to inspect DAG %q before changing its file extension: %w", dagID, err)
 		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("failed to inspect DAG %q before changing its file extension: %w", dagID, err)
-	}
 
-	if err := s.writeDAGFile(dagID, newPath, content); err != nil {
-		return fmt.Errorf("failed to write DAG %q with its remote file extension: %w", dagID, err)
-	}
-	if err := os.Remove(oldPath); err != nil {
-		if rollbackErr := os.Remove(newPath); rollbackErr != nil {
-			return fmt.Errorf("failed to remove old DAG file: %w (destination rollback failed: %v)", err, rollbackErr)
+		if err := s.writeDAGFile(dagID, newPath, content); err != nil {
+			return fmt.Errorf("failed to write DAG %q with its remote file extension: %w", dagID, err)
 		}
-		return fmt.Errorf("failed to remove old DAG file: %w", err)
-	}
+		if err := os.Remove(oldPath); err != nil {
+			if rollbackErr := os.Remove(newPath); rollbackErr != nil {
+				return fmt.Errorf("failed to remove old DAG file: %w (destination rollback failed: %v)", err, rollbackErr)
+			}
+			return fmt.Errorf("failed to remove old DAG file: %w", err)
+		}
 
-	return nil
+		return nil
+	}
+	if kind == SyncItemKindDAG {
+		return s.withDAGLocks(ctx, []string{oldPath, newPath}, run)
+	}
+	return run()
 }
 
 // validateEnabled checks if git sync is enabled and configured.

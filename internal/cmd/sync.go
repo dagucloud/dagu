@@ -6,11 +6,13 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -731,6 +733,19 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
+	}
+	var dagRepo *persis.DAGRepository
+	if !ctx.Config.ProjectsEnabled || (ctx.projectStores != nil && filepath.Clean(ctx.projectStores.Paths.DAGsDir) == filepath.Clean(ctx.Config.Paths.DAGsDir)) {
+		dagRepo = ctx.Persistence.DAGRepository
+	} else {
+		stores, err := file.NewProjectStores(ctx, ctx.Config, ctx.serverStores, project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+		if err != nil {
+			return nil, err
+		}
+		dagRepo = stores.DAGRepository
+	}
+	if dagRepo != nil {
+		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

@@ -68,6 +68,22 @@ func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
 }
 
+// WithWriteLock runs fn while holding the underlying store's per-file write
+// lock for nameOrPath when the store supports per-file spec locking.
+func (r *DAGRepository) WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	if r == nil || r.store == nil {
+		return fn()
+	}
+	locker, ok := r.store.(DAGSpecLocker)
+	if !ok {
+		return fn()
+	}
+	return locker.WithWriteLock(ctx, nameOrPath, fn)
+}
+
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
 	return r.store.GetMetadata(ctx, id)
 }

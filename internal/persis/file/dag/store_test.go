@@ -3315,3 +3315,181 @@ func TestHasLegacyOnlyFlags(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending, "every legacy flag has its copy")
 }
+
+func TestCreateAndDeleteWaitForSpecLock(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	indexDir := t.TempDir()
+	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
+
+	// WithWriteLock on a not-yet-created DAG blocks Store.Create until released.
+	released := make(chan struct{})
+	locked := make(chan struct{})
+	lockDone := make(chan error, 1)
+	newTarget := filepath.Join(dagsDir, "locked-create.yaml")
+	go func() {
+		lockDone <- store.WithWriteLock(ctx, newTarget, func() error {
+			close(locked)
+			<-released
+			return nil
+		})
+	}()
+	<-locked
+
+	createDone := make(chan error, 1)
+	go func() {
+		createDone <- store.Create(ctx, "locked-create", []byte("steps:\n  - run: echo ok\n"))
+	}()
+	select {
+	case err := <-createDone:
+		close(released)
+		t.Fatalf("Create returned while spec lock was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(released)
+	require.NoError(t, <-lockDone)
+	require.NoError(t, <-createDone)
+
+	// Delete waits while WithWriteLock holds the existing DAG's spec lock.
+	delLocked := make(chan struct{})
+	delRelease := make(chan struct{})
+	delLockDone := make(chan error, 1)
+	go func() {
+		delLockDone <- store.WithWriteLock(ctx, newTarget, func() error {
+			close(delLocked)
+			<-delRelease
+			return nil
+		})
+	}()
+	<-delLocked
+
+	deleteDone := make(chan error, 1)
+	go func() {
+		deleteDone <- store.Delete(ctx, "locked-create")
+	}()
+	select {
+	case err := <-deleteDone:
+		close(delRelease)
+		t.Fatalf("Delete returned while spec lock was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(delRelease)
+	require.NoError(t, <-delLockDone)
+	require.NoError(t, <-deleteDone)
+	_, err := os.Stat(newTarget)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestWithWriteLockMatchesLocateAndProspectiveNestedPaths(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	indexDir := t.TempDir()
+	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir), WithRecursiveDiscovery(true))
+
+	// Lock a nested prospective DAG path before parent subdirectories exist,
+	// then create the file and verify Update waits on the same resolved lock key.
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	nestedPath := filepath.Join(dagsDir, "ops", "etl.yaml")
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- store.WithWriteLock(ctx, nestedPath, func() error {
+			require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o750))
+			require.NoError(t, os.WriteFile(nestedPath, []byte("steps:\n  - run: echo init\n"), 0o600))
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	updateDone := make(chan error, 1)
+	go func() {
+		updateDone <- store.Update(ctx, "etl", []byte("steps:\n  - run: echo updated\n"))
+	}()
+	select {
+	case err := <-updateDone:
+		close(release)
+		t.Fatalf("Update returned while WithWriteLock held nested prospective lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-errCh)
+	require.NoError(t, <-updateDone)
+
+	got, err := os.ReadFile(nestedPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "echo updated")
+}
+
+func TestRenameWaitsForSpecLock(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	indexDir := t.TempDir()
+	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
+
+	require.NoError(t, store.Create(ctx, "rename-src", []byte("steps:\n  - run: echo rename\n")))
+
+	// Holding destination spec lock blocks Store.Rename until released.
+	dstPath := filepath.Join(dagsDir, "rename-dst.yaml")
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	lockDone := make(chan error, 1)
+	go func() {
+		lockDone <- store.WithWriteLock(ctx, dstPath, func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	renameDone := make(chan error, 1)
+	go func() {
+		renameDone <- store.Rename(ctx, "rename-src", "rename-dst")
+	}()
+	select {
+	case err := <-renameDone:
+		close(release)
+		t.Fatalf("Rename returned while destination spec lock was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-lockDone)
+	require.NoError(t, <-renameDone)
+	assert.FileExists(t, dstPath)
+
+	// Holding source spec lock blocks Store.Rename back until released.
+	srcLocked := make(chan struct{})
+	srcRelease := make(chan struct{})
+	srcLockDone := make(chan error, 1)
+	go func() {
+		srcLockDone <- store.WithWriteLock(ctx, dstPath, func() error {
+			close(srcLocked)
+			<-srcRelease
+			return nil
+		})
+	}()
+	<-srcLocked
+
+	renameBackDone := make(chan error, 1)
+	go func() {
+		renameBackDone <- store.Rename(ctx, "rename-dst", "rename-src")
+	}()
+	select {
+	case err := <-renameBackDone:
+		close(srcRelease)
+		t.Fatalf("Rename returned while source spec lock was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(srcRelease)
+	require.NoError(t, <-srcLockDone)
+	require.NoError(t, <-renameBackDone)
+	assert.FileExists(t, filepath.Join(dagsDir, "rename-src.yaml"))
+}
