@@ -179,8 +179,6 @@ func TestRelayRoutes(t *testing.T) {
 	t.Cleanup(provider.Close)
 	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: provider.URL}})
 	require.NoError(t, err)
-	log := &syncBuffer{b: &bytes.Buffer{}}
-	relay := startRelay(t, context.Background(), gateway, log)
 
 	for _, tc := range []struct {
 		name, method, path string
@@ -192,6 +190,8 @@ func TestRelayRoutes(t *testing.T) {
 		{"OtherQuery", http.MethodPost, "/v1/messages?api_key=x", http.StatusNotFound, "path_not_allowed"},
 		{"Probe", http.MethodHead, "/api/hello", http.StatusNotFound, "path_not_allowed"},
 	} {
+		log := &syncBuffer{b: &bytes.Buffer{}}
+		relay := startRelay(t, context.Background(), gateway, log)
 		resp := do(t, relay, tc.method, tc.path, "{}", withSecret(relay))
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -199,13 +199,20 @@ func TestRelayRoutes(t *testing.T) {
 		if tc.method != http.MethodHead {
 			assert.Contains(t, string(body), tc.reason, tc.name)
 		}
+		// Close returns once each request has settled its reason.
+		require.NoError(t, relay.Close())
 		assert.ErrorContains(t, relay.Failure(), tc.reason, tc.name)
+		assert.Contains(t, log.String(), "model request "+tc.method+" ", tc.name)
 	}
-	assert.Contains(t, log.String(), "model request POST /v1/complete: path_not_allowed")
 
-	resp := do(t, relay, http.MethodPost, "/v1/messages", "{}", withSecret(relay))
+	relay := startRelay(t, context.Background(), gateway, nil)
+	resp := do(t, relay, http.MethodPost, "/v1/complete", "{}", withSecret(relay))
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	resp = do(t, relay, http.MethodPost, "/v1/messages", "{}", withSecret(relay))
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, relay.Close())
 	assert.Nil(t, relay.Failure(), "the latest request gives the reason")
 }
 

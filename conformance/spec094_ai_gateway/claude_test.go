@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // environmentKey is a provider key in the environment of dagu, which a step
@@ -29,13 +30,13 @@ var fakeClaude = sync.OnceValues(func() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() { _ = fileutil.RemoveAll(dir) }()
 	path := filepath.Join(dir, "claude")
 	output, err := exec.Command("go", "build", "-o", path, "testdata/claude.go").CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("build the fake claude: %w\n%s", err, output)
 	}
-	return os.ReadFile(path)
+	return fileutil.ReadFile(path)
 })
 
 // claudeEnv puts the fake claude first in the PATH of dagu, beside a
@@ -58,7 +59,7 @@ func claudeEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 // cliValues returns the values that the fake claude wrote to cli.txt.
 func cliValues(t *testing.T, dagu *harness.Runner) map[string]string {
 	t.Helper()
-	data, err := os.ReadFile(dagu.ProjectPath("cli.txt"))
+	data, err := fileutil.ReadFile(dagu.ProjectPath("cli.txt"))
 	require.NoError(t, err)
 	values := map[string]string{}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {

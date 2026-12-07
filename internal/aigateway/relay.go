@@ -116,7 +116,9 @@ func (r *Relay) URL() string { return "http://127.0.0.1:" + r.port }
 func (r *Relay) Secret() string { return r.secret }
 
 // Failure returns the reason that the gateway gave the latest request that
-// carried the secret, or nil when it gave none.
+// carried the secret, or nil when it gave none. An answer can reach the
+// client before its reason is settled; once Close returns, every request's
+// reason is.
 func (r *Relay) Failure() error {
 	r.failureMu.Lock()
 	defer r.failureMu.Unlock()

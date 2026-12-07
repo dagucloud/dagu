@@ -178,8 +178,17 @@ func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, op
 // and returns the CLI's environment and the channel of the step's result.
 func (r *claudeRun) start(t *testing.T, ctx context.Context) (map[string]string, <-chan error) {
 	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- r.exec.Run(ctx) }()
+	// The step, its CLI, and its relay end with the test on every exit.
+	ctx, cancel := context.WithCancel(ctx)
+	done, finished := make(chan error, 1), make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-finished
+	})
+	go func() {
+		defer close(finished)
+		done <- r.exec.Run(ctx)
+	}()
 	var data []byte
 	require.Eventually(t, func() bool {
 		var err error
@@ -350,6 +359,7 @@ func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
 		"Anthropic_Auth_Token=token",
 		"NO_PROXY=10.0.0.0/8, example.org",
 		"no_proxy=localhost",
+		"No_Proxy=internal.example",
 		"HTTPS_PROXY=http://egress-proxy:3128",
 	}, "http://127.0.0.1:4242", "the-secret")
 
@@ -368,6 +378,7 @@ func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
 	}
 	assert.Equal(t, []string{"/usr/bin"}, got["PATH"])
 	assert.Equal(t, []string{"http://egress-proxy:3128"}, got["HTTPS_PROXY"], "the proxy for other traffic stays")
-	assert.Equal(t, []string{"10.0.0.0/8,example.org,localhost,127.0.0.1"}, got["NO_PROXY"])
+	assert.Equal(t, []string{"10.0.0.0/8,example.org,localhost,internal.example,127.0.0.1"}, got["NO_PROXY"])
+	assert.Empty(t, got["No_Proxy"])
 	assert.Equal(t, got["NO_PROXY"], got["no_proxy"])
 }

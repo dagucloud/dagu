@@ -227,13 +227,14 @@ func relayEnvironment(env []string, baseURL, secret string) []string {
 }
 
 // loopbackNoProxy adds 127.0.0.1 and localhost to NO_PROXY and no_proxy, so that a
-// proxy of the deployment never gets a request for the relay.
+// proxy of the deployment never gets a request for the relay. It keeps the
+// hosts of NO_PROXY in any letter case, as Windows reads it.
 func loopbackNoProxy(env []string) []string {
 	var noProxy []string
 	out := make([]string, 0, len(env)+2)
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
-		if key != "NO_PROXY" && key != "no_proxy" {
+		if !strings.EqualFold(key, "NO_PROXY") {
 			out = append(out, entry)
 			continue
 		}
