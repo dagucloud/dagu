@@ -395,8 +395,9 @@ func TestScheduler_StopReleasesLock(t *testing.T) {
 }
 
 // An entry reader's Stop waits for its file I/O under way, which a stalled
-// DAG directory can hold up. The scheduler releases its lock meanwhile, so
-// a standby takes over without waiting for the lock to go stale.
+// DAG directory can hold up. The scheduler's Stop returns and releases the
+// lock meanwhile, so start-all's shutdown timeout applies and a standby
+// takes over without waiting for the lock to go stale.
 func TestScheduler_StopReleasesLockWhileReaderStops(t *testing.T) {
 	t.Parallel()
 
@@ -411,19 +412,27 @@ func TestScheduler_StopReleasesLockWhileReaderStops(t *testing.T) {
 	require.NoError(t, err)
 	sc1.SetClock(clock)
 	errCh := startSchedulerAsync(t, sc1, ctx)
+	defer close(reader.release)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); sc1.Stop(ctx) }()
 	<-reader.stopping
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waited for the entry reader to stop")
+	}
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduler Start() did not return after Stop()")
+	}
 
 	sc2, err := scheduler.New(th.Config, schedulerDependencies(th, newMockJobManager()))
 	require.NoError(t, err)
 	sc2.SetClock(clock)
 	errCh2 := startSchedulerAsync(t, sc2, ctx)
-	defer stopSchedulerAndWait(t, sc2, errCh2, ctx)
-
-	close(reader.release)
-	<-stopped
-	require.NoError(t, <-errCh)
+	stopSchedulerAndWait(t, sc2, errCh2, ctx)
 }
 
 // heldStopEntryReader holds Stop until release closes.

@@ -738,6 +738,15 @@ func (s *Scheduler) releaseDirLock(ctx context.Context, msg string) {
 	}
 }
 
+// stopEntryReader stops the entry reader in the background. The reader's
+// Stop waits for its file I/O under way, which a stalled DAG directory can
+// hold up, so neither the lock release nor Stop waits for it. The
+// background Stop ends with the reader's Start, which Start waits for. It
+// also ends any event send that the stopped planner no longer drains.
+func (s *Scheduler) stopEntryReader() {
+	go s.entryReader.Stop()
+}
+
 func (s *Scheduler) beginStartup(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 	startupCtx, cancel := context.WithCancel(ctx)
 	if !s.registerStartupCancel(cancel) {
@@ -759,7 +768,7 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 		s.queueProcessor.Stop()
 	}
 	if state.entryReaderInitialized {
-		s.entryReader.Stop()
+		s.stopEntryReader()
 	}
 	if state.plannerStarted {
 		s.planner.Stop(cleanupCtx)
@@ -1487,7 +1496,7 @@ func (s *Scheduler) Stop(ctx context.Context) {
 		s.units.stop()
 
 		var wg sync.WaitGroup
-		wg.Add(4)
+		wg.Add(3)
 
 		var startupCancel context.CancelFunc
 		var zd *ZombieDetector
@@ -1518,13 +1527,7 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// The entry reader's Stop returns only after the file I/O under way,
-		// so the lock is released without waiting for it. The Stop also ends
-		// any event send that the stopped planner no longer drains.
-		go func() {
-			defer wg.Done()
-			s.entryReader.Stop()
-		}()
+		s.stopEntryReader()
 
 		if zd != nil {
 			zd.Stop(ctx)
