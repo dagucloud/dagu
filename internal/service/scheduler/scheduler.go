@@ -335,15 +335,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
-				notificationservice.WithConnections(deps.NotificationConnections))
+				notificationservice.WithConnections(deps.NotificationConnections),
+				notificationservice.WithProject(scheduler.projectName()))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps)
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps)
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills

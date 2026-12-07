@@ -815,11 +815,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		store notification.Store,
 		dags *persis.DAGRepository,
 		runs *persis.DAGRunRepository,
+		projectName string,
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
+			notificationservice.WithProject(projectName),
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
@@ -828,7 +830,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
@@ -836,12 +838,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
 			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			incidentservice.WithProject(projectName),
 		)
 	}
 
 	var notificationSvc *notificationservice.Service
 	if stores.Notification != nil && notificationsAvailable {
-		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository)
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -849,7 +852,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident)
+		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
