@@ -415,7 +415,7 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 		}
 	}
 
-	distributed, unread := a.activeDistributedRunningSummaries(ctx, onlyQueue, localRunningIDs, runningReads)
+	distributed, unread := a.activeDistributedRunningSummaries(ctx, onlyQueue, localRunningIDs, view.shares, runningReads)
 	for queueName := range unread {
 		getOrCreateQueue(queueMap, queueName, a.config).runningCapped = true
 	}
@@ -737,8 +737,9 @@ func (a *API) effectiveLeaseStaleThreshold() time.Duration {
 
 // activeDistributedRunningSummaries returns the runs held by fresh leases, by
 // queue. Once reads is exhausted, leases are left unread, and the queues they
-// belong to are returned as unread.
-func (a *API) activeDistributedRunningSummaries(ctx context.Context, queueName string, excludeRunIDs map[string]struct{}, reads *scanBudget) (map[string][]api.DAGRunSummary, map[string]struct{}) {
+// belong to are returned as unread. A lease of a queue that skipQueue names
+// is not read.
+func (a *API) activeDistributedRunningSummaries(ctx context.Context, queueName string, excludeRunIDs map[string]struct{}, skipQueue func(string) bool, reads *scanBudget) (map[string][]api.DAGRunSummary, map[string]struct{}) {
 	result := make(map[string][]api.DAGRunSummary)
 	unread := make(map[string]struct{})
 	if a.dagRunLeaseStore == nil {
@@ -757,6 +758,9 @@ func (a *API) activeDistributedRunningSummaries(ctx context.Context, queueName s
 			continue
 		}
 		if _, ok := excludeRunIDs[lease.DAGRun.ID]; ok {
+			continue
+		}
+		if lease.QueueName != "" && skipQueue(lease.QueueName) {
 			continue
 		}
 		if reads.exhausted() {
