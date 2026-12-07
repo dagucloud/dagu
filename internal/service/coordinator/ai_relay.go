@@ -285,7 +285,9 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	defer h.relayStreams.add(id.attemptKey, end)()
 
 	// Each refusal has an audit line. A refusal of the checks 1 to 3 has no
-	// run ID: they did not give one.
+	// run ID: they did not give one. It names the project of a connection
+	// that the checks resolved before.
+	var auth *relayAuth
 	refused := func(err error) error {
 		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
 		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
@@ -293,13 +295,17 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), refusal.project, open.GetMethod(), refusal.failure)
 			return h.refuseRelay(stream, refusal.failure)
 		}
-		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), "", open.GetMethod(), relayStatusFailure(err))
+		var project string
+		if auth != nil {
+			project = auth.conn.Workspace
+		}
+		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), project, open.GetMethod(), relayStatusFailure(err))
 		return err
 	}
 	// A lease that another stream found ended meanwhile refuses the check 1.
 	errLeaseEnded := status.Errorf(codes.PermissionDenied, "%s: the lease of the attempt ended", relayDenied)
 
-	auth, err := h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
+	auth, err = h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
 	if leaseLost.Load() {
 		err = errLeaseEnded
 	}
