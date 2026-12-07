@@ -139,8 +139,9 @@ func repositoryHostKey(repo string) string {
 }
 
 // DisplayURL returns the repository URL repo as it may be shown: without
-// the user information of an HTTP or HTTPS URL, which may be a token, and
-// without the password of any other URL.
+// the user information of an HTTP or HTTPS URL, which may be a token,
+// without the password of any other URL, and, for a URL that does not
+// parse, without all that may be user information.
 func DisplayURL(repo string) string {
 	if strings.HasPrefix(repo, "git@") {
 		// An scp-like URL names an SSH user and no password.
@@ -149,7 +150,10 @@ func DisplayURL(repo string) string {
 	if !strings.Contains(repo, "://") {
 		// A clone takes a URL without a scheme as an HTTPS one.
 		u, err := url.Parse("https://" + repo)
-		if err != nil || u.User == nil {
+		if err != nil {
+			return withoutUserinfo(repo)
+		}
+		if u.User == nil {
 			return repo
 		}
 		u.User = nil
@@ -157,7 +161,7 @@ func DisplayURL(repo string) string {
 	}
 	u, err := url.Parse(repo)
 	if err != nil {
-		return repositoryHostKey(repo)
+		return withoutUserinfo(repo)
 	}
 	switch {
 	case u.User == nil:
@@ -167,4 +171,18 @@ func DisplayURL(repo string) string {
 		u.User = url.User(u.User.Username())
 	}
 	return u.String()
+}
+
+// withoutUserinfo returns repo, a URL that does not parse, without all up
+// to its last "@": where its user information ends is not known, so all
+// that may be in it is left out.
+func withoutUserinfo(repo string) string {
+	at := strings.LastIndex(repo, "@")
+	if at < 0 {
+		return repo
+	}
+	if scheme, _, ok := strings.Cut(repo, "://"); ok && !strings.Contains(scheme, "@") {
+		return scheme + "://" + repo[at+1:]
+	}
+	return repo[at+1:]
 }

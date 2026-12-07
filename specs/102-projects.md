@@ -1050,6 +1050,12 @@ Rules:
   no restart. Another server applies them at its next start.
   A change of repository or branch removes the project's clone, which the
   next pull makes again. The project's DAG files and sync state stay.
+  A save that fails keeps the clone.
+- After a change of path in the repository, the next pull reads each file
+  of the new path, as a pull reads a file the remote changed. A file that
+  only the old path has is handled as one the remote deleted: removed
+  when not edited locally, a conflict when edited. This holds for
+  `git_sync` too.
 - A project whose git sync is on with push off is read-only, as `git_sync`
   makes the default project: DAG edits in it are refused. `git_sync`'s
   mode applies to the default project alone.

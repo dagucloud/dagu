@@ -121,12 +121,18 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	}
 	u, parseErr := url.Parse(repo)
 	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
-	// Credentials need an @; a URL that does not parse, such as a local
-	// Windows path taken as one, carries none without it.
-	if isHTTP && ((parseErr == nil && u.User != nil) || (parseErr != nil && strings.Contains(repo, "@"))) {
+	switch {
+	case parseErr != nil:
+		// Credentials need an @; a URL that does not parse, such as a
+		// local Windows path taken as one, carries none without it. An
+		// scp-like URL names an SSH user and no password.
+		if strings.Contains(repo, "@") && !strings.HasPrefix(repo, "git@") {
+			return errGitSyncURLCredentials
+		}
+	case u.User == nil:
+	case isHTTP:
 		return errGitSyncURLCredentials
-	}
-	if parseErr == nil && u.User != nil {
+	default:
 		if _, ok := u.User.Password(); ok {
 			return errGitSyncURLCredentials
 		}

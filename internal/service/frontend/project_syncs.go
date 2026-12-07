@@ -564,23 +564,48 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	}
 	undecryptable := errors.Is(running.err, errUndecryptable)
 	running.halt()
+	// A clone fetches only the branch it was made for, and refuses to reach
+	// another repository than the one it was made from. It is set aside
+	// until the settings are saved, so a save that fails keeps it.
+	clone := projectClone(running.stores)
+	aside, setAside := clone+".previous", false
 	if previous == nil || previous.Repository != settings.Repository || previous.Branch != settings.Branch {
-		// A clone fetches only the branch it was made for, and refuses to
-		// reach another repository than the one it was made from.
-		if err := fileutil.RemoveAll(projectClone(running.stores)); err != nil {
+		err := fileutil.RemoveAll(aside)
+		if err == nil {
+			err = fileutil.Rename(clone, aside)
+			setAside = err == nil
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			p.restart(proj, running, previous, undecryptable)
-			return fmt.Errorf("the settings did not change: remove the clone of project %s made from its previous repository or branch: %w",
+			return fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
 				proj.Name, err)
 		}
 	}
 	if err := store.Save(ctx, settings); err != nil {
+		if setAside {
+			if renameErr := fileutil.Rename(aside, clone); renameErr != nil {
+				// The next pull clones the repository again.
+				logger.Warn(ctx, "Failed to restore the clone of a project's git sync",
+					slog.String("project", proj.Name), tag.Error(renameErr))
+			}
+		}
 		p.restart(proj, running, previous, undecryptable)
 		return err
+	}
+	if setAside {
+		if err := fileutil.RemoveAll(aside); err != nil {
+			// The next change of repository or branch removes it.
+			logger.Warn(ctx, "Failed to remove the previous clone of a project's git sync",
+				slog.String("project", proj.Name), tag.Error(err))
+		}
 	}
 	p.mu.Lock()
 	if _, registered := p.names[proj.ID]; registered {
 		p.settings[proj.ID] = settings
 	}
+	// The settings passed the check against git_sync's, so each git_sync
+	// operation that starts from here on leaves their path out.
+	delete(p.blocked, proj.ID)
 	p.mu.Unlock()
 	if p.gitSyncService != nil {
 		// git_sync fixes the paths it leaves out for the whole of each

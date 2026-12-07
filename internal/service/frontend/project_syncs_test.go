@@ -198,12 +198,35 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	excluded, err := syncs.excluded(global)
 	require.NoError(t, err)
 	assert.NotContains(t, excluded, "wiki/ops")
+
+	// Once git_sync's operation in flight ends, the next one leaves out the
+	// path of the settings that repair the conflict.
+	barrier := &barrierGitSync{excluded: func() ([]string, error) { return syncs.excluded(global) }}
+	syncs.gitSyncService = barrier
+	require.NoError(t, svc.UpdateConfig(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops",
+	}))
+	assert.Contains(t, barrier.seen, "ops")
+}
+
+// barrierGitSync stands for git_sync's service. A save reads its settings
+// to wait for its operation in flight; barrierGitSync then records the
+// paths an operation starting at that moment would leave out.
+type barrierGitSync struct {
+	gitsync.Service
+	excluded func() ([]string, error)
+	seen     []string
+}
+
+func (b *barrierGitSync) GetConfig(context.Context) (*gitsync.Config, error) {
+	b.seen, _ = b.excluded()
+	return &gitsync.Config{}, nil
 }
 
 // A save applies a project's settings at once. A change of repository or
 // branch removes the clone and keeps the DAG files; a change of path keeps
 // the clone. Settings overlapping another project's path of the same
-// branch are refused and change nothing.
+// branch, or that the store refuses, change nothing.
 func TestProjectSyncsSave(t *testing.T) {
 	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{
 		"ops": nil,
@@ -252,9 +275,16 @@ func TestProjectSyncsSave(t *testing.T) {
 	stored, err := syncs.read(running.stores)
 	require.NoError(t, err)
 	assert.Equal(t, "release", stored.Branch)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
+	err = svc.UpdateConfig(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "https://ci:s3cret@example.com/acme/dags.git", Branch: "main", Path: "ops/dags",
+	})
+	require.ErrorAs(t, err, &validation)
+	assert.DirExists(t, filepath.Join(clone, ".git"), "a refused save keeps the clone")
 }
 
-// A save that cannot remove the clone of the previous branch changes
+// A save that cannot set aside the clone of the previous branch changes
 // nothing and keeps the sync running, so the same save succeeds once the
 // clone can go. A save after the project's stores were released, as before
 // a delete removes its state directory, writes nothing.

@@ -116,6 +116,11 @@ func TestDisplayURL(t *testing.T) {
 		"ci:s3cret@github.com/acme/dags":             "github.com/acme/dags",
 		"git@github.com:acme/dags.git":               "git@github.com:acme/dags.git",
 		"github.com/acme/dags":                       "github.com/acme/dags",
+		// URLs that do not parse, with a password holding a slash.
+		"https://ci:s3/cret@github.com/acme/dags.git": "https://github.com/acme/dags.git",
+		"ssh://git:s3/cret@github.com/acme/dags.git":  "ssh://github.com/acme/dags.git",
+		"ci:s3/cret@github.com/acme/dags":             "github.com/acme/dags",
+		"oauth2:s3cret@gitlab.com:acme/dags.git":      "gitlab.com:acme/dags.git",
 	} {
 		assert.Equal(t, want, gitsync.DisplayURL(repo), repo)
 	}
