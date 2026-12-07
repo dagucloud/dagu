@@ -23,7 +23,7 @@ var (
 	// as a bad request.
 	errGitSyncURLCredentials = &gitsync.ValidationError{
 		Field:   "repository",
-		Message: "the repository URL carries credentials, which would be stored in plain text; remove them from the URL and set the token instead",
+		Message: "the repository URL carries credentials, which would be stored in plain text; remove them from the URL and set the token or SSH key instead",
 	}
 )
 
@@ -110,8 +110,9 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 
 // Save replaces the stored settings with cfg. SSHKeyPath is not stored: a
 // project's SSH key is kept in the store, not read from the server's disk.
-// It refuses an HTTP or HTTPS repository URL that carries credentials,
-// which would be stored in plain text.
+// It refuses a repository URL that carries credentials, which would be
+// stored in plain text: user information in an HTTP or HTTPS URL, which
+// may be a token, or a password in any other URL.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	repo := cfg.Repository
 	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
@@ -124,6 +125,11 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	// Windows path taken as one, carries none without it.
 	if isHTTP && ((parseErr == nil && u.User != nil) || (parseErr != nil && strings.Contains(repo, "@"))) {
 		return errGitSyncURLCredentials
+	}
+	if parseErr == nil && u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			return errGitSyncURLCredentials
+		}
 	}
 	rec := gitSyncRecord{
 		Enabled:           cfg.Enabled,

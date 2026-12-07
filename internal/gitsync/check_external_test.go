@@ -71,6 +71,20 @@ func TestCheckProjectSync(t *testing.T) {
 			name: "ItsOwnSettings", project: ops("github.com/acme/teams", "main", "ops"),
 			others: map[string]*gitsync.Config{"Ops": ops("github.com/acme/teams", "main", "ops")},
 		},
+		{
+			name: "InventoryInOtherPath", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "billing/hosts.json"),
+			others:   map[string]*gitsync.Config{"billing": ops("github.com/acme/teams", "main", "billing")},
+			conflict: `validation error for inventoryPath: project ops would read its node inventories from "billing/hosts.json" of branch main of github.com/acme/teams, which lies in "billing" that project billing syncs, so that project's users could change them; put the inventory file in the project's own path "ops", or where no other project syncs`,
+		},
+		{
+			name: "HoldsOtherInventory", project: ops("github.com/acme/teams", "main", "ops"),
+			others:   map[string]*gitsync.Config{"billing": withInventory(ops("github.com/acme/teams", "main", "billing"), "ops/billing.json")},
+			conflict: `validation error for path: project ops would sync "ops" of branch main of github.com/acme/teams, which holds "ops/billing.json", the inventory file of project billing, so this project's users could change that project's node inventories; give the project a path that does not hold it`,
+		},
+		{
+			name: "InventoryOutsideOtherPaths", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "inventories/ops.json"),
+			others: map[string]*gitsync.Config{"billing": withInventory(ops("github.com/acme/teams", "main", "billing"), "inventories/billing.json")},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,5 +98,25 @@ func TestCheckProjectSync(t *testing.T) {
 			assert.Equal(t, tt.conflict, err.Error())
 			assert.NotContains(t, err.Error(), "s3cret")
 		})
+	}
+}
+
+func withInventory(cfg *gitsync.Config, inventoryPath string) *gitsync.Config {
+	cfg.InventoryPath = inventoryPath
+	return cfg
+}
+
+// A repository URL is shown without the token or password it may carry.
+func TestDisplayURL(t *testing.T) {
+	t.Parallel()
+	for repo, want := range map[string]string{
+		"https://ci:s3cret@github.com/acme/dags.git": "https://github.com/acme/dags.git",
+		"http://s3cret@git.example.com/dags.git":     "http://git.example.com/dags.git",
+		"ssh://git:s3cret@github.com/acme/dags.git":  "ssh://git@github.com/acme/dags.git",
+		"ci:s3cret@github.com/acme/dags":             "github.com/acme/dags",
+		"git@github.com:acme/dags.git":               "git@github.com:acme/dags.git",
+		"github.com/acme/dags":                       "github.com/acme/dags",
+	} {
+		assert.Equal(t, want, gitsync.DisplayURL(repo), repo)
 	}
 }

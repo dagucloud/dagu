@@ -26,7 +26,9 @@ import (
 //   - its repository is git_sync's, named by a URL with another host name
 //     or port, so git_sync would not leave the project's path out;
 //   - another project syncs the same branch of its repository, and their
-//     paths are one, or one holds the other.
+//     paths are one, or one holds the other;
+//   - another project syncs the same branch of its repository, and one
+//     project's path holds the other's inventory file.
 func CheckProjectSync(global *Config, name string, project *Config, others map[string]*Config) error {
 	if project == nil || !project.Enabled {
 		return nil
@@ -49,7 +51,7 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 		case repositoryHostKey(global.Repository) == repo:
 			return &ValidationError{Field: "repository", Message: fmt.Sprintf(
 				"project %s's repository is git_sync's, %s, named with another host name or port, so git_sync would not leave the project's path out; give the project the URL git_sync uses, %s",
-				name, repo, displayURL(global.Repository))}
+				name, repo, DisplayURL(global.Repository))}
 		}
 	}
 	names := make([]string, 0, len(others))
@@ -65,10 +67,24 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 		if repositoryHostKey(other.Repository) != repo || other.Branch != project.Branch {
 			continue
 		}
-		if otherPath := cleanRepoPath(other.Path); repoPathsOverlap(projectPath, otherPath) {
+		otherPath := cleanRepoPath(other.Path)
+		if repoPathsOverlap(projectPath, otherPath) {
 			return &ValidationError{Field: "path", Message: fmt.Sprintf(
 				"project %s would sync %q of branch %s of %s, which overlaps %q that project %s syncs; give each project a path that neither is nor holds the other's",
 				name, projectPath, project.Branch, repo, otherPath, otherName)}
+		}
+		// The users of a project publish the files of its path, so a file
+		// there that another project reads as its inventory file lets them
+		// change that project's node inventories.
+		if inventory := cleanRepoPath(project.InventoryPath); project.InventoryPath != "" && repoPathsOverlap(otherPath, inventory) {
+			return &ValidationError{Field: "inventoryPath", Message: fmt.Sprintf(
+				"project %s would read its node inventories from %q of branch %s of %s, which lies in %q that project %s syncs, so that project's users could change them; put the inventory file in the project's own path %q, or where no other project syncs",
+				name, inventory, project.Branch, repo, otherPath, otherName, projectPath)}
+		}
+		if inventory := cleanRepoPath(other.InventoryPath); other.InventoryPath != "" && repoPathsOverlap(projectPath, inventory) {
+			return &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"project %s would sync %q of branch %s of %s, which holds %q, the inventory file of project %s, so this project's users could change that project's node inventories; give the project a path that does not hold it",
+				name, projectPath, project.Branch, repo, inventory, otherName)}
 		}
 	}
 	return nil
@@ -122,12 +138,22 @@ func repositoryHostKey(repo string) string {
 	return strings.ToLower(host + "/" + strings.TrimSuffix(strings.Trim(ep.Path, "/"), ".git"))
 }
 
-// displayURL returns repo without the credentials an HTTP URL may carry,
-// and without the password of any other URL.
-func displayURL(repo string) string {
-	if !strings.Contains(repo, "://") {
+// DisplayURL returns the repository URL repo as it may be shown: without
+// the user information of an HTTP or HTTPS URL, which may be a token, and
+// without the password of any other URL.
+func DisplayURL(repo string) string {
+	if strings.HasPrefix(repo, "git@") {
 		// An scp-like URL names an SSH user and no password.
 		return repo
+	}
+	if !strings.Contains(repo, "://") {
+		// A clone takes a URL without a scheme as an HTTPS one.
+		u, err := url.Parse("https://" + repo)
+		if err != nil || u.User == nil {
+			return repo
+		}
+		u.User = nil
+		return strings.TrimPrefix(u.String(), "https://")
 	}
 	u, err := url.Parse(repo)
 	if err != nil {
