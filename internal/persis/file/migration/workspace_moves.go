@@ -111,7 +111,9 @@ func planWorkspaceMoves(
 	planned := make(map[string]bool)
 	for _, dag := range dags {
 		key := planKey(dag.name)
-		if dag.workspace == "" || planned[key] {
+		// An empty name, as of a file named by its extension alone, would
+		// name every DAG's directory, so it keys no state.
+		if dag.workspace == "" || dag.name == "" || planned[key] {
 			continue
 		}
 		planned[key] = true
@@ -144,7 +146,7 @@ func planWorkspaceMoves(
 	planned = make(map[string]bool)
 	for _, dag := range dags {
 		key := planKey(dag.fileName)
-		if planned[key] {
+		if dag.fileName == "" || planned[key] {
 			continue
 		}
 		planned[key] = true

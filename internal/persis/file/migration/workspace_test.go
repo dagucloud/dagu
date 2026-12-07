@@ -217,17 +217,29 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 }
 
 // A file that does not build moves no state by a name the loader rejects,
-// as one that leads out of the run directory of its name.
+// as one that leads out of the run directory of its name, or by an empty
+// one, which would name every DAG's directory.
 func TestRunIgnoresInvalidRawName(t *testing.T) {
 	t.Parallel()
-	in := newWorkspaceInstall(t)
-	require.NoError(t, os.WriteFile(filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml"), []byte(
-		"name: ../cleanup\nlabels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+	for name, file := range map[string]struct{ base, data string }{
+		"PathName":  {"broken.yaml", "name: ../cleanup\n"},
+		"EmptyName": {".yaml", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newWorkspaceInstall(t)
+			writeFile(t, filepath.Join(in.root, "logs/cleanup/dag-run_3/run.log"))
+			require.NoError(t, os.WriteFile(filepath.Join(in.cfg.Paths.DAGsDir, file.base), []byte(file.data+
+				"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
 
-	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir,
-		"projects/default/runs/cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
+			def, err := in.cfg.ProjectPaths(project.DefaultName)
+			require.NoError(t, err)
+			assert.FileExists(t, filepath.Join(def.DAGRunsDir, "cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
+			assert.FileExists(t, filepath.Join(def.LogDir, "cleanup/dag-run_3/run.log"))
+		})
+	}
 }
 
 // A DAG whose workspace label names no workspace is recorded: on an install
