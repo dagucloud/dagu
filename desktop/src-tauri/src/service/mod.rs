@@ -16,6 +16,8 @@
 //! app asks for, and ending the host closes the lifeline, which stops the
 //! service without ending its runs.
 
+#[cfg(target_os = "macos")]
+pub(crate) mod agent;
 pub(crate) mod credentials;
 pub(crate) mod environment;
 mod ipc;
@@ -63,9 +65,7 @@ fn serve() -> io::Result<()> {
         eprintln!("Dagu Desktop service: the package is being removed");
         return Ok(());
     }
-    let executable = std::env::current_exe()?;
-    let folder = executable.parent().unwrap_or(Path::new(""));
-    let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
+    let dagu = dagu_path(&std::env::current_exe()?);
     let paths = Paths::new(&os::desktop_folder()?, dagu);
     let Some(_lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
@@ -93,6 +93,23 @@ fn serve() -> io::Result<()> {
     Ok(())
 }
 
+/// Returns the `dagu` that the host at executable starts: on macOS the one
+/// beside the service bundle that holds the host, else the one beside the
+/// host.
+fn dagu_path(executable: &Path) -> PathBuf {
+    let mut folder = executable.parent().unwrap_or(Path::new(""));
+    // The host of a bundle runs from <bundle>.app/Contents/MacOS.
+    if cfg!(target_os = "macos")
+        && let Some(bundle) = folder.parent().and_then(Path::parent)
+        && bundle
+            .extension()
+            .is_some_and(|extension| extension == "app")
+    {
+        folder = bundle.parent().unwrap_or(bundle);
+    }
+    folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Returns the `dagu` that the app bundles, beside its executable.
 pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
@@ -103,7 +120,7 @@ pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
 /// How the OS service manager runs the host for the running app, as the tray
 /// tells it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// Only Linux registers the service so far.
+// Other and WhileOpen arise only on Linux.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum Registration {
     /// The service manager runs the host of this installation, or the app
@@ -115,6 +132,9 @@ pub(crate) enum Registration {
     Other(&'static str),
     /// No service manager: the app runs the host while it is open.
     WhileOpen,
+    /// macOS runs the host only once the user allows it in Login Items.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsApproval,
 }
 
 /// The settings file in the Desktop folder desktop.
@@ -246,5 +266,22 @@ mod tests {
         assert!(lock_host(&path).unwrap().is_none());
         drop(first);
         assert!(lock_host(&path).unwrap().is_some());
+    }
+
+    #[test]
+    fn dagu_path_finds_the_dagu_of_the_host() {
+        let dagu = format!("dagu{}", std::env::consts::EXE_SUFFIX);
+        let host = Path::new("opt").join("dagu-desktop").join("dagu-desktop");
+        assert_eq!(
+            dagu_path(&host),
+            Path::new("opt").join("dagu-desktop").join(&dagu)
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            dagu_path(Path::new(
+                "/versions/1.0.0/Dagu Desktop Service.app/Contents/MacOS/dagu-desktop"
+            )),
+            Path::new("/versions/1.0.0/dagu")
+        );
     }
 }

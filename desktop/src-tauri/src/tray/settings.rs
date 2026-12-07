@@ -40,6 +40,23 @@ const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CHANGE: &str = "Set New Password";
 const REMOVE: &str = "Remove";
+/// What removing takes away: on macOS, which keeps the app until the user
+/// deletes it, only the background service (RFC 033 §Uninstall).
+const REMOVE_LABEL: &str = if cfg!(target_os = "macos") {
+    "Remove Background Service…"
+} else {
+    "Remove Dagu Desktop…"
+};
+const REMOVE_QUESTION: &str = if cfg!(target_os = "macos") {
+    "Remove the background service?"
+} else {
+    "Remove Dagu Desktop?"
+};
+const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
+    "Dagu Desktop then quits and no longer opens at login; open it again to bring the service back."
+} else {
+    "Dagu Desktop then quits. Delete the AppImage to finish."
+};
 const CANCEL: &str = "Cancel";
 
 /// What the page shows. It holds no credential.
@@ -63,6 +80,8 @@ pub(crate) struct View {
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
     /// Whether the page offers Remove Dagu Desktop.
     removable: bool,
+    /// The label of the button that removes.
+    remove_label: &'static str,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -203,13 +222,14 @@ pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
     if !removable() {
         return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
     }
-    let message = "Remove Dagu Desktop?\n\n\
-        Dagu stops and no longer starts at login. Runs in progress keep running, \
-        and your workflows and data stay.\n\n\
-        Dagu Desktop then quits. Delete the AppImage to finish.";
+    let message = format!(
+        "{REMOVE_QUESTION}\n\n\
+         Dagu stops and no longer starts at login. Runs in progress keep running, \
+         and your workflows and data stay.\n\n{REMOVE_ENDING}"
+    );
     let buttons = MessageButtons::OkCancelCustom(REMOVE.to_owned(), CANCEL.to_owned());
     let asking = app.clone();
-    window::ask(&asking, message.to_owned(), buttons, move |answer| {
+    window::ask(&asking, message, buttons, move |answer| {
         if !window::chose(&answer, REMOVE) {
             return;
         }
@@ -221,7 +241,7 @@ pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes what the AppImage installed.
+/// Removes what the AppImage, or on macOS the app, installed.
 fn remove() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -230,6 +250,12 @@ fn remove() -> Result<(), String> {
         let started = login::executable().map_err(not_removed)?;
         crate::service::systemd::remove()?;
         login::remove_if_starts(&started).map_err(not_removed)?;
+    }
+    // The login item would open the app, which registers the service again.
+    #[cfg(target_os = "macos")]
+    {
+        crate::service::agent::remove()?;
+        login::apply(false).map_err(|err| format!("Cannot remove the login item: {err}"))?;
     }
     Ok(())
 }
@@ -295,14 +321,16 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         #[cfg(unix)]
         mcp_clients: Vec::new(),
         removable: removable(),
+        remove_label: REMOVE_LABEL,
     }
 }
 
-/// Reports whether the app removes itself: only the AppImage, which no
-/// package manager removes (RFC 033 §Uninstall).
+/// Reports whether the app removes what it installed: the AppImage, which
+/// no package manager removes, and on macOS the background service (RFC 033
+/// §Uninstall).
 #[cfg(not(target_os = "linux"))]
 fn removable() -> bool {
-    false
+    cfg!(target_os = "macos")
 }
 
 /// Returns the peer token: the keychain's DAGU_PEER_TOKEN when the profile
