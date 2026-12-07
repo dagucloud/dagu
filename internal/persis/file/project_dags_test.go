@@ -95,11 +95,11 @@ func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 		return real
 	}
 	registry := projectregistry.New(cfg.Paths.DataDir)
-	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(typo): "workspace=nowhere"}, false))
+	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(typo): "workspace=nowhere"}, nil))
 
 	assert.ErrorContains(t, defaultProject.CheckStart(ctx, typo), `could not place its workspace label "workspace=nowhere"`)
 
-	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(gone): "workspace=nowhere"}, true))
+	require.NoError(t, registry.RecordUnsettled(ctx, nil, map[string]string{resolved(gone): "workspace=nowhere"}))
 	assert.NoError(t, defaultProject.CheckStart(ctx, gone))
 	assert.NoError(t, defaultProject.CheckStart(ctx, typo), "a later record replaces the earlier one")
 }

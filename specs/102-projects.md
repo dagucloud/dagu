@@ -1399,6 +1399,11 @@ users with access to every workspace saw such a DAG.
   every other role there see it as before.
 - Only v2's default access keys and migration give the fallback grant, so
   such a record changes nothing on an install that never ran v2.
+- While discovery is not recursive, migration also records each DAG file
+  in a subdirectory of `<dags_dir>` whose first document has a `workspace`
+  label, whatever its value, as on an install without workspaces. No DAG
+  is listed or scheduled from such a file, but a lookup by path, as of a
+  `dag.run` step, still reaches it, and a fallback-only caller gets `404`.
 - Only migration records such files. A file added or labelled later is an
   ordinary default-project DAG, unless its label names a migrated project.
 - A record ends when the file's first document has no `workspace` label,

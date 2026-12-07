@@ -261,15 +261,20 @@ func (r *Registry) endInPlace(ctx context.Context, id string, ended []string) er
 }
 
 // RecordUnsettled replaces the records of the DAG files that migration found
-// with an unsettled workspace label. files maps each file, absolute with its
-// symbolic links resolved, to its label. A recorded file does not load,
-// unless hideOnly is set: then it loads, and is hidden only from a caller
-// whose role in the default project is a Fallback grant alone. Only
-// migration records such files.
-func (r *Registry) RecordUnsettled(ctx context.Context, files map[string]string, hideOnly bool) error {
-	records := make([]unsettledFile, 0, len(files))
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		records = append(records, unsettledFile{path: path, label: files[path], hideOnly: hideOnly})
+// with an unsettled workspace label. Each map holds files, absolute with
+// their symbolic links resolved, with their labels. A file of blocked does
+// not load. A file of hidden loads, and is hidden only from a caller whose
+// role in the default project is a Fallback grant alone; a file in both is
+// blocked. Only migration records such files.
+func (r *Registry) RecordUnsettled(ctx context.Context, blocked, hidden map[string]string) error {
+	records := make([]unsettledFile, 0, len(blocked)+len(hidden))
+	for _, path := range slices.Sorted(maps.Keys(blocked)) {
+		records = append(records, unsettledFile{path: path, label: blocked[path]})
+	}
+	for _, path := range slices.Sorted(maps.Keys(hidden)) {
+		if _, ok := blocked[path]; !ok {
+			records = append(records, unsettledFile{path: path, label: hidden[path], hideOnly: true})
+		}
 	}
 	return r.update(ctx, func(entries []entry) ([]entry, bool, error) {
 		if len(records) == 0 && indexByName(entries, project.DefaultName) < 0 {

@@ -99,7 +99,7 @@ func TestUnsettledRecords(t *testing.T) {
 	root := t.TempDir()
 	typo, gone := filepath.Join(root, "dags", "typo.yaml"), filepath.Join(root, "dags", "gone.yaml")
 	reg := projectregistry.New(filepath.Join(root, "data"))
-	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, false))
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, nil))
 
 	records := projectregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "projects"))
 	label, hideOnly, err := records.UnsettledLabel(ctx, typo)
@@ -110,7 +110,7 @@ func TestUnsettledRecords(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, label)
 
-	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{gone: "workspace=gone"}, true))
+	require.NoError(t, reg.RecordUnsettled(ctx, nil, map[string]string{gone: "workspace=gone"}))
 	label, hideOnly, err = records.UnsettledLabel(ctx, gone)
 	require.NoError(t, err)
 	require.Equal(t, "workspace=gone", label)

@@ -351,6 +351,16 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 	}
 	_, err = store.Get(fallbackOnly, "plain")
 	assert.NoError(t, err)
+
+	// A nested file, reached only by path, is hidden the same way.
+	nested := filepath.Join(l.dags, "sub", "nested.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
+	require.NoError(t, os.WriteFile(nested, []byte(labelled), 0o600))
+	l.inPlace.unsettled[nested] = unsettledFixture{label: "workspace=gone", hideOnly: true}
+	_, err = store.Get(fallbackOnly, nested)
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	_, err = store.Get(t.Context(), nested)
+	assert.NoError(t, err, "a dag.run step reaches it by path")
 	services, ok := store.SavedServiceDAGs(fallbackOnly)
 	require.True(t, ok)
 	assert.Empty(t, services)

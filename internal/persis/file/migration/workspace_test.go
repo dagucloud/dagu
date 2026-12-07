@@ -242,6 +242,11 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
 		require.NoError(t, os.WriteFile(brokenPath, []byte(
 			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		// A nested file, which discovery that is not recursive skips but a
+		// path lookup reaches, loads hidden whatever its label.
+		nestedPath := filepath.Join(in.cfg.Paths.DAGsDir, "sub", "nested.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o750))
+		require.NoError(t, os.WriteFile(nestedPath, []byte("labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"), 0o600))
 		// Labels that are set replace the tags, as the loader reads them.
 		tagged := filepath.Join(in.cfg.Paths.DAGsDir, "tagged.yaml")
 		require.NoError(t, os.WriteFile(tagged, []byte(
@@ -259,6 +264,9 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Equal(t, "billing", owner)
 		label, _ := unsettled(in.cfg, "broken")
 		assert.Empty(t, label)
+		label, hidden := unsettled(in.cfg, filepath.Join("sub", "nested"))
+		assert.Equal(t, "workspace=billing", label)
+		assert.True(t, hidden)
 		label, hideOnly := unsettled(in.cfg, "typo")
 		assert.Equal(t, "workspace=nowhere", label)
 		assert.False(t, hideOnly)

@@ -85,12 +85,17 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
+		nested, err := nestedLabels(cfg)
+		if err != nil {
+			return nil, err
+		}
 		if len(workspaces) == 0 {
 			dags, err := scanDAGs(ctx, cfg, nil)
 			if err != nil {
 				return nil, err
 			}
-			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags), true, held)
+			maps.Copy(nested, unsettledFiles(dags))
+			return nil, recordUnsettled(ctx, cfg, nil, nested, held)
 		}
 		dags, err := scanDAGs(ctx, cfg, workspaces)
 		if err != nil {
@@ -100,7 +105,7 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
-		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), false, held); err != nil {
+		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), nested, held); err != nil {
 			return nil, err
 		}
 		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
@@ -120,30 +125,76 @@ func unsettledFiles(dags []scannedDAG) map[string]string {
 	return files
 }
 
-// recordUnsettled records files in the registry, replacing the records of
-// an earlier attempt, and logs each with how to settle it.
+// recordUnsettled records the files of blocked, which do not load, and of
+// hidden, which load hidden from fallback-only users, in the registry,
+// replacing the records of an earlier attempt, and logs each with how to
+// settle it.
 func recordUnsettled(
-	ctx context.Context, cfg *config.Config, files map[string]string, hideOnly bool, held func() error,
+	ctx context.Context, cfg *config.Config, blocked, hidden map[string]string, held func() error,
 ) error {
 	if err := held(); err != nil {
 		return err
 	}
-	if err := projectregistry.New(cfg.Paths.DataDir).RecordUnsettled(ctx, files, hideOnly); err != nil {
+	if err := projectregistry.New(cfg.Paths.DataDir).RecordUnsettled(ctx, blocked, hidden); err != nil {
 		return fmt.Errorf("record the DAG files with an unsettled workspace label: %w", err)
 	}
 	settle := "remove the workspace label from the file's first document, or move the file into <paths.projects_dir>/<project>/"
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		if hideOnly {
-			logger.Warn(ctx, "DAG file whose workspace label names no workspace is hidden from users whose only role in "+
-				"the default project is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
-				tag.File(path), slog.String("label", files[path]))
-			continue
-		}
+	for _, path := range slices.Sorted(maps.Keys(blocked)) {
 		logger.Warn(ctx, "DAG file whose workspace label names no workspace that became a project does not load; "+
 			"to load it, "+settle,
-			tag.File(path), slog.String("label", files[path]))
+			tag.File(path), slog.String("label", blocked[path]))
+	}
+	for _, path := range slices.Sorted(maps.Keys(hidden)) {
+		if _, ok := blocked[path]; ok {
+			continue
+		}
+		logger.Warn(ctx, "DAG file whose workspace label placed it in no project is hidden from users whose only role in "+
+			"the default project is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
+			tag.File(path), slog.String("label", hidden[path]))
 	}
 	return nil
+}
+
+// nestedLabels returns, by path, the workspace label of each DAG file in a
+// subdirectory of paths.dags_dir while discovery there is not recursive. No
+// DAG is listed or scheduled from such a file, which migration places in no
+// project, but a lookup by path still reaches it, as a dag.run step does.
+func nestedLabels(cfg *config.Config) (map[string]string, error) {
+	labels := make(map[string]string)
+	if cfg.Paths.DAGsDir == "" || cfg.DAGDiscovery.Recursive {
+		return labels, nil
+	}
+	scan, err := filedag.Discover(cfg.Paths.DAGsDir, filedag.DiscoveryOptions{
+		Recursive:       true,
+		Symlinks:        cfg.DAGDiscovery.Symlinks,
+		SkipDirs:        cfg.DAGDiscovery.SkipDirs,
+		SkipRoots:       cfg.DiscoverySkipRoots(),
+		ConfineSymlinks: true,
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return labels, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the DAGs below the DAG directory: %w", err)
+	}
+	for _, file := range scan.Files {
+		if !strings.Contains(file.RelPath, "/") {
+			continue
+		}
+		label := readRawDAG(file.ResolvedPath).label
+		if label == "" {
+			continue
+		}
+		path, err := filepath.Abs(file.ResolvedPath)
+		if err != nil {
+			return nil, err
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		labels[path] = label
+	}
+	return labels, nil
 }
 
 // v2Workspaces returns the names of the v2 workspaces, sorted.
