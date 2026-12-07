@@ -37,6 +37,9 @@ var (
 	ErrUnknownSession           = errors.New("unknown session")
 	ErrTooManyTopics            = errors.New("too many topics for one connection")
 	ErrConflictingTopicMutation = errors.New("conflicting topic mutation")
+	// ErrUnauthenticated is the error of a stream check whose caller the
+	// stream's credentials no longer authenticate. It closes the stream.
+	ErrUnauthenticated = errors.New("the credentials of this stream no longer authenticate")
 )
 
 // StreamConfig controls multiplexed SSE sessions.
@@ -54,6 +57,12 @@ type StreamConfig struct {
 	// called to close every topic of the scope: each subscriber gets a
 	// topic error carrying err and stops receiving the topic.
 	WatchScope func(scope string, end func(err error)) (stop func())
+	// RecheckStream, when set, checks at each heartbeat of a stream, with
+	// the context its topics fetch with, that its caller may still read
+	// them. An error that wraps ErrUnauthenticated closes the stream. Any
+	// other error closes the stream's project topics: each gets a topic
+	// error carrying it, and server-wide topics stay.
+	RecheckStream func(ctx context.Context) error
 }
 
 // TopicAuthorizer validates whether the current request may subscribe to a topic.
@@ -190,6 +199,8 @@ type Multiplexer struct {
 	// scopeMu serializes starting and stopping the watch of each scope.
 	scopeMu    sync.Mutex
 	scopeStops map[string]func()
+
+	recheckStream func(ctx context.Context) error
 }
 
 // NewMultiplexer creates a multiplexed SSE manager.
@@ -237,6 +248,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		watchScope:          cfg.WatchScope,
 		scopeTopics:         make(map[string]int),
 		scopeStops:          make(map[string]func()),
+		recheckStream:       cfg.RecheckStream,
 	}
 }
 
@@ -950,6 +962,29 @@ func (m *Multiplexer) endScopeTopics(scope string, err error) bool {
 	return ended
 }
 
+// endSessionTopics closes the project topics of session. Each gets a topic
+// error that carries err.
+func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
+	session.mutationMu.Lock()
+	defer session.mutationMu.Unlock()
+	for _, key := range session.topicKeys() {
+		topic := session.topicFor(key)
+		if topic == nil || serverWideTopicTypes[topic.topicType] {
+			continue
+		}
+		data, marshalErr := json.Marshal(TopicMutationError{
+			Topic:   key,
+			Code:    topicErrorCodeInvalidProject,
+			Message: err.Error(),
+		})
+		if marshalErr != nil {
+			continue
+		}
+		m.unsubscribeTopic(session, key)
+		session.enqueueTopicError(data)
+	}
+}
+
 func (m *Multiplexer) refreshModeFor(topicType TopicType) TopicRefreshMode {
 	if mode, ok := m.refreshModes[topicType]; ok && mode != "" {
 		return mode
@@ -1487,6 +1522,8 @@ func (s *streamSession) Serve(ctx context.Context) error {
 	var retryCh <-chan time.Time
 	var recovering *pendingSnapshot
 	recovered := make(chan error, 1)
+	rechecking := false
+	rechecked := make(chan error, 1)
 
 	for {
 		if ctx.Err() != nil || s.isClosed() {
@@ -1513,6 +1550,11 @@ func (s *streamSession) Serve(ctx context.Context) error {
 		case err := <-recovered:
 			s.finishSnapshotRecovery(recovering, err)
 			recovering = nil
+		case err := <-rechecked:
+			rechecking = false
+			if errors.Is(err, ErrUnauthenticated) {
+				return nil
+			}
 		case <-retryCh:
 		case <-ticker.C:
 			if s.isClosed() {
@@ -1520,6 +1562,18 @@ func (s *streamSession) Serve(ctx context.Context) error {
 			}
 			if err := s.writeHeartbeat(); err != nil {
 				return err
+			}
+			if check := s.mux.recheckStream; check != nil && !rechecking {
+				rechecking = true
+				// The check may read stores, so it must not block the
+				// writer or its heartbeats.
+				go func() {
+					err := check(fetchCtx)
+					if err != nil && !errors.Is(err, ErrUnauthenticated) {
+						s.mux.endSessionTopics(s, err)
+					}
+					rechecked <- err
+				}()
 			}
 		case <-s.ready:
 			if s.isClosed() {

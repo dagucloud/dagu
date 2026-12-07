@@ -1849,6 +1849,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {
 		streamConfig.WatchScope = srv.projectStreams.watch
+		streamConfig.RecheckStream = srv.recheckStream
 		resolveProject = srv.resolveStreamProject
 	}
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
@@ -1874,8 +1875,9 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
 		if srv.projectStreams != nil {
-			// A project topic authenticates its caller again as it fetches,
-			// so a revoked credential or grant stops its updates.
+			// A stream authenticates its caller again at each heartbeat,
+			// and a project topic as it fetches, so a revoked credential
+			// closes the stream and a revoked grant ends its topics.
 			r.Use(streamCallerMiddleware(authentication...))
 		}
 		r.Use(authentication...)

@@ -35,6 +35,8 @@ import (
 //	           with the caller's role there (streamFetch)
 //	first topic of a scope ──▶ projectStreams.watch: the project's file
 //	                           and run-event wakes, until its last topic
+//	each heartbeat ──▶ recheckStream: lost access ends the project topics,
+//	                   lost credentials close the stream
 //
 // The default project's topics have the empty scope, which the server's own
 // file and run-event wakes serve.
@@ -94,9 +96,9 @@ func (srv *Server) streamValidate(validate func(*apiv1.API, context.Context, str
 // reads.
 const streamCallerRecheck = 10 * time.Second
 
-// errStreamCallerGone is the error of a fetch whose caller no longer
-// authenticates.
-var errStreamCallerGone = errors.New("the credentials of this stream no longer authenticate: sign in again and reopen the stream")
+// errStreamCallerGone is the error of a fetch or check whose caller no
+// longer authenticates.
+var errStreamCallerGone = fmt.Errorf("%w: sign in again and reopen the stream", sse.ErrUnauthenticated)
 
 type (
 	streamCallerKey  struct{}
@@ -114,19 +116,31 @@ type streamCaller struct {
 	checkedAt time.Time
 }
 
-// current returns the caller as the stream's credentials authenticate it
-// now, reusing the last answer for streamCallerRecheck.
+// current returns the caller as the stream's credentials authenticate it,
+// reusing the last answer for streamCallerRecheck.
 func (c *streamCaller) current() (*authmodel.User, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.checkedAt.IsZero() && time.Since(c.checkedAt) < streamCallerRecheck {
-		return c.answer()
+	if c.checkedAt.IsZero() || time.Since(c.checkedAt) >= streamCallerRecheck {
+		c.check()
 	}
+	return c.answer()
+}
+
+// fresh returns the caller as the stream's credentials authenticate it now.
+func (c *streamCaller) fresh() (*authmodel.User, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.check()
+	return c.answer()
+}
+
+// check authenticates the caller again. The caller holds mu.
+func (c *streamCaller) check() {
 	var user *authmodel.User
 	req := c.request.WithContext(context.WithValue(c.request.Context(), streamCaptureKey{}, &user))
 	c.authenticate.ServeHTTP(discardResponse{header: http.Header{}}, req)
 	c.user, c.checkedAt = user, time.Now()
-	return c.answer()
 }
 
 func (c *streamCaller) answer() (*authmodel.User, error) {
@@ -205,6 +219,34 @@ func (srv *Server) resolveStreamProject(ctx context.Context, query url.Values) (
 		scope = p.ID
 	}
 	return scope, context.WithValue(ctx, streamProjectKey{}, name), nil
+}
+
+// recheckStream checks that the stream of ctx still authenticates its
+// caller, and that the caller may still read the stream's project. An error
+// tells the caller that its access ended and how to regain it; a failure to
+// read the access is left to the next check.
+func (srv *Server) recheckStream(ctx context.Context) error {
+	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
+	if !ok {
+		return nil
+	}
+	user, err := caller.fresh()
+	if err != nil {
+		return err
+	}
+	// A stream whose project did not resolve serves no project topic.
+	name, ok := ctx.Value(streamProjectKey{}).(string)
+	if !ok {
+		return nil
+	}
+	_, _, err = srv.apiV1.InProject(authmodel.WithUser(ctx, user), name, false)
+	if apiErr, ok := errors.AsType[*apiv1.Error](err); ok && apiErr.HTTPStatus == http.StatusNotFound {
+		if name == "" {
+			name = project.DefaultName
+		}
+		return fmt.Errorf("access to project %q ended: it was revoked, or the project was deleted; ask an administrator for a grant, or sign in with an account that has one", name)
+	}
+	return nil
 }
 
 // projectStreams runs the file and run-event wakes of each project other

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -259,4 +260,48 @@ func projectActivity(t *testing.T, server test.Server, token, projectName, fileN
 	server.Client().Get("/api/v1/dag-list-activity?project="+projectName+"&"+activityQuery("3600", fileName)).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &page)
 	return page
+}
+
+// A stream checks its caller again at each heartbeat, so a revoked grant
+// ends the topics of its project with the way back, and a deleted key
+// closes the stream rather than leave it showing what it last read.
+func TestProjectParam_SSERevokedCallerLosesTopics(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Server.SSE.HeartbeatInterval = 100 * time.Millisecond
+	})
+	key := createAPIKey(t, server, token, newProjectAPIKeyRequest("viewer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	keyPath := "/api/v1/api-keys/" + key.ApiKey.Id
+	_, infra := openStream(t, server, key.Key, streamQuery("infra", "dag:etl"))
+	_, payments := openStream(t, server, key.Key, streamQuery("payments", "dag:etl"))
+	nextFrame(t, infra, topicMessage("dag:etl", "echo hello"))
+	nextFrame(t, payments, topicMessage("dag:etl", "echo hello"))
+
+	paymentsOnly := api.ProjectGrants{{Project: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ProjectGrants: &paymentsOnly}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	frame := nextFrame(t, infra, func(f sseFrame) bool { return f.event == "topic_error" })
+	var topicErr struct {
+		Topic   string `json:"topic"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
+	assert.Equal(t, "dag:etl", topicErr.Topic)
+	assert.Equal(t, "invalid_project", topicErr.Code)
+	assert.Equal(t, `access to project "infra" ended: it was revoked, or the project was deleted; ask an administrator for a grant, or sign in with an account that has one`, topicErr.Message)
+
+	server.Client().Delete(keyPath).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	timeout := time.After(15 * time.Second)
+	for closed := false; !closed; {
+		select {
+		case frame, ok := <-payments:
+			closed = !ok
+			assert.NotEqual(t, "topic_error", frame.event, "a deleted key closes the stream")
+		case <-timeout:
+			require.FailNow(t, "the stream of a deleted key stayed open")
+		}
+	}
 }

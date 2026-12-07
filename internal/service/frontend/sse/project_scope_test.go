@@ -293,3 +293,54 @@ func TestEndScopeClosesTopics(t *testing.T) {
 	}
 	assert.Equal(t, []string{"connectionattention:all"}, sessions())
 }
+
+// A stream checks its caller at each heartbeat, with the context its topics
+// fetch with. Lost access closes its project topics, each with the reason,
+// and keeps the server-wide ones; a caller that its credentials no longer
+// authenticate loses the whole stream.
+func TestRecheckEndsStream(t *testing.T) {
+	t.Parallel()
+	var (
+		mu      sync.Mutex
+		verdict error
+	)
+	setVerdict := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		verdict = err
+	}
+	recheck := func(ctx context.Context) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Value(projectKey{}) != "a" {
+			return errors.New("checked outside the stream's project")
+		}
+		return verdict
+	}
+	mux, _ := newProjectMux(t, StreamConfig{HeartbeatInterval: 20 * time.Millisecond, RecheckStream: recheck})
+	server := newProjectServer(t, mux)
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl", "connectionattention:all"}})
+	readTestMessage(t, reader)
+
+	setVerdict(errors.New("access to project \"a\" ended"))
+	var frame testStreamFrame
+	for frame.event != "topic_error" {
+		frame = readTestFrame(t, reader)
+	}
+	var topicErr TopicMutationError
+	require.NoError(t, json.Unmarshal(frame.data, &topicErr))
+	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_project", Message: `access to project "a" ended`}, topicErr)
+	mux.mu.RLock()
+	for _, session := range mux.sessions {
+		assert.Equal(t, []string{"connectionattention:all"}, session.topicKeys())
+	}
+	mux.mu.RUnlock()
+
+	setVerdict(fmt.Errorf("%w: sign in again", ErrUnauthenticated))
+	for {
+		if _, err := reader.ReadString('\n'); err != nil {
+			assert.ErrorIs(t, err, io.EOF, "the stream did not close")
+			break
+		}
+	}
+}
