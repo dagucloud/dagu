@@ -16,6 +16,7 @@ import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import {
   useCanManageViews,
+  useCanWriteForWorkspace,
   useWorkspaceWriteCheck,
 } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
@@ -291,9 +292,9 @@ function DAGsContent() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageWorkflowViews = useCanManageViews(
-    workflowViewScope.workspace
-  );
+  const canManageWorkflowViews = useCanManageViews(workflowViewScope.workspace);
+  // Saved views are kept for the whole server; workflows, per project.
+  const canDeleteDAGs = useCanWriteForWorkspace(workflowViewScope.workspace);
   const canWriteWorkspace = useWorkspaceWriteCheck();
   // The server authorizes a pin or an edit against the workflow's own
   // workspace.
@@ -1281,7 +1282,7 @@ function DAGsContent() {
             isWorkflowViewEdited={isWorkflowViewEdited}
             areWorkflowFiltersSaved={areWorkflowFiltersSaved}
             canManageWorkflowViews={canManageWorkflowViews}
-            canDeleteDAGs={canManageWorkflowViews}
+            canDeleteDAGs={canDeleteDAGs}
             workflowViewError={workflowViewError}
             onSelectWorkflowView={handleSelectWorkflowView}
             onShowAllWorkflows={handleShowAllWorkflows}
