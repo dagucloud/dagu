@@ -12,9 +12,15 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -177,6 +183,71 @@ func TestProjectParam_WebhooksInProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, infra.ID, entry.ProjectID)
 	assert.Equal(t, "infra", entry.Project)
+}
+
+// A public URL is managed in the project a request names. Two projects'
+// webhooks for DAGs of the same name each keep their own URL, sender, and
+// deliveries; the plan's limit counts the URLs of every project, which one
+// relay connection holds; and a caller with no role in the project gets
+// 404.
+func TestProjectParam_PublicWebhooksInProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(*config.Config) {},
+		test.WithServerOptions(frontend.WithLicenseManager(license.NewConnectedTestManager(license.FeatureRBAC, license.FeatureAudit))))
+	relay := store.NewPublicWebhookStore(file.NewBackend(server.Config.Paths).Collection(persis.CollectionPublicWebhooks))
+	path := func(suffix, project string) string {
+		return "/api/v1/dags/etl/webhook/public" + suffix + "?project=" + project
+	}
+	webhook := func(project string) *auth.Webhook {
+		hook, err := projectWebhooks(t, server, project).GetByDAGName(server.Context, "etl")
+		require.NoError(t, err)
+		return hook
+	}
+	for _, project := range []string{"payments", "infra"} {
+		server.Client().Post("/api/v1/dags/etl/webhook?project="+project, nil).WithBearerToken(token).
+			ExpectStatus(http.StatusCreated).Send(t)
+	}
+
+	server.Client().Post(path("", "infra"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	infra := webhook("infra")
+	require.NotNil(t, infra.Public)
+	assert.Nil(t, webhook("payments").Public)
+	server.Client().Get(path("", "payments")).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+
+	require.NoError(t, relay.SetStatus(server.Context, publicwebhook.Status{Connected: true, URL: relayURL, MaxHooks: 1}))
+	require.NoError(t, relay.AddDelivery(server.Context, infra.ID, publicwebhook.Delivery{
+		ID: "delivery-1", Received: time.Now().UTC(), Outcome: publicwebhook.OutcomeStarted,
+	}))
+	var details api.WebhookPublicDetails
+	server.Client().Get(path("", "infra")).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.NotNil(t, details.Url)
+	assert.Equal(t, relayURL+"/"+infra.Public.Token, *details.Url)
+	require.Len(t, details.Deliveries, 1)
+	resp := server.Client().Post(path("", "payments"), nil).WithBearerToken(token).Send(t)
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "the plan allows 1 public webhook URLs")
+
+	server.Client().Put(path("/sender", "infra"), api.WebhookPublicSenderRequest{Sender: new(api.WebhookPublicSenderGithub)}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, string(api.WebhookPublicSenderGithub), webhook("infra").Public.Sender)
+	server.Client().Post(path("/regenerate", "infra"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.NotEqual(t, infra.Public.Token, webhook("infra").Public.Token)
+	require.NoError(t, relay.AddMissed(server.Context, infra.ID, 1, 0, time.Now().UTC()))
+	server.Client().Delete(path("/missed", "infra")).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	log, err := relay.Log(server.Context, infra.ID)
+	require.NoError(t, err)
+	assert.Zero(t, log.Missed.Expired)
+
+	developer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-developer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+	resp = server.Client().Get(path("", "infra")).WithBearerToken(developer.Key).Send(t)
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+
+	server.Client().Delete(path("", "infra")).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.Nil(t, webhook("infra").Public)
+	server.Client().Post(path("", "payments"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.NotNil(t, webhook("payments").Public)
 }
 
 func webhookDAGNames(t *testing.T, server test.Server, token, path string) []string {
