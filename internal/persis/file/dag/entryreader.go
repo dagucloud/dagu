@@ -60,9 +60,9 @@ type entryReaderImpl struct {
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
 
-	// watching reports that Start uses the watcher, so Start closes it
-	// rather than Stop. Guarded by lock.
-	watching bool
+	// stopStart cancels the context Start works under. Once it is set,
+	// Start rather than Stop closes the watcher. Guarded by lock.
+	stopStart context.CancelFunc
 	// running counts the Start in progress, which Stop waits for.
 	running sync.WaitGroup
 	// rewatch makes the next refresh add every watch again, after the
@@ -291,10 +291,12 @@ func (er *entryReaderImpl) Start(ctx context.Context) {
 		return
 	default:
 	}
-	er.watching = true
+	ctx, cancel := context.WithCancel(ctx)
+	er.stopStart = cancel
 	er.running.Add(1)
 	er.lock.Unlock()
 	defer er.running.Done()
+	defer cancel()
 	// The watcher is closed only once nothing adds or removes a watch: on
 	// Windows, a Remove that races Close waits forever.
 	defer func() { _ = er.watcher.Close() }()
@@ -584,15 +586,19 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 	}
 }
 
-// Stop ends Start and prevents future event sends. It returns once Start
-// has returned and closed the watcher, so a stopped reader holds no watch
-// and no longer reads or writes the DAG directory. When Start is not
-// running, Stop closes the watcher itself.
+// Stop ends Start, cutting short the refresh in progress, and prevents
+// future event sends. It returns once Start has returned and closed the
+// watcher, so a stopped reader holds no watch and no longer reads or
+// writes the DAG directory. When Start is not running, Stop closes the
+// watcher itself.
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
 	er.closeOnce.Do(func() {
 		close(er.quit)
-		if er.watcher != nil && !er.watching {
+		switch {
+		case er.stopStart != nil:
+			er.stopStart()
+		case er.watcher != nil:
 			_ = er.watcher.Close()
 		}
 	})

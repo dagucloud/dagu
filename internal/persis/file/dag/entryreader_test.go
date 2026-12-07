@@ -1775,6 +1775,46 @@ func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed when Stop returns")
 }
 
+// Stop cuts short the refresh in progress rather than waiting for it to
+// load every DAG, so a reader stopped before its context ends stops at
+// once.
+func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
+	dir := t.TempDir()
+	store := &blockingCatalogStore{Store: NewStore(dir, WithSkipExamples(true)), listing: make(chan struct{}, 1)}
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	go er.Start(t.Context())
+
+	// An overflow makes the reader refresh at once.
+	watcher.errors <- fsnotify.ErrEventOverflow
+	<-store.listing
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); er.Stop() }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop waited for the refresh in progress to end")
+	}
+}
+
+// blockingCatalogStore holds each listing of its DAGs until the context of
+// the listing ends.
+type blockingCatalogStore struct {
+	*Store
+	listing chan struct{}
+}
+
+func (s *blockingCatalogStore) Catalog(ctx context.Context) (persis.DAGCatalog, error) {
+	select {
+	case s.listing <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return persis.DAGCatalog{}, ctx.Err()
+}
+
 // A reader stopped without being started closes its watcher at once.
 func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
 	dir := t.TempDir()
