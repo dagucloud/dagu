@@ -664,6 +664,12 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 }
 
 func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
+	// A canceled refresh, as when the reader stops, reads nothing more. The
+	// scan and the watches do not check ctx, so the refresh checks it before
+	// each step.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	scannedAt := time.Now()
 	// Observed before the scan, so a link changed during the refresh no longer
 	// matches, and kept only once the refresh succeeds, so a failed one is
@@ -674,6 +680,9 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 		return err
 	}
 	er.syncWatches(ctx, scan.Dirs)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	state, err := er.loadRegistry(ctx, scan, scannedAt)
 	if err != nil {
@@ -744,6 +753,12 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	er.rewatch = false
 	resolved := resolveDirs(dirs)
 	for _, dir := range dirs {
+		// A canceled refresh changes no more watches, and the next refresh
+		// adds them all again.
+		if ctx.Err() != nil {
+			er.rewatch = true
+			return
+		}
 		if was, exists := er.watchedDirs[dir]; exists && !rewatch {
 			if was == resolved[dir] {
 				continue

@@ -1807,6 +1807,69 @@ func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	assert.Equal(t, int32(1), store.held.Load(), "a DAG was loaded after Stop")
 }
 
+// A refresh that Stop cancels during a watch Add, as on a stalled file
+// system, adds no other watch and loads no DAG.
+func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "a"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "b"), 0o750))
+	store := &holdingMetadataStore{
+		Store:   NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)),
+		loading: make(chan struct{}, 1),
+	}
+	watcher := newAddHoldingWatcher()
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	writeDAGFile(t, dir, "extract.yaml", "extract")
+	watcher.hold.Store(true)
+	go er.Start(t.Context())
+
+	// After an overflow, the refresh adds every watch again.
+	watcher.errors <- fsnotify.ErrEventOverflow
+	select {
+	case <-watcher.adding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh added no watch")
+	}
+	// The Add ends only once Stop has begun.
+	go func() { <-er.quit; close(watcher.release) }()
+	er.Stop()
+	assert.Equal(t, int32(1), watcher.held.Load(), "a watch was added after Stop")
+	assert.Zero(t, store.held.Load(), "a DAG was loaded after Stop")
+}
+
+// addHoldingWatcher, once hold is set, holds each Add until release
+// closes, and counts the Adds it held.
+type addHoldingWatcher struct {
+	silentWatcher
+	hold    atomic.Bool
+	held    atomic.Int32
+	adding  chan struct{}
+	release chan struct{}
+}
+
+func newAddHoldingWatcher() *addHoldingWatcher {
+	return &addHoldingWatcher{
+		silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
+		adding:        make(chan struct{}, 1),
+		release:       make(chan struct{}),
+	}
+}
+
+func (w *addHoldingWatcher) Add(string) error {
+	if !w.hold.Load() {
+		return nil
+	}
+	w.held.Add(1)
+	select {
+	case w.adding <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return nil
+}
+
 // holdingMetadataStore holds each load of DAG metadata until the context of
 // the load ends, and counts the loads it held.
 type holdingMetadataStore struct {
