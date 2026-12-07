@@ -231,28 +231,38 @@ export function useIsAdmin(): boolean {
   return user?.role === UserRole.admin;
 }
 
+/**
+ * The user's role for what the server keeps per project, such as nodes and
+ * webhooks: while projects are on, the role in the project of the page.
+ */
+function useScopedRole(): UserRole | null {
+  const { user } = useAuth();
+  const projectRole = useProjectRole();
+  return projectRole !== undefined ? projectRole : (user?.role ?? null);
+}
+
 /** Whether the user can test node connections, which takes the operator role. */
 export function useCanTestNodes(): boolean {
-  const { user } = useAuth();
+  const role = useScopedRole();
   const config = useConfig();
   if (config.authMode !== 'builtin') return true;
-  return roleAtLeast(user?.role ?? null, UserRole.operator);
+  return roleAtLeast(role, UserRole.operator);
 }
 
 /** Whether the user can change inventories, which takes the developer role. */
 export function useCanEditInventories(): boolean {
-  const { user } = useAuth();
+  const role = useScopedRole();
   const config = useConfig();
   if (config.authMode !== 'builtin') return true;
-  return roleAtLeast(user?.role ?? null, UserRole.developer);
+  return roleAtLeast(role, UserRole.developer);
 }
 
 /** Whether the user can trust node host keys, which takes the developer role. */
 export function useCanTrustNodeHostKeys(): boolean {
-  const { user } = useAuth();
+  const role = useScopedRole();
   const config = useConfig();
   if (config.authMode !== 'builtin') return true;
-  return roleAtLeast(user?.role ?? null, UserRole.developer);
+  return roleAtLeast(role, UserRole.developer);
 }
 
 /**
@@ -371,12 +381,11 @@ export function useCanAccessSystemStatus(): boolean {
 }
 
 export function useCanManageWebhooks(): boolean {
-  const { user } = useAuth();
+  const role = useScopedRole();
   const config = useConfig();
   // Webhooks require the builtin auth service (webhook token store).
   if (config.authMode !== 'builtin') return false;
-  if (!user) return false;
-  return roleAtLeast(user.role, UserRole.developer);
+  return roleAtLeast(role, UserRole.developer);
 }
 
 /**
