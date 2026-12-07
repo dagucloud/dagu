@@ -5,10 +5,10 @@
 # Checks the background service of a built Dagu Desktop on a hosted macOS
 # runner: opening the app copies the service and registers it, launchd
 # restarts the host after kill -9 also once the app is gone, and
-# unregistering stops it. Given a second build of the same version, it also
-# checks that launchd starts the service after an update replaced the app
-# and the copy. It registers a login item, so it never runs on a
-# developer's Mac.
+# unregistering stops it. Given a second build of the same version, both
+# signed with a Developer ID, it also checks that the service keeps running
+# when an update replaces the app and the copy. It registers a login item,
+# so it never runs on a developer's Mac.
 #
 #   check-service.sh <Dagu Desktop.app> [<second build of Dagu Desktop.app>]
 set -eu
@@ -71,6 +71,13 @@ cdhash() {
   codesign --display --verbose=3 "$1" 2>&1 | sed -n 's/^CDHash=//p'
 }
 
+# Prints the launch requirement (LWCR) of the job, which Background Task
+# Management records when the copy registers.
+launch_requirement() {
+  sudo sh -c 'cat "$(ls -t /private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v*.btm | head -n 1)"' |
+    python3 -I "$(dirname "$0")/launch-requirement.py" "$label"
+}
+
 ditto "$1" "$app"
 open "$app"
 wait_for 60 host_runs || fail "launchd did not start the host after the app opened"
@@ -91,12 +98,18 @@ wait_for 40 host_moved_from "$pid" || fail "launchd did not restart the host aft
 wait_for 90 service_runs || fail "the restarted host did not report Dagu running"
 echo "restarted without the app: host $pid, then $(host_pid)"
 
-# The update replaces the copy in place, which the app never does, so that
-# launchd starts other code for the registered job. launchd starts it only
-# when the job's code requirement (LWCR) names the signer, as for a
-# Developer ID build, and not the code hash, as for an ad hoc build, which
-# fails with EX_CONFIG.
+# launchd starts the code of an update for the registered job only when it
+# meets the job's launch requirement: the signing identifier and team of a
+# Developer ID build (validation category 6), but the code hashes of an ad
+# hoc one, which fails with EX_CONFIG. Hosted runners do not enforce it, so
+# the requirement is read too. The update replaces the copy in place, which
+# the app never does, so that launchd starts other code for the same job.
 if [ $# -gt 1 ]; then
+  team=$(codesign --display --verbose=2 "$copy/Dagu Desktop Service.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  requirement=$(launch_requirement) || fail "cannot read the launch requirement"
+  echo "launch requirement: $requirement"
+  [ "$requirement" = "{\"signing-identifier\": \"$label\", \"team-identifier\": \"$team\", \"validation-category\": 6}" ] ||
+    fail "the launch requirement does not name the Developer ID signer of the service"
   replaced=$(cdhash "$copy/Dagu Desktop Service.app")
   ditto "$2" "$app"
   rm -rf "$copy/Dagu Desktop Service.app" "$copy/dagu"
