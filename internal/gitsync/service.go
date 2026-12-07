@@ -768,7 +768,9 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 	var deleted []string
 	var conflicts []string
 	for itemID, itemState := range state.Items {
-		if itemState.Status == StatusUntracked {
+		// A handed-off item's path is another sync's, so the remote set
+		// leaves it out; reconcile removes its file.
+		if itemState.Status == StatusUntracked || itemState.HandedOff {
 			continue
 		}
 		if _, exists := repoFileSet[itemID]; exists {
@@ -2622,8 +2624,7 @@ func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool
 			continue
 		}
 		if err != nil {
-			var pathErr *os.PathError
-			if errors.As(err, &pathErr) {
+			if pathErr, ok := errors.AsType[*os.PathError](err); ok {
 				err = pathErr.Err
 			}
 			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))

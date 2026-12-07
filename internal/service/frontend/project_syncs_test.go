@@ -396,6 +396,10 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "steps: [mine]\n", string(mine))
 
+	// The leftover does not hold up git_sync's own pulls.
+	_, err = global.Pull(t.Context())
+	require.NoError(t, err)
+	assert.FileExists(t, copyOf("main.yaml"))
 	status, err := global.GetStatus(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, status.LastError)
