@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useProjects } from '@/contexts/ProjectContext';
+import { usePageLeaveGuard, useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import { PROJECT_PARAM } from '@/lib/project';
@@ -94,27 +94,31 @@ export function useSwitchProject(): (name: string) => void {
   const navigate = useNavigate();
   const client = useClient();
   const remoteNode = useRemoteNode();
+  const guardLeave = usePageLeaveGuard();
   // A later switch wins over one whose check is still running.
   const attempt = React.useRef(0);
 
   return React.useCallback(
     (name: string) => {
       if (name === project) return;
-      const current = ++attempt.current;
-      void equivalentPage(
-        client,
-        remoteNode,
-        name,
-        location.pathname,
-        location.search
-      ).then((page) => {
-        if (current !== attempt.current) return;
-        selectProject(name);
-        navigate(page, {
-          replace: page === `${location.pathname}${location.search}`,
+      // The switch takes every page away, so a page with a draft asks first.
+      guardLeave(() => {
+        const current = ++attempt.current;
+        void equivalentPage(
+          client,
+          remoteNode,
+          name,
+          location.pathname,
+          location.search
+        ).then((page) => {
+          if (current !== attempt.current) return;
+          selectProject(name);
+          navigate(page, {
+            replace: page === `${location.pathname}${location.search}`,
+          });
         });
       });
     },
-    [client, location, navigate, project, remoteNode, selectProject]
+    [client, guardLeave, location, navigate, project, remoteNode, selectProject]
   );
 }

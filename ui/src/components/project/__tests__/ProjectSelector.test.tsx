@@ -8,7 +8,11 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
-  ProjectContext,
+  useLeaveGuardHost,
+  type LeaveGuard,
+} from '@/contexts/LeaveGuardHostContext';
+import {
+  ProjectProvider,
   type ProjectContextValue,
 } from '@/contexts/ProjectContext';
 import type { Project } from '@/lib/project';
@@ -40,9 +44,17 @@ function Location(): React.ReactElement {
   );
 }
 
+// A page with a draft, which registers its leave guard as the editor does.
+function DraftPage({ guard }: { guard: LeaveGuard }): null {
+  const host = useLeaveGuardHost();
+  React.useEffect(() => host?.register(guard), [host, guard]);
+  return null;
+}
+
 function renderSelector(
   path: string,
-  overrides: Partial<ProjectContextValue> = {}
+  overrides: Partial<ProjectContextValue> = {},
+  guard?: LeaveGuard
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
@@ -57,10 +69,11 @@ function renderSelector(
   };
   render(
     <MemoryRouter initialEntries={[path]}>
-      <ProjectContext.Provider value={value}>
+      <ProjectProvider value={value}>
         <ProjectSelector />
         <Location />
-      </ProjectContext.Provider>
+        {guard && <DraftPage guard={guard} />}
+      </ProjectProvider>
     </MemoryRouter>
   );
   return { selectProject };
@@ -125,6 +138,20 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'edge', project: 'infra' },
       },
     });
+  });
+
+  it('asks a page with a draft first, and stays when the user keeps it', async () => {
+    const guard = vi.fn<LeaveGuard>();
+    const { selectProject } = renderSelector('/dags/etl', {}, guard);
+    await choose('Infrastructure Team');
+
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(location()).toBe('/dags/etl');
+
+    // The user accepts that the draft is lost.
+    guard.mock.calls[0]![0]();
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
   });
 
   it('shows the workflow list when the other project lacks the workflow', async () => {

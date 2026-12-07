@@ -3,6 +3,11 @@
 
 import React, { createContext, useContext } from 'react';
 import type { UserRole } from '@/api/v1/schema';
+import {
+  LeaveGuardHostProvider,
+  type LeaveGuard,
+  type LeaveGuardHost,
+} from '@/contexts/LeaveGuardHostContext';
 import { findProject, type Project } from '@/lib/project';
 
 export type ProjectContextValue = {
@@ -37,6 +42,56 @@ export const ProjectContext = createContext<ProjectContextValue>({
 
 export function useProjects(): ProjectContextValue {
   return useContext(ProjectContext);
+}
+
+const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());
+
+/**
+ * Provides the project state. A page with a draft, such as the workflow
+ * editor, registers its leave guard here, so that a project switch, which
+ * takes every page away, asks before the draft is lost.
+ */
+export function ProjectProvider({
+  value,
+  children,
+}: {
+  value: ProjectContextValue;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const guards = React.useRef(new Set<LeaveGuard>());
+  const host = React.useMemo<LeaveGuardHost>(
+    () => ({
+      register: (guard) => {
+        guards.current.add(guard);
+        return () => {
+          guards.current.delete(guard);
+        };
+      },
+    }),
+    []
+  );
+  // Each page asks in turn; one that the user keeps stops the switch.
+  const guardLeave = React.useCallback<LeaveGuard>((leave) => {
+    const pending = [...guards.current];
+    const next = () => {
+      const guard = pending.shift();
+      if (guard) guard(next);
+      else leave();
+    };
+    next();
+  }, []);
+  return (
+    <ProjectContext.Provider value={value}>
+      <PageLeaveGuardContext.Provider value={guardLeave}>
+        <LeaveGuardHostProvider value={host}>{children}</LeaveGuardHostProvider>
+      </PageLeaveGuardContext.Provider>
+    </ProjectContext.Provider>
+  );
+}
+
+/** Runs leave once every page shown accepts that its draft is lost. */
+export function usePageLeaveGuard(): LeaveGuard {
+  return useContext(PageLeaveGuardContext);
 }
 
 const ProjectScopeContext = createContext<string | undefined>(undefined);

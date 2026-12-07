@@ -29,7 +29,7 @@ import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
 import { AppBarContext } from './contexts/AppBarContext';
-import { ProjectContext, useRequestProject } from './contexts/ProjectContext';
+import { ProjectProvider, useRequestProject } from './contexts/ProjectContext';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
 import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
 import { Config, ConfigContext } from './contexts/ConfigContext';
@@ -988,7 +988,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
           deleteWorkspace: handleDeleteWorkspace,
         }}
       >
-        <ProjectContext.Provider value={projectState}>
+        <ProjectProvider value={projectState}>
           <ConfigContext.Provider value={config}>
             <LicenseProvider
               enabled={canFetchAuthenticatedResources}
@@ -1308,7 +1308,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
               </AuthProvider>
             </LicenseProvider>
           </ConfigContext.Provider>
-        </ProjectContext.Provider>
+        </ProjectProvider>
       </AppBarContext.Provider>
     </SWRConfig>
   );
