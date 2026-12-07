@@ -102,10 +102,15 @@ func (idx *queueReadIndex) appendUnattributed(priority queue.QueuePriority, item
 
 func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project string, known bool) bool {
 	itemID = normalizeQueueItemID(itemID)
-	if itemID == "" || idx.findItemOffset(itemID) >= 0 {
+	if itemID == "" {
 		return false
 	}
 	entry := queueIndexEntryName(itemID)
+	// A search of the sorted entries keeps a rebuild of a long queue from
+	// scanning the entries already added for each item.
+	if hasEntry(idx.High, entry) || hasEntry(idx.Low, entry) {
+		return false
+	}
 	switch priority {
 	case queue.QueuePriorityHigh:
 		idx.High, idx.HighProjects = idx.insert(idx.High, idx.HighProjects, entry, project, known)
@@ -116,6 +121,12 @@ func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project str
 	}
 	idx.touch()
 	return true
+}
+
+// hasEntry reports whether the sorted entries hold entry.
+func hasEntry(entries []string, entry string) bool {
+	pos := sort.SearchStrings(entries, entry)
+	return pos < len(entries) && entries[pos] == entry
 }
 
 // insert adds entry to the sorted entries and, while the index records
