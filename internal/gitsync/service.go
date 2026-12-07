@@ -2493,6 +2493,8 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 // path. The caller holds mu.
 func (s *serviceImpl) pendingPath(state *State) string {
 	configured := cleanRepoPath(s.cfg.Path)
+	// Only git_sync can have such a state: a project's state comes from
+	// pulls of versions that record the path.
 	if state.Path == "" || cleanRepoPath(state.Path) == configured {
 		return ""
 	}
