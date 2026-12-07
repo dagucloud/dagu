@@ -29,7 +29,11 @@ import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
 import { AppBarContext } from './contexts/AppBarContext';
-import { ProjectProvider, useRequestProject } from './contexts/ProjectContext';
+import {
+  ProjectProvider,
+  useProjects,
+  useRequestProject,
+} from './contexts/ProjectContext';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
 import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
 import { Config, ConfigContext } from './contexts/ConfigContext';
@@ -297,6 +301,25 @@ function DeveloperElement({
     <ProtectedRoute
       requiredRole={UserRole.developer}
       projectScoped={projectScoped}
+    >
+      {children}
+    </ProtectedRoute>
+  );
+}
+
+/**
+ * Guards the notification channels page. Channels serve every project, so
+ * while projects are on only admins change them.
+ */
+function NotificationChannelsElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { enabled } = useProjects();
+  return (
+    <ProtectedRoute
+      requiredRole={enabled ? UserRole.admin : UserRole.developer}
     >
       {children}
     </ProtectedRoute>
@@ -1086,9 +1109,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-channels"
                                             element={
-                                              <DeveloperElement>
+                                              <NotificationChannelsElement>
                                                 <NotificationChannelsPage />
-                                              </DeveloperElement>
+                                              </NotificationChannelsElement>
                                             }
                                           />
                                           <Route

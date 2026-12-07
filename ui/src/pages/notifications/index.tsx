@@ -405,6 +405,7 @@ function NotificationHomeSectionLinks({
 
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
+  const canChangeChannels = useCanChangeChannels();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -419,12 +420,16 @@ export default function NotificationsPage(): ReactElement {
           label: 'Rules',
           description: 'Set Global defaults and workspace overrides.',
         },
-        {
-          to: '/notification-channels',
-          label: 'Channels',
-          description:
-            'Manage Slack, email, webhook, Telegram, and local command destinations.',
-        },
+        ...(canChangeChannels
+          ? [
+              {
+                to: '/notification-channels',
+                label: 'Channels',
+                description:
+                  'Manage Slack, email, webhook, Telegram, and local command destinations.',
+              },
+            ]
+          : []),
       ],
     },
   ];
