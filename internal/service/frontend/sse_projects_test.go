@@ -224,3 +224,39 @@ func TestAppEventsFollowPastDroppedBurst(t *testing.T) {
 	hub.Publish(sse.AppEvent{Type: sse.AppEventTypeDAGChanged, FileName: "after.yaml"})
 	await(func(event sse.AppEvent) bool { return event.FileName == "after.yaml" })
 }
+
+// The default project's topics keep their wakes after a burst of file
+// changes that the stream dropped the bridge's subscription for, as a sync
+// that changes many DAG files at once can make it.
+func TestAppEventBridgeSurvivesDroppedBurst(t *testing.T) {
+	t.Parallel()
+	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+	t.Cleanup(mux.Shutdown)
+	// No file change of a DAG wakes the queues topic; only a reset does.
+	mux.SetRefreshMode(sse.TopicTypeQueues, sse.TopicRefreshModeOnDemand)
+	var fetches atomic.Int64
+	mux.RegisterFetcher(sse.TopicTypeQueues, func(context.Context, string) (any, error) {
+		return map[string]any{"fetches": fetches.Add(1)}, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	handler := sse.NewMultiplexHandler(mux, nil, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?topic=queues%3A", nil).WithContext(ctx)
+	go handler.HandleStream(httptest.NewRecorder(), req)
+	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	srv := &Server{sseMultiplexer: mux}
+	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	hub := sse.NewAppHub()
+	// While the project streams are locked, the bridge holds the first
+	// change it reads, so the burst outgrows its subscription.
+	srv.projectStreams.mu.Lock()
+	srv.bridgeAppEvents(ctx, hub.Subscribe)
+	for i := range 64 {
+		hub.Publish(sse.AppEvent{Type: sse.AppEventTypeDAGChanged, FileName: fmt.Sprintf("d%d.yaml", i)})
+	}
+	srv.projectStreams.mu.Unlock()
+
+	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
+		"the bridge stopped after the burst")
+}
