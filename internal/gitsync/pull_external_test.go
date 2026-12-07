@@ -1918,6 +1918,33 @@ func TestPublishBeforePullRecordsPath(t *testing.T) {
 	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
 }
 
+// A process stopped right after a handoff's commit, before it removed the
+// handed-off copies, removes them on its next pass.
+func TestReleaseSurvivesStop(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "main.yaml", content: "steps: []\n"},
+		{path: "ops/etl.yaml", content: "steps: []\n"},
+	})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	copied := filepath.Join(env.dagsDir, "ops", "etl.yaml")
+	require.FileExists(t, copied)
+
+	_, err = env.svc.Release(env.ctx, []string{"ops"}, func() error {
+		// The process that runs after a stop here sees the paths given up.
+		restarted := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+			gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return []string{"ops"}, nil }))
+		_, err := restarted.GetStatus(env.ctx)
+		require.NoError(t, err)
+		assert.NoFileExists(t, copied)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "main.yaml"))
+}
+
 // removeStatePath rewrites the sync state in dataDir, whose recorded path
 // is want, as a state written before the synced path was recorded.
 func removeStatePath(t *testing.T, dataDir, want string) {

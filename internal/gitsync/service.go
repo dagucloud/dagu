@@ -2586,11 +2586,22 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 		sort.Strings(edited)
 		return nil, &UnpublishedEditsError{Items: edited}
 	}
-	if err := commit(); err != nil {
-		return nil, err
+	// The marks are saved before the paths change hands, so that a process
+	// stopped in between removes the files on its next pass; while the
+	// paths stay this service's, a pass clears them.
+	markHandedOff := func(handedOff bool) error {
+		for _, itemID := range handed {
+			state.Items[itemID].HandedOff = handedOff
+		}
+		return s.stateManager.Save(state)
 	}
-	for _, itemID := range handed {
-		state.Items[itemID].HandedOff = true
+	if err := markHandedOff(true); err != nil {
+		_ = markHandedOff(false)
+		return nil, fmt.Errorf("save the sync state: %w", err)
+	}
+	if err := commit(); err != nil {
+		_ = markHandedOff(false)
+		return nil, err
 	}
 	removed, removeErr := s.removeHandedOff(state, func(string) bool { return true })
 	if err := s.stateManager.Save(state); err != nil {

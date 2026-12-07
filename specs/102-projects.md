@@ -1088,7 +1088,8 @@ Rules:
   files to the project. Before the project's first pull, `git_sync`
   removes from the default project its copies under the path that have no
   local edits, so no DAG is in both projects at once. An audit entry
-  records each removed file. Files `git_sync` never synced stay.
+  records each removed file. Files `git_sync` never synced stay. A server
+  stopped during the handoff removes the copies when it runs again.
 - Such a save is refused with `409`, and changes nothing, while a copy
   under the path has edits not yet published. The error names each file
   and says to publish or discard the edits, then save.
