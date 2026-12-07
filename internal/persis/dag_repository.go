@@ -84,6 +84,34 @@ func (r *DAGRepository) WithWriteLock(ctx context.Context, nameOrPath string, fn
 	return locker.WithWriteLock(ctx, nameOrPath, fn)
 }
 
+// WithWriteLocks runs fn while holding the underlying store's per-file write
+// locks for all targets in sorted canonical order when supported.
+func (r *DAGRepository) WithWriteLocks(ctx context.Context, namesOrPaths []string, fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	if r == nil || r.store == nil || len(namesOrPaths) == 0 {
+		return fn()
+	}
+	if multi, ok := r.store.(DAGSpecMultiLocker); ok {
+		return multi.WithWriteLocks(ctx, namesOrPaths, fn)
+	}
+	locker, ok := r.store.(DAGSpecLocker)
+	if !ok {
+		return fn()
+	}
+	var chain func(int) error
+	chain = func(idx int) error {
+		if idx >= len(namesOrPaths) {
+			return fn()
+		}
+		return locker.WithWriteLock(ctx, namesOrPaths[idx], func() error {
+			return chain(idx + 1)
+		})
+	}
+	return chain(0)
+}
+
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
 	return r.store.GetMetadata(ctx, id)
 }

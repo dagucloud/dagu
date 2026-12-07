@@ -99,7 +99,8 @@ type dagSource struct {
 	loadDir string
 	// confined makes the repository follow no file symlink out of its DAG
 	// directory, as a project's does.
-	confined bool
+	confined    bool
+	specLockDir string
 }
 
 func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
@@ -135,6 +136,9 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
 		filedag.WithDAGRecords(src.records),
 		filedag.WithProject(src.project, src.owners),
+	}
+	if src.specLockDir != "" {
+		storeOpts = append(storeOpts, filedag.WithSpecLockDir(src.specLockDir))
 	}
 	if src.confined {
 		storeOpts = append(storeOpts, filedag.WithConfinedSymlinks())

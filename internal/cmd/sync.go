@@ -745,7 +745,7 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		dagRepo = stores.DAGRepository
 	}
 	if dagRepo != nil {
-		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock))
+		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock), gitsync.WithDAGWriteLocks(dagRepo.WithWriteLocks))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

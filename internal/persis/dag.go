@@ -112,6 +112,12 @@ type DAGSpecLocker interface {
 	WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error
 }
 
+// DAGSpecMultiLocker runs fn while holding the sorted, deduplicated per-file
+// write locks of all DAG definitions named by ID or path.
+type DAGSpecMultiLocker interface {
+	WithWriteLocks(ctx context.Context, namesOrPaths []string, fn func() error) error
+}
+
 // DAGLoadOptions controls how a DAG specification is built.
 type DAGLoadOptions struct {
 	// AllowBuildErrors returns a partially built DAG with its build errors attached.

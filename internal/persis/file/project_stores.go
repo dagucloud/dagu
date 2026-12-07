@@ -123,11 +123,18 @@ func NewProjectStores(
 	paths, backend := settings.Paths, settings.backend
 	isDefault := strings.EqualFold(p.Name, project.DefaultName)
 
+	specLockDir := ""
+	if defaultPaths, defErr := ProjectStorePaths(cfg, project.DefaultName); defErr == nil && defaultPaths.OtherStateDir != "" {
+		specLockDir = filepath.Join(dagIndexDir(defaultPaths.OtherStateDir), "spec-locks")
+	} else if paths.OtherStateDir != "" {
+		specLockDir = filepath.Join(dagIndexDir(paths.OtherStateDir), "spec-locks")
+	}
 	dags := dagSource{
-		paths:     paths,
-		calendars: server.Calendars,
-		records:   backend.Collection(persis.CollectionSchedulerState),
-		library:   cfg.Paths.AltDAGsDir,
+		paths:       paths,
+		calendars:   server.Calendars,
+		records:     backend.Collection(persis.CollectionSchedulerState),
+		library:     cfg.Paths.AltDAGsDir,
+		specLockDir: specLockDir,
 	}
 	if cfg.ProjectsEnabled {
 		dags.project, dags.owners = p.Name, server.owners

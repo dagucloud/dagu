@@ -242,12 +242,17 @@ type serviceImpl struct {
 
 	// dagLock acquires the DAG store's per-file write lock around local checks
 	// and writes for SyncItemKindDAG items, or is nil.
-	dagLock DAGLockFunc
+	dagLock  DAGLockFunc
+	dagLocks DAGMultiLockFunc
 }
 
 // DAGLockFunc runs fn while holding the per-file write lock of a DAG
 // file named or addressed by target.
 type DAGLockFunc func(ctx context.Context, target string, fn func() error) error
+
+// DAGMultiLockFunc runs fn while holding the per-file write locks of all
+// DAG files named or addressed by targets.
+type DAGMultiLockFunc func(ctx context.Context, targets []string, fn func() error) error
 
 // WithDAGWriteLock configures the service to hold the DAG store's per-file
 // write lock around local check-then-write and check-then-remove operations.
@@ -257,15 +262,29 @@ func WithDAGWriteLock(fn DAGLockFunc) ServiceOption {
 	}
 }
 
+// WithDAGWriteLocks configures the service to acquire multiple DAG spec write
+// locks together through the DAG store in canonical sorted order.
+func WithDAGWriteLocks(fn DAGMultiLockFunc) ServiceOption {
+	return func(s *serviceImpl) {
+		s.dagLocks = fn
+	}
+}
+
 func (s *serviceImpl) withItemWriteLock(ctx context.Context, kind SyncItemKind, target string, fn func() error) error {
-	if s.dagLock == nil || kind != SyncItemKindDAG || target == "" {
+	if kind != SyncItemKindDAG || target == "" {
+		return fn()
+	}
+	if s.dagLocks != nil && s.dagLock == nil {
+		return s.dagLocks(ctx, []string{target}, fn)
+	}
+	if s.dagLock == nil {
 		return fn()
 	}
 	return s.dagLock(ctx, target, fn)
 }
 
 func (s *serviceImpl) withDAGLocks(ctx context.Context, targets []string, fn func() error) error {
-	if s.dagLock == nil {
+	if s.dagLocks == nil && s.dagLock == nil {
 		return fn()
 	}
 	clean := make([]string, 0, len(targets))
@@ -274,6 +293,12 @@ func (s *serviceImpl) withDAGLocks(ctx context.Context, targets []string, fn fun
 			continue
 		}
 		clean = append(clean, filepath.Clean(t))
+	}
+	if len(clean) == 0 {
+		return fn()
+	}
+	if s.dagLocks != nil {
+		return s.dagLocks(ctx, clean, fn)
 	}
 	slices.Sort(clean)
 	clean = slices.Compact(clean)
@@ -702,8 +727,41 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		}
 		remoteExecutable := item.kind == SyncItemKindFile && item.executable
 
-		if err := s.withItemWriteLock(ctx, item.kind, localPath, func() error {
+		lockTargets := []string{localPath}
+		var altLocalPath string
+		if item.kind == SyncItemKindDAG {
+			altExt := ".yml"
+			if localExtension == ".yml" {
+				altExt = ".yaml"
+			}
+			if p, pathErr := s.safeDAGIDToFilePath(item.id, altExt); pathErr == nil && filepath.Clean(p) != filepath.Clean(localPath) {
+				altLocalPath = p
+				lockTargets = append(lockTargets, p)
+			}
+		}
+		runItemSync := func() error {
 			localHash, err := s.hashItemFile(item.id, item.kind, localPath)
+			if err != nil && os.IsNotExist(err) && altLocalPath != "" {
+				if altInfo, altStatErr := os.Lstat(altLocalPath); altStatErr == nil && altInfo.Mode().IsRegular() {
+					content, readAltErr := s.readDAGFile(item.id, altLocalPath)
+					if readAltErr != nil {
+						return fmt.Errorf("failed to inspect created DAG %q: %w", item.id, readAltErr)
+					}
+					if writeErr := s.writeDAGFile(item.id, localPath, content); writeErr != nil {
+						return fmt.Errorf("failed to migrate created DAG %q to %q: %w", item.id, localPath, writeErr)
+					}
+					if rmErr := os.Remove(altLocalPath); rmErr != nil {
+						_ = os.Remove(localPath)
+						return fmt.Errorf("failed to remove alternate DAG file %q: %w", altLocalPath, rmErr)
+					}
+					if itemState != nil {
+						itemState.FileExtension = localExtension
+					}
+					localHash, err = s.hashItemFile(item.id, item.kind, localPath)
+				} else if altStatErr != nil && !os.IsNotExist(altStatErr) {
+					return fmt.Errorf("failed to inspect alternate DAG path %q: %w", altLocalPath, altStatErr)
+				}
+			}
 			if err != nil {
 				if !os.IsNotExist(err) {
 					return fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
@@ -836,8 +894,15 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			state.Items[item.id] = newState
 			synced = append(synced, item.id)
 			return nil
-		}); err != nil {
-			return localSyncResult{}, err
+		}
+		var lockErr error
+		if item.kind == SyncItemKindDAG && len(lockTargets) > 1 && (s.dagLocks != nil || s.dagLock != nil) {
+			lockErr = s.withDAGLocks(ctx, lockTargets, runItemSync)
+		} else {
+			lockErr = s.withItemWriteLock(ctx, item.kind, localPath, runItemSync)
+		}
+		if lockErr != nil {
+			return localSyncResult{}, lockErr
 		}
 	}
 

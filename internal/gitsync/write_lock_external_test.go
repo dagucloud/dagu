@@ -57,7 +57,10 @@ func setupGitSyncWithSpecLock(t *testing.T) (context.Context, string, *git.Repos
 	clonePullExternalTestRepo(ctx, t, dataDir, barePath)
 
 	makeSvc := func(extra ...gitsync.ServiceOption) gitsync.Service {
-		opts := append([]gitsync.ServiceOption{gitsync.WithDAGWriteLock(dagRepo.WithWriteLock)}, extra...)
+		opts := append([]gitsync.ServiceOption{
+			gitsync.WithDAGWriteLock(dagRepo.WithWriteLock),
+			gitsync.WithDAGWriteLocks(dagRepo.WithWriteLocks),
+		}, extra...)
 		return gitsync.NewService(&gitsync.Config{
 			Enabled:     true,
 			Repository:  barePath,
@@ -87,6 +90,13 @@ func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T
 	// that begins while Pull checks and writes the file.
 	lockHeld := make(chan struct{})
 	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 	lockErr := make(chan error, 1)
 	go func() {
 		lockErr <- dagRepo.WithWriteLock(ctx, localPath, func() error {
@@ -96,7 +106,13 @@ func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T
 			return os.WriteFile(localPath, []byte("steps:\n  - run: echo editor-save\n"), 0o600)
 		})
 	}()
-	<-lockHeld
+	select {
+	case <-lockHeld:
+	case err := <-lockErr:
+		t.Fatalf("holder exited before acquiring lock: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for holder to enter lock")
+	}
 
 	type pullOut struct {
 		res *gitsync.SyncResult
@@ -130,23 +146,50 @@ func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T
 
 	pullEnteredLock := make(chan struct{})
 	releasePull := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releasePull:
+		default:
+			close(releasePull)
+		}
+	})
 	var gatedOnce atomic.Bool
-	gatedSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
-		return dagRepo.WithWriteLock(c, target, func() error {
-			if filepath.Clean(target) == filepath.Clean(localPath) && gatedOnce.CompareAndSwap(false, true) {
-				close(pullEnteredLock)
-				<-releasePull
-			}
-			return fn()
-		})
-	}))
+	gatedSvc := makeSvc(
+		gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+			return dagRepo.WithWriteLock(c, target, func() error {
+				if filepath.Clean(target) == filepath.Clean(localPath) && gatedOnce.CompareAndSwap(false, true) {
+					close(pullEnteredLock)
+					<-releasePull
+				}
+				return fn()
+			})
+		}),
+		gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+			return dagRepo.WithWriteLocks(c, targets, func() error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(localPath) && gatedOnce.CompareAndSwap(false, true) {
+						close(pullEnteredLock)
+						<-releasePull
+						break
+					}
+				}
+				return fn()
+			})
+		}),
+	)
 
 	gatedDone := make(chan pullOut, 1)
 	go func() {
 		r, err := gatedSvc.Pull(ctx)
 		gatedDone <- pullOut{res: r, err: err}
 	}()
-	<-pullEnteredLock
+	select {
+	case <-pullEnteredLock:
+	case out := <-gatedDone:
+		t.Fatalf("Pull exited before entering spec lock: %+v err=%v", out.res, out.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Pull to enter spec lock")
+	}
 
 	updateDone := make(chan error, 1)
 	go func() {
@@ -315,18 +358,105 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 	assert.Contains(t, unpub.Items, "ops/etl-moved.yaml")
 	assert.Contains(t, readPullExternalTestFile(t, moveDst), "echo release-edit")
 
-	// When an edit arrives during commit (between Release's check and
-	// removeHandedOff), removeHandedOff acquires the spec lock, detects the edit,
-	// and keeps the local file untouched.
+	// Release must hold the lock around post-commit handoff cleanup when an
+	// active lock holder starts during the commit callback.
 	require.NoError(t, svc.Discard(ctx, "ops/etl-moved"))
-	_, relPostErr := svc.Release(ctx, []string{"ops"}, func() error {
-		return dagRepo.WithWriteLock(ctx, moveDst, func() error {
-			return os.WriteFile(moveDst, []byte("steps:\n  - run: echo post-commit-edit\n"), 0o600)
-		})
+	postHeld := make(chan struct{})
+	postRelease := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-postRelease:
+		default:
+			close(postRelease)
+		}
 	})
+	postHolderErr := make(chan error, 1)
+	relPostDone := make(chan error, 1)
+	go func() {
+		_, err := svc.Release(ctx, []string{"ops"}, func() error {
+			go func() {
+				postHolderErr <- dagRepo.WithWriteLock(ctx, moveDst, func() error {
+					close(postHeld)
+					<-postRelease
+					return os.WriteFile(moveDst, []byte("steps:\n  - run: echo post-commit-edit\n"), 0o600)
+				})
+			}()
+			select {
+			case <-postHeld:
+				return nil
+			case err := <-postHolderErr:
+				return err
+			case <-time.After(5 * time.Second):
+				return context.DeadlineExceeded
+			}
+		})
+		relPostDone <- err
+	}()
+	select {
+	case <-postHeld:
+	case err := <-relPostDone:
+		t.Fatalf("Release returned before post-commit holder acquired lock: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for post-commit holder")
+	}
+	select {
+	case err := <-relPostDone:
+		t.Fatalf("Release finished handoff cleanup while holder kept spec lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(postRelease)
+	require.NoError(t, <-postHolderErr)
+	relPostErr := <-relPostDone
 	require.Error(t, relPostErr)
 	assert.Contains(t, relPostErr.Error(), "edited since its last sync")
 	assert.Contains(t, readPullExternalTestFile(t, moveDst), "echo post-commit-edit")
+
+	// Move post-push rename phase must also re-acquire the destination lock.
+	require.NoError(t, svc.Discard(ctx, "ops/etl-moved"))
+	moveDst2 := filepath.Join(dagsDir, "ops", "etl-moved-2.yaml")
+	postPushLockHeld := make(chan struct{})
+	postPushRelease := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-postPushRelease:
+		default:
+			close(postPushRelease)
+		}
+	})
+	var dstLocks atomic.Int32
+	postMoveDone := make(chan error, 1)
+	postMoveSvc := makeSvc(
+		gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+			if filepath.Clean(target) == filepath.Clean(moveDst2) && dstLocks.Add(1) == 2 {
+				close(postPushLockHeld)
+				<-postPushRelease
+			}
+			return dagRepo.WithWriteLock(c, target, fn)
+		}),
+		gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+			for _, target := range targets {
+				if filepath.Clean(target) == filepath.Clean(moveDst2) && dstLocks.Add(1) == 2 {
+					close(postPushLockHeld)
+					<-postPushRelease
+					break
+				}
+			}
+			return dagRepo.WithWriteLocks(c, targets, fn)
+		}),
+	)
+	go func() {
+		postMoveDone <- postMoveSvc.Move(ctx, "ops/etl-moved", "ops/etl-moved-2", "move after push", false)
+	}()
+	select {
+	case <-postPushLockHeld:
+	case err := <-postMoveDone:
+		t.Fatalf("Move finished before second destination lock call: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Move post-push destination lock")
+	}
+	close(postPushRelease)
+	require.NoError(t, <-postMoveDone)
+	assert.FileExists(t, moveDst2)
 }
 
 func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
@@ -339,12 +469,23 @@ func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
 		localETL := filepath.Join(dagsDir, "ops", "etl.yaml")
 
 		var deleteLockCalls atomic.Int32
-		deleteSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
-			if filepath.Clean(target) == filepath.Clean(localETL) && deleteLockCalls.Add(1) == 2 {
-				require.NoError(t, store.Update(c, "ops/etl", []byte("steps:\n  - run: echo saved-during-delete-push\n")))
-			}
-			return dagRepo.WithWriteLock(c, target, fn)
-		}))
+		deleteSvc := makeSvc(
+			gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+				if filepath.Clean(target) == filepath.Clean(localETL) && deleteLockCalls.Add(1) == 2 {
+					require.NoError(t, store.Update(c, "ops/etl", []byte("steps:\n  - run: echo saved-during-delete-push\n")))
+				}
+				return dagRepo.WithWriteLock(c, target, fn)
+			}),
+			gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(localETL) && deleteLockCalls.Add(1) == 2 {
+						require.NoError(t, store.Update(c, "ops/etl", []byte("steps:\n  - run: echo saved-during-delete-push\n")))
+						break
+					}
+				}
+				return dagRepo.WithWriteLocks(c, targets, fn)
+			}),
+		)
 		res, err := deleteSvc.Pull(ctx)
 		require.NoError(t, err)
 		require.True(t, res.Success)
@@ -374,12 +515,23 @@ func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
 		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
 
 		var createOnce atomic.Bool
-		missingSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
-			if filepath.Clean(target) == filepath.Clean(alphaPath) && createOnce.CompareAndSwap(false, true) {
-				require.NoError(t, store.Create(c, "alpha", []byte("steps:\n  - run: echo created-after-reconcile\n")))
-			}
-			return dagRepo.WithWriteLock(c, target, fn)
-		}))
+		missingSvc := makeSvc(
+			gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+				if filepath.Clean(target) == filepath.Clean(alphaPath) && createOnce.CompareAndSwap(false, true) {
+					require.NoError(t, store.Create(c, "alpha", []byte("steps:\n  - run: echo created-after-reconcile\n")))
+				}
+				return dagRepo.WithWriteLock(c, target, fn)
+			}),
+			gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(alphaPath) && createOnce.CompareAndSwap(false, true) {
+						require.NoError(t, store.Create(c, "alpha", []byte("steps:\n  - run: echo created-after-reconcile\n")))
+						break
+					}
+				}
+				return dagRepo.WithWriteLocks(c, targets, fn)
+			}),
+		)
 		pullRes, err := missingSvc.Pull(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, pullRes.Conflicts, "alpha")
@@ -396,12 +548,23 @@ func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
 		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
 
 		var moveCallsForBeta atomic.Int32
-		moveSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
-			if filepath.Clean(target) == filepath.Clean(betaPath) && moveCallsForBeta.Add(1) == 2 {
-				require.NoError(t, store.Update(c, "beta", []byte("steps:\n  - run: echo beta-drifted\n")))
-			}
-			return dagRepo.WithWriteLock(c, target, fn)
-		}))
+		moveSvc := makeSvc(
+			gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+				if filepath.Clean(target) == filepath.Clean(betaPath) && moveCallsForBeta.Add(1) == 2 {
+					require.NoError(t, store.Update(c, "beta", []byte("steps:\n  - run: echo beta-drifted\n")))
+				}
+				return dagRepo.WithWriteLock(c, target, fn)
+			}),
+			gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(betaPath) && moveCallsForBeta.Add(1) == 2 {
+						require.NoError(t, store.Update(c, "beta", []byte("steps:\n  - run: echo beta-drifted\n")))
+						break
+					}
+				}
+				return dagRepo.WithWriteLocks(c, targets, fn)
+			}),
+		)
 		_, err := moveSvc.Pull(ctx)
 		require.NoError(t, err)
 
@@ -444,15 +607,57 @@ func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
 		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
 
 		var recreateOnce atomic.Bool
-		recreateSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
-			if filepath.Clean(target) == filepath.Clean(gammaPath) && recreateOnce.CompareAndSwap(false, true) {
-				require.NoError(t, store.Create(c, "gamma", []byte("steps:\n  - run: echo gamma-recreated\n")))
-			}
-			return dagRepo.WithWriteLock(c, target, fn)
-		}))
+		recreateSvc := makeSvc(
+			gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+				if filepath.Clean(target) == filepath.Clean(gammaPath) && recreateOnce.CompareAndSwap(false, true) {
+					require.NoError(t, store.Create(c, "gamma", []byte("steps:\n  - run: echo gamma-recreated\n")))
+				}
+				return dagRepo.WithWriteLock(c, target, fn)
+			}),
+			gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(gammaPath) && recreateOnce.CompareAndSwap(false, true) {
+						require.NoError(t, store.Create(c, "gamma", []byte("steps:\n  - run: echo gamma-recreated\n")))
+						break
+					}
+				}
+				return dagRepo.WithWriteLocks(c, targets, fn)
+			}),
+		)
 		rePull, err := recreateSvc.Pull(ctx)
 		require.NoError(t, err)
 		assert.Contains(t, rePull.Conflicts, "gamma")
 		assert.Contains(t, readPullExternalTestFile(t, gammaPath), "echo gamma-recreated")
+	})
+
+	t.Run("PullNewYMLWhileStoreCreatesYamlProducesNoDuplicateFiles", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, workPath, workRepo, dagsDir, _, store, dagRepo, makeSvc := setupGitSyncWithSpecLock(t)
+		deltaYML := filepath.Join(dagsDir, "delta.yml")
+		deltaYAML := filepath.Join(dagsDir, "delta.yaml")
+
+		_ = commitPullExternalTestFile(t, workRepo, workPath, "delta.yml", "steps:\n  - run: echo delta-remote-yml\n", "add delta yml")
+		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
+
+		var raceOnce atomic.Bool
+		raceSvc := makeSvc(
+			gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+				for _, target := range targets {
+					if filepath.Clean(target) == filepath.Clean(deltaYML) && raceOnce.CompareAndSwap(false, true) {
+						require.NoError(t, store.Create(c, "delta", []byte("steps:\n  - run: echo delta-created-yaml\n")))
+						break
+					}
+				}
+				return dagRepo.WithWriteLocks(c, targets, fn)
+			}),
+		)
+
+		pullRes, err := raceSvc.Pull(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, pullRes.Conflicts, "delta")
+		assert.NoFileExists(t, deltaYAML)
+		assert.FileExists(t, deltaYML)
+		assert.Contains(t, readPullExternalTestFile(t, deltaYML), "echo delta-created-yaml")
 	})
 }

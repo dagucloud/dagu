@@ -1158,7 +1158,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
 	}
 	if dagRepo != nil {
-		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock))
+		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock), gitsync.WithDAGWriteLocks(dagRepo.WithWriteLocks))
 	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 

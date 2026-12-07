@@ -3585,3 +3585,110 @@ func TestUpdateReResolvesAfterExtensionMoveAndDelete(t *testing.T) {
 		assert.NoFileExists(t, dagPath)
 	})
 }
+
+func TestWithWriteLock_HeartbeatKeepsStaleLockAlive(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	indexDir := t.TempDir()
+	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
+	store.specLockStaleThreshold = 150 * time.Millisecond
+	store.specLockHeartbeatInterval = 30 * time.Millisecond
+
+	require.NoError(t, store.Create(ctx, "hb-dag", []byte("steps:\n  - run: echo init\n")))
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+	holderDone := make(chan error, 1)
+	go func() {
+		holderDone <- store.WithWriteLock(ctx, "hb-dag", func() error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	contenderEntered := make(chan struct{})
+	contenderDone := make(chan error, 1)
+	go func() {
+		contenderDone <- store.WithWriteLock(ctx, "hb-dag", func() error {
+			close(contenderEntered)
+			return nil
+		})
+	}()
+
+	// Hold well past 2x specLockStaleThreshold; Heartbeat must prevent stale takeover.
+	select {
+	case <-contenderEntered:
+		close(release)
+		t.Fatal("contender acquired lock before holder finished while heartbeat should keep it alive")
+	case err := <-contenderDone:
+		close(release)
+		t.Fatalf("contender exited unexpectedly: %v", err)
+	case <-time.After(360 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-holderDone)
+	require.NoError(t, <-contenderDone)
+	<-contenderEntered
+}
+
+func TestWithWriteLocks_DeduplicatesAliasesAndSharesSpecLockDir(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	sharedLockDir := filepath.Join(t.TempDir(), "shared-spec-locks")
+
+	defaultStore := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(t.TempDir()), WithSpecLockDir(sharedLockDir))
+	projectStore := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(t.TempDir()), WithSpecLockDir(sharedLockDir))
+
+	realPath := filepath.Join(dagsDir, "real.yaml")
+	require.NoError(t, os.WriteFile(realPath, []byte("steps:\n  - run: echo v1\n"), 0o600))
+	aliasPath := filepath.Join(dagsDir, "alias.yaml")
+	if err := os.Symlink(realPath, aliasPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	// Locking both a file and its symlink resolves to one canonical lock (no self-deadlock).
+	ran := false
+	require.NoError(t, defaultStore.WithWriteLocks(ctx, []string{realPath, aliasPath}, func() error {
+		ran = true
+		return nil
+	}))
+	assert.True(t, ran)
+
+	// Two stores with different index dirs sharing WithSpecLockDir mutually exclude each other.
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	holderDone := make(chan error, 1)
+	go func() {
+		holderDone <- defaultStore.WithWriteLock(ctx, realPath, func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	updateDone := make(chan error, 1)
+	go func() {
+		updateDone <- projectStore.Update(ctx, "real", []byte("steps:\n  - run: echo project-save\n"))
+	}()
+	select {
+	case err := <-updateDone:
+		close(release)
+		t.Fatalf("project store Update bypassed shared spec lock dir: %v", err)
+	case <-time.After(220 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-holderDone)
+	require.NoError(t, <-updateDone)
+	got, err := os.ReadFile(realPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "echo project-save")
+}

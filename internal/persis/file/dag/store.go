@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -33,6 +34,7 @@ import (
 var (
 	_ persis.DAGDefinitionStore = (*Store)(nil)
 	_ persis.DAGSpecLocker      = (*Store)(nil)
+	_ persis.DAGSpecMultiLocker = (*Store)(nil)
 )
 
 // The lock that orders the writes of a DAG file.
@@ -60,11 +62,14 @@ type Options struct {
 	SkipDirs               []string                 // Root-level directories recursive discovery omits
 	SkipRoots              []string                 // Directories discovery and lookups omit wherever they lie
 	SkipDirectoryCreation  bool                     // Skip creating base directory for execution-scoped stores
-	legacyFlagsBaseDir     string
-	indexDir               string
-	dagRecords             persis.Collection
-	project                *projectScope
-	confineSymlinks        bool
+	legacyFlagsBaseDir        string
+	indexDir                  string
+	specLockDir               string
+	specLockStaleThreshold    time.Duration
+	specLockHeartbeatInterval time.Duration
+	dagRecords                persis.Collection
+	project                   *projectScope
+	confineSymlinks           bool
 }
 
 // WithRecursiveDiscovery controls whether DAG files are discovered recursively.
@@ -159,6 +164,14 @@ func WithIndexDir(dir string) Option {
 	}
 }
 
+// WithSpecLockDir sets the directory holding per-DAG spec write locks.
+// When unset, locks live beside the DAG definition index.
+func WithSpecLockDir(dir string) Option {
+	return func(o *Options) {
+		o.specLockDir = dir
+	}
+}
+
 // WithSearchPaths sets additional search paths for DAG files.
 func WithSearchPaths(paths []string) Option {
 	return func(o *Options) {
@@ -230,9 +243,12 @@ func NewStore(baseDir string, opts ...Option) *Store {
 	}
 
 	return &Store{
-		baseDir:                baseDir,
-		indexPath:              resolveIndexPath(baseDir, options.indexDir),
-		changeMarker:           NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
+		baseDir:                   baseDir,
+		indexPath:                 resolveIndexPath(baseDir, options.indexDir),
+		specLockDir:               options.specLockDir,
+		specLockStaleThreshold:    options.specLockStaleThreshold,
+		specLockHeartbeatInterval: options.specLockHeartbeatInterval,
+		changeMarker:              NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
 		flagsBaseDir:           options.FlagsBaseDir,
 		legacyFlagsBaseDir:     options.legacyFlagsBaseDir,
 		dagRecords:             options.dagRecords,
@@ -255,9 +271,12 @@ func NewStore(baseDir string, opts ...Option) *Store {
 
 // Store persists DAG definitions in local files.
 type Store struct {
-	baseDir                string        // Base directory for DAG storage
-	indexPath              string        // DAG definition index file
-	changeMarker           *ChangeMarker // Signals DAG definition changes to other hosts
+	baseDir                   string        // Base directory for DAG storage
+	indexPath                 string        // DAG definition index file
+	specLockDir               string        // Optional shared directory for spec write locks
+	specLockStaleThreshold    time.Duration // Optional test override for spec lock stale timeout
+	specLockHeartbeatInterval time.Duration // Optional test override for spec lock heartbeat interval
+	changeMarker              *ChangeMarker // Signals DAG definition changes to other hosts
 	flagsBaseDir           string        // Base directory for flag store
 	legacyFlagsBaseDir     string
 	dagRecords             persis.Collection        // Optional records that move and go with a DAG
@@ -790,7 +809,7 @@ func (store *Store) locateAndLockForWrite(ctx context.Context, name string, allo
 		}
 		unlock, err := store.lockSpec(ctx, name, resolved)
 		if err != nil {
-			if ctx.Err() != nil || !allowUnlockedFallback {
+			if ctx.Err() != nil || !allowUnlockedFallback || !isUnavailableSpecLockError(err) {
 				return ResolvedFile{}, nil, err
 			}
 			// A lock directory that cannot hold the lock fails every conditional
@@ -848,19 +867,105 @@ func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 stri
 	return store.write(ctx, resolved, yamlSpec)
 }
 
-// lockSpec takes the lock that orders the writes of a located DAG file. The
-// lock lives in the directory of the index, which every process that shares
-// the store uses. The returned function releases it.
-func (store *Store) lockSpec(ctx context.Context, name string, resolved ResolvedFile) (func(), error) {
+func (store *Store) effectiveSpecLockTiming() (stale, hbInterval time.Duration) {
+	stale = store.specLockStaleThreshold
+	if stale <= 0 {
+		stale = specLockStaleThreshold
+	}
+	hbInterval = store.specLockHeartbeatInterval
+	if hbInterval <= 0 {
+		hbInterval = stale / 3
+	}
+	return stale, hbInterval
+}
+
+func isUnavailableSpecLockError(err error) bool {
+	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.ENOTDIR)
+}
+
+func (store *Store) specLockBaseDir() string {
+	if store.specLockDir != "" {
+		return store.specLockDir
+	}
+	return filepath.Join(filepath.Dir(store.indexPath), specLockDirName)
+}
+
+// lockSpecHandle takes the lock that orders the writes of a located DAG file.
+func (store *Store) lockSpecHandle(ctx context.Context, name string, resolved ResolvedFile) (dirlock.DirLock, error) {
+	stale, _ := store.effectiveSpecLockTiming()
 	key := sha256.Sum256([]byte(resolved.ResolvedPath))
-	lock := dirlock.New(filepath.Join(filepath.Dir(store.indexPath), specLockDirName, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
-		StaleThreshold: specLockStaleThreshold,
+	lock := dirlock.New(filepath.Join(store.specLockBaseDir(), hex.EncodeToString(key[:8])), &dirlock.LockOptions{
+		StaleThreshold: stale,
 		RetryInterval:  specLockRetryInterval,
 	})
 	if err := lock.Lock(ctx); err != nil {
 		return nil, fmt.Errorf("failed to lock DAG %s: %w", name, err)
 	}
+	return lock, nil
+}
+
+// lockSpec takes the lock that orders the writes of a located DAG file.
+// The returned function releases it.
+func (store *Store) lockSpec(ctx context.Context, name string, resolved ResolvedFile) (func(), error) {
+	lock, err := store.lockSpecHandle(ctx, name, resolved)
+	if err != nil {
+		return nil, err
+	}
 	return func() { _ = lock.Unlock() }, nil
+}
+
+func (store *Store) runWithLockHeartbeat(ctx context.Context, locks []dirlock.DirLock, fn func() error) error {
+	_, hbInterval := store.effectiveSpecLockTiming()
+	if len(locks) == 0 || hbInterval <= 0 {
+		return fn()
+	}
+
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	var hbMu sync.Mutex
+	var hbErr error
+
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(hbInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				for _, l := range locks {
+					if err := l.Heartbeat(ctx); err != nil {
+						if errors.Is(err, dirlock.ErrLockNotHeld) {
+							hbMu.Lock()
+							if hbErr == nil {
+								hbErr = err
+							}
+							hbMu.Unlock()
+							return
+						}
+					}
+				}
+			}
+		}
+	}()
+
+	fnErr := fn()
+	close(stopCh)
+	<-doneCh
+
+	if fnErr != nil {
+		return fnErr
+	}
+	hbMu.Lock()
+	lost := hbErr
+	hbMu.Unlock()
+	if lost != nil {
+		return lost
+	}
+	return nil
 }
 
 // WithWriteLock runs fn while holding the write lock of the DAG file named or
@@ -869,16 +974,33 @@ func (store *Store) WithWriteLock(ctx context.Context, nameOrPath string, fn fun
 	if fn == nil {
 		return nil
 	}
-	resolved, err := store.resolveLockTarget(ctx, nameOrPath)
-	if err != nil {
-		return err
+	return store.WithWriteLocks(ctx, []string{nameOrPath}, fn)
+}
+
+// WithWriteLocks resolves all namesOrPaths, acquires their per-file locks in
+// sorted canonical order without duplicates, renews the locks via Heartbeat
+// while fn runs, and releases them in reverse order.
+func (store *Store) WithWriteLocks(ctx context.Context, namesOrPaths []string, fn func() error) error {
+	if fn == nil {
+		return nil
 	}
-	unlock, err := store.lockSpec(ctx, nameOrPath, resolved)
+	resolvedPaths := make([]string, 0, len(namesOrPaths))
+	for _, target := range namesOrPaths {
+		if target == "" {
+			continue
+		}
+		resolved, err := store.resolveLockTarget(ctx, target)
+		if err != nil {
+			return err
+		}
+		resolvedPaths = append(resolvedPaths, resolved.ResolvedPath)
+	}
+	locks, unlock, err := store.lockResolvedPathHandles(ctx, strings.Join(namesOrPaths, ","), resolvedPaths)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return fn()
+	return store.runWithLockHeartbeat(ctx, locks, fn)
 }
 
 func (store *Store) resolveLockTarget(ctx context.Context, nameOrPath string) (ResolvedFile, error) {
@@ -965,15 +1087,17 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return fmt.Errorf("failed to create DAGs directory %s: %w", store.baseDir, err)
 	}
 	filePath := store.generateFilePath(name)
-	if resolvedPath, err := canonicalPathForLock(filePath); err == nil {
-		switch unlock, lockErr := store.lockSpec(ctx, name, ResolvedFile{EntryPath: filePath, ResolvedPath: resolvedPath}); {
-		case lockErr == nil:
-			defer unlock()
-		case ctx.Err() != nil:
-			return lockErr
-		default:
-			logger.Warn(ctx, "Creating DAG file without the spec lock", tag.Name(name), tag.Error(lockErr))
-		}
+	resolvedPath, err := canonicalPathForLock(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve lock target for DAG %s: %w", name, err)
+	}
+	switch unlock, lockErr := store.lockSpec(ctx, name, ResolvedFile{EntryPath: filePath, ResolvedPath: resolvedPath}); {
+	case lockErr == nil:
+		defer unlock()
+	case ctx.Err() != nil || !isUnavailableSpecLockError(lockErr):
+		return lockErr
+	default:
+		logger.Warn(ctx, "Creating DAG file without the spec lock", tag.Name(name), tag.Error(lockErr))
 	}
 	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
 		return persis.ErrDAGAlreadyExists
@@ -1144,6 +1268,11 @@ func fileName(id string) string {
 }
 
 func (store *Store) lockResolvedPaths(ctx context.Context, name string, paths []string) (func(), error) {
+	_, unlock, err := store.lockResolvedPathHandles(ctx, name, paths)
+	return unlock, err
+}
+
+func (store *Store) lockResolvedPathHandles(ctx context.Context, name string, paths []string) ([]dirlock.DirLock, func(), error) {
 	clean := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if p != "" {
@@ -1152,22 +1281,23 @@ func (store *Store) lockResolvedPaths(ctx context.Context, name string, paths []
 	}
 	slices.Sort(clean)
 	clean = slices.Compact(clean)
-	unlocks := make([]func(), 0, len(clean))
+	locks := make([]dirlock.DirLock, 0, len(clean))
 	for _, p := range clean {
-		unlock, err := store.lockSpec(ctx, name, ResolvedFile{ResolvedPath: p})
+		lock, err := store.lockSpecHandle(ctx, name, ResolvedFile{ResolvedPath: p})
 		if err != nil {
-			for i := len(unlocks) - 1; i >= 0; i-- {
-				unlocks[i]()
+			for i := len(locks) - 1; i >= 0; i-- {
+				_ = locks[i].Unlock()
 			}
-			return nil, err
+			return nil, nil, err
 		}
-		unlocks = append(unlocks, unlock)
+		locks = append(locks, lock)
 	}
-	return func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+	unlock := func() {
+		for i := len(locks) - 1; i >= 0; i-- {
+			_ = locks[i].Unlock()
 		}
-	}, nil
+	}
+	return locks, unlock, nil
 }
 
 // Rename renames a DAG from oldID to newID.
@@ -1220,7 +1350,7 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 				}
 				continue
 			}
-		case ctx.Err() != nil:
+		case ctx.Err() != nil || !isUnavailableSpecLockError(lockErr):
 			return lockErr
 		default:
 			logger.Warn(ctx, "Renaming DAG file without the spec lock", tag.Name(oldID), tag.Error(lockErr))

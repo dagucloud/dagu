@@ -397,7 +397,7 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 			slog.String("project", proj.Name), tag.Error(err))
 	}
 	if running.stores.DAGRepository != nil {
-		opts = append(opts, gitsync.WithDAGWriteLock(running.stores.DAGRepository.WithWriteLock))
+		opts = append(opts, gitsync.WithDAGWriteLock(running.stores.DAGRepository.WithWriteLock), gitsync.WithDAGWriteLocks(running.stores.DAGRepository.WithWriteLocks))
 	}
 	// The clone and sync state live in the project's state directory, and
 	// the files go to its DAG directory, whose wiki is its wiki/ folder.
