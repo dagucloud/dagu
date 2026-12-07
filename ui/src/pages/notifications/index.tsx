@@ -56,9 +56,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanManageNotifications, useIsAdmin } from '@/contexts/AuthContext';
+import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { cn } from '@/lib/utils';
@@ -405,7 +404,7 @@ function NotificationHomeSectionLinks({
 
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
-  const canChangeChannels = useCanChangeChannels();
+  const canChangeChannels = useCanChangeNotificationChannels();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -474,23 +473,12 @@ function sameRouteSet(left: DraftRouteSet, right: DraftRouteSet): boolean {
   );
 }
 
-/**
- * Whether the user can open the channels page and test a channel. While
- * projects are on, channels serve every project and only admins change them.
- */
-function useCanChangeChannels(): boolean {
-  const canManage = useCanManageNotifications();
-  const isAdmin = useIsAdmin();
-  const { enabled } = useProjects();
-  return enabled ? isAdmin : canManage;
-}
-
 function NotificationHeader({
   activeTab = 'rules',
 }: {
   activeTab?: 'rules' | 'channels';
 }) {
-  const canChangeChannels = useCanChangeChannels();
+  const canChangeChannels = useCanChangeNotificationChannels();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -618,7 +606,7 @@ function AddRuleDialog({
   onOpenChange: (open: boolean) => void;
   onAdd: (channelId: string) => void;
 }) {
-  const canChangeChannels = useCanChangeChannels();
+  const canChangeChannels = useCanChangeNotificationChannels();
   const availableChannels = channels.filter(
     (channel) =>
       channel.id && !routes.some((route) => route.channelId === channel.id)
@@ -744,7 +732,7 @@ function RouteRuleCard({
     channel?.type === NotificationProviderType.command
       ? commandLockReason
       : undefined;
-  const canChangeChannels = useCanChangeChannels();
+  const canChangeChannels = useCanChangeNotificationChannels();
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     delivered: boolean;

@@ -5,7 +5,7 @@ import { useContext, useEffect } from 'react';
 import { APIKeyAllowedSurfaces } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  useCanManageNotifications,
+  useCanChangeNotificationChannels,
   useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
@@ -76,7 +76,7 @@ export function useGettingStarted(): GettingStarted {
     remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const canAddChannel = useCanManageNotifications();
+  const canAddChannel = useCanChangeNotificationChannels();
   const { license, loading, error: licenseError } = useLicenseState();
   const [stored, setStored] = useStoredValue(gettingStartedKey(remoteNode));
   const active = canWrite && stored !== DISMISSED && stored !== DONE;

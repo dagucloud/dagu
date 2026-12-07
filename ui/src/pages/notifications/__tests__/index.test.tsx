@@ -46,14 +46,10 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
-  useCanManageNotifications: () => true,
+  useCanChangeNotificationChannels: () =>
+    !mocks.projectsEnabled || mocks.isAdmin,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
   useIsAdmin: () => mocks.isAdmin,
-}));
-
-vi.mock('@/contexts/ProjectContext', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/contexts/ProjectContext')>()),
-  useProjects: () => ({ enabled: mocks.projectsEnabled }),
 }));
 
 vi.mock('@/hooks/useConnectionAttention', () => ({

@@ -12,7 +12,7 @@ import {
 import { mutate as globalMutate } from 'swr';
 import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
-import { useProjectRole } from './ProjectContext';
+import { useProjectRole, useProjects } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -433,6 +433,18 @@ export function useCanManageNotifications(): boolean {
   const config = useConfig();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   return roleAtLeast(user?.role ?? null, UserRole.developer);
+}
+
+/**
+ * Reports whether the current user may open the notification channels page
+ * and change or test a channel. While projects are on, channels serve every
+ * project and only admins change them.
+ */
+export function useCanChangeNotificationChannels(): boolean {
+  const canManage = useCanManageNotifications();
+  const isAdmin = useIsAdmin();
+  const { enabled } = useProjects();
+  return enabled ? isAdmin : canManage;
 }
 
 export function useCanViewAuditLogs(): boolean {
