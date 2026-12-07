@@ -634,6 +634,7 @@ func newScheduler(
 		Enqueue:     s.enqueueFileRun,
 		Clock:       func() time.Time { return s.clock() },
 	})
+	s.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return s, nil
 }
 
@@ -945,7 +946,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		return nil
 	}
 
+	s.lock.Lock()
 	s.lease = lease
+	s.lock.Unlock()
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -1034,6 +1037,9 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	// to an empty state internally, so catch-up windows replay from scratch.
 	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
+	}
+	if lost := s.lockLostError(); lost != nil {
+		return lost
 	}
 
 	s.planner.Start(ctx)
@@ -1437,11 +1443,55 @@ func (s *Scheduler) heldTicksUnit(ctx context.Context, since time.Time) (process
 	return processed
 }
 
+// renewLeaseBeforeFlush renews the scheduler lock lease before planner Init or
+// Stop flushes state, skipping the flush if the lock is no longer held so this
+// instance cannot overwrite watermarks written by a new lock holder.
+func (s *Scheduler) renewLeaseBeforeFlush(ctx context.Context) bool {
+	if s.lockLostError() != nil {
+		logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock was already lost")
+		return false
+	}
+	if s.dirLock == nil {
+		return true
+	}
+	s.lock.Lock()
+	lease := s.lease
+	s.lock.Unlock()
+	if lease == nil {
+		return true
+	}
+	if err := lease.renewNow(ctx); err != nil {
+		if lockGone(err) {
+			s.lockHeld.Store(false)
+			select {
+			case <-s.quit:
+			default:
+				lost := fmt.Errorf("%w: %v", ErrLockLost, err)
+				s.lockLost.CompareAndSwap(nil, &lost)
+			}
+			logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held", tag.Error(err))
+			return false
+		}
+		if errors.Is(err, context.DeadlineExceeded) || lease.expired() || s.lockLostError() != nil {
+			logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held", tag.Error(err))
+			return false
+		}
+		logger.Warn(ctx, "Failed to renew scheduler lock before planner flush", tag.Error(err))
+	}
+	return true
+}
+
 // leaseExpired reports whether the scheduler must not dispatch, because another
 // instance may already be active. It catches a process that was paused long
 // enough to lose its lease and has not yet noticed.
 func (s *Scheduler) leaseExpired(ctx context.Context) bool {
-	if s.lease == nil || !s.lease.expired() {
+	if s.lockLostError() != nil {
+		return true
+	}
+	s.lock.Lock()
+	lease := s.lease
+	s.lock.Unlock()
+	if lease == nil || !lease.expired() {
 		return false
 	}
 	logger.Warn(ctx, "Skipping scheduler tick: scheduler lock lease expired")

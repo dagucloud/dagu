@@ -189,6 +189,41 @@ func (l *lockLease) renewedAt(start time.Time) {
 	l.expiry.Store(&expiry)
 }
 
+// renewNow runs one lock renewal bounded by the lease budget (and ctx deadline)
+// so a stalled filesystem cannot block shutdown or startup cleanup forever.
+func (l *lockLease) renewNow(ctx context.Context) error {
+	wait := l.budget
+	if wait <= 0 {
+		wait = defaultLockStaleThreshold - maxLockHeartbeatInterval
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem < wait {
+			wait = rem
+		}
+	}
+	if wait <= 0 {
+		return context.DeadlineExceeded
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- l.lock.Heartbeat(ctx)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return err
+		}
+		l.renewedAt(start)
+		return nil
+	case <-timer.C:
+		return context.DeadlineExceeded
+	}
+}
+
 // expired reports whether the instance can no longer trust that it is active.
 func (l *lockLease) expired() bool {
 	return !time.Now().Before(*l.expiry.Load())

@@ -2126,3 +2126,86 @@ func TestEntryReaderFilesInPlace(t *testing.T) {
 	expectEvent(t, er.Events(), persis.DAGChangeAdded, "invoices")
 	assert.NoDirExists(t, l.dir("weather"))
 }
+
+type cancelObservingInitStore struct {
+	*Store
+	loading     chan struct{}
+	ctxCanceled chan struct{}
+	release     chan struct{}
+	once        sync.Once
+}
+
+func (s *cancelObservingInitStore) GetMetadata(ctx context.Context, _ string) (*ir.DAG, error) {
+	s.once.Do(func() {
+		close(s.loading)
+		<-ctx.Done()
+		close(s.ctxCanceled)
+	})
+	<-s.release
+	return nil, ctx.Err()
+}
+
+// Stop cancels an in-progress Init and waits until Init releases its watcher
+// and returns, in both non-recursive and recursive discovery modes.
+func TestEntryReaderStopCancelsAndWaitsForInProgressInit(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recursive=%v", recursive), func(t *testing.T) {
+			dir := t.TempDir()
+			writeDAGFile(t, dir, "alpha.yaml", "alpha")
+
+			watcher := newRemoveHoldingWatcher()
+			store := &cancelObservingInitStore{
+				Store:       NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)),
+				loading:     make(chan struct{}),
+				ctxCanceled: make(chan struct{}),
+				release:     make(chan struct{}),
+			}
+			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), recursive, "", "",
+				WithWatcher(func() filenotify.FileWatcher { return watcher }))
+
+			initErrCh := make(chan error, 1)
+			go func() {
+				initErrCh <- er.Init(context.Background())
+			}()
+
+			select {
+			case <-store.loading:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Init did not start loading metadata")
+			}
+
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				er.Stop()
+			}()
+
+			select {
+			case <-store.ctxCanceled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Stop did not cancel in-progress Init context")
+			}
+
+			select {
+			case <-stopped:
+				t.Fatal("Stop returned before in-progress Init finished")
+			case <-time.After(30 * time.Millisecond):
+			}
+
+			close(store.release)
+
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Stop did not return after Init exited")
+			}
+			select {
+			case err := <-initErrCh:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Init did not return after release")
+			}
+			assert.Equal(t, int32(1), watcher.closes.Load(), "watcher must be closed cleanly after Init/Stop")
+		})
+	}
+}

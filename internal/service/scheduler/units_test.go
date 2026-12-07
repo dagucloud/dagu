@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -891,4 +892,79 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, pending)
 	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
+}
+
+func TestUnitBeforeFlushUsesSupervisorLease(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	cfg := &config.Config{
+		ProjectsEnabled: true,
+		Core:            config.Core{Location: time.UTC},
+		Paths: config.PathsConfig{
+			DataDir:            filepath.Join(tmpDir, "data"),
+			DAGsDir:            filepath.Join(tmpDir, "dags"),
+			ProjectsDir:        filepath.Join(tmpDir, "projects"),
+			DAGRunsDir:         filepath.Join(tmpDir, "data", "dag-runs"),
+			ArtifactDir:        filepath.Join(tmpDir, "data", "artifacts"),
+			QueueDir:           filepath.Join(tmpDir, "data", "queue"),
+			ProcDir:            filepath.Join(tmpDir, "data", "proc"),
+			ServiceRegistryDir: filepath.Join(tmpDir, "data", "service-registry"),
+			LogDir:             filepath.Join(tmpDir, "logs"),
+		},
+		Scheduler: config.Scheduler{
+			LockStaleThreshold: 30 * time.Second,
+			LockRetryInterval:  50 * time.Millisecond,
+		},
+		DefaultExecMode: config.ExecutionModeLocal,
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+
+	var lockLost atomic.Bool
+	lock := &switchableLock{
+		scriptedLock: scriptedLock{
+			heartbeat: func(int32) error {
+				if lockLost.Load() {
+					return dirlock.ErrLockNotHeld
+				}
+				return nil
+			},
+		},
+	}
+	lease, err := startLockLease(ctx, lock, cfg.Scheduler.LockStaleThreshold)
+	require.NoError(t, err)
+
+	process := &Scheduler{
+		clock:       time.Now,
+		dagExecutor: &DAGExecutor{},
+		dirLock:     lock,
+		lease:       lease,
+	}
+	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+	baseConfig, workspaceDir := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader:       filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository, false, baseConfig, workspaceDir),
+		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:     stores.DAGRepository,
+		DAGRunRepository:  stores.DAGRunRepository,
+		QueueStore:        stores.QueueStore,
+		ProcRepository:    stores.ProcRepository,
+		DAGRunLeaseStore:  server.DAGRunLeaseStore,
+		DispatchTaskStore: server.DispatchTaskStore,
+		SchedulerStateStore: store,
+	}, false)
+	require.NoError(t, err)
+
+	require.NoError(t, unit.planner.Init(ctx, nil))
+	savesBefore := store.saveCount()
+	require.Equal(t, 1, savesBefore)
+
+	lockLost.Store(true)
+	unit.planner.Advance(time.Now().Truncate(time.Minute))
+	unit.planner.Stop(ctx)
+	require.Equal(t, savesBefore, store.saveCount(), "unit Stop must skip watermark flush when supervisor lock is lost")
 }

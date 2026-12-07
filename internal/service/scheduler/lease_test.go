@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -465,4 +466,329 @@ func (r *heldLoadReader) hold() {
 		close(r.holding)
 		<-r.release
 	})
+}
+
+type switchableLock struct {
+	scriptedLock
+	lockErr error
+}
+
+func (l *switchableLock) TryLock() error                  { return l.lockErr }
+func (l *switchableLock) Lock(context.Context) error      { return l.lockErr }
+func (l *switchableLock) IsHeldByMe() bool                { return true }
+func (l *switchableLock) ForceUnlock(context.Context) error { return nil }
+
+func (m *mockStateStore) saveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.saved)
+}
+
+// Losing the scheduler lock before Stop or cleanupFailedStartup flushes the
+// planner must skip StateStore.Save so the superseded instance cannot overwrite
+// watermarks written by the new active holder.
+func TestFlushSkippedWhenLockLost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Stop", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := newHASchedulerFixture(t)
+		standbyState := newMockState(time.Now().Truncate(time.Minute))
+		store := &mockStateStore{state: standbyState}
+		sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+			EntryReader:         &staticEntryReader{},
+			DAGRunManager:       fixture.dagRunMgr,
+			DAGRepository:       fixture.dagRepository,
+			DAGRunRepository:    fixture.dagRunRepository,
+			QueueStore:          fixture.queueStore,
+			ProcRepository:      fixture.procRepository,
+			SchedulerStateStore: store,
+		}, TestHooks{})
+		require.NoError(t, err)
+		sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+		var lockLost atomic.Bool
+		lock := &switchableLock{
+			scriptedLock: scriptedLock{
+				heartbeat: func(int32) error {
+					if lockLost.Load() {
+						return dirlock.ErrLockNotHeld
+					}
+					return nil
+				},
+			},
+		}
+		sc.dirLock = lock
+
+		errCh := startSchedulerForTest(t, sc, context.Background())
+		sc.planner.Advance(time.Now().Truncate(time.Minute))
+		savesBefore := store.saveCount()
+
+		lockLost.Store(true)
+		sc.Stop(context.Background())
+
+		select {
+		case err := <-errCh:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "Start did not return after Stop")
+		}
+		require.Zero(t, lock.unlocks.Load(), "Stop must leave standby lock untouched when lock is lost before flush")
+		require.Equal(t, savesBefore, store.saveCount(), "Stop must skip watermark flush after lock loss")
+	})
+
+	t.Run("CleanupFailedStartup", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := newHASchedulerFixture(t)
+		store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+		sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+			EntryReader:         &staticEntryReader{},
+			DAGRunManager:       fixture.dagRunMgr,
+			DAGRepository:       fixture.dagRepository,
+			DAGRunRepository:    fixture.dagRunRepository,
+			QueueStore:          fixture.queueStore,
+			ProcRepository:      fixture.procRepository,
+			SchedulerStateStore: store,
+		}, TestHooks{})
+		require.NoError(t, err)
+
+		var lockLost atomic.Bool
+		lock := &switchableLock{
+			scriptedLock: scriptedLock{
+				heartbeat: func(int32) error {
+					if lockLost.Load() {
+						return dirlock.ErrLockNotHeld
+					}
+					return nil
+				},
+			},
+		}
+		sc.dirLock = lock
+		lease, err := startLockLease(context.Background(), lock, testLeaseStale)
+		require.NoError(t, err)
+		sc.lock.Lock()
+		sc.lease = lease
+		sc.lock.Unlock()
+
+		require.NoError(t, sc.planner.Init(context.Background(), nil))
+		sc.planner.Advance(time.Now().Truncate(time.Minute))
+		savesBefore := store.saveCount()
+
+		lockLost.Store(true)
+		sc.cleanupFailedStartup(startupState{plannerStarted: true})
+		require.Equal(t, savesBefore, store.saveCount(), "cleanupFailedStartup must skip flush after lock loss")
+	})
+
+	t.Run("Init", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := newHASchedulerFixture(t)
+		store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+		sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+			EntryReader:         &staticEntryReader{},
+			DAGRunManager:       fixture.dagRunMgr,
+			DAGRepository:       fixture.dagRepository,
+			DAGRunRepository:    fixture.dagRunRepository,
+			QueueStore:          fixture.queueStore,
+			ProcRepository:      fixture.procRepository,
+			SchedulerStateStore: store,
+		}, TestHooks{})
+		require.NoError(t, err)
+		sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+		// Beat 1 confirms the lock during startLockLease; beat 2 simulates
+		// losing ownership right before planner.Init flushes watermarks.
+		lock := &switchableLock{
+			scriptedLock: scriptedLock{
+				heartbeat: func(beat int32) error {
+					if beat >= 2 {
+						return dirlock.ErrLockNotHeld
+					}
+					return nil
+				},
+			},
+		}
+		sc.dirLock = lock
+
+		require.ErrorIs(t, sc.Start(context.Background()), ErrLockLost)
+		require.Zero(t, lock.unlocks.Load(), "Init lock loss must leave standby lock untouched")
+		require.Zero(t, store.saveCount(), "Init must skip watermark flush after lock loss")
+	})
+}
+
+func TestFlushSkippedWhenHeartbeatHangs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Stop", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := newHASchedulerFixture(t)
+		fixture.cfg.Scheduler.LockStaleThreshold = 800 * time.Millisecond
+		store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+		sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+			EntryReader:         &staticEntryReader{},
+			DAGRunManager:       fixture.dagRunMgr,
+			DAGRepository:       fixture.dagRepository,
+			DAGRunRepository:    fixture.dagRunRepository,
+			QueueStore:          fixture.queueStore,
+			ProcRepository:      fixture.procRepository,
+			SchedulerStateStore: store,
+		}, TestHooks{})
+		require.NoError(t, err)
+		sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+		var hang atomic.Bool
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		sc.dirLock = &switchableLock{
+			scriptedLock: scriptedLock{
+				heartbeat: func(int32) error {
+					if hang.Load() {
+						<-release
+					}
+					return nil
+				},
+			},
+		}
+
+		errCh := startSchedulerForTest(t, sc, context.Background())
+		sc.planner.Advance(time.Now().Truncate(time.Minute))
+		savesBefore := store.saveCount()
+
+		hang.Store(true)
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		defer cancelStop()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sc.Stop(stopCtx)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			require.FailNow(t, "Stop hung waiting for stalled Heartbeat")
+		}
+		select {
+		case err := <-errCh:
+			if err != nil {
+				require.ErrorIs(t, err, ErrLockLost)
+			}
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "Start did not return after Stop")
+		}
+		require.Equal(t, savesBefore, store.saveCount(), "Stop must skip flush when lease renewal times out")
+	})
+
+	t.Run("SelfFence", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := newHASchedulerFixture(t)
+		store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+		sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+			EntryReader:         &staticEntryReader{},
+			DAGRunManager:       fixture.dagRunMgr,
+			DAGRepository:       fixture.dagRepository,
+			DAGRunRepository:    fixture.dagRunRepository,
+			QueueStore:          fixture.queueStore,
+			ProcRepository:      fixture.procRepository,
+			SchedulerStateStore: store,
+		}, TestHooks{})
+		require.NoError(t, err)
+		sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+		var hang atomic.Bool
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		sc.dirLock = &switchableLock{
+			scriptedLock: scriptedLock{
+				heartbeat: func(int32) error {
+					if hang.Load() {
+						<-release
+					}
+					return nil
+				},
+			},
+		}
+
+		errCh := startSchedulerForTest(t, sc, context.Background())
+		sc.planner.Advance(time.Now().Truncate(time.Minute))
+		savesBefore := store.saveCount()
+
+		hang.Store(true)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sc.selfFence(context.Background(), errors.New("lease lost"))
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			require.FailNow(t, "selfFence hung in renewNow despite lock already lost")
+		}
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, ErrLockLost)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "Start did not return after selfFence")
+		}
+		require.Equal(t, savesBefore, store.saveCount(), "selfFence must skip watermark flush during Stop")
+	})
+}
+
+// TickPlanner Init and Stop respect BeforeFlush so callers can fence state
+// writes cleanly when a lease check fails.
+func TestTickPlannerBeforeFlush(t *testing.T) {
+	t.Parallel()
+
+	dag := &ir.DAG{Name: "guarded", Schedule: []ir.Schedule{mustParseSchedule(t, "* * * * *")}}
+	store := &mockStateStore{state: newMockState(time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))}
+	allowFlush := false
+	tp := NewTickPlanner(TickPlannerConfig{
+		StateStore:  store,
+		BeforeFlush: func(context.Context) bool { return allowFlush },
+		Clock:       func() time.Time { return time.Date(2026, 12, 7, 10, 1, 0, 0, time.UTC) },
+	})
+
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+	require.Zero(t, store.saveCount(), "Init must skip flush when BeforeFlush returns false")
+
+	tp.Advance(time.Date(2026, 12, 7, 10, 1, 0, 0, time.UTC))
+	tp.Stop(context.Background())
+	require.Zero(t, store.saveCount(), "Stop must skip flush when BeforeFlush returns false")
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	allowFlush = true
+	require.NoError(t, tp.Init(canceledCtx, testDAGEntries(dag)))
+	require.Zero(t, store.saveCount(), "Init must skip flush when context is already canceled")
+
+	allowFlush = true
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+	require.Equal(t, 1, store.saveCount(), "Init must flush once BeforeFlush allows it")
+}
+
+func TestLeaseRenewNowHangsReturnsDeadlineExceeded(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	lock := &scriptedLock{
+		heartbeat: func(int32) error {
+			<-release
+			return nil
+		},
+	}
+	lease := newLockLease(lock, 80*time.Millisecond, time.Now())
+	started := time.Now()
+	err := lease.renewNow(context.Background())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), time.Second, "renewNow must bound hung Heartbeat by lease budget")
 }
