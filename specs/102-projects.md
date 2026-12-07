@@ -1146,7 +1146,8 @@ Rules:
   with `409` while a change of `git_sync`'s own path waits for a pull,
   since which copies lie under the path is not known until then, and with
   `400` when the path names files `git_sync` syncs in another case than
-  the repository spells them, since the project's pull would read none.
+  the repository spells them, or is itself a DAG or page `git_sync` syncs,
+  since the project's pull would read none of them.
 - A copy that cannot be removed does not undo the save. The response
   answers `200` with a warning that names the file and says to delete it
   or retry. The server logs it, and `git_sync`'s sync status reports it as
@@ -1676,6 +1677,7 @@ changes nothing, when:
   a clone keeps Git's own files;
 - its path or inventory file names files that `git_sync` syncs in another
   case than the repository spells them;
+- its path is itself a DAG or page that `git_sync` syncs, not a folder;
 - its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
   `git_sync` syncs for the default project from the same repository;
 - its repository is `git_sync`'s named with another host name or port,

@@ -1981,23 +1981,31 @@ func TestReleaseSurvivesStop(t *testing.T) {
 	assert.FileExists(t, filepath.Join(env.dagsDir, "main.yaml"))
 }
 
-// A path that names synced files in another case than the repository
-// spells them is refused before anything changes, since the other sync
-// would read none of them.
-func TestReleaseRefusesOtherCase(t *testing.T) {
+// A path from which the other sync would read none of the synced files is
+// refused before anything changes: one that names them in another case
+// than the repository spells them, or one that is a synced DAG itself.
+func TestReleaseRefusesPath(t *testing.T) {
 	t.Parallel()
 
-	env := newPullExternalPushTest(t, []pullExternalTestFile{
-		{path: "ops/etl.yaml", content: "steps: []\n"},
-	})
-	_, err := env.svc.Release(env.ctx, []string{"OPS"}, func() error {
-		t.Error("commit ran for a path in another case")
-		return nil
-	})
-	var invalid *gitsync.ValidationError
-	require.ErrorAs(t, err, &invalid)
-	assert.EqualError(t, err, `validation error for path: "OPS" names "ops/etl.yaml" in another case than the repository spells it; give the path as the repository spells it`)
-	assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+	for name, tt := range map[string]struct{ path, err string }{
+		"OtherCase": {path: "OPS", err: `validation error for path: "OPS" names "ops/etl.yaml" in another case than the repository spells it; give the path as the repository spells it`},
+		"DAGFile":   {path: "ops/etl.yaml", err: `validation error for path: "ops/etl.yaml" names a file, not a folder; give the folder that holds the files`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newPullExternalPushTest(t, []pullExternalTestFile{
+				{path: "ops/etl.yaml", content: "steps: []\n"},
+			})
+			_, err := env.svc.Release(env.ctx, []string{tt.path}, func() error {
+				t.Error("commit ran for a path the other sync reads nothing from")
+				return nil
+			})
+			var invalid *gitsync.ValidationError
+			require.ErrorAs(t, err, &invalid)
+			assert.EqualError(t, err, tt.err)
+			assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+		})
+	}
 }
 
 // An edit that lands during a handoff, after its check for edits, is kept:

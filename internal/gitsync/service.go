@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,9 +77,9 @@ type Service interface {
 	// Release hands paths, relative to the repository's root, to another
 	// sync. It refuses with ErrPathPullPending while the configured path
 	// waits for a pull, with a *ValidationError when a path names a synced
-	// file in another case than the repository spells it, and with an
-	// *UnpublishedEditsError when an item under them has local edits not
-	// yet published. Otherwise it runs commit,
+	// file in another case than the repository spells it or is a synced DAG
+	// or page itself, and with an *UnpublishedEditsError when an item under
+	// them has local edits not yet published. Otherwise it runs commit,
 	// after which the service leaves the paths out, then removes the local
 	// files of the items under them that it synced, stops tracking those
 	// items, and returns their IDs. Files it never synced stay. A file it
@@ -2612,6 +2613,13 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 			return nil, &ValidationError{Field: "path", Message: fmt.Sprintf(
 				"%q names %q in another case than the repository spells it; give the path as the repository spells it",
 				given, repoPath)}
+		}
+		// A path that is a synced DAG or page itself names no folder, so
+		// the other sync would read nothing there. The inventory file is
+		// one the service syncs as a plain file.
+		if itemState.Kind != SyncItemKindFile && slices.Contains(paths, repoPath) {
+			return nil, &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"%q names a file, not a folder; give the folder that holds the files", repoPath)}
 		}
 		// Only the content tells an unpublished edit: one undone since
 		// leaves the item clean, whatever its status says.
