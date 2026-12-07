@@ -199,6 +199,38 @@ func TestStoreLatestAttemptSkipsPartialStatus(t *testing.T) {
 	require.Equal(t, "run-1", status.DAGRunID)
 }
 
+// A DAG without a run has no latest run, while a DAG whose only run holds no
+// status yet has one that cannot be read. Callers answer the two differently.
+func TestStoreLatestAttemptWithoutStatus(t *testing.T) {
+	t.Parallel()
+
+	startedAt := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	for name, options := range map[string]persis.DAGRunRepositoryOptions{
+		"AllHistory": {},
+		"Today": {
+			LatestStatusToday: true,
+			Location:          time.UTC,
+			Now:               func() time.Time { return startedAt.Add(time.Hour) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			baseDir := t.TempDir()
+			repository := newFileRepository(baseDir, options)
+
+			_, err := repository.LatestAttempt(ctx, "dag", persis.DAGRunLatestAttemptOptions{})
+			require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+
+			createStatuslessRunDir(t, baseDir, "dag", startedAt, "run-1")
+			_, err = repository.LatestAttempt(ctx, "dag", persis.DAGRunLatestAttemptOptions{})
+			require.ErrorIs(t, err, dagrun.ErrNoStatusData)
+			require.NotErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+		})
+	}
+}
+
 func TestUpdateLatestAttemptPointerHonorsCanceledContext(t *testing.T) {
 	t.Parallel()
 

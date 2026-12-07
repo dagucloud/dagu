@@ -253,27 +253,23 @@ func isDAGRunTimestamp(ts string) bool {
 
 // Latest returns the most recent dag-runs up to the specified limit.
 // It searches through the dag-run directories and returns them sorted by timestamp (newest first).
-func (dr *DataRoot) Latest(ctx context.Context, itemLimit int) []*DAGRun {
+func (dr *DataRoot) Latest(ctx context.Context, itemLimit int) ([]*DAGRun, error) {
 	dagRuns, err := dr.listRecentDAGRuns(ctx, itemLimit)
 	if err != nil {
-		logger.Error(ctx, "Failed to list recent runs", tag.Error(err))
-		return nil
+		return nil, fmt.Errorf("failed to list recent runs: %w", err)
 	}
-	return dagRuns
+	return dagRuns, nil
 }
 
 // LatestAfter returns the most recent dag-run that occurred after the specified cutoff time.
-// Returns ErrNoStatusData if no dag-run is found or if the latest run is before the cutoff.
+// Returns ErrDAGRunIDNotFound if no dag-run is found or if the latest run is before the cutoff.
 func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*DAGRun, error) {
 	runs, err := dr.listRecentDAGRuns(ctx, 1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list recent runs: %w", err)
 	}
-	if len(runs) == 0 {
-		return nil, dagrun.ErrNoStatusData
-	}
-	if runs[0].timestamp.Before(cutoff.Time) {
-		return nil, dagrun.ErrNoStatusData
+	if len(runs) == 0 || runs[0].timestamp.Before(cutoff.Time) {
+		return nil, dagrun.ErrDAGRunIDNotFound
 	}
 	return runs[0], nil
 }
