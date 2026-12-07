@@ -1611,6 +1611,8 @@ delete of a project runs for more than 10 seconds.
 A change of a project's git sync settings is refused with `400`, and
 changes nothing, when:
 
+- its path or inventory file is not inside the repository: it starts
+  with `/` or a drive, or `..` leads out of the repository's root;
 - its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
   `git_sync` syncs for the default project from the same repository;
 - its repository is `git_sync`'s named with another host name or port,

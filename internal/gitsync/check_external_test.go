@@ -41,7 +41,7 @@ func TestCheckProjectSync(t *testing.T) {
 		{name: "OtherRepository", global: global, project: ops("github.com/acme/ops", "main", "dags/wiki")},
 		{name: "Disabled", global: global, project: &gitsync.Config{Repository: "github.com/acme/dags", Path: "dags/wiki"}},
 		{
-			name: "GitSyncWiki", global: global, project: ops("git@github.com:acme/dags.git", "main", "/Dags/Wiki/"),
+			name: "GitSyncWiki", global: global, project: ops("git@github.com:acme/dags.git", "main", "Dags/Wiki/"),
 			conflict: `validation error for path: project ops would sync "Dags/Wiki" of github.com/acme/dags, which overlaps "dags/wiki", the folder git_sync syncs as the default project's wiki; give the project a path that neither is, holds, nor lies in "dags/wiki" or "dags/docs", or give git_sync another path`,
 		},
 		{
@@ -62,6 +62,19 @@ func TestCheckProjectSync(t *testing.T) {
 			conflict: `validation error for repository: project ops's repository is git_sync's, github.com/acme/dags, named with another host name or port, so git_sync would not leave the project's path out; give the project the URL git_sync uses, https://github.com/acme/dags.git`,
 		},
 		{name: "SameHostOtherOwner", global: global, project: ops("gitlab.com/acme/dags", "main", "ops")},
+		{
+			// A pull refuses such a path, which the checks would read as "ops".
+			name: "AbsolutePath", global: global, project: ops("github.com/acme/dags", "main", "/ops"),
+			conflict: `validation error for path: project ops's path "/ops" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
+		},
+		{
+			name: "PathLeavesRepository", project: ops("github.com/acme/teams", "main", "ops/../../ops"),
+			conflict: `validation error for path: project ops's path "ops/../../ops" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
+		},
+		{
+			name: "InventoryLeavesRepository", project: withInventory(ops("github.com/acme/teams", "main", "ops"), "../hosts.json"),
+			conflict: `validation error for inventoryPath: project ops's inventoryPath "../hosts.json" is not inside the repository; give a path from the repository's root, with no leading / and no ..`,
+		},
 		{
 			name: "OtherProjectPath", project: ops("github.com/acme/teams", "main", "ops/etl"),
 			others:   map[string]*gitsync.Config{"billing": ops("ssh.github.com/acme/teams", "main", "billing"), "platform": ops("github.com/acme/teams", "main", "OPS")},

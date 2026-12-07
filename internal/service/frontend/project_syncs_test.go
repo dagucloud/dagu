@@ -353,6 +353,15 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
 	on := *off
 	on.Enabled = true
+	// A path a pull would refuse hands nothing over.
+	absolute := on
+	absolute.Path = "/ops"
+	err = replaceConfig(t.Context(), svc, absolute)
+	var invalid *gitsync.ValidationError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "path", invalid.Field)
+	assert.FileExists(t, copyOf("ops/etl.yaml"))
+
 	require.NoError(t, os.WriteFile(copyOf("ops/report.yaml"), []byte("steps: [edited]\n"), 0o600))
 	err = replaceConfig(t.Context(), svc, on)
 	requireAPIError(t, err, http.StatusConflict,
