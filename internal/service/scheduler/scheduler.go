@@ -955,6 +955,12 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		}
 		return fmt.Errorf("migrate suspension state: %w", err)
 	}
+	// The read can fail the startup, so it comes before startUnit starts
+	// the background loops. It does not stop when ctx ends, so it also
+	// comes before the check below.
+	if err := s.units.refresh(ctx); err != nil {
+		return fmt.Errorf("start the project units: %w", err)
+	}
 	if err := ctx.Err(); err != nil {
 		if s.stopping() {
 			return nil
@@ -963,11 +969,6 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
-	// The read can fail the startup, so it comes before startUnit starts
-	// the background loops.
-	if err := s.units.refresh(ctx); err != nil {
-		return fmt.Errorf("start the project units: %w", err)
-	}
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		return err
 	}
