@@ -338,9 +338,16 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			}
 			roleForAccess = currentUser.Role
 		}
-		hasProjectGrants := currentUser != nil && len(currentUser.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
+		// A request that leaves the grants out keeps the user's own.
+		var hasProjectGrants bool
+		switch {
+		case input.ProjectGrants != nil:
 			hasProjectGrants = len(*input.ProjectGrants) > 0
+		case grants != nil:
+			if err := loadCurrent(); err != nil {
+				return nil, err
+			}
+			hasProjectGrants = len(currentUser.ProjectGrants) > 0
 		}
 		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
 		if err != nil {

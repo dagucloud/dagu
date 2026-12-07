@@ -86,6 +86,14 @@ func TestUsers_ProjectGrants(t *testing.T) {
 	assert.Equal(t, grants, *read.User.ProjectGrants)
 	assert.Equal(t, map[string]api.UserRole{"infra": api.UserRoleOperator}, projectRoles(t, server, userToken))
 
+	// A change of role and workspace access that leaves the grants out keeps
+	// them, so it may leave the user no server-wide role.
+	viewer := api.UserRoleViewer
+	server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{
+		Role:            &viewer,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
 	refused := []struct {
 		name    string
 		request api.CreateUserRequest
