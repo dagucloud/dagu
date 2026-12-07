@@ -564,11 +564,6 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
 		return err
 	}
-	// Another server sharing the data directory may have saved settings
-	// that this one has not read.
-	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
-		return err
-	}
 	store, err := running.stores.GitSyncStore()
 	if err != nil {
 		return fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
@@ -600,7 +595,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 				proj.Name, err)
 		}
 	}
-	if err := store.Save(ctx, settings); err != nil {
+	if err := p.saveShared(ctx, proj, settings, store.Save); err != nil {
 		if setAside {
 			if renameErr := fileutil.Rename(aside, clone); renameErr != nil {
 				// The next pull clones the repository again.
@@ -637,6 +632,43 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 		p.onSave(proj)
 	}
 	return nil
+}
+
+// settingsLockFile is the file in the data directory that servers sharing
+// it lock while one checks and saves a project's git sync settings.
+const settingsLockFile = "project-git-sync.lock"
+
+// saveShared saves settings, the git sync settings of proj, with save
+// unless they conflict with another project's stored settings. Servers
+// sharing the data directory take turns, so of two saves at once the later
+// one checks against the earlier.
+func (p *projectSyncs) saveShared(ctx context.Context, proj project.Project, settings *gitsync.Config,
+	save func(context.Context, *gitsync.Config) error) error {
+	lock, err := p.lockSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+	}
+	defer func() { _ = lock.Unlock() }()
+	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
+		return err
+	}
+	return save(ctx, settings)
+}
+
+// lockSettings waits, until ctx ends, for the lock of settingsLockFile.
+func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, error) {
+	path := filepath.Join(p.cfg.Paths.DataDir, settingsLockFile)
+	for {
+		lock, err := fileutil.TryLockFile(ctx, path, 0o600)
+		if !errors.Is(err, fileutil.ErrLocked) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // storedOthers returns, by project name, the git sync settings stored for

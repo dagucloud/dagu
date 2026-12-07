@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -215,7 +216,8 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	alpha := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
 	beta := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops/beta"}
-	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{
+	cfg := &config.Config{}
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
 		"alpha": alpha, "beta": beta, "gamma": nil,
 	})
 	conflict := gitsync.CheckProjectSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
@@ -226,7 +228,16 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	_, err = projectSyncService{syncs: syncs, project: projects["beta"]}.Pull(t.Context())
 	requireAPIError(t, err, http.StatusConflict, conflict.Error())
 
-	// Another server saves gamma's settings, which this one has not read.
+	// Another server holds the lock while it saves gamma's settings, which
+	// this one has not read. A save here waits, then checks against them.
+	lock, err := fileutil.TryLockFile(t.Context(), filepath.Join(cfg.Paths.DataDir, settingsLockFile), 0o600)
+	require.NoError(t, err)
+	saved := make(chan error, 1)
+	go func() {
+		saved <- projectSyncService{syncs: syncs, project: projects["alpha"]}.UpdateConfig(t.Context(), &gitsync.Config{
+			Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web/alpha",
+		})
+	}()
 	gammaSync, err := syncs.lookup(projects["gamma"])
 	require.NoError(t, err)
 	store, err := gammaSync.stores.GitSyncStore()
@@ -234,9 +245,13 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web",
 	}))
-	err = projectSyncService{syncs: syncs, project: projects["alpha"]}.UpdateConfig(t.Context(), &gitsync.Config{
-		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web/alpha",
-	})
+	select {
+	case err := <-saved:
+		t.Fatalf("the save ended while another server held the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	require.NoError(t, lock.Unlock())
+	err = <-saved
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, err.Error(), "project gamma")

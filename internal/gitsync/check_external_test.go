@@ -4,9 +4,11 @@
 package gitsync_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -128,6 +130,29 @@ func TestDisplayURL(t *testing.T) {
 	} {
 		assert.Equal(t, want, gitsync.DisplayURL(repo), repo)
 	}
+}
+
+// The sync status leaves the URL's credentials out of a last error that an
+// earlier version saved with them.
+func TestStatusHidesSavedURLCredentials(t *testing.T) {
+	t.Parallel()
+	repo := "https://ci:s3/cret-token@github.com/acme/dags.git"
+	dataDir := filepath.Join(t.TempDir(), "data")
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "gitsync"), 0o750))
+	saved, err := json.Marshal(map[string]any{
+		"version": 1, "repository": repo, "branch": "main", "lastSyncStatus": "error",
+		"lastError": `network error during clone: parse "` + repo + `": invalid port ":s3" after host`,
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "gitsync", "state.json"), saved, 0o600))
+	dagsDir := filepath.Join(t.TempDir(), "dags")
+	svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: repo, Branch: "main"},
+		dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	assert.Equal(t, "the repository URL is not a valid Git URL: https://github.com/acme/dags.git", *status.LastError)
 }
 
 // A failed pull reports its error, and the sync status its last error,

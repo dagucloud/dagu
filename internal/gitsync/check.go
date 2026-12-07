@@ -185,47 +185,53 @@ func (e *redactedError) Error() string { return e.msg }
 func (e *redactedError) Unwrap() error { return e.err }
 
 // redactURLCredentials returns err with the credentials that repo, the
-// repository URL, carries left out of its message: the password, or the
-// user name of an HTTP or HTTPS URL without one, which may be a token,
-// in each form a URL may spell it. When repo does not parse and may carry
-// credentials, the message only says so, since a parse error repeats
-// parts of them.
+// repository URL, carries left out of its message, as redactCredentialText
+// leaves them out.
 func redactURLCredentials(err error, repo string) error {
-	if strings.HasPrefix(repo, "git@") {
+	msg := redactCredentialText(err.Error(), repo)
+	if msg == err.Error() {
 		return err
+	}
+	return &redactedError{msg: msg, err: err}
+}
+
+// redactCredentialText returns text without the credentials that repo, the
+// repository URL, carries: the password, or the user name of an HTTP or
+// HTTPS URL without one, which may be a token, in each form a URL may
+// spell it. When repo does not parse and may carry credentials, the text
+// only says so, since a parse error repeats parts of them.
+func redactCredentialText(text, repo string) string {
+	if strings.HasPrefix(repo, "git@") {
+		return text
 	}
 	full := repo
 	if !strings.Contains(full, "://") {
 		full = "https://" + full
 	}
-	u, parseErr := url.Parse(full)
-	if parseErr != nil {
+	u, err := url.Parse(full)
+	if err != nil {
 		if !strings.Contains(repo, "@") {
-			return err
+			return text
 		}
-		return &redactedError{msg: "the repository URL is not a valid Git URL: " + DisplayURL(repo), err: err}
+		return "the repository URL is not a valid Git URL: " + DisplayURL(repo)
 	}
 	if u.User == nil {
-		return err
+		return text
 	}
 	secret, ok := u.User.Password()
 	if !ok {
 		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-			return err
+			return text
 		}
 		secret = u.User.Username()
 	}
 	if secret == "" {
-		return err
+		return text
 	}
-	msg := err.Error()
 	for _, form := range []string{secret, url.PathEscape(secret), url.QueryEscape(secret), url.User(secret).String()} {
-		msg = strings.ReplaceAll(msg, form, "REDACTED")
+		text = strings.ReplaceAll(text, form, "REDACTED")
 	}
-	if msg == err.Error() {
-		return err
-	}
-	return &redactedError{msg: msg, err: err}
+	return text
 }
 
 // withoutUserinfo returns repo, a URL that does not parse, without all up

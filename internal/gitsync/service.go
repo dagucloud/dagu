@@ -2190,7 +2190,10 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	status.LastSyncAt = state.LastSyncAt
 	status.LastSyncCommit = state.LastSyncCommit
 	status.LastSyncStatus = state.LastSyncStatus
-	status.LastError = state.LastError
+	if state.LastError != nil {
+		// An error saved by an earlier version may repeat the URL whole.
+		status.LastError = new(redactCredentialText(*state.LastError, s.cfg.Repository))
+	}
 	status.Items = cloneSyncItemStates(state.Items)
 
 	status.Counts = computeStatusCounts(state.Items)
