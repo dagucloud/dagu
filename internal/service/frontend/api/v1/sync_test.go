@@ -1025,3 +1025,54 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 	require.NotNil(t, result.Deleted)
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
 }
+
+// configSyncService keeps the settings that UpdateConfig saves.
+type configSyncService struct {
+	mockSyncService
+	cfg gitsync.Config
+}
+
+func (s *configSyncService) GetConfig(context.Context) (*gitsync.Config, error) {
+	cfg := s.cfg
+	return &cfg, nil
+}
+
+func (s *configSyncService) UpdateConfig(_ context.Context, cfg *gitsync.Config) error {
+	s.cfg = *cfg
+	return nil
+}
+
+// git_sync's repository URL may carry a token. Responses show the URL
+// without it, and an update that sends the URL back as shown keeps the URL
+// that carries it.
+func TestSyncConfigHidesURLCredentials(t *testing.T) {
+	t.Parallel()
+	const repo = "https://ci:s3cret@github.com/acme/dags.git"
+	const shown = "https://github.com/acme/dags.git"
+	svc := &configSyncService{cfg: gitsync.Config{Enabled: true, Repository: repo, Branch: "main"}}
+	svc.getStatusFn = func(context.Context) (*gitsync.OverallStatus, error) {
+		return &gitsync.OverallStatus{Enabled: true, Repository: repo}, nil
+	}
+	a := newSyncAPIForTest(svc)
+
+	got, err := a.GetSyncConfig(t.Context(), apigen.GetSyncConfigRequestObject{})
+	require.NoError(t, err)
+	assert.Equal(t, shown, *got.(apigen.GetSyncConfig200JSONResponse).Repository)
+	status, err := a.GetSyncStatus(t.Context(), apigen.GetSyncStatusRequestObject{})
+	require.NoError(t, err)
+	assert.Equal(t, shown, *status.(apigen.GetSyncStatus200JSONResponse).Repository)
+
+	updated, err := a.UpdateSyncConfig(t.Context(), apigen.UpdateSyncConfigRequestObject{
+		Body: &apigen.UpdateSyncConfigJSONRequestBody{Repository: new(shown), Path: new("dags")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, shown, *updated.(apigen.UpdateSyncConfig200JSONResponse).Repository)
+	assert.Equal(t, repo, svc.cfg.Repository)
+	assert.Equal(t, "dags", svc.cfg.Path)
+
+	_, err = a.UpdateSyncConfig(t.Context(), apigen.UpdateSyncConfigRequestObject{
+		Body: &apigen.UpdateSyncConfigJSONRequestBody{Repository: new("https://github.com/acme/ops.git")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/acme/ops.git", svc.cfg.Repository)
+}

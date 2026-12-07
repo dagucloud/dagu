@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -113,7 +114,7 @@ func (a *API) GetSyncStatus(ctx context.Context, _ api.GetSyncStatusRequestObjec
 
 	return api.GetSyncStatus200JSONResponse{
 		Enabled:        status.Enabled,
-		Repository:     ptrOf(status.Repository),
+		Repository:     ptrOf(gitsync.DisplayURL(status.Repository)),
 		Branch:         ptrOf(status.Branch),
 		Summary:        toAPISyncSummary(status.Summary),
 		LastSyncAt:     status.LastSyncAt,
@@ -331,6 +332,12 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 	return resp, nil
 }
 
+// syncConfigUpdates makes each settings update read, change, and save the
+// settings in one step, so two updates at once never undo each other's
+// change, such as a new token. It spans every API of the server, as a
+// project's API is built again while an update may run on the old one.
+var syncConfigUpdates sync.Mutex
+
 // UpdateSyncConfig updates the Git sync configuration.
 func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequestObject) (api.UpdateSyncConfigResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
@@ -340,6 +347,8 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 		return nil, err
 	}
 
+	syncConfigUpdates.Lock()
+	defer syncConfigUpdates.Unlock()
 	cfg, err := a.syncService.GetConfig(ctx)
 	if err != nil {
 		return nil, internalError(err)
@@ -368,7 +377,7 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 
 	details := map[string]any{
 		"enabled":        cfg.Enabled,
-		"repository":     cfg.Repository,
+		"repository":     gitsync.DisplayURL(cfg.Repository),
 		"branch":         cfg.Branch,
 		"path":           cfg.Path,
 		"push_enabled":   cfg.PushEnabled,
@@ -889,7 +898,7 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 
 	return api.SyncConfigResponse{
 		Enabled:     cfg.Enabled,
-		Repository:  ptrOf(cfg.Repository),
+		Repository:  ptrOf(gitsync.DisplayURL(cfg.Repository)),
 		Branch:      ptrOf(cfg.Branch),
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
@@ -919,7 +928,9 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 	if body.Enabled != nil {
 		cfg.Enabled = *body.Enabled
 	}
-	if body.Repository != nil {
+	// A URL as a response shows it, without its credentials, keeps the URL
+	// that carries them.
+	if body.Repository != nil && *body.Repository != gitsync.DisplayURL(cfg.Repository) {
 		cfg.Repository = *body.Repository
 	}
 	if body.Branch != nil {

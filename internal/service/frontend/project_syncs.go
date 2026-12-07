@@ -45,8 +45,12 @@ type projectSyncs struct {
 	cfg *config.Config
 	// stores is the cache whose changes projectSyncs follows.
 	stores *persisfile.ProjectStoreCache
-	// global is git_sync's service, or nil.
+	// global is git_sync's service to start, or nil.
 	global gitsync.Service
+	// gitSyncService is git_sync's service, or nil, whose operation in
+	// flight a save waits for before the project's sync starts on paths
+	// that operation may still use.
+	gitSyncService gitsync.Service
 
 	mu sync.Mutex
 	// running holds the sync of each project whose stores are open, by
@@ -69,8 +73,8 @@ type projectSyncs struct {
 	// changes conflict unseen. heard holds it while it reads and applies a
 	// project's settings.
 	saves sync.Mutex
-	// onSave is called, with mu held, for each project whose settings a
-	// save applied, or is nil.
+	// onSave is called for each project whose settings a save applied, or
+	// is nil.
 	onSave func(project.Project)
 	// known reports that settings have been read of every project not
 	// marked deleting, and globalStarted that git_sync has started. mu
@@ -522,7 +526,7 @@ func (p *projectSyncs) settingsOf(proj project.Project) *gitsync.Config {
 // branch removes the project's clone, which the next pull makes again from
 // the new source; the sync state and the DAG files stay, so a local edit
 // not yet published is kept. Settings that conflict with git_sync's or
-// another project's are refused and change nothing.
+// another project's are refused, and a save that fails changes nothing.
 func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings *gitsync.Config) error {
 	p.saves.Lock()
 	defer p.saves.Unlock()
@@ -550,39 +554,62 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	if err != nil {
 		return fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
 	}
-	if err := store.Save(ctx, settings); err != nil {
-		return err
-	}
 
+	// The release of the project's stores, before a delete removes its
+	// state directory, waits for ops, so no settings are written after it.
 	running.ops.Lock()
 	defer running.ops.Unlock()
 	if running.stopped {
-		// The stores closed meanwhile; the settings apply once they open
-		// again.
-		return nil
+		return errSyncUnready(proj)
 	}
+	undecryptable := errors.Is(running.err, errUndecryptable)
 	running.halt()
 	if previous == nil || previous.Repository != settings.Repository || previous.Branch != settings.Branch {
 		// A clone fetches only the branch it was made for, and refuses to
 		// reach another repository than the one it was made from.
 		if err := fileutil.RemoveAll(projectClone(running.stores)); err != nil {
-			logger.Warn(ctx, "Failed to remove the clone of a project whose repository or branch changed",
-				slog.String("project", proj.Name), tag.Error(err))
+			p.restart(proj, running, previous, undecryptable)
+			return fmt.Errorf("the settings did not change: remove the clone of project %s made from its previous repository or branch: %w",
+				proj.Name, err)
 		}
 	}
+	if err := store.Save(ctx, settings); err != nil {
+		p.restart(proj, running, previous, undecryptable)
+		return err
+	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if _, registered := p.names[proj.ID]; registered {
 		p.settings[proj.ID] = settings
 	}
-	running.svc, running.err, running.cancel = nil, nil, func() {}
-	if !p.stopped && p.running[proj.ID] == running {
-		p.applyLocked(proj, running, settings, nil)
+	p.mu.Unlock()
+	if p.gitSyncService != nil {
+		// git_sync fixes the paths it leaves out for the whole of each
+		// operation, so one in flight may still use a path the settings
+		// now claim. Reading its settings waits for that operation to end.
+		_, _ = p.gitSyncService.GetConfig(ctx)
 	}
+	p.restart(proj, running, settings, false)
 	if p.onSave != nil {
 		p.onSave(proj)
 	}
 	return nil
+}
+
+// restart starts the sync of proj again with settings, whose credentials
+// did not decrypt when undecryptable is set. The caller holds ops of
+// running, whose service has stopped.
+func (p *projectSyncs) restart(proj project.Project, running *projectSync, settings *gitsync.Config, undecryptable bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	running.svc, running.err, running.cancel = nil, nil, func() {}
+	if p.stopped || p.running[proj.ID] != running {
+		return
+	}
+	var readErr error
+	if undecryptable {
+		readErr = errUndecryptable
+	}
+	p.applyLocked(proj, running, settings, readErr)
 }
 
 // updateGitSync changes git_sync's settings to settings through svc, its

@@ -9862,7 +9862,7 @@ paths:
   /sync/config:
     get:
       summary: "Get Git sync configuration"
-      description: "Returns the current Git sync configuration of the project the request addresses. Credentials are never returned; tokenSet, sshKeySet, and sshPassphraseSet tell whether each is set."
+      description: "Returns the current Git sync configuration of the project the request addresses. Credentials are never returned: tokenSet, sshKeySet, and sshPassphraseSet tell whether each is set, and repository omits the credentials its URL may carry."
       operationId: "getSyncConfig"
       tags:
         - "sync"
@@ -9884,7 +9884,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. Settings that would sync files another git sync syncs are refused with 400, and the error names the conflict."
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict."
       operationId: "updateSyncConfig"
       tags:
         - "sync"

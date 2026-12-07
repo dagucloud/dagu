@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -251,6 +252,51 @@ func TestProjectSyncsSave(t *testing.T) {
 	stored, err := syncs.read(running.stores)
 	require.NoError(t, err)
 	assert.Equal(t, "release", stored.Branch)
+}
+
+// A save that cannot remove the clone of the previous branch changes
+// nothing and keeps the sync running, so the same save succeeds once the
+// clone can go. A save after the project's stores were released, as before
+// a delete removes its state directory, writes nothing.
+func TestProjectSyncsSaveFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory whose entries the test cannot remove")
+	}
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{"ops": new(settings)})
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	running, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	clones := filepath.Join(running.stores.Paths.StateDir, "gitsync")
+	require.NoError(t, os.MkdirAll(filepath.Join(clones, "repo", ".git"), 0o750))
+	require.NoError(t, os.Chmod(clones, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(clones, 0o750) })
+
+	settings.Branch = "release"
+	err = svc.UpdateConfig(t.Context(), new(settings))
+	require.ErrorContains(t, err, "the settings did not change")
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", current.Branch)
+	stored, err := syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "main", stored.Branch)
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", status.Branch, "the sync runs with the settings it had")
+
+	require.NoError(t, os.Chmod(clones, 0o750))
+	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	assert.NoDirExists(t, filepath.Join(clones, "repo"))
+
+	running.stop()
+	settings.Path = "ops/dags"
+	err = svc.UpdateConfig(t.Context(), new(settings))
+	requireAPIError(t, err, http.StatusServiceUnavailable,
+		"the git sync settings of project ops have not been read yet; retry in a few seconds, and see the server log if this persists")
+	stored, err = syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "ops", stored.Path)
 }
 
 // A change of git_sync's settings that a project's git sync would conflict

@@ -1038,7 +1038,10 @@ Rules:
 - They are kept with the project's settings. The credentials are encrypted
   with the server's key, and no response returns them.
 - A project's SSH key is given in its settings. A project's git sync reads
-  no key file on the server.
+  no key file on the server. Its repository URL carries no credentials.
+- No response, audit entry, or log shows the credentials that the
+  repository URL of `git_sync` may carry. An update that sends the URL
+  back as shown keeps them.
 - Users who may edit the project's DAGs pull and push its files.
 - API paths for git sync take `project`. Every user with a role in the
   project reads its sync status and settings. The settings say whether
@@ -1579,7 +1582,12 @@ changes nothing, when:
   such as `ssh.github.com` for `github.com` or a host alias of the SSH
   config, which `git_sync` would not leave out;
 - its path is, holds, or lies in the path that another project syncs from
-  the same branch of the same repository.
+  the same branch of the same repository;
+- its inventory file lies in the path that another project syncs from the
+  same branch of the same repository, or its path holds the inventory file
+  of such a project, so one project's users could change the other's node
+  inventories;
+- its repository URL carries a token or password.
 
 The error names the conflict and how to fix it.
 

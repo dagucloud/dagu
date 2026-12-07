@@ -560,6 +560,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// A change of git_sync's settings must not conflict with a
 		// project's git sync.
 		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
+		projectGitSyncs.gitSyncService = syncSvc
 	case syncSvc != nil:
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
@@ -1141,14 +1142,14 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {
 			logger.Info(ctx, "Git sync auto-sync started",
-				slog.String("repository", syncCfg.Repository),
+				slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 				slog.String("branch", syncCfg.Branch),
 				slog.Int("interval", syncCfg.AutoSync.Interval))
 		}
 	}
 
 	logger.Info(ctx, "Git sync service initialized",
-		slog.String("repository", syncCfg.Repository),
+		slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 		slog.String("branch", syncCfg.Branch))
 
 	return svc
