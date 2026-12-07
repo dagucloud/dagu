@@ -79,14 +79,13 @@ type relayAuth struct {
 }
 
 // relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
-// a RelayError.
-type relayRefusal struct{ failure *aigateway.Failure }
+// a RelayError. It names the run that the checks 1 to 3 identified.
+type relayRefusal struct {
+	runID   string
+	failure *aigateway.Failure
+}
 
 func (e *relayRefusal) Error() string { return e.failure.Error() }
-
-func refuse(reason aigateway.Reason, format string, args ...any) error {
-	return &relayRefusal{failure: aigateway.Fail(reason, format, args...)}
-}
 
 // authorizeRelay runs the identity checks of Spec 094 in their order. A
 // refusal of the checks 1 to 3 is a gRPC error with PermissionDenied; a
@@ -99,6 +98,9 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	lease, err := h.relayLease(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	refuse := func(reason aigateway.Reason, format string, args ...any) error {
+		return &relayRefusal{runID: lease.DAGRun.ID, failure: aigateway.Fail(reason, format, args...)}
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
 	if err != nil {
@@ -275,6 +277,7 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		// no run ID: they did not give one.
 		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
 		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
+			subject.RunID = refusal.runID
 			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), "", open.GetMethod(), refusal.failure)
 			return h.refuseRelay(stream, refusal.failure)
 		}

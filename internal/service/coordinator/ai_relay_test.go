@@ -33,6 +33,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -71,6 +72,8 @@ type relayRun struct {
 	run      coordinator.WorkerAttempt
 	// addr is the address of the coordinator.
 	addr string
+	// log holds what the coordinator logs for a stream.
+	log *lockedBuffer
 }
 
 // relayOptions change the run of a test.
@@ -271,7 +274,9 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		coordinator.AllowRelayLocalURLsForTest(handler)
 	}
 
-	server, addr := startMockServer(t, handler, grpc.StreamInterceptor(certificateInterceptor(pair.Leaf)))
+	log := &lockedBuffer{}
+	server, addr := startMockServer(t, handler,
+		grpc.ChainStreamInterceptor(loggerInterceptor(log), certificateInterceptor(pair.Leaf)))
 	t.Cleanup(server.Stop)
 	host, port := parseHostPort(addr)
 	member := serviceregistry.HostInfo{ID: "coord-1", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}
@@ -280,7 +285,15 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	return &relayRun{
 		handler: handler, relays: client.(coordinator.ModelRelayClient), provider: provider, leases: leases, attempt: attempt,
 		run:  coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()},
-		addr: addr,
+		addr: addr, log: log,
+	}
+}
+
+// loggerInterceptor makes the logger of a call write to w.
+func loggerInterceptor(w io.Writer) grpc.StreamServerInterceptor {
+	log := logger.NewLogger(logger.WithWriter(w), logger.WithFormat("text"), logger.WithQuiet())
+	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		return handler(srv, &contextStream{ServerStream: ss, ctx: logger.WithLogger(ss.Context(), log)})
 	}
 }
 
@@ -576,6 +589,33 @@ func TestModelRelayIdentity(t *testing.T) {
 			assert.Contains(t, failure.Error(), tt.message)
 			assert.Contains(t, client.stepLog.String(), "model request POST /v1/messages: "+string(tt.reason))
 			assert.Empty(t, run.provider.requests())
+		})
+	}
+}
+
+// The audit line of a refusal has the run ID once the checks 1 to 3 have
+// identified the run, and none before that.
+func TestModelRelayRefusalAudit(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		change func(*relayCall)
+		runID  bool
+	}{
+		"wrong claim token": {change: func(c *relayCall) { c.claimToken = "claim-2" }},
+		"unknown step":      {change: func(c *relayCall) { c.step = "missing" }, runID: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newRelayRun(t, relayOptions{})
+			call := run.call()
+			tt.change(&call)
+			resp := run.worker(call).post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
+
+			line := run.log.String()
+			require.Contains(t, line, "reason=connection_forbidden")
+			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
 		})
 	}
 }
