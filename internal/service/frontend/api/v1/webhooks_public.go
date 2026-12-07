@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 )
@@ -25,10 +27,11 @@ import (
 // connection that holds it, and its latest deliveries.
 // Requires developer role or above.
 func (a *API) GetDAGWebhookPublic(ctx context.Context, request api.GetDAGWebhookPublicRequestObject) (api.GetDAGWebhookPublicResponseObject, error) {
-	if err := a.requirePublicWebhooks(ctx); err != nil {
+	hooks, err := a.publicWebhooks(ctx)
+	if err != nil {
 		return nil, err
 	}
-	webhook, err := a.authService.GetWebhookByDAGName(ctx, request.FileName)
+	webhook, err := hooks.GetWebhookByDAGName(ctx, request.FileName)
 	if err == nil && webhook.Public == nil {
 		err = authservice.ErrWebhookPublicNotEnabled
 	}
@@ -49,7 +52,8 @@ func (a *API) GetDAGWebhookPublic(ctx context.Context, request api.GetDAGWebhook
 // EnableDAGWebhookPublic gives a webhook a public URL through Dagu Cloud.
 // Requires admin role.
 func (a *API) EnableDAGWebhookPublic(ctx context.Context, request api.EnableDAGWebhookPublicRequestObject) (api.EnableDAGWebhookPublicResponseObject, error) {
-	if err := a.requirePublicWebhookAdmin(ctx); err != nil {
+	hooks, err := a.publicWebhookAdmin(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if !a.connectedToDaguCloud() {
@@ -59,11 +63,11 @@ func (a *API) EnableDAGWebhookPublic(ctx context.Context, request api.EnableDAGW
 			Message:    "connect this server to Dagu Cloud to give webhooks public URLs",
 		}
 	}
-	if err := a.checkPublicWebhookLimit(ctx, request.FileName); err != nil {
+	if err := a.checkPublicWebhookLimit(ctx, hooks, request.FileName); err != nil {
 		return nil, err
 	}
 
-	webhook, err := a.authService.EnablePublicWebhook(ctx, request.FileName)
+	webhook, err := hooks.EnablePublicWebhook(ctx, request.FileName)
 	if err != nil {
 		return nil, a.publicWebhookError(ctx, err, request.FileName, "turn on public webhook URL")
 	}
@@ -78,10 +82,11 @@ func (a *API) EnableDAGWebhookPublic(ctx context.Context, request api.EnableDAGW
 // DisableDAGWebhookPublic removes a webhook's public URL and its log.
 // Requires admin role.
 func (a *API) DisableDAGWebhookPublic(ctx context.Context, request api.DisableDAGWebhookPublicRequestObject) (api.DisableDAGWebhookPublicResponseObject, error) {
-	if err := a.requirePublicWebhookAdmin(ctx); err != nil {
+	hooks, err := a.publicWebhookAdmin(ctx)
+	if err != nil {
 		return nil, err
 	}
-	webhook, err := a.authService.DisablePublicWebhook(ctx, request.FileName)
+	webhook, err := hooks.DisablePublicWebhook(ctx, request.FileName)
 	if err != nil {
 		return nil, a.publicWebhookError(ctx, err, request.FileName, "turn off public webhook URL")
 	}
@@ -97,10 +102,11 @@ func (a *API) DisableDAGWebhookPublic(ctx context.Context, request api.DisableDA
 // RegenerateDAGWebhookPublicURL gives a webhook a new public URL.
 // Requires admin role.
 func (a *API) RegenerateDAGWebhookPublicURL(ctx context.Context, request api.RegenerateDAGWebhookPublicURLRequestObject) (api.RegenerateDAGWebhookPublicURLResponseObject, error) {
-	if err := a.requirePublicWebhookAdmin(ctx); err != nil {
+	hooks, err := a.publicWebhookAdmin(ctx)
+	if err != nil {
 		return nil, err
 	}
-	webhook, err := a.authService.RegeneratePublicWebhookToken(ctx, request.FileName)
+	webhook, err := hooks.RegeneratePublicWebhookToken(ctx, request.FileName)
 	if err != nil {
 		return nil, a.publicWebhookError(ctx, err, request.FileName, "replace public webhook URL")
 	}
@@ -116,7 +122,8 @@ func (a *API) RegenerateDAGWebhookPublicURL(ctx context.Context, request api.Reg
 // and which events start runs.
 // Requires admin role.
 func (a *API) ConfigureDAGWebhookPublicSender(ctx context.Context, request api.ConfigureDAGWebhookPublicSenderRequestObject) (api.ConfigureDAGWebhookPublicSenderResponseObject, error) {
-	if err := a.requirePublicWebhookAdmin(ctx); err != nil {
+	hooks, err := a.publicWebhookAdmin(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -132,7 +139,7 @@ func (a *API) ConfigureDAGWebhookPublicSender(ctx context.Context, request api.C
 		GenerateSecret: valueOf(request.Body.GenerateSecret),
 		Events:         valueOf(request.Body.Events),
 	}
-	result, err := a.authService.ConfigurePublicWebhookSender(ctx, request.FileName, input)
+	result, err := hooks.ConfigurePublicWebhookSender(ctx, request.FileName, input)
 	if err != nil {
 		return nil, a.publicWebhookError(ctx, err, request.FileName, "configure public webhook sender")
 	}
@@ -156,10 +163,11 @@ func (a *API) ConfigureDAGWebhookPublicSender(ctx context.Context, request api.C
 // dropped for a webhook's public URL.
 // Requires admin role.
 func (a *API) DismissDAGWebhookPublicMissed(ctx context.Context, request api.DismissDAGWebhookPublicMissedRequestObject) (api.DismissDAGWebhookPublicMissedResponseObject, error) {
-	if err := a.requirePublicWebhookAdmin(ctx); err != nil {
+	hooks, err := a.publicWebhookAdmin(ctx)
+	if err != nil {
 		return nil, err
 	}
-	webhook, err := a.authService.GetWebhookByDAGName(ctx, request.FileName)
+	webhook, err := hooks.GetWebhookByDAGName(ctx, request.FileName)
 	if err == nil && webhook.Public == nil {
 		err = authservice.ErrWebhookPublicNotEnabled
 	}
@@ -176,25 +184,34 @@ func (a *API) DismissDAGWebhookPublicMissed(ctx context.Context, request api.Dis
 	return api.DismissDAGWebhookPublicMissed204Response{}, nil
 }
 
-func (a *API) requirePublicWebhooks(ctx context.Context) error {
-	if err := a.requireWebhookManagement(ctx); err != nil {
-		return err
+// publicWebhooks checks that the caller may manage webhooks and that the
+// server keeps public URLs, and returns the manager of the webhooks of the
+// API's project.
+func (a *API) publicWebhooks(ctx context.Context) (webhookManager, error) {
+	hooks, err := a.webhookManagement(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if a.publicWebhookStore == nil {
-		return &Error{
+		return nil, &Error{
 			HTTPStatus: http.StatusNotImplemented,
 			Code:       api.ErrorCodeInternalError,
 			Message:    "public webhook URLs are not available on this server",
 		}
 	}
-	return nil
+	return hooks, nil
 }
 
-func (a *API) requirePublicWebhookAdmin(ctx context.Context) error {
-	if err := a.requirePublicWebhooks(ctx); err != nil {
-		return err
+// publicWebhookAdmin is publicWebhooks for a change only an admin may make.
+func (a *API) publicWebhookAdmin(ctx context.Context) (webhookManager, error) {
+	hooks, err := a.publicWebhooks(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return a.requireAdmin(ctx)
+	if err := a.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return hooks, nil
 }
 
 func (a *API) connectedToDaguCloud() bool {
@@ -205,9 +222,10 @@ func (a *API) connectedToDaguCloud() bool {
 	return connected
 }
 
-// checkPublicWebhookLimit refuses a new public URL past the plan's limit, as
-// the relay last reported it. A webhook that has a URL keeps it.
-func (a *API) checkPublicWebhookLimit(ctx context.Context, dagName string) error {
+// checkPublicWebhookLimit refuses a new public URL for the webhook of the
+// DAG called dagName among hooks past the plan's limit, as the relay last
+// reported it. A webhook that has a URL keeps it.
+func (a *API) checkPublicWebhookLimit(ctx context.Context, hooks webhookManager, dagName string) error {
 	status, err := a.publicWebhookStore.Status(ctx)
 	if err != nil {
 		return a.publicWebhookError(ctx, err, dagName, "turn on public webhook URL")
@@ -215,19 +233,16 @@ func (a *API) checkPublicWebhookLimit(ctx context.Context, dagName string) error
 	if status.MaxHooks <= 0 {
 		return nil
 	}
-	webhooks, err := a.authService.ListWebhooks(ctx)
+	webhook, err := hooks.GetWebhookByDAGName(ctx, dagName)
 	if err != nil {
 		return a.publicWebhookError(ctx, err, dagName, "turn on public webhook URL")
 	}
-	public := 0
-	for _, wh := range webhooks {
-		if wh.Public == nil {
-			continue
-		}
-		if wh.DAGName == dagName {
-			return nil
-		}
-		public++
+	if webhook.Public != nil {
+		return nil
+	}
+	public, err := a.countPublicWebhooks(ctx)
+	if err != nil {
+		return a.publicWebhookError(ctx, err, dagName, "turn on public webhook URL")
 	}
 	if public < status.MaxHooks {
 		return nil
@@ -237,6 +252,57 @@ func (a *API) checkPublicWebhookLimit(ctx context.Context, dagName string) error
 		Code:       api.ErrorCodeBadRequest,
 		Message:    fmt.Sprintf("the plan allows %d public webhook URLs; turn one off first", status.MaxHooks),
 	}
+}
+
+// countPublicWebhooks returns how many webhooks have public URLs, which
+// one relay connection holds for every project: the default project's, and
+// while projects are on, those of each other project whose webhooks can be
+// read. A project whose webhooks cannot be read, as one missing for now, is
+// left out rather than keep every project from turning a URL on; the relay
+// then leaves out the newest URLs past the limit.
+func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
+	webhooks, err := a.authService.ListWebhooks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	public := countPublic(webhooks)
+	if !a.ProjectsEnabled() || a.projectRequests == nil || a.webhookProjects == nil {
+		return public, nil
+	}
+	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
+	if err != nil {
+		return 0, err
+	}
+	for _, access := range projects {
+		p := access.Project
+		if strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		target, err := a.webhookProjects.Get(ctx, p.Name)
+		if err == nil && target.Webhooks == nil {
+			continue
+		}
+		if err == nil {
+			webhooks, err = target.Webhooks.List(ctx)
+		}
+		if err != nil {
+			logger.Warn(ctx, "Left a project's public webhook URLs out of the plan's count", tag.Name(p.Name), tag.Error(err))
+			continue
+		}
+		public += countPublic(webhooks)
+	}
+	return public, nil
+}
+
+// countPublic returns how many of webhooks have public URLs.
+func countPublic(webhooks []*auth.Webhook) int {
+	n := 0
+	for _, wh := range webhooks {
+		if wh.Public != nil {
+			n++
+		}
+	}
+	return n
 }
 
 // webhookRestoreTimeout bounds moving a webhook back after a failed rename.

@@ -40,10 +40,10 @@ func setupProjectDAGsServer(t *testing.T) (test.Server, string) {
 }
 
 // setupProjectDAGsServerWith is setupProjectDAGsServer with mutate also
-// applied to the configuration.
-func setupProjectDAGsServerWith(t *testing.T, mutate func(*config.Config)) (test.Server, string) {
+// applied to the configuration, and opts to the server.
+func setupProjectDAGsServerWith(t *testing.T, mutate func(*config.Config), opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
-	server := setupProjectsAuthServerWith(t, mutate, "payments", "infra")
+	server := setupBuiltinAuthServerWith(t, append(projectsOn(t, mutate, "payments", "infra"), opts...)...)
 	writeProjectDAG(t, server, "default", "cleanup")
 	writeProjectDAG(t, server, "payments", "etl")
 	writeProjectDAG(t, server, "infra", "etl")
@@ -460,7 +460,7 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
 
-	resp := projectGet(t, server, token, "/api/v1/dags/etl/webhook/public?project=payments")
+	resp := projectGet(t, server, token, "/api/v1/users?project=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 

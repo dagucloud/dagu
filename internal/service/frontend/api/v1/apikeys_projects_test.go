@@ -28,7 +28,14 @@ func setupProjectsAuthServer(t *testing.T, projects ...string) test.Server {
 // applied to the configuration.
 func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), projects ...string) test.Server {
 	t.Helper()
-	return setupBuiltinAuthServerWith(t,
+	return setupBuiltinAuthServerWith(t, projectsOn(t, mutate, projects...)...)
+}
+
+// projectsOn returns the options of a server with projects on, mutate
+// applied to its configuration, and projects registered before it starts.
+func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) []test.HelperOption {
+	t.Helper()
+	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
@@ -43,7 +50,7 @@ func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), proj
 				require.NoError(t, err)
 			}
 		}),
-	)
+	}
 }
 
 // newProjectAPIKeyRequest returns a request for a key whose only roles are
