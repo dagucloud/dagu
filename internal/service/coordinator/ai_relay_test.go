@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -625,7 +624,7 @@ func TestModelRelayLeaseLost(t *testing.T) {
 func TestModelRelayLeaseStorageErrors(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
-		failures int32
+		failures int
 		cut      bool
 	}{
 		"two failures":   {failures: 2},
@@ -633,9 +632,12 @@ func TestModelRelayLeaseStorageErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			flaky := &flakyLeases{}
+			flaky := &flakyLeases{reads: make(chan struct{}, 64)}
 			started := make(chan struct{})
 			release := make(chan struct{})
+			var releaseOnce sync.Once
+			finish := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(finish)
 			run := newRelayRun(t, relayOptions{recheck: 20 * time.Millisecond, leaseStore: flaky.wrap, answer: func(w http.ResponseWriter, r *http.Request) {
 				close(started)
 				streamAnswer(release)(w, r)
@@ -644,10 +646,20 @@ func TestModelRelayLeaseStorageErrors(t *testing.T) {
 			client := run.worker(call)
 			go func() {
 				<-started
-				// The storage fails the next checks, then recovers.
-				flaky.failures.Store(tt.failures)
-				time.Sleep(300 * time.Millisecond)
-				close(release)
+				// The storage fails the next checks, then recovers. The answer
+				// ends once a check has passed again; a stream that the checks
+				// cut never gets there.
+				flaky.fail(tt.failures)
+				if tt.cut {
+					return
+				}
+				for range tt.failures + 1 {
+					select {
+					case <-flaky.reads:
+					case <-time.After(10 * time.Second):
+					}
+				}
+				finish()
 			}()
 			resp := client.post(t, t.Context(), call)
 			defer func() { _ = resp.Body.Close() }()
@@ -668,7 +680,18 @@ func TestModelRelayLeaseStorageErrors(t *testing.T) {
 // can.
 type flakyLeases struct {
 	dispatch.DAGRunLeaseStore
-	failures atomic.Int32
+	mu       sync.Mutex
+	failures int
+	counting bool
+	// reads gets one value for each read after fail was called.
+	reads chan struct{}
+}
+
+// fail makes the next n reads fail.
+func (s *flakyLeases) fail(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failures, s.counting = n, true
 }
 
 func (s *flakyLeases) wrap(inner dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
@@ -677,10 +700,22 @@ func (s *flakyLeases) wrap(inner dispatch.DAGRunLeaseStore) dispatch.DAGRunLease
 }
 
 func (s *flakyLeases) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
-	if s.failures.Add(-1) >= 0 {
+	s.mu.Lock()
+	failed := s.failures > 0
+	if failed {
+		s.failures--
+	}
+	counting := s.counting
+	s.mu.Unlock()
+	if counting {
+		select {
+		case s.reads <- struct{}{}:
+		default:
+		}
+	}
+	if failed {
 		return nil, errors.New("stale file handle")
 	}
-	s.failures.Store(0)
 	return s.DAGRunLeaseStore.Get(ctx, attemptKey)
 }
 

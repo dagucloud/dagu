@@ -218,15 +218,20 @@ func (c *modelRelay) openMessage(req aigateway.Request) *coordinatorv1.RelayOpen
 // request_too_large. It stops with no failure when the coordinator has ended
 // the stream: the receive loop reads the coordinator's answer.
 func uploadBody(body io.Reader, limit int64, send func(*coordinatorv1.RelayClientMessage) error) *aigateway.Failure {
-	sendBody := func(data []byte, end bool) *aigateway.Failure {
+	// sendBody reports whether the coordinator has ended the stream.
+	sendBody := func(data []byte, end bool) (ended bool, failure *aigateway.Failure) {
 		err := send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Body{Body: &coordinatorv1.RelayBody{Data: data, End: end}}})
-		if err == nil || errors.Is(err, io.EOF) {
-			return nil
+		switch {
+		case err == nil:
+			return false, nil
+		case errors.Is(err, io.EOF):
+			return true, nil
 		}
-		return aigateway.Fail(aigateway.ReasonRelayUnavailable, "the relay cannot send to the coordinator: %s", err.Error())
+		return false, aigateway.Fail(aigateway.ReasonRelayUnavailable, "the relay cannot send to the coordinator: %s", err.Error())
 	}
 	if body == nil {
-		return sendBody(nil, true)
+		_, failure := sendBody(nil, true)
+		return failure
 	}
 	buf := make([]byte, relayChunkBytes)
 	var total int64
@@ -236,12 +241,14 @@ func uploadBody(body io.Reader, limit int64, send func(*coordinatorv1.RelayClien
 			if total += int64(n); limit > 0 && total > limit {
 				return aigateway.Fail(aigateway.ReasonRequestTooLarge, "the request body has more than %d bytes", limit)
 			}
-			if failure := sendBody(append([]byte(nil), buf[:n]...), false); failure != nil {
+			// No read follows the end of the stream: the body may block.
+			if ended, failure := sendBody(append([]byte(nil), buf[:n]...), false); ended || failure != nil {
 				return failure
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
-			return sendBody(nil, true)
+			_, failure := sendBody(nil, true)
+			return failure
 		}
 		if readErr != nil {
 			return aigateway.Fail(aigateway.ReasonCanceled, "the request body could not be read: %s", readErr.Error())
