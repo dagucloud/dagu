@@ -12,6 +12,7 @@ import {
 import { mutate as globalMutate } from 'swr';
 import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
+import { useProjectRole } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -254,17 +255,33 @@ export function useCanTrustNodeHostKeys(): boolean {
   return roleAtLeast(user?.role ?? null, UserRole.developer);
 }
 
+/**
+ * The user's role for the DAGs and runs of a workspace: while projects are
+ * on, the role in the project of the page, whatever the workspace.
+ */
+function useWorkspaceRole(): (
+  user: User | null,
+  workspace: string
+) => UserRole | null {
+  const projectRole = useProjectRole();
+  return useCallback(
+    (user: User | null, workspace: string) =>
+      projectRole !== undefined
+        ? projectRole
+        : effectiveWorkspaceRole(user, workspace),
+    [projectRole]
+  );
+}
+
 export function useCanWrite(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const roleIn = useWorkspaceRole();
   const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(
-    effectiveWorkspaceRole(user, workspace),
-    UserRole.developer
-  );
+  return roleAtLeast(roleIn(user, workspace), UserRole.developer);
 }
 
 /**
@@ -292,18 +309,16 @@ export function useWorkspaceWriteCheck(): (
 ) => boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const roleIn = useWorkspaceRole();
   const { authMode } = config;
   const { writeDags } = config.permissions;
   return useCallback(
     (workspace?: string | null) => {
       if (authMode !== 'builtin') return writeDags;
       if (!user) return false;
-      return roleAtLeast(
-        effectiveWorkspaceRole(user, workspace ?? ''),
-        UserRole.developer
-      );
+      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
     },
-    [authMode, user, writeDags]
+    [authMode, roleIn, user, writeDags]
   );
 }
 
@@ -329,26 +344,22 @@ export function useCanExecute(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const roleIn = useWorkspaceRole();
   const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
   if (!config.permissions.runDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(
-    effectiveWorkspaceRole(user, workspace),
-    UserRole.operator
-  );
+  return roleAtLeast(roleIn(user, workspace), UserRole.operator);
 }
 
 export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const roleIn = useWorkspaceRole();
   if (!config.permissions.runDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(
-    effectiveWorkspaceRole(user, workspace ?? ''),
-    UserRole.operator
-  );
+  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
 }
 
 export function useCanAccessSystemStatus(): boolean {
@@ -416,13 +427,14 @@ export function useCanManageSecrets(scope?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const roleIn = useWorkspaceRole();
   const workspace =
     scope === undefined
       ? workspaceRoleTarget(appBarContext.workspaceSelection)
       : secretScopeRoleTarget(scope);
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(effectiveWorkspaceRole(user, workspace), UserRole.manager);
+  return roleAtLeast(roleIn(user, workspace), UserRole.manager);
 }
 
 export function useCanManageProfiles(): boolean {

@@ -1,0 +1,115 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useProjects } from '@/contexts/ProjectContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { useClient } from '@/hooks/api';
+import { PROJECT_PARAM } from '@/lib/project';
+
+type Client = ReturnType<typeof useClient>;
+
+// Pages of one DAG, run, or wiki page. A switch keeps a DAG or wiki page
+// when the other project has one of that name, and shows the list otherwise.
+const DAG_PAGE = /^\/dags\/([^/]+)/;
+const WIKI_PAGE = /^\/wiki\/(.+)$/;
+const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
+
+function decoded(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * Whether a read in the project finds what it asks for. Only a 404 says
+ * that it does not: on any other failure the page stays and shows it.
+ */
+async function found(read: Promise<{ response: Response }>): Promise<boolean> {
+  try {
+    return (await read).response.status !== 404;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The page of project that matches the page at pathname and search in the
+ * project shown before.
+ */
+export async function equivalentPage(
+  client: Client,
+  remoteNode: string,
+  project: string,
+  pathname: string,
+  search: string
+): Promise<string> {
+  const dag = DAG_PAGE.exec(pathname);
+  if (dag) {
+    const exists = await found(
+      client.GET('/dags/{fileName}', {
+        params: {
+          path: { fileName: decoded(dag[1]!) },
+          query: { remoteNode, project },
+        },
+      })
+    );
+    return exists ? pathname : '/dags';
+  }
+  const wiki = WIKI_PAGE.exec(pathname);
+  if (wiki) {
+    const exists = await found(
+      client.GET('/wiki/page', {
+        params: { query: { remoteNode, project, path: decoded(wiki[1]!) } },
+      })
+    );
+    return exists ? pathname : '/wiki';
+  }
+  if (RUN_PAGE.test(pathname)) {
+    return '/dag-runs';
+  }
+  // A list or settings page shows the same in every project. A link's
+  // project leaves the URL, which would select it again.
+  const query = new URLSearchParams(search);
+  query.delete(PROJECT_PARAM);
+  const rest = query.toString();
+  return rest ? `${pathname}?${rest}` : pathname;
+}
+
+/**
+ * Returns the function that selects a project and opens the page there
+ * that matches the page shown.
+ */
+export function useSwitchProject(): (name: string) => void {
+  const { project, selectProject } = useProjects();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  // A later switch wins over one whose check is still running.
+  const attempt = React.useRef(0);
+
+  return React.useCallback(
+    (name: string) => {
+      if (name === project) return;
+      const current = ++attempt.current;
+      void equivalentPage(
+        client,
+        remoteNode,
+        name,
+        location.pathname,
+        location.search
+      ).then((page) => {
+        if (current !== attempt.current) return;
+        selectProject(name);
+        navigate(page, {
+          replace: page === `${location.pathname}${location.search}`,
+        });
+      });
+    },
+    [client, location, navigate, project, remoteNode, selectProject]
+  );
+}

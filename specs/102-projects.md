@@ -1212,6 +1212,15 @@ Rules:
 
 - The project selector lists the projects the user can see by display name.
   It appears only when the user can see more than one project.
+- The browser keeps the selected project for the next visit. A link with
+  `?project=<name>` selects that project. A link to a project the user
+  cannot see keeps the selection and says the project was not found.
+- Switching projects keeps the page when the other project has it: a list
+  page keeps its filters, and a DAG or wiki page stays when the project has
+  a DAG or page of that name. Otherwise the list page opens. A run page
+  opens the run list.
+- Every page and live update reads the selected project. A run started
+  from the run progress stack opens in the project it started in.
 - The name of a project appears only where people type it: CLI hints,
   `project_mappings`, and links.
 - Creating a project asks for a display name and suggests a name from it,
