@@ -63,6 +63,8 @@ type entryReaderImpl struct {
 	// watching reports that Start uses the watcher, so Start closes it
 	// rather than Stop. Guarded by lock.
 	watching bool
+	// running counts the Start in progress, which Stop waits for.
+	running sync.WaitGroup
 	// rewatch makes the next refresh add every watch again, after the
 	// watcher dropped events.
 	rewatch bool
@@ -290,7 +292,9 @@ func (er *entryReaderImpl) Start(ctx context.Context) {
 	default:
 	}
 	er.watching = true
+	er.running.Add(1)
 	er.lock.Unlock()
+	defer er.running.Done()
 	// The watcher is closed only once nothing adds or removes a watch: on
 	// Windows, a Remove that races Close waits forever.
 	defer func() { _ = er.watcher.Close() }()
@@ -580,18 +584,21 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 	}
 }
 
-// Stop ends Start and prevents future event sends. The watcher is closed
-// once Start no longer uses it, or at once when Start is not running.
+// Stop ends Start and prevents future event sends. It returns once Start
+// has returned and closed the watcher, so a stopped reader holds no watch
+// and no longer reads or writes the DAG directory. When Start is not
+// running, Stop closes the watcher itself.
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
-	defer er.lock.Unlock()
-
 	er.closeOnce.Do(func() {
 		close(er.quit)
 		if er.watcher != nil && !er.watching {
 			_ = er.watcher.Close()
 		}
 	})
+	er.lock.Unlock()
+	// Start takes the lock while it refreshes, so Stop waits for it unlocked.
+	er.running.Wait()
 }
 
 // Entries returns the currently loaded DAG metadata.

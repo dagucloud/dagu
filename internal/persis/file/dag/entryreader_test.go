@@ -1753,26 +1753,26 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 }
 
 // The watcher is closed only after the reader stops adding and removing
-// watches. On Windows, fsnotify's Remove waits for the watcher's goroutine,
-// which Close ends, so a Remove that races Close never returns and the
-// reader never stops.
+// watches, and before Stop returns. On Windows, fsnotify's Remove waits for
+// the watcher's goroutine, which Close ends, so a Remove that races Close
+// never returns and the reader never stops. A reader still running after
+// Stop could also write into a directory its owner is removing.
 func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 	dir := t.TempDir()
 	watcher := newRemoveHoldingWatcher()
 	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }))
 	require.NoError(t, er.Init(t.Context()))
-	done := make(chan struct{})
-	go func() { defer close(done); er.Start(t.Context()) }()
+	go er.Start(t.Context())
 
 	// The reader removes the watch of a directory that is removed.
 	watcher.events <- fsnotify.Event{Name: er.targetDir, Op: fsnotify.Remove}
 	<-watcher.removing
+	// The Remove ends only once Stop has begun.
+	go func() { <-er.quit; close(watcher.release) }()
 	er.Stop()
 	assert.False(t, watcher.closedInUse.Load(), "the watcher was closed during a Remove")
-	close(watcher.release)
-	<-done
-	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed once the reader stops")
+	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed when Stop returns")
 }
 
 // A reader stopped without being started closes its watcher at once.
