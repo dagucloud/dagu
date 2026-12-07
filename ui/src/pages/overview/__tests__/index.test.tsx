@@ -36,6 +36,7 @@ vi.mock('@/features/views/ViewPanel', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
   useCanWriteForWorkspace: () => true,
+  useCanManageViews: () => true,
 }));
 
 const useViewsMock = vi.mocked(useViews);

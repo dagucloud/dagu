@@ -5,6 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthLayout } from '@/components/AuthLayout';
+import { monitoringOfferKey } from '@/components/MonitoringOffer';
+import { gettingStartedKey } from '@/features/activity/hooks/useGettingStarted';
+import { forgetStoredValue } from '@/hooks/useStoredValue';
 import { useI18n } from '@/i18n/I18nProvider';
 import { requestedPath } from '@/lib/requestedPath';
 import { AlertCircle, UserPlus, Loader2 } from 'lucide-react';
@@ -65,6 +68,10 @@ export default function SetupPage() {
 
     try {
       const result = await setup(trimmedUsername, password);
+      // A new install may reuse the URL of an earlier one, whose dismissed
+      // checklist and offer this browser still keeps.
+      forgetStoredValue(gettingStartedKey('local'));
+      forgetStoredValue(monitoringOfferKey('local'));
       setSetupDone(true);
       completeSetup(result);
       navigate(requestedPath(state), { replace: true });

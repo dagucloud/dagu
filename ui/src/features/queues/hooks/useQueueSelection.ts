@@ -6,13 +6,16 @@ import { components } from '@/api/v1/schema';
 
 export type QueueSelectionItem = Pick<
   components['schemas']['DAGRunSummary'],
-  'name' | 'dagRunId'
+  'name' | 'dagRunId' | 'project'
 >;
 
+/** Tells runs apart: runs of two projects can share a name and a run ID. */
 export const getQueueSelectionKey = ({
   name,
   dagRunId,
-}: QueueSelectionItem): string => `${name}\u0000${dagRunId}`;
+  project,
+}: QueueSelectionItem): string =>
+  `${project ?? ''}\u0000${name}\u0000${dagRunId}`;
 
 const areSetsEqual = (a: Set<string>, b: Set<string>): boolean => {
   if (a.size !== b.size) {
@@ -93,6 +96,7 @@ export function useQueueSelection(
         .map((dagRun) => ({
           name: dagRun.name,
           dagRunId: dagRun.dagRunId,
+          project: dagRun.project,
         })),
     [dagRuns, selectedKeys]
   );

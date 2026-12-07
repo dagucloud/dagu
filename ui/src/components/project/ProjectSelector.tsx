@@ -1,0 +1,89 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import { Folders } from 'lucide-react';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useProjects } from '@/contexts/ProjectContext';
+import { useI18n } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
+import { useSwitchProject } from './useSwitchProject';
+
+type Props = {
+  collapsed?: boolean;
+};
+
+/**
+ * The selector of the project the pages show, in the sidebar. It lists the
+ * projects the user can see by display name, and shows only when there is
+ * more than one. It says why when the list fails or holds none.
+ */
+export function ProjectSelector({
+  collapsed = false,
+}: Props): React.ReactElement | null {
+  const { t } = useI18n();
+  const { projects, project, loaded, error, refresh } = useProjects();
+  const switchProject = useSwitchProject();
+
+  if (error) {
+    if (collapsed) return null;
+    return (
+      <div role="alert" className="px-2 text-xs text-destructive">
+        {t('common.projectsFailed', { message: error.message })}{' '}
+        <button type="button" className="underline" onClick={refresh}>
+          {t('common.retry')}
+        </button>
+      </div>
+    );
+  }
+  if (loaded && projects.length === 0) {
+    if (collapsed) return null;
+    return (
+      <p role="alert" className="px-2 text-xs text-muted-foreground">
+        {t('common.noProjects')}
+      </p>
+    );
+  }
+  if (projects.length <= 1) return null;
+
+  const selected = projects.find((item) => item.name === project);
+  const label = selected?.displayName ?? project;
+  return (
+    <div className="px-1">
+      <Select value={project} onValueChange={switchProject}>
+        <SelectTrigger
+          aria-label={t('common.project')}
+          className={cn(
+            'h-9 text-xs text-sidebar-foreground rounded-md',
+            collapsed
+              ? 'w-9 px-2 bg-transparent border-transparent hover:bg-sidebar-hover [&>svg:last-child]:hidden'
+              : 'w-full bg-sidebar-hover border-sidebar-border hover:bg-sidebar-active'
+          )}
+          title={collapsed ? label : undefined}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Folders size={18} className="flex-shrink-0" />
+            {!collapsed && (
+              <span className="overflow-hidden whitespace-nowrap min-w-0 max-w-[150px]">
+                <SelectValue>{label}</SelectValue>
+              </span>
+            )}
+          </div>
+        </SelectTrigger>
+        <SelectContent>
+          {projects.map((item) => (
+            <SelectItem key={item.name} value={item.name}>
+              {item.displayName}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}

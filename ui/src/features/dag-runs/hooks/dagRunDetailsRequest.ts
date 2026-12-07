@@ -8,6 +8,8 @@ export type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
 export type DAGRunDetailsRequestTarget = {
   remoteNode: string;
+  /** The project of the run while projects are on. */
+  project?: string;
   name: string;
   dagRunId: string;
   parentName?: string;
@@ -35,14 +37,16 @@ export function matchesRequestedDAGRunDetails(
   );
 }
 
-function buildQueryString(remoteNode: string): string {
-  return new URLSearchParams({ remoteNode }).toString();
+function buildQueryString(remoteNode: string, project?: string): string {
+  const query = new URLSearchParams({ remoteNode });
+  if (project) query.set('project', project);
+  return query.toString();
 }
 
 export function buildDAGRunDetailsPath(
   target: DAGRunDetailsRequestTarget
 ): string {
-  const query = buildQueryString(target.remoteNode);
+  const query = buildQueryString(target.remoteNode, target.project);
 
   if (target.subDAGRunId && target.parentDAGRunId && target.parentName) {
     return `/dag-runs/${encodeURIComponent(target.parentName)}/${encodeURIComponent(target.parentDAGRunId)}/sub-dag-runs/${encodeURIComponent(target.subDAGRunId)}?${query}`;

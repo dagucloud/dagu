@@ -53,6 +53,12 @@ func SchedulerProcessDir(paths config.PathsConfig) string {
 	return SchedulerStateDir(paths)
 }
 
+// SharedQueueDir returns the file-backend directory for the queues defined
+// in config.yaml, which every project shares while projects are on.
+func SharedQueueDir(paths config.PathsConfig) string {
+	return filepath.Join(paths.DataDir, "server", "queues")
+}
+
 // The record IDs each collection accepts where a server-wide collection and
 // a project collection share a directory, so neither reads the other's.
 var (
@@ -120,7 +126,7 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 		persis.CollectionPublicWebhooks: {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
 		// The queues defined in config.yaml, which every project shares
 		// while projects are on.
-		persis.CollectionQueue:            {dir: filepath.Join(paths.DataDir, "server", "queues")},
+		persis.CollectionQueue:            {dir: SharedQueueDir(paths)},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},

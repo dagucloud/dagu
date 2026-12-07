@@ -58,7 +58,9 @@ describe('AdministrationPage', () => {
     ).toBeVisible();
     expect(screen.getByText('Open a server-side shell.')).toBeVisible();
     expect(
-      screen.getByText('License, Dagu Console connection, and monitoring.')
+      screen.getByText(
+        'License, Dagu Cloud connection, monitoring, and remote MCP.'
+      )
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Administration');
   });

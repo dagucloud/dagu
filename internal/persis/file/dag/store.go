@@ -264,7 +264,8 @@ type Store struct {
 	baseConfigFallback     []string                 // Base config files applied while baseConfigPath does not exist
 	workspaceBaseConfigDir string                   // Optional directory containing workspace base configs
 	calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	baseConfigState        string                   // Empty until first load so indexes from previous processes are invalidated
+	baseConfigState        string                   // Base configs as of the last metadata cache check
+	indexBaseConfigState   string                   // Empty until first index check so indexes from previous processes are invalidated
 	calendarsState         string                   // Calendar files as of the last index check
 	skipExamples           bool                     // Skip creating example DAGs
 	recursive              bool                     // Discover DAG definitions in subdirectories
@@ -498,10 +499,24 @@ func (store *Store) refreshBaseConfigState() string {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
 		}
-		store.resetIndex()
 		store.baseConfigState = state
 	}
 	return store.baseConfigState
+}
+
+// refreshIndexBaseConfigState removes the saved index when the base configs
+// changed since the last index check, the first check in a process included:
+// the index records no base configs, and another process may have saved it
+// under others. A metadata read does not use the index, so it leaves the
+// index alone.
+func (store *Store) refreshIndexBaseConfigState() {
+	state := store.refreshBaseConfigState()
+	store.baseConfigMu.Lock()
+	defer store.baseConfigMu.Unlock()
+	if state != store.indexBaseConfigState {
+		store.resetIndex()
+		store.indexBaseConfigState = state
+	}
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -903,7 +918,7 @@ func (store *Store) ensureDirExist() error {
 // loadIndex returns the index entries of the DAG files, which a scan begun at
 // scannedAt found, and saves them when they differ from the saved index.
 func (store *Store) loadIndex(ctx context.Context, files []DiscoveredFile, scannedAt time.Time) ([]*indexv1.DAGIndexEntry, error) {
-	store.refreshBaseConfigState()
+	store.refreshIndexBaseConfigState()
 	store.refreshCalendarsState()
 
 	store.indexMu.Lock()

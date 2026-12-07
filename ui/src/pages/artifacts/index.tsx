@@ -53,7 +53,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
-import { useCanWriteForWorkspace } from '../../contexts/AuthContext';
+import { useCanManageViews } from '../../contexts/AuthContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import {
@@ -255,7 +255,7 @@ function Artifacts() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageArtifactViews = useCanWriteForWorkspace(
+  const canManageArtifactViews = useCanManageViews(
     artifactViewScope.workspace
   );
   const {

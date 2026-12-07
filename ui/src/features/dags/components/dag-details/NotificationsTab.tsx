@@ -24,6 +24,7 @@ import {
   NotificationProviderType,
 } from '../../../../api/v1/schema';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -197,10 +198,12 @@ function NotificationsTab({
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const query = useMemo(
-    () => `?remoteNode=${encodeURIComponent(remoteNode)}`,
-    [remoteNode]
-  );
+  const project = useRequestProject();
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ remoteNode });
+    if (project) params.set('project', project);
+    return `?${params.toString()}`;
+  }, [project, remoteNode]);
   const {
     draft,
     setDraft,

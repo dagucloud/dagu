@@ -24,6 +24,7 @@ import { downloadFromUrl, downloadFromForm } from '@/lib/download';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -104,6 +105,7 @@ function ExecutionLog({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const config = useConfig();
   const { showToast } = useSimpleToast();
   const { preferences, updatePreference } = useUserPreferences();
@@ -405,6 +407,7 @@ function ExecutionLog({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
+    if (project) url.searchParams.set('project', project);
 
     try {
       await downloadFromUrl(
@@ -414,7 +417,7 @@ function ExecutionLog({
     } catch (err) {
       console.error('Download failed:', err);
     }
-  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode]);
+  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, project, remoteNode]);
 
   const handleDownloadStepLogs = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -426,6 +429,7 @@ function ExecutionLog({
           : `${config.apiURL}/dag-runs/${name}/${dagRunId}/steps/log/download`;
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
+        if (project) url.searchParams.set('project', project);
         downloadFromForm(url.toString());
         showToast('Download requested. Check your browser downloads.', {
           variant: 'info',
@@ -439,7 +443,16 @@ function ExecutionLog({
         button.disabled = false;
       }
     },
-    [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode, showToast]
+    [
+      config.apiURL,
+      name,
+      dagRunId,
+      dagRun,
+      isSubDAGRun,
+      project,
+      remoteNode,
+      showToast,
+    ]
   );
 
   // Show loading indicator only on initial load

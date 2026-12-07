@@ -539,10 +539,10 @@ Rules:
 
 #### API
 
-- API paths that address DAGs, runs, secrets, profiles, notification routes,
-  incident policies, base config, wiki pages, skills, git sync, node
-  inventories, or trusted host keys take a `project` parameter. It takes a
-  name and resolves it without regard to case.
+- API paths that address DAGs, runs, queues, secrets, profiles,
+  notification routes, incident policies, base config, wiki pages, skills,
+  git sync, node inventories, or trusted host keys take a `project`
+  parameter. It takes a name and resolves it without regard to case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.
@@ -608,6 +608,11 @@ Rules:
 - A project's file changes and run events wake only that project's topics.
   The server watches a project's files and reads its run events only
   while a stream has a topic of it.
+- A change of a queue defined in `config.yaml` wakes the queue topics of
+  every project a stream has a topic of, since each project's queue pages
+  show that queue. A queue topic is also read again at least every 30
+  seconds, since the runs of other projects that it lists, such as a run
+  a worker starts, change without waking it.
 - When the server cannot watch a project's files or read its run events,
   each topic of the project ends with a `topic_error` event, code
   `invalid_project`, whose message says that its live updates stopped and
@@ -1009,6 +1014,27 @@ Rules:
 - A queue page for a queue defined in `config.yaml` lists the runs of the
   projects the user can see. It counts the runs of the other projects
   without naming their projects or DAGs.
+- In the API, the queue list, a queue, and its page of waiting runs take
+  `project`. They answer the queues of the project the request addresses
+  and the queues defined in `config.yaml`.
+- A queue defined in `config.yaml` lists the runs of the projects the
+  caller can see that wait in it or hold its slots, each with the name of
+  its project. `hiddenQueuedCount` and `hiddenRunningCount` count the
+  other projects' runs that wait and that hold slots, and no field names
+  their projects, DAGs, or runs. `hiddenQueuedCount` is the whole queue's,
+  the same on every page and on the queue list. A run admitted to a slot
+  no longer waits.
+- For a queue defined in `config.yaml`, a page of waiting runs resumes
+  after the last run the page before scanned, even once that run has left
+  the queue. Its cursor names only a run the caller can see.
+- The utilization of the queue list counts every run that holds a slot,
+  those of projects the caller cannot see included.
+- A stream's queue topic lists the runs of a queue defined in
+  `config.yaml` by the caller's access as the stream last checked it. A
+  revoked grant to another project takes effect within one heartbeat,
+  including a fetch already in flight: an update whose read began before
+  the stream's next heartbeat may still name that project's runs, and the
+  updates read after it count them without naming them.
 - No limit caps concurrent runs across every project. A queue defined in
   `config.yaml` limits the DAGs of every project that use it, and each
   worker's `max_active_runs` limits what it runs.
@@ -1186,6 +1212,16 @@ Rules:
 
 - The project selector lists the projects the user can see by display name.
   It appears only when the user can see more than one project.
+- The browser keeps the selected project for the next visit. A link with
+  `?project=<name>` selects that project. A link to a project the user
+  cannot see keeps the selection and says the project was not found.
+- Switching projects keeps the page when the other project has it: a list
+  page keeps its filters, and a DAG or wiki page stays when the project has
+  a DAG or page of that name, without the run it showed. Otherwise the list
+  page opens. A run page opens the run list. A page with unsaved changes
+  asks before the switch.
+- Every page and live update reads the selected project. A run started
+  from the run progress stack opens in the project it started in.
 - The name of a project appears only where people type it: CLI hints,
   `project_mappings`, and links.
 - Creating a project asks for a display name and suggests a name from it,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,4 +260,42 @@ func TestAppEventBridgeSurvivesDroppedBurst(t *testing.T) {
 
 	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
 		"the bridge stopped after the burst")
+}
+
+// A burst of file changes that dropped the bridge's subscription may have
+// changed the queues every project shares, so the queue topics of every
+// project read again, not only the default project's.
+func TestAppEventBridgeResetWakesSharedQueues(t *testing.T) {
+	t.Parallel()
+	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(sse.TopicTypeQueues, sse.TopicRefreshModeOnDemand)
+	var fetches atomic.Int64
+	mux.RegisterFetcher(sse.TopicTypeQueues, func(context.Context, string) (any, error) {
+		return map[string]any{"fetches": fetches.Add(1)}, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	inInfra := func(ctx context.Context, _ url.Values) (string, context.Context, error) {
+		return "id-infra", ctx, nil
+	}
+	handler := sse.NewMultiplexHandler(mux, nil, inInfra)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?project=infra&topic=queues%3A", nil).WithContext(ctx)
+	go handler.HandleStream(httptest.NewRecorder(), req)
+	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	srv := &Server{sseMultiplexer: mux}
+	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	hub := sse.NewAppHub()
+	// While the project streams are locked, the bridge holds the first
+	// change it reads, so the burst outgrows its subscription.
+	srv.projectStreams.mu.Lock()
+	srv.bridgeAppEvents(ctx, hub.Subscribe)
+	for i := range 64 {
+		hub.Publish(sse.AppEvent{Type: sse.AppEventTypeDAGChanged, FileName: fmt.Sprintf("d%d.yaml", i)})
+	}
+	srv.projectStreams.mu.Unlock()
+
+	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
+		"the project's queue topic did not read again after the burst")
 }

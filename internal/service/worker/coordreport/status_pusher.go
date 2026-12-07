@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -24,7 +25,10 @@ import (
 const (
 	finalDeliveryRetryInitialInterval = 100 * time.Millisecond
 	finalDeliveryRetryMaxInterval     = 2 * time.Second
-	finalDeliveryRetryTimeout         = 3 * time.Minute
+	// finalDeliveryRetryTimeout is how long the final status and log of a
+	// run are retried. A run outlives an outage of its coordinator that is
+	// shorter than the stale lease threshold, so its outcome waits as long.
+	finalDeliveryRetryTimeout = dagrun.DefaultStaleLeaseThreshold
 )
 
 func finalDeliveryRetryPolicy() backoff.RetryPolicy {
