@@ -221,8 +221,8 @@ type sharedLine struct {
 	starting map[string]struct{}
 	holders  map[admittedRef]struct{}
 	index    *queueReadIndex
-	// heldRunIDs holds the admitted runs' IDs by project, which tell an
-	// unread item of a run that holds a slot by the run ID its ID carries.
+	// heldRunIDs holds the admitted runs' IDs by project, which pick out
+	// the items of other projects that may queue a run holding a slot.
 	heldRunIDs map[string]map[string]struct{}
 	// positions are the index offsets of the visible projects' waiting
 	// items, in line.
@@ -276,7 +276,7 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		}
 		// A run whose project cannot be learned is counted, unnamed.
 		if !known || !l.visible(project) {
-			if !known || !l.holdsSlot(project, id) {
+			if !known || !l.holdsSlot(ctx, project, id) {
 				hidden++
 			}
 			continue
@@ -288,10 +288,12 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 
 // holdsSlot reports whether the item with the given ID, of the project,
 // queues a run that holds a slot, as a retry queued before its slot is
-// released does. It reads no item: the ID of an item queued for a run ends
-// with the run's ID. The item of a retry that resumes a run ends with
-// another ID, so it waits in the count until the slot is released.
-func (l *sharedLine) holdsSlot(project, itemID string) bool {
+// released does. The ID of an item queued for a run ends with the run's ID,
+// so only an item whose ID ends with a slot holder's run ID is read, to
+// learn its DAG: a run ID is unique only within its DAG. The item of a
+// retry that resumes a run ends with another ID, so it waits in the count
+// until the slot is released.
+func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string) bool {
 	runs := l.heldRunIDs[project]
 	if len(runs) == 0 {
 		return false
@@ -300,8 +302,33 @@ func (l *sharedLine) holdsSlot(project, itemID string) bool {
 	if m == nil {
 		return false
 	}
-	_, held := runs[m[4]]
+	if _, ok := runs[m[4]]; !ok {
+		return false
+	}
+	ref, ok := l.store.queuedRun(ctx, queueRecordID(l.name, itemID))
+	if !ok {
+		return false
+	}
+	_, held := l.holders[admittedRef{project: project, dagRun: ref}]
 	return held
+}
+
+// queuedRun returns the run that the item record queues, and false when
+// the record cannot be read or decoded.
+func (s *ServerQueueStore) queuedRun(ctx context.Context, recordID string) (ir.DAGRunRef, bool) {
+	rec, err := s.col.Get(ctx, recordID)
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	item, err := queueItemFromRecord(rec)
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	ref, err := item.Data()
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	return *ref, true
 }
 
 // refresh reads the line's visible runs again once an item it names has no

@@ -450,8 +450,9 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 }
 
 // A run queued again before its slot is released, as a retry is, holds the
-// slot and does not also wait: neither on its own project's pages nor, its
-// item unread, in the hidden count of the others.
+// slot and does not also wait: neither on its own project's pages nor in
+// the hidden count of the others. A run of another DAG that shares its run
+// ID waits.
 func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
@@ -461,12 +462,17 @@ func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)
 	assert.Equal(t, 1, line.Hidden(), "c-default waits")
-
-	line, err = f.server.ReadShared(ctx, "shared", func(project string) bool { return project == "other" })
+	otherOnly := func(project string) bool { return project == "other" }
+	line, err = f.server.ReadShared(ctx, "shared", otherOnly)
 	require.NoError(t, err)
 	page, err := line.Page(ctx, "", 10)
 	require.NoError(t, err)
 	assert.Empty(t, page.Items, "b-other and e-other hold slots")
+
+	require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("report", held.DAGRun.ID)))
+	line, err = f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, 2, line.Hidden(), "c-default and report's run wait")
 }
 
 // A page that reads the line again, after a run left the queue, keeps the
