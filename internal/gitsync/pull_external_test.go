@@ -2008,6 +2008,39 @@ func TestReleaseRefusesPath(t *testing.T) {
 	}
 }
 
+// A handoff removes only the copies under its own paths. One that an
+// earlier handoff left marked, after its path became this service's again,
+// stays for a later pass, which reads the paths left out then.
+func TestReleaseLeavesEarlierMark(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "ops/etl.yaml", content: "steps: []\n"},
+		{path: "web/app.yaml", content: "steps: []\n"},
+	})
+	statePath := filepath.Join(env.dataDir, "gitsync", "state.json")
+	data, err := os.ReadFile(statePath) // #nosec G304 -- the test's own file.
+	require.NoError(t, err)
+	var state map[string]any
+	require.NoError(t, json.Unmarshal(data, &state))
+	state["dags"].(map[string]any)["ops/etl"].(map[string]any)["handedOff"] = true
+	data, err = json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(statePath, data, 0600))
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
+
+	removed, err := svc.Release(env.ctx, []string{"web"}, func() error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, []string{"web/app"}, removed)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+}
+
 // An edit that lands during a handoff, after its check for edits, is kept:
 // the file stays, and the handoff's error and the status name it until it
 // is deleted.

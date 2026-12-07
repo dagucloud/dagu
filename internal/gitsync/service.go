@@ -2654,7 +2654,11 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 		_ = markHandedOff(false)
 		return nil, err
 	}
-	removed, removeErr := s.removeHandedOff(state, func(string) bool { return true })
+	// An item an earlier handoff left marked may be this service's again;
+	// a later pass, which reads the paths left out now, decides on it.
+	removed, removeErr := s.removeHandedOff(state, func(file string) bool {
+		return repoPathUnder(path.Join(cleanRepoPath(s.cfg.Path), file), paths)
+	})
 	if err := s.stateManager.Save(state); err != nil {
 		return removed, errors.Join(removeErr, fmt.Errorf("save the sync state: %w", err))
 	}
