@@ -27,6 +27,7 @@ const (
 	wikiPollingInterval        = 30 * time.Second
 	schedulerStateFileName     = "state.json"
 	schedulerPauseFileName     = "paused.json"
+	queueIndexFileName         = ".queue-index.json"
 )
 
 type AppEventType string
@@ -1072,9 +1073,11 @@ func (s *AppStreamService) handleSchedulerStateEvent(_, relPath string, op fsnot
 
 func (s *AppStreamService) handleQueueEvent(_, relPath string, op fsnotify.Op) {
 	base := filepath.Base(relPath)
-	// An item waits in its queue. An admitted record holds a slot of a
-	// queue that every project shares.
-	if !strings.HasPrefix(base, "item_") && !strings.HasPrefix(base, "admitted_") || filepath.Ext(base) != ".json" {
+	// An item waits in its queue, and the queue's index, written after each
+	// item that joins or leaves, puts it in line. An admitted record holds
+	// a slot of a queue that every project shares.
+	queued := strings.HasPrefix(base, "item_") || strings.HasPrefix(base, "admitted_") || base == queueIndexFileName
+	if !queued || filepath.Ext(base) != ".json" {
 		return
 	}
 	// The queue's directory holds its name escaped as a record ID segment.
