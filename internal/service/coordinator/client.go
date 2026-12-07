@@ -915,10 +915,11 @@ func (cli *clientImpl) memberCallContext(ctx context.Context, remainingMembers i
 }
 
 // isCoordinatorUnavailable reports whether err shows that the coordinator
-// cannot serve the call now: it did not answer, is not serving, or answered
-// Unavailable, which asks the caller to retry.
+// cannot serve the call now: it did not answer, before the caller's deadline
+// either, is not serving, or answered Unavailable, which asks the caller to
+// retry.
 func isCoordinatorUnavailable(err error) bool {
-	if errors.Is(err, errCoordinatorNotServing) {
+	if errors.Is(err, errCoordinatorNotServing) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	code := status.Code(err)
