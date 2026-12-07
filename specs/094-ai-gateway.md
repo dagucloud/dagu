@@ -434,8 +434,9 @@ With `coordinator.worker_pools`, the call is a worker call of Spec 092
 too.
 
 While a stream is open, the coordinator runs the checks 1 to 3 again every
-10 seconds. A refusal cancels each stream of the attempt at once. A storage
-error cancels them after 3 failed checks in a row. A request on an ended
+10 seconds. A refusal of the lease or of the attempt cancels each stream
+of the attempt at once; a step with a final status ends its own stream. A
+storage error cancels them after 3 failed checks in a row. A request on an ended
 lease gets `connection_forbidden`. A stream whose answer has started ends
 early instead.
 

@@ -79,9 +79,11 @@ type relayAuth struct {
 }
 
 // relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
-// a RelayError. It names the run that the checks 1 to 3 identified.
+// a RelayError. It names the run that the checks 1 to 3 identified, and the
+// project of the connection once the check 6 has resolved it.
 type relayRefusal struct {
 	runID   string
+	project string
 	failure *aigateway.Failure
 }
 
@@ -99,8 +101,9 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	if err != nil {
 		return nil, err
 	}
+	var project string
 	refuse := func(reason aigateway.Reason, format string, args ...any) error {
-		return &relayRefusal{runID: lease.DAGRun.ID, failure: aigateway.Fail(reason, format, args...)}
+		return &relayRefusal{runID: lease.DAGRun.ID, project: project, failure: aigateway.Fail(reason, format, args...)}
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
 	if err != nil {
@@ -151,6 +154,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	case !conn.Provider.HoldsModelKey():
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
 	}
+	project = conn.Workspace
 
 	// The coordinator dials the provider, so a base URL that is local to its
 	// host is refused here too, whatever the worker checked before.
@@ -232,16 +236,17 @@ func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) err
 
 // recheckRelay runs the identity checks 1 to 3 again for an open stream. It
 // reads the lease and the status of the attempt that the stream opened with,
-// and looks up no run.
-func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) error {
+// and looks up no run. A failure is of the attempt, or of the stream's step
+// alone when stepOnly is true.
+func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) (stepOnly bool, err error) {
 	if _, err := h.relayLease(ctx, id); err != nil {
-		return err
+		return false, err
 	}
 	runStatus, err := relayAttemptStatus(ctx, auth.attempt)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return relayStepLive(auth.dag, runStatus, id.stepName)
+	return true, relayStepLive(auth.dag, runStatus, id.stepName)
 }
 
 // RelayModelRequest carries one model request of a step on a worker to the
@@ -278,7 +283,7 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
 		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
 			subject.RunID = refusal.runID
-			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), "", open.GetMethod(), refusal.failure)
+			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), refusal.project, open.GetMethod(), refusal.failure)
 			return h.refuseRelay(stream, refusal.failure)
 		}
 		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), "", open.GetMethod(), relayStatusFailure(err))
@@ -300,9 +305,11 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	}
 
 	// The lease is checked again while the stream is open. A lease that ends
-	// cancels the call to the provider.
+	// cancels the call to the provider, on each stream of the attempt.
 	var leaseLost atomic.Bool
-	go h.watchRelayLease(ctx, id, auth, &leaseLost, cancel)
+	end := &relayEnd{lost: &leaseLost, cancel: cancel}
+	defer h.relayStreams.add(id.attemptKey, end)()
+	go h.watchRelayLease(ctx, id, auth, end)
 
 	body := newRelayBody(ctx, cancel)
 	go body.receive(stream)
@@ -407,11 +414,61 @@ func relayErrorMessage(failure *aigateway.Failure) *coordinatorv1.RelayServerMes
 	}}
 }
 
+// relayEnd ends one open stream whose lease is lost.
+type relayEnd struct {
+	lost   *atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (e *relayEnd) end() {
+	e.lost.Store(true)
+	e.cancel()
+}
+
+// relayStreams holds the open streams of each attempt, so the check of one
+// stream that refuses the attempt ends them all (Spec 094 "Identity
+// Checks").
+type relayStreams struct {
+	mu        sync.Mutex
+	byAttempt map[string]map[*relayEnd]struct{}
+}
+
+// add keeps an open stream of the attempt until the returned func is called.
+func (s *relayStreams) add(attemptKey string, end *relayEnd) (remove func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byAttempt == nil {
+		s.byAttempt = make(map[string]map[*relayEnd]struct{})
+	}
+	if s.byAttempt[attemptKey] == nil {
+		s.byAttempt[attemptKey] = make(map[*relayEnd]struct{})
+	}
+	s.byAttempt[attemptKey][end] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.byAttempt[attemptKey], end)
+		if len(s.byAttempt[attemptKey]) == 0 {
+			delete(s.byAttempt, attemptKey)
+		}
+	}
+}
+
+// end cancels each open stream of the attempt as one whose lease is lost.
+func (s *relayStreams) end(attemptKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for end := range s.byAttempt[attemptKey] {
+		end.end()
+	}
+}
+
 // watchRelayLease runs the checks 1 to 3 again once every interval. It
-// cancels the call when a check denies the call, or when
+// cancels the streams of the attempt when a check denies the attempt, or when
 // relayTransientChecks checks in a row fail with an error of the storage, so
-// one slow read of a shared file system does not cut a long stream.
-func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *relayAuth, lost *atomic.Bool, cancel context.CancelFunc) {
+// one slow read of a shared file system does not cut a long stream. A step
+// that has ended cancels its own stream only.
+func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *relayAuth, own *relayEnd) {
 	interval := h.relayRecheckInterval
 	if interval <= 0 {
 		interval = defaultRelayRecheckInterval
@@ -424,7 +481,7 @@ func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *r
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			err := h.recheckRelay(ctx, id, auth)
+			stepOnly, err := h.recheckRelay(ctx, id, auth)
 			if err == nil || ctx.Err() != nil {
 				failures = 0
 				continue
@@ -436,8 +493,11 @@ func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *r
 					continue
 				}
 			}
-			lost.Store(true)
-			cancel()
+			if stepOnly {
+				own.end()
+			} else {
+				h.relayStreams.end(id.attemptKey)
+			}
 			return
 		}
 	}

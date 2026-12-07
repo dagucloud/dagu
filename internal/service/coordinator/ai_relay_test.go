@@ -598,11 +598,24 @@ func TestModelRelayIdentity(t *testing.T) {
 func TestModelRelayRefusalAudit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		change func(*relayCall)
-		runID  bool
+		change  func(*relayCall)
+		reason  aigateway.Reason
+		runID   bool
+		project bool
 	}{
-		"wrong claim token": {change: func(c *relayCall) { c.claimToken = "claim-2" }},
-		"unknown step":      {change: func(c *relayCall) { c.step = "missing" }, runID: true},
+		"wrong claim token": {
+			change: func(c *relayCall) { c.claimToken = "claim-2" },
+			reason: aigateway.ReasonConnectionForbidden,
+		},
+		"unknown step": {
+			change: func(c *relayCall) { c.step = "missing" },
+			reason: aigateway.ReasonConnectionForbidden, runID: true,
+		},
+		// The connection has resolved, so the line names its project.
+		"protocol mismatch": {
+			change: func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
+			reason: aigateway.ReasonProtocolMismatch, runID: true, project: true,
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -614,8 +627,9 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			defer func() { _ = resp.Body.Close() }()
 
 			line := run.log.String()
-			require.Contains(t, line, "reason=connection_forbidden")
+			require.Contains(t, line, "reason="+string(tt.reason))
 			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
+			assert.Equal(t, tt.project, strings.Contains(line, "project="), line)
 		})
 	}
 }
@@ -659,6 +673,34 @@ func TestModelRelayLeaseLost(t *testing.T) {
 	requireClosed(t, run.provider.canceled, "the call to the provider is canceled")
 }
 
+// One check that finds the lease gone ends each open stream of the attempt,
+// not only the stream that ran the check.
+func TestModelRelayLeaseLostAttempt(t *testing.T) {
+	t.Parallel()
+	flaky := &flakyLeases{}
+	run := newRelayRun(t, relayOptions{recheck: 20 * time.Millisecond, leaseStore: flaky.wrap, answer: streamAnswer(make(chan struct{}))})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	call := run.call()
+	clients := []relayClient{run.worker(call), run.worker(call)}
+	readers := make([]*bufio.Reader, len(clients))
+	for i, client := range clients {
+		resp := client.post(t, ctx, call)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		readers[i] = bufio.NewReader(resp.Body)
+		_, err := readers[i].ReadString('\n')
+		require.NoError(t, err)
+	}
+
+	flaky.loseOnce()
+	for i, client := range clients {
+		_, err := io.ReadAll(readers[i])
+		require.Error(t, err, "the answer ends early")
+		require.ErrorIs(t, client.transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonConnectionForbidden})
+	}
+}
+
 // A check of the lease that fails with a storage error keeps the stream
 // open twice in a row, and ends it the third time.
 func TestModelRelayLeaseStorageErrors(t *testing.T) {
@@ -673,38 +715,28 @@ func TestModelRelayLeaseStorageErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			flaky := &flakyLeases{reads: make(chan struct{}, 64)}
-			started := make(chan struct{})
 			release := make(chan struct{})
-			var releaseOnce sync.Once
-			finish := func() { releaseOnce.Do(func() { close(release) }) }
-			t.Cleanup(finish)
-			run := newRelayRun(t, relayOptions{recheck: 20 * time.Millisecond, leaseStore: flaky.wrap, answer: func(w http.ResponseWriter, r *http.Request) {
-				close(started)
-				streamAnswer(release)(w, r)
-			}})
+			run := newRelayRun(t, relayOptions{recheck: 20 * time.Millisecond, leaseStore: flaky.wrap, answer: streamAnswer(release)})
 			call := run.call()
 			client := run.worker(call)
-			go func() {
-				<-started
-				// The storage fails the next checks, then recovers. The answer
-				// ends once a check has passed again; a stream that the checks
-				// cut never gets there.
-				flaky.fail(tt.failures)
-				if tt.cut {
-					return
-				}
-				for range tt.failures + 1 {
-					select {
-					case <-flaky.reads:
-					case <-time.After(10 * time.Second):
-					}
-				}
-				finish()
-			}()
 			resp := client.post(t, t.Context(), call)
 			defer func() { _ = resp.Body.Close() }()
 			require.Equal(t, http.StatusOK, resp.StatusCode)
-			_, err := io.ReadAll(resp.Body)
+			reader := bufio.NewReader(resp.Body)
+			_, err := reader.ReadString('\n')
+			require.NoError(t, err)
+
+			// The storage fails the next checks once the answer has started,
+			// then recovers. The answer ends once a check has passed again; a
+			// stream that the checks cut never gets there.
+			flaky.fail(tt.failures)
+			if !tt.cut {
+				for range tt.failures + 1 {
+					requireClosed(t, flaky.reads, "the lease is checked again")
+				}
+				close(release)
+			}
+			_, err = io.ReadAll(reader)
 			if !tt.cut {
 				require.NoError(t, err)
 				require.NoError(t, client.transport.Failure())
@@ -723,6 +755,7 @@ type flakyLeases struct {
 	mu       sync.Mutex
 	failures int
 	counting bool
+	lost     bool
 	// reads gets one value for each read after fail was called.
 	reads chan struct{}
 }
@@ -732,6 +765,13 @@ func (s *flakyLeases) fail(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures, s.counting = n, true
+}
+
+// loseOnce makes the next read find no lease.
+func (s *flakyLeases) loseOnce() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lost = true
 }
 
 func (s *flakyLeases) wrap(inner dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
@@ -745,8 +785,12 @@ func (s *flakyLeases) Get(ctx context.Context, attemptKey string) (*dispatch.DAG
 	if failed {
 		s.failures--
 	}
-	counting := s.counting
+	counting, lost := s.counting, s.lost
+	s.lost = false
 	s.mu.Unlock()
+	if lost {
+		return nil, dispatch.ErrDAGRunLeaseNotFound
+	}
 	if counting {
 		select {
 		case s.reads <- struct{}{}:
