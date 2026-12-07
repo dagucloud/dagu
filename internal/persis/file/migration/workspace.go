@@ -29,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/goccy/go-yaml"
 )
@@ -418,29 +417,22 @@ func readRawDAG(path string) rawDAG {
 }
 
 // rawWorkspaceLabel returns the workspace label of doc, such as
-// "workspace=ops", or "" when it has none.
+// "workspace=ops", or "" when it has none. It reads each label on its own,
+// so a label the loader rejects hides no other.
 func rawWorkspaceLabel(doc map[string]any) string {
 	var values []string
 	for _, key := range []string{"labels", "tags"} {
-		raw, ok := doc[key]
-		if !ok {
+		raw := doc[key]
+		if raw == nil {
 			continue
 		}
-		encoded, err := yaml.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		var labels types.LabelsValue
-		if yaml.Unmarshal(encoded, &labels) != nil || labels.IsZero() {
-			continue
-		}
-		for _, entry := range labels.Entries() {
-			if !strings.EqualFold(strings.TrimSpace(entry.Key()), workspaceLabel) {
+		for _, label := range rawLabels(raw) {
+			if !strings.EqualFold(label[0], workspaceLabel) {
 				continue
 			}
 			// The loader reads values in lower case, and a value repeated
 			// names one workspace.
-			if value := strings.ToLower(strings.TrimSpace(entry.Value())); !slices.Contains(values, value) {
+			if value := strings.ToLower(label[1]); !slices.Contains(values, value) {
 				values = append(values, value)
 			}
 		}
@@ -451,6 +443,44 @@ func rawWorkspaceLabel(doc map[string]any) string {
 		return ""
 	}
 	return workspaceLabel + "=" + strings.Join(values, ",")
+}
+
+// rawLabels returns the key and value of each label of a labels or tags
+// value, in the forms the loader reads, whether or not each is valid.
+func rawLabels(raw any) [][2]string {
+	var labels [][2]string
+	addText := func(text string) {
+		key, value, _ := strings.Cut(text, "=")
+		labels = append(labels, [2]string{strings.TrimSpace(key), strings.TrimSpace(value)})
+	}
+	addMap := func(m map[string]any) {
+		for _, key := range slices.Sorted(maps.Keys(m)) {
+			labels = append(labels, [2]string{strings.TrimSpace(key), strings.TrimSpace(fmt.Sprint(m[key]))})
+		}
+	}
+	switch v := raw.(type) {
+	case string:
+		v = strings.TrimSpace(v)
+		parts := strings.Split(v, ",")
+		if strings.Contains(v, "=") && strings.Contains(v, " ") && !strings.Contains(v, ",") {
+			parts = strings.Fields(v)
+		}
+		for _, part := range parts {
+			addText(part)
+		}
+	case map[string]any:
+		addMap(v)
+	case []any:
+		for _, item := range v {
+			switch item := item.(type) {
+			case map[string]any:
+				addMap(item)
+			case string:
+				addText(item)
+			}
+		}
+	}
+	return labels
 }
 
 // registerWorkspaces registers a project for each workspace, with the
