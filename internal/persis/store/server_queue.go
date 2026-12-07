@@ -188,11 +188,16 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 	line.admitted = admitted
 	line.starting = make(map[string]struct{}, len(admitted))
 	line.holders = make(map[admittedRef]struct{}, len(admitted))
+	line.heldRunIDs = make(map[string]map[string]struct{})
 	for _, run := range admitted {
 		if run.ItemID != "" {
 			line.starting[run.ItemID] = struct{}{}
 		}
 		line.holders[admittedRef{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
+		if line.heldRunIDs[run.ProjectID] == nil {
+			line.heldRunIDs[run.ProjectID] = make(map[string]struct{})
+		}
+		line.heldRunIDs[run.ProjectID][run.DAGRun.ID] = struct{}{}
 	}
 	line.index = idx
 	line.positions, line.hidden = line.walk(ctx, idx)
@@ -216,6 +221,9 @@ type sharedLine struct {
 	starting map[string]struct{}
 	holders  map[admittedRef]struct{}
 	index    *queueReadIndex
+	// heldRunIDs holds the admitted runs' IDs by project, which tell an
+	// unread item of a run that holds a slot by the run ID its ID carries.
+	heldRunIDs map[string]map[string]struct{}
 	// positions are the index offsets of the visible projects' waiting
 	// items, in line.
 	positions []int32
@@ -268,12 +276,32 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		}
 		// A run whose project cannot be learned is counted, unnamed.
 		if !known || !l.visible(project) {
-			hidden++
+			if !known || !l.holdsSlot(project, id) {
+				hidden++
+			}
 			continue
 		}
 		positions = append(positions, int32(pos))
 	}
 	return positions, hidden
+}
+
+// holdsSlot reports whether the item with the given ID, of the project,
+// queues a run that holds a slot, as a retry queued before its slot is
+// released does. It reads no item: the ID of an item queued for a run ends
+// with the run's ID. The item of a retry that resumes a run ends with
+// another ID, so it waits in the count until the slot is released.
+func (l *sharedLine) holdsSlot(project, itemID string) bool {
+	runs := l.heldRunIDs[project]
+	if len(runs) == 0 {
+		return false
+	}
+	m := queueItemIDPattern.FindStringSubmatch(itemID)
+	if m == nil {
+		return false
+	}
+	_, held := runs[m[4]]
+	return held
 }
 
 // refresh reads the line's visible runs again once an item it names has no

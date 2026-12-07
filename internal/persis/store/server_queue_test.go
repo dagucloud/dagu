@@ -449,6 +449,26 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 	assert.Equal(t, 1, holding+waiting, "e-other holds its slot or waits, not both")
 }
 
+// A run queued again before its slot is released, as a retry is, holds the
+// slot and does not also wait: neither on its own project's pages nor, its
+// item unread, in the hidden count of the others.
+func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	held, other := startOther(t, f)
+	require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, held.DAGRun))
+
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, 1, line.Hidden(), "c-default waits")
+
+	line, err = f.server.ReadShared(ctx, "shared", func(project string) bool { return project == "other" })
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, page.Items, "b-other and e-other hold slots")
+}
+
 // A page that reads the line again, after a run left the queue, keeps the
 // hidden count the line was read with. A slot holder released and queued
 // again since then still holds its slot in the line, so it does not also
