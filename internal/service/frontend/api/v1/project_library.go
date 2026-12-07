@@ -39,9 +39,11 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 		// The project's lookup falls back to the library, whose files are
 		// no project DAG.
 		own, err := dags.GetMetadata(ctx, name)
-		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound) {
+		missing := errors.Is(err, os.ErrNotExist) || errors.Is(err, persis.ErrDAGNotFound)
+		if err != nil && (!missing || errors.Is(err, persis.ErrDAGBlocked)) {
 			// A project file of the name that does not load still shadows
-			// the library DAG, as the CLI's check holds.
+			// the library DAG, as the CLI's check holds, one blocked until
+			// its workspace label is settled included.
 			return &Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,

@@ -22,6 +22,11 @@ var (
 	ErrDAGAlreadyExists = errors.New("DAG already exists")
 	ErrDAGNotFound      = errors.New("DAG is not found")
 	ErrDAGReadOnly      = errors.New("DAG definition is read-only")
+	// ErrDAGBlocked reports a DAG file that exists but does not load until
+	// its owner settles it, as one whose workspace label migration could
+	// not place in a project. An error that matches it also matches
+	// ErrDAGNotFound.
+	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
 	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
 	// test file, which is never a DAG.
 	ErrDAGNameReserved = errors.New("the .test suffix is reserved for workflow test files")

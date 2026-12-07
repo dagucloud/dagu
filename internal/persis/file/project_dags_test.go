@@ -81,6 +81,8 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 	ctx := context.Background()
 	cfg := projectStoresConfig(t, true)
+	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
+	library := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "typo.yaml"))
 	server := persisfile.NewServerStores(cfg)
 	defaultProject := openProject(t, cfg, server, project.DefaultName)
 	labelled := "labels:\n  - workspace: nowhere\n" + libraryTestDAG
@@ -98,6 +100,8 @@ func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(typo): "workspace=nowhere"}, nil))
 
 	assert.ErrorContains(t, defaultProject.CheckStart(ctx, typo), `could not place its workspace label "workspace=nowhere"`)
+	// The blocked file still shadows the library DAG of its name.
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, library), `could not place its workspace label "workspace=nowhere"`)
 
 	require.NoError(t, registry.RecordUnsettled(ctx, nil, map[string]string{resolved(gone): "workspace=nowhere"}))
 	assert.NoError(t, defaultProject.CheckStart(ctx, gone))

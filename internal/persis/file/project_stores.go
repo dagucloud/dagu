@@ -407,7 +407,8 @@ func (s *ProjectStores) CheckStart(ctx context.Context, path string) error {
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	// A blocked file of the name still shadows the library DAG.
+	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
 		return nil
 	case err != nil:
 		return fmt.Errorf("library DAG %s cannot start in project %q: read its DAG named %s in %s: %w",

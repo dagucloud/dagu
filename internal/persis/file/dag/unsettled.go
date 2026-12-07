@@ -118,9 +118,9 @@ func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, o
 
 // unsettledError reports a file that does not load until its workspace
 // label is settled. Callers treat it as a DAG they cannot find, as
-// persis.ErrDAGNotFound and os.ErrNotExist, but a reader that waits for a
-// missing file to appear tells it apart: the file exists and stays
-// refused.
+// persis.ErrDAGNotFound and os.ErrNotExist, but one that must tell it
+// apart from a missing file matches persis.ErrDAGBlocked: the file exists
+// and stays refused.
 type unsettledError struct {
 	msg string
 }
@@ -128,7 +128,7 @@ type unsettledError struct {
 func (e *unsettledError) Error() string { return e.msg }
 
 func (e *unsettledError) Is(target error) bool {
-	return target == persis.ErrDAGNotFound || target == os.ErrNotExist
+	return target == persis.ErrDAGBlocked || target == persis.ErrDAGNotFound || target == os.ErrNotExist
 }
 
 // unsettledLoadError is the error of a file that does not load until its
