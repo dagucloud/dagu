@@ -2871,8 +2871,8 @@ export const baseGerman = {
   'Choose what this server reports': 'Wählen, was dieser Server meldet',
   'Choose what to report': 'Wählen, was gemeldet wird',
   'Dismiss monitoring notice': 'Überwachungshinweis ausblenden',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console zeigt den Zustand dieses Servers auf der Seite Server. Mit Laufstatus schickt sie bei einem gescheiterten Ablauf auch Besitzern und Admins des Arbeitsbereichs eine E-Mail.',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console zeigt den Zustand dieses Servers auf der Seite Server und benachrichtigt, wenn der Server ausfällt. Mit Laufstatus benachrichtigt sie auch, wenn ein Workflow fehlschlägt.',
   'What to report': 'Was gemeldet wird',
   Health: 'Zustand',
   'Run status': 'Laufstatus',
@@ -2911,14 +2911,16 @@ export const baseGerman = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Dagu Cloud alerts': 'Dagu-Cloud-Warnungen',
-  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
-    'Sendet Ihnen eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt, was dieser Server selbst nicht melden kann. Kostenlos für einen Server.',
+  'Alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    'Benachrichtigt Sie, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. E-Mail ist für einen Server kostenlos. Slack, Teams, PagerDuty und Webhooks erfordern einen bezahlten Plan oder eine Testphase.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'Dieser Server meldet nichts an Dagu Cloud, daher sendet Dagu Cloud keine Warnungen.',
-  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
-    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn dieser Server ausfällt. Melden Sie den Laufstatus, um auch fehlgeschlagene Workflows zu erhalten.',
-  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
-    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt.',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'Benachrichtigt, wenn dieser Server ausfällt. Melden Sie den Laufstatus, um auch fehlgeschlagene Workflows zu erhalten.',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.":
+    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Slack, Teams, PagerDuty und Webhooks erfordern einen bezahlten Plan oder eine Testphase.',
+  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
+    'Benachrichtigt die in Dagu Console festgelegten E-Mail-Adressen und Kanäle, etwa Slack, Teams, PagerDuty und Webhooks, wenn ein Workflow fehlschlägt oder dieser Server ausfällt.',
   'Health, run status, and error messages':
     'Zustand, Laufstatus und Fehlermeldungen',
   'Not now': 'Nicht jetzt',
@@ -3151,10 +3153,10 @@ export const baseGerman = {
   'Open the sample': 'Beispiel öffnen',
   'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
     'Fügen Sie einen Cron-Zeitplan wie schedule: "0 9 * * *" hinzu, und der Scheduler startet den Workflow pünktlich.',
-  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
-    'Dagu Cloud: sendet Ihnen eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Kostenlos für einen Server.',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
-    'Benachrichtigungskanal: Dieser Server sendet Fehler an Slack, Teams, Telegram, E-Mail oder einen Webhook.',
+  'Dagu Cloud: alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    'Dagu Cloud: benachrichtigt Sie, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. E-Mail ist für einen Server kostenlos. Slack, Teams, PagerDuty und Webhooks erfordern einen bezahlten Plan oder eine Testphase.',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
+    'Benachrichtigungskanal: Dieser Server sendet Fehler selbst an Slack, Teams, Telegram, E-Mail oder einen Webhook, ohne Dagu Cloud.',
   'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
     'Lokales MCP: Clients, die diesen Server erreichen, etwa Claude Code, verbinden sich mit einem API-Schlüssel. Kostenlos.',
   'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':

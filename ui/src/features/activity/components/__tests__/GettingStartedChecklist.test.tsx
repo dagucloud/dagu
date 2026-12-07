@@ -83,7 +83,7 @@ describe('GettingStartedChecklist', () => {
     const alertItem = stepItem('Get alerted when something fails');
     // Each action says what it gives, so the two are told apart.
     expect(alertItem).toHaveTextContent(
-      'Dagu Cloud: emails you when a workflow fails or this server goes down.'
+      'Dagu Cloud: alerts you when a workflow fails or this server goes down.'
     );
     expect(alertItem).toHaveTextContent(
       'Notification channel: this server sends failures to Slack'

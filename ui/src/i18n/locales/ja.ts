@@ -2870,8 +2870,8 @@ export const baseJapanese = {
   'Choose what this server reports': 'このサーバーが報告する内容を選択',
   'Choose what to report': '報告する内容を選択',
   'Dismiss monitoring notice': '監視の通知を閉じる',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console の「サーバー」ページにこのサーバーの状態が表示されます。実行状況も報告すると、ワークフローが失敗したときにワークスペースのオーナーと管理者にメールが届きます。',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console の「サーバー」ページにこのサーバーの状態が表示され、サーバーが停止すると通知が届きます。実行状況も報告すると、ワークフローが失敗したときにも通知が届きます。',
   'What to report': '報告する内容',
   Health: 'ヘルス',
   'Run status': '実行状況',
@@ -2910,14 +2910,16 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
-    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。サーバーの停止はサーバー自身では通知できません。1 台まで無料です。',
+  'Alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    'ワークフローが失敗したときや、このサーバーが停止したときに通知します。メールは 1 台まで無料です。Slack、Teams、PagerDuty、Webhook には有料プランまたはトライアルが必要です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
-  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
-    'このサーバーが停止したときにワークスペースのオーナーと管理者へメールを送ります。失敗したワークフローも通知するには実行状況を報告してください。',
-  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
-    'ワークフローが失敗したときや、このサーバーが停止したときに、ワークスペースのオーナーと管理者へメールを送ります。',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'このサーバーが停止したときに通知します。失敗したワークフローも通知するには実行状況を報告してください。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.":
+    'ワークフローが失敗したときや、このサーバーが停止したときに、ワークスペースのオーナーと管理者へメールを送ります。Slack、Teams、PagerDuty、Webhook には有料プランまたはトライアルが必要です。',
+  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
+    'ワークフローが失敗したときや、このサーバーが停止したときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',
@@ -3146,10 +3148,10 @@ export const baseJapanese = {
   'Open the sample': 'サンプルを開く',
   'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
     'schedule: "0 9 * * *" のような cron スケジュールを追加すると、スケジューラーが時刻どおりにワークフローを開始します。',
-  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
-    'Dagu Cloud: ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
-    '通知チャネル: このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
+  'Dagu Cloud: alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    'Dagu Cloud: ワークフローが失敗したときや、このサーバーが停止したときに通知します。メールは 1 台まで無料です。Slack、Teams、PagerDuty、Webhook には有料プランまたはトライアルが必要です。',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
+    '通知チャネル: このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。Dagu Cloud は不要です。',
   'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
     'ローカル MCP: Claude Code など、このサーバーに届くクライアントが API キーで接続します。無料です。',
   'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':

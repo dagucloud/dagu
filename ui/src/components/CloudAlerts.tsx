@@ -13,10 +13,12 @@ import { useIsAdmin } from '@/contexts/AuthContext';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useLicenseMonitoring } from '@/hooks/useLicenseMonitoring';
 import { useI18n } from '@/i18n/I18nProvider';
-import { consoleBaseURL } from '@/lib/license';
+import { consoleBaseURL, hasActiveLicense } from '@/lib/license';
 import { cn } from '@/lib/utils';
 
 const SETTINGS_PATH = '/settings#monitoring';
+/** Where Dagu Console sets alert emails, channels, and rules. */
+const CONSOLE_NOTIFICATIONS_PATH = '/notifications';
 
 /** What the row says, and where its action leads. */
 type View = {
@@ -26,11 +28,12 @@ type View = {
 };
 
 /**
- * Shows administrators whether Dagu Cloud emails alerts about the selected
- * server. Unlike the server's own notifications, these still arrive when the
- * server is down. A Community server gets an offer to connect, which
- * dismisses as the monitoring offer does everywhere. A connected server shows
- * what its reporting level lets Dagu Cloud email about.
+ * Shows administrators whether Dagu Cloud alerts about the selected server.
+ * Unlike the server's own notifications, these still arrive when the server
+ * is down. A Community server gets an offer to connect, which dismisses as
+ * the monitoring offer does everywhere. A connected server shows what its
+ * reporting level lets Dagu Cloud alert about, and where: email on the free
+ * plan, and also chat, incident tools, and webhooks on a paid plan or trial.
  */
 export function CloudAlerts({ className }: { className?: string }) {
   const { ts } = useI18n();
@@ -49,7 +52,7 @@ export function CloudAlerts({ className }: { className?: string }) {
     view = {
       on: false,
       detail:
-        "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.",
+        'Alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.',
       action: { label: 'Connect to Dagu Cloud', to: SETTINGS_PATH },
     };
   } else if (connected && monitoring) {
@@ -66,18 +69,19 @@ export function CloudAlerts({ className }: { className?: string }) {
         view = {
           on: true,
           detail:
-            "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.",
+            'Alerts when this server goes down. Report run status to also get failed workflows.',
           action: { label: 'Change', to: SETTINGS_PATH },
         };
         break;
       default:
         view = {
           on: true,
-          detail:
-            "Emails the workspace's owners and admins when a workflow fails or this server goes down.",
+          detail: hasActiveLicense(license)
+            ? 'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.'
+            : "Emails the workspace's owners and admins when a workflow fails or this server goes down. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.",
           action: {
             label: 'Open Dagu Console',
-            href: license.consoleUrl || consoleBaseURL(license),
+            href: consoleBaseURL(license) + CONSOLE_NOTIFICATIONS_PATH,
           },
         };
     }

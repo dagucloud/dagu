@@ -2762,8 +2762,8 @@ export const baseChinese = {
   'Choose what this server reports': '选择此服务器报告的内容',
   'Choose what to report': '选择报告内容',
   'Dismiss monitoring notice': '关闭监控通知',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console 会在“服务器”页面显示此服务器的健康状态。同时报告运行状态时，工作流失败会通过电子邮件通知工作区的所有者和管理员。',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console 会在“服务器”页面显示此服务器的健康状态，并在服务器宕机时发出通知。同时报告运行状态时，工作流失败也会发出通知。',
   'What to report': '要报告的内容',
   Health: '健康状态',
   'Run status': '运行状态',
@@ -2801,14 +2801,16 @@ export const baseChinese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Dagu Cloud alerts': 'Dagu Cloud 告警',
-  "Emails you when a workflow fails or this server goes down, which this server can't report itself. Free for one server.":
-    '工作流失败或此服务器宕机时发送邮件通知。服务器宕机时无法自行通知。一台服务器免费。',
+  'Alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    '工作流失败或此服务器宕机时发出通知。邮件通知一台服务器免费。Slack、Teams、PagerDuty 和 Webhook 需要付费计划或试用。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
-  "Emails the workspace's owners and admins when this server goes down. Report run status to also get failed workflows.":
-    '此服务器宕机时向工作区的所有者和管理员发送邮件。如需同时接收失败工作流的通知，请报告运行状态。',
-  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
-    '工作流失败或此服务器宕机时，向工作区的所有者和管理员发送邮件。',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    '此服务器宕机时发出通知。如需同时接收失败工作流的通知，请报告运行状态。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.":
+    '工作流失败或此服务器宕机时，向工作区的所有者和管理员发送邮件。Slack、Teams、PagerDuty 和 Webhook 需要付费计划或试用。',
+  'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.':
+    '工作流失败或此服务器宕机时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
@@ -3028,10 +3030,10 @@ export const baseChinese = {
   'Open the sample': '打开示例',
   'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
     '添加 cron 计划，例如 schedule: "0 9 * * *"，调度器会按时启动工作流。',
-  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
-    'Dagu Cloud：工作流失败或此服务器宕机时发送邮件通知。一台服务器免费。',
-  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
-    '通知渠道：此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
+  'Dagu Cloud: alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.':
+    'Dagu Cloud：工作流失败或此服务器宕机时发出通知。邮件通知一台服务器免费。Slack、Teams、PagerDuty 和 Webhook 需要付费计划或试用。',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.':
+    '通知渠道：此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook，无需 Dagu Cloud。',
   'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
     '本地 MCP：能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。免费。',
   'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':

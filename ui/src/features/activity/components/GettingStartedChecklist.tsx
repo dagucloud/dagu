@@ -44,12 +44,12 @@ function stepDetails(step: GettingStartedStep): string[] {
       return [
         ...(step.canConnect
           ? [
-              'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.',
+              'Dagu Cloud: alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.',
             ]
           : []),
         ...(step.canAddChannel
           ? [
-              'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.',
+              'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook, without Dagu Cloud.',
             ]
           : []),
       ];

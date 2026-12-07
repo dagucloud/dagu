@@ -128,14 +128,14 @@ describe('CloudAlerts', () => {
   });
 
   // Workflow failures reach Dagu Cloud only with run status; a server that
-  // reports nothing gets no alert at all.
+  // reports nothing gets no alert at all. The free plan alerts by email only.
   it.each([
     [
       LicenseMonitoringLevel.errors,
       'On',
-      'when a workflow fails or this server goes down',
+      'Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial',
       'Open Dagu Console',
-      'https://console.example.com/servers',
+      'https://console.example.com/notifications',
     ],
     [
       LicenseMonitoringLevel.health,
@@ -168,4 +168,18 @@ describe('CloudAlerts', () => {
       ).not.toBeInTheDocument();
     }
   );
+
+  it('sends a paid or trial workspace to its channels in Dagu Console', () => {
+    renderAlerts(
+      { license: { ...connected, plan: 'team' } },
+      LicenseMonitoringLevel.runs
+    );
+
+    expect(screen.getByRole('region', { name: heading })).toHaveTextContent(
+      'the emails and channels set in Dagu Console, such as Slack'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Open Dagu Console' })
+    ).toHaveAttribute('href', 'https://console.example.com/notifications');
+  });
 });
