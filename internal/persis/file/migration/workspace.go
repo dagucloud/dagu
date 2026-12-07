@@ -353,9 +353,10 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 				name: cmp.Or(raw.name, fileName), fileName: fileName, path: path,
 				queue: raw.queue, label: raw.label,
 			}
-			// The loader reads label values in lower case and names a
-			// workspace by exactly that value.
-			if i := slices.Index(workspaces, strings.TrimPrefix(strings.ToLower(raw.label), workspaceLabel+"=")); i >= 0 {
+			// As the loader does, a valid label value names the workspace
+			// of exactly that value.
+			name := strings.TrimPrefix(raw.label, workspaceLabel+"=")
+			if i := slices.Index(workspaces, name); i >= 0 && workspace.ValidateName(name) == nil {
 				scanned.workspace = workspaces[i]
 			}
 			dags = append(dags, scanned)

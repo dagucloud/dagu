@@ -359,6 +359,31 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Equal(t, "billing", owner)
 	})
 
+	// A label that names no valid workspace, as the reserved name default,
+	// places a file that does not build in no project, as the loader reads
+	// it, even beside a workspace record of that name that an older v2
+	// stored.
+	t.Run("ReservedName", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		now := time.Now()
+		require.NoError(t, persisfile.NewCollection(in.cfg.Paths.WorkspacesDir).Create(ctx, &persis.Record{
+			ID: "ws-default", Data: []byte(`{"id":"ws-default","name":"default"}`), CreatedAt: now, UpdatedAt: now,
+		}))
+		path := filepath.Join(in.cfg.Paths.DAGsDir, "reserved.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(
+			"labels:\n  - workspace: default\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "reserved")
+		assert.Equal(t, "workspace=default", label)
+		assert.False(t, hideOnly)
+		real, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Empty(t, owner)
+	})
+
 	// An install that left no runs, accounts, or workspaces may still have
 	// run v2 with default_workspace_access: none, so its labelled files
 	// are recorded too; a hide-only record changes nothing elsewhere.
