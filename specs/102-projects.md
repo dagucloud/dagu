@@ -1403,7 +1403,8 @@ users with access to every workspace saw such a DAG.
   leaves out, in a subdirectory while discovery is not recursive or in a
   hidden directory or one of `dag_discovery.skip_dirs`, whose first
   document has a `workspace` label, whatever its value, as on an install
-  without workspaces. No DAG
+  without workspaces. A link that discovery leaves out counts as the file
+  in `<dags_dir>` it leads to, whatever that file's name. No DAG
   is listed or scheduled from such a file, but a lookup by path, as of a
   `dag.run` step, still reaches it, and a fallback-only caller gets `404`.
 - Only migration records such files. A file added or labelled later is an

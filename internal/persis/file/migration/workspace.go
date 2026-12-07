@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -160,8 +161,9 @@ func recordUnsettled(
 // discovery is not recursive, or in a hidden directory or one of
 // dag_discovery.skip_dirs. No DAG is listed or scheduled from such a file,
 // which migration places in no project, but a lookup by path still
-// reaches it, as a dag.run step does. The workspace base configs, the
-// skills, and the other DAG roots are no such files.
+// reaches it, as a dag.run step does. A link that discovery leaves out
+// counts as the file in the directory it leads to. The workspace base
+// configs, the skills, and the other DAG roots are no such files.
 func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	labels := make(map[string]string)
 	root := cfg.Paths.DAGsDir
@@ -200,6 +202,37 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 			otherRoots[planKey(resolve(dir))] = true
 		}
 	}
+	// skipped reports whether the walk leaves out the directory at rel, in
+	// slash form.
+	skipped := func(rel string) bool {
+		return otherRoots[planKey(filepath.Join(walkRoot, filepath.FromSlash(rel)))] ||
+			strings.EqualFold(rel, workspace.BaseConfigDirName) || strings.EqualFold(rel, spec.SkillsDirName)
+	}
+	// linked returns the file the link at path leads to, when that file
+	// lies in the directory where the walk would record it.
+	linked := func(path string) (string, bool) {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", false
+		}
+		if target, err = filepath.Abs(target); err != nil {
+			return "", false
+		}
+		if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
+			return "", false
+		}
+		rel, err := filepath.Rel(walkRoot, target)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
+			listed[filepath.ToSlash(rel)] {
+			return "", false
+		}
+		for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
+			if skipped(filepath.ToSlash(dir)) {
+				return "", false
+			}
+		}
+		return target, true
+	}
 	err = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// An unreadable directory holds nothing a lookup reaches.
@@ -211,13 +244,26 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if rel != "." && (otherRoots[planKey(path)] ||
-				strings.EqualFold(rel, workspace.BaseConfigDirName) || strings.EqualFold(rel, spec.SkillsDirName)) {
+			if rel != "." && skipped(rel) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !entry.Type().IsRegular() || !fileutil.IsYAMLFile(entry.Name()) || listed[rel] {
+		if !fileutil.IsYAMLFile(entry.Name()) || listed[rel] {
+			return nil
+		}
+		switch {
+		case entry.Type().IsRegular():
+		case entry.Type()&fs.ModeSymlink != 0:
+			// A lookup follows the link, so the file it leads to is
+			// recorded even where the walk does not reach it as a DAG
+			// file, as when its name has no YAML extension.
+			target, ok := linked(path)
+			if !ok {
+				return nil
+			}
+			path = target
+		default:
 			return nil
 		}
 		if label := readRawDAG(path).label; label != "" {
