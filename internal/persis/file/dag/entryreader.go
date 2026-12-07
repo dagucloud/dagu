@@ -857,6 +857,10 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 	dags := make(map[string]*ir.DAG, len(result.Items))
 	loads := make(map[string]dagFileLoad, len(result.Items))
 	for _, listedDAG := range result.Items {
+		// A canceled load, as when the reader stops, reads no more DAGs.
+		if err := ctx.Err(); err != nil {
+			return registryState{}, err
+		}
 		if er.isBaseConfigEvent(fsnotify.Event{Name: listedDAG.Location}) {
 			continue
 		}
@@ -898,10 +902,6 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 				continue
 			}
 			load.stamp = dagFileStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
-		}
-		// A canceled load, as when the reader stops, loads no more DAGs.
-		if err := ctx.Err(); err != nil {
-			return registryState{}, err
 		}
 		dag, err := er.dagRepository.GetMetadata(ctx, locator)
 		if err != nil {
