@@ -1090,7 +1090,46 @@ Rules:
   repository, and credentials, a token or an SSH key, in the UI or API.
 - They are kept with the project's settings. The credentials are encrypted
   with the server's key, and no response returns them.
+- A project's SSH key is given in its settings. A project's git sync reads
+  no key file on the server. Its repository URL carries no credentials.
+- No response, audit entry, or log shows the credentials that the
+  repository URL of `git_sync` may carry. An update that sends the URL
+  back as shown keeps them.
 - Users who may edit the project's DAGs pull and push its files.
+- API paths for git sync take `project`. Every user with a role in the
+  project reads its sync status and settings. The settings say whether
+  each credential is set and never return its value.
+- The server that saves a project's settings applies them at once, with
+  no restart. Another server applies them at its next start.
+  An update changes only the fields it gives, on the settings as stored,
+  so what another server sharing the data directory saved, such as a new
+  token, is kept.
+  A change of repository or branch removes the project's clone, which the
+  next pull makes again. The project's DAG files and sync state stay.
+  A save that fails keeps the clone.
+- After a change of path in the repository, the next pull reads each file
+  of the new path, as a pull reads a file the remote changed. A file that
+  only the old path has is handled as one the remote deleted: removed
+  when not edited locally, a conflict when edited. This holds for
+  `git_sync` too, also for a file whose new path another project syncs.
+  Such an edited file then stays, and `git_sync`'s sync status names it
+  until it is deleted.
+- A change of path starts that pull at once. Publish, delete, and move
+  never run on the new path before a pull of it finishes. One that comes
+  while the pull runs waits for it, as any sync call waits for a running
+  pull, and then runs. One that comes before the pull starts, or after
+  it failed, is refused with `409`: the error names the new path and says
+  to retry once a pull finishes, and the sync status names the new path.
+  A sync state written before it recorded the synced path counts as
+  synced at the configured path.
+- A project whose git sync is on with push off is read-only, as `git_sync`
+  makes the default project: DAG edits in it are refused. `git_sync`'s
+  mode applies to the default project alone. A user who may edit the
+  project's DAGs still pulls its sync by hand, since a pull is how its
+  files change in that mode; publish, delete, and move are refused.
+- An audit entry records each change of git sync settings, with the
+  repository, branch, path, and the names of the credentials that changed,
+  never their values.
 - A project's git sync keeps its clone in the project's state directory and
   copies files to and from the project's DAG directory. The DAG directory
   never holds `.git`.
@@ -1100,6 +1139,37 @@ Rules:
   repository that `git_sync` syncs, `git_sync` leaves that path out. When
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
+- A save that gives a project a path `git_sync` syncs hands the path's
+  files to the project. Before the project's first pull, `git_sync`
+  removes from the default project its copies under the path that have no
+  local edits, so no DAG is in both projects at once. The project's pull
+  then starts at once, whatever its auto sync settings. An audit entry
+  records each removed file. Files `git_sync` never synced stay. A server
+  stopped during the handoff removes the copies when it runs again.
+  `git_sync` also leaves out the project's inventory file when it lies
+  outside the project's path, but keeps its copy there, which holds no
+  DAG. A later save that keeps the path, such as one that rotates a
+  token, hands nothing over again.
+- Such a save is refused with `409`, and changes nothing, while a copy
+  under the path has edits not yet published. The error names each file
+  and says to publish or discard the edits, then save. It is also refused
+  with `409` while a change of `git_sync`'s own path waits for a pull,
+  since which copies lie under the path is not known until then, and with
+  `400` when the path names files `git_sync` syncs in another case than
+  the repository spells them, or is itself a DAG or page `git_sync` syncs,
+  since the project's pull would read none of them.
+- A copy that cannot be removed does not undo the save. The response
+  answers `200` with a warning that names the file and says to delete it
+  or retry. The server logs it, and `git_sync`'s sync status reports it as
+  an error until a later `git_sync` pass removes it. A copy edited while
+  the save runs is never removed: it is named the same way until it is
+  deleted.
+- A project's pull keeps a local file of any kind that the project's sync
+  never tracked, such as a DAG written before the sync was turned on or a
+  file left from another path or branch. When the remote has other
+  content at its path, the file becomes a conflict. A local DAG whose
+  extension, `.yaml` or `.yml`, differs from the remote's counts as at
+  its path: it takes the remote's extension rather than stand beside it.
 - A project's auto sync fetches its repository once per interval.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync
@@ -1648,6 +1718,59 @@ delete of a project runs for more than 10 seconds.
   it.
 - A v3.0 worker does not connect to a coordinator older than v3.0, and logs
   why.
+
+### Git Sync
+
+A change of a project's git sync settings is refused with `400`, and
+changes nothing, when:
+
+- its path or inventory file is not inside the repository: it starts
+  with `/` or a drive, or `..` leads out of the repository's root;
+- its path or inventory file holds `\`: folders are separated with `/`,
+  so the path reads the same on every server;
+- its path or inventory file lies in a `.git` folder, in any case, where
+  a clone keeps Git's own files;
+- its inventory file is the repository's root;
+- its path or inventory file names files that `git_sync` syncs in another
+  case than the repository spells them;
+- its path is itself a DAG or page that `git_sync` syncs, not a folder;
+- its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
+  `git_sync` syncs for the default project from the same repository;
+- its repository is `git_sync`'s named with another host name or port,
+  such as `ssh.github.com` for `github.com` or a host alias of the SSH
+  config, which `git_sync` would not leave out;
+- its path is, holds, or lies in the path that another project syncs from
+  the same branch of the same repository, as this server knows it or as
+  another server sharing the data directory saved it;
+- its inventory file lies in the path that another project syncs from the
+  same branch of the same repository, or its path holds the inventory file
+  of such a project, so one project's users could change the other's node
+  inventories;
+- its repository URL carries a token or password.
+
+The error names the conflict and how to fix it.
+
+- A change of `git_sync`'s settings through the API is refused with `400`
+  when a project's git sync, other than one already stopped by a
+  conflict, would conflict with it in the same ways.
+- When `git_sync` conflicts with a project's saved git sync in those
+  ways, as when `git_sync` is turned on in `config.yaml` after the
+  project's settings were saved, the project's git sync does not run. The
+  server logs the conflict once. `git_sync` keeps running and keeps the
+  project's path. The project's sync status reports the conflict and how
+  to fix it, and each pull or push of the project answers `409` with the
+  same text.
+- When two projects' saved git syncs conflict in those ways, as when
+  servers sharing the data directory saved them at once, the project
+  first by name runs and the other is handled as one in conflict with
+  `git_sync`.
+- A sync status and error never show the credentials that the repository
+  URL carries; a URL that does not parse is named without all that may be
+  them. A last error saved with a repository URL that has since changed
+  shows no credentials of that URL either. Neither shows the token, also
+  where the server's error response repeats it.
+- A pull or push of a project whose git sync is off answers `503`, and the
+  error says that an admin turns it on in the project's settings.
 
 ### Startup
 

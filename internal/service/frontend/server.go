@@ -563,8 +563,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
 	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
-	if syncSvc != nil {
-		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
+	switch {
+	case syncSvc != nil && projectGitSyncs != nil:
+		// A change of git_sync's settings must not conflict with a
+		// project's git sync.
+		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
+		projectGitSyncs.gitSyncService = syncSvc
+	case syncSvc != nil:
+		apiOpts = append(apiOpts, apiv1.WithSyncService(gitSyncAPI{Service: syncSvc}))
 	}
 
 	if stores.BaseConfig != nil {
@@ -970,10 +976,23 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			return nil, errors.New("project stores are not configured")
 		}
 		apis := &projectAPIs{
-			ctx:    ctx,
-			stores: setup.ProjectStores,
-			root:   func() *apiv1.API { return srv.apiV1 },
-			apis:   make(map[projectAPIKey]projectAPI),
+			ctx:     ctx,
+			stores:  setup.ProjectStores,
+			root:    func() *apiv1.API { return srv.apiV1 },
+			apis:    make(map[projectAPIKey]projectAPI),
+			forgets: make(map[string]int),
+		}
+		// A project's API takes the read-only mode of its git sync when
+		// built, so a save of its settings builds it again.
+		projectGitSyncs.onSave = apis.forget
+		projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
+			for _, itemID := range removed {
+				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
+					"item_id": itemID,
+					"from":    project.DefaultName,
+					"to":      proj.Name,
+				})
+			}
 		}
 		srv.projectAPIs = apis
 		srv.projectStreams = newProjectStreams(srv, setup.ProjectStores, stores.ProjectWikiDir)
@@ -1010,6 +1029,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				}
 				pcfg = projectConfig(cfg, runs)
 				opts = append(opts, libraryAPIOptions(runs)...)
+			} else {
+				pcfg.GitSync = projectGitSyncMode(ctx, p, stores)
+				opts = append(opts, apiv1.WithSyncService(projectSyncService{syncs: projectGitSyncs, project: p}))
 			}
 			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
 				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
@@ -1133,14 +1155,14 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {
 			logger.Info(ctx, "Git sync auto-sync started",
-				slog.String("repository", syncCfg.Repository),
+				slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 				slog.String("branch", syncCfg.Branch),
 				slog.Int("interval", syncCfg.AutoSync.Interval))
 		}
 	}
 
 	logger.Info(ctx, "Git sync service initialized",
-		slog.String("repository", syncCfg.Repository),
+		slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 		slog.String("branch", syncCfg.Branch))
 
 	return svc
