@@ -1010,8 +1010,8 @@ Rules:
   the same on every page and on the queue list. A run admitted to a slot
   no longer waits.
 - For a queue defined in `config.yaml`, a page of waiting runs resumes
-  after the last run of the page before, even once that run has left the
-  queue. Its cursor names only a run the caller can see.
+  after the last run the page before scanned, even once that run has left
+  the queue. Its cursor names only a run the caller can see.
 - The utilization of the queue list counts every run that holds a slot,
   those of projects the caller cannot see included.
 - No limit caps concurrent runs across every project. A queue defined in
