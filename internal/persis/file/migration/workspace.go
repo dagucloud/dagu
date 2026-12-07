@@ -72,12 +72,13 @@ const workspaceLabel = "workspace"
 //
 // It also records each DAG file in paths.dags_dir with an unsettled
 // workspace label. With workspaces, such a file does not load. Without
-// workspaces, on a data directory that fromV2 reports v2 may have left, it
-// loads and is hidden from a caller whose role in the default project is
-// the Fallback grant alone, as v2 showed such a file to no user limited to
-// workspaces.
+// workspaces, it loads and is hidden from a caller whose role in the
+// default project is the Fallback grant alone, as v2 showed such a file to
+// no user limited to workspaces. Only v2's default access keys and
+// migration give a Fallback grant, so such a record changes nothing on an
+// install that never ran v2.
 func workspaceMovePlanner(
-	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), fromV2 func() bool, held func() error,
+	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), held func() error,
 ) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
 		workspaces, err := v2Workspaces(ctx, cfg)
@@ -85,16 +86,13 @@ func workspaceMovePlanner(
 			return nil, err
 		}
 		if len(workspaces) == 0 {
-			if !fromV2() {
-				return nil, nil
-			}
-			dags, unloaded, err := scanDAGs(ctx, cfg, nil)
+			dags, err := scanDAGs(ctx, cfg, nil)
 			if err != nil {
 				return nil, err
 			}
-			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags, unloaded), true, held)
+			return nil, recordUnsettled(ctx, cfg, unsettledFiles(dags), true, held)
 		}
-		dags, unloaded, err := scanDAGs(ctx, cfg, workspaces)
+		dags, err := scanDAGs(ctx, cfg, workspaces)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +100,7 @@ func workspaceMovePlanner(
 		if err != nil {
 			return nil, err
 		}
-		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags, unloaded), false, held); err != nil {
+		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), false, held); err != nil {
 			return nil, err
 		}
 		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
@@ -111,13 +109,9 @@ func workspaceMovePlanner(
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
 // label placed it in no v2 workspace, a label that names a migrated
-// project by its new name included, and of each file of unloaded, which
-// maps the labelled files that did not load to their labels.
-func unsettledFiles(dags []scannedDAG, unloaded map[string]string) map[string]string {
-	files := maps.Clone(unloaded)
-	if files == nil {
-		files = make(map[string]string)
-	}
+// project by its new name included.
+func unsettledFiles(dags []scannedDAG) map[string]string {
+	files := make(map[string]string)
 	for _, dag := range dags {
 		if dag.label != "" && dag.workspace == "" {
 			files[dag.path] = dag.label
@@ -179,11 +173,11 @@ func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 
 // scanDAGs returns the DAG files in paths.dags_dir, each with the workspace
 // of workspaces whose label its first document carries. A file that fails
-// to load is left out and stays the default project's; unloaded maps each
-// such file that carries a workspace label to its label.
-func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dags []scannedDAG, unloaded map[string]string, err error) {
+// to load is placed by its label read as YAML alone, and is left out when
+// it has none.
+func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]scannedDAG, error) {
 	if cfg.Paths.DAGsDir == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	scan, err := filedag.Discover(cfg.Paths.DAGsDir, filedag.DiscoveryOptions{
 		Recursive:       cfg.DAGDiscovery.Recursive,
@@ -193,16 +187,16 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 		ConfineSymlinks: true,
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("find the DAGs of the workspaces: %w", err)
+		return nil, fmt.Errorf("find the DAGs of the workspaces: %w", err)
 	}
-	unloaded = make(map[string]string)
+	var dags []scannedDAG
 	for _, file := range scan.Files {
 		path, err := filepath.Abs(file.ResolvedPath)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
@@ -214,22 +208,22 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
 			// from: a workspace's file runs in place as its project's,
-			// and any other label is recorded.
+			// and any other label is recorded. It also owns its runs in
+			// the default project as any other DAG there does.
 			raw := readRawDAG(file.ResolvedPath)
 			if raw.label == "" {
 				continue
 			}
+			scanned := scannedDAG{
+				name: cmp.Or(raw.name, fileName), fileName: fileName, path: path,
+				queue: raw.queue, label: raw.label,
+			}
 			// The loader reads label values in lower case and names a
 			// workspace by exactly that value.
-			i := slices.Index(workspaces, strings.TrimPrefix(strings.ToLower(raw.label), workspaceLabel+"="))
-			if i < 0 {
-				unloaded[path] = raw.label
-				continue
+			if i := slices.Index(workspaces, strings.TrimPrefix(strings.ToLower(raw.label), workspaceLabel+"=")); i >= 0 {
+				scanned.workspace = workspaces[i]
 			}
-			dags = append(dags, scannedDAG{
-				name: cmp.Or(raw.name, fileName), fileName: fileName, path: path,
-				queue: raw.queue, workspace: workspaces[i], label: raw.label,
-			})
+			dags = append(dags, scanned)
 			continue
 		}
 		scanned := scannedDAG{
@@ -247,7 +241,7 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) (dag
 		dags = append(dags, scanned)
 	}
 	slices.SortFunc(dags, func(a, b scannedDAG) int { return strings.Compare(a.path, b.path) })
-	return dags, unloaded, nil
+	return dags, nil
 }
 
 // rawDAG is what the first document of a DAG file that does not build

@@ -217,9 +217,8 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 }
 
 // A DAG whose workspace label names no workspace is recorded: on an install
-// with workspaces, so that it does not load; on a v2 install without any,
-// so that it loads hidden from fallback-only users. An install created
-// with projects on records nothing.
+// with workspaces, so that it does not load; on an install without any, so
+// that it loads hidden from fallback-only users.
 func TestRunRecordsUnsettledLabels(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -292,32 +291,18 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Empty(t, label)
 	})
 
-	// A release that finished the default project's moves before the
-	// origin was recorded leaves it unknown, and the labelled files are
-	// recorded as on v2.
-	t.Run("OriginUnknown", func(t *testing.T) {
-		t.Parallel()
-		in := &workspaceInstall{root: t.TempDir()}
-		in.cfg = v2Install(in.root)
-		in.writeDAG(t, "gone", "deleted")
-		earlier := newStateMigrator(t, in.cfg)
-		require.NoError(t, earlier.journal.writeStatus(statusFile{
-			Progress: Progress{Phase: phaseDone}, Version: firstPlanVersion,
-		}))
-		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, hideOnly := unsettled(in.cfg, "gone")
-		assert.Equal(t, "workspace=deleted", label)
-		assert.True(t, hideOnly)
-	})
-
-	t.Run("CreatedWithProjects", func(t *testing.T) {
+	// An install that left no runs, accounts, or workspaces may still have
+	// run v2 with default_workspace_access: none, so its labelled files
+	// are recorded too; a hide-only record changes nothing elsewhere.
+	t.Run("NoV2State", func(t *testing.T) {
 		t.Parallel()
 		in := &workspaceInstall{root: t.TempDir()}
 		in.cfg = v2Install(in.root)
 		in.writeDAG(t, "labelled", "ops")
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, _ := unsettled(in.cfg, "labelled")
-		assert.Empty(t, label)
+		label, hideOnly := unsettled(in.cfg, "labelled")
+		assert.Equal(t, "workspace=ops", label)
+		assert.True(t, hideOnly)
 	})
 }
 

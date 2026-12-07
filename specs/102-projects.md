@@ -1388,8 +1388,8 @@ users with access to every workspace saw such a DAG.
   unsettled label. A recorded file does not load, and the error names the
   label. Loaded in the default project, the DAG would be visible to every
   user with a role there.
-- On an install migrated from v2 that had no workspace, as when every
-  workspace was deleted, every `workspace` label is unsettled, and
+- On an install that had no workspace, as when every workspace was
+  deleted, every `workspace` label is unsettled, and
   migration records each DAG file in `<dags_dir>` whose first document
   has one. A recorded file loads and is scheduled in the default project,
   as on v2. A user or API key whose only role in the default project is
@@ -1397,7 +1397,8 @@ users with access to every workspace saw such a DAG.
   and searches, through the UI, the API, and MCP, leave it out, and a
   request for it gets `404`, as for a DAG that does not exist. Admins and
   every other role there see it as before.
-- An install created with projects on has no such records.
+- Only v2's default access keys and migration give the fallback grant, so
+  such a record changes nothing on an install that never ran v2.
 - Only migration records such files. A file added or labelled later is an
   ordinary default-project DAG, unless its label names a migrated project.
 - A record ends when the file's first document has no `workspace` label,

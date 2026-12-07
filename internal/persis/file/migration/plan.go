@@ -22,15 +22,14 @@ import (
 var setApartDefaultDir = filepath.Join(".projects", "default")
 
 // versionPlanner returns the planner of the moves of each plan version.
-// sameFileSystem reports whether two paths lie on one file system, fromV2
-// whether v2 may have left state in the data directory, and held fails
-// once the planning process lost the migration lock.
+// sameFileSystem reports whether two paths lie on one file system, and held
+// fails once the planning process lost the migration lock.
 func versionPlanner(
-	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), fromV2 func() bool, held func() error,
+	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), held func() error,
 ) func(context.Context, int) ([]move, error) {
 	planners := map[int]func(context.Context) ([]move, error){
 		2: stateMovePlanner(cfg),
-		3: workspaceMovePlanner(cfg, sameFileSystem, fromV2, held),
+		3: workspaceMovePlanner(cfg, sameFileSystem, held),
 		4: workspaceSettingsPlanner(cfg, held),
 		5: serverQueuesPlanner(cfg, held),
 	}
