@@ -117,6 +117,9 @@ const (
 type buildOpts struct {
 	// Base specifies the Base configuration file for the DAG.
 	Base string
+	// BaseFallback holds the base config files that apply, each over the
+	// one before it, while Base does not exist.
+	BaseFallback []string
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte

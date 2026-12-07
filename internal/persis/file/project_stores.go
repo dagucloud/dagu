@@ -137,6 +137,9 @@ func NewProjectStores(
 		if dags.baseConfig, err = cfg.ProjectBaseConfig(p.Name); err != nil {
 			return nil, err
 		}
+		if !isDefault && p.MigratedFrom != "" {
+			dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
+		}
 	case isDefault:
 		dags.baseConfig = cfg.Paths.BaseConfig
 		dags.workspaceBaseConfigDir = workspace.BaseConfigDir(paths.DAGsDir)
@@ -348,6 +351,25 @@ func (s *ProjectStores) isLibraryDAG(ctx context.Context, path string) (bool, er
 // the base configs of its v2 workspaces. Each is empty when none applies.
 func (s *ProjectStores) BaseConfig() (file, workspaceDir string) {
 	return s.dags.baseConfig, s.dags.workspaceBaseConfigDir
+}
+
+// BaseConfigFallback returns the base config files that apply, each over
+// the one before it, while the file of BaseConfig does not exist: v2's
+// order for a project made from a v2 workspace. It is empty for any other
+// project.
+func (s *ProjectStores) BaseConfigFallback() []string {
+	return s.dags.baseConfigFallback
+}
+
+// migratedBaseConfig returns the base config files that v2 applied to the
+// DAGs of the workspace called name: paths.base_config, then the
+// workspace's own.
+func migratedBaseConfig(cfg *config.Config, name string) []string {
+	var files []string
+	if cfg.Paths.BaseConfig != "" {
+		files = append(files, cfg.Paths.BaseConfig)
+	}
+	return append(files, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name))
 }
 
 // OpenDAGRepository opens another repository of the project's DAG files,
