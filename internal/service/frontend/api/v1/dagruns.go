@@ -4168,6 +4168,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	workerSelector map[string]string,
 	targetNodes []string,
 	slot *requestedSlot,
+	adjust ...func(*intake.QueueRequest),
 ) error {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: target.baseConfig,
@@ -4209,7 +4210,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	queuedDAG := dag.Clone()
 	queuedDAG.Location = ""
 
-	queued, err := intake.EnqueueRun(ctx, intake.QueueRequest{
+	req := intake.QueueRequest{
 		DAGRunRepository:        target.runs,
 		QueueStore:              target.queue,
 		DAG:                     queuedDAG,
@@ -4225,7 +4226,11 @@ func (a *API) enqueuePreparedDAGRunIn(
 		BoundWorker:             worker,
 		ScheduleTime:            slot.scheduleTimeOrEmpty(),
 		ScheduleWindow:          slot.windowOrZero(),
-	})
+	}
+	for _, f := range adjust {
+		f(&req)
+	}
+	queued, err := intake.EnqueueRun(ctx, req)
 	if err != nil {
 		return err
 	}

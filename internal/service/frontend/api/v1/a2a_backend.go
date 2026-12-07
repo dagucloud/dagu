@@ -1,0 +1,214 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/intake"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+)
+
+// A2ABackend returns the access of A2A agents to runs, queues, and
+// permissions. It applies the checks of the REST routes it stands in for.
+func (a *API) A2ABackend() a2ainbound.Backend {
+	return a2aBackend{api: a}
+}
+
+type a2aBackend struct {
+	api *API
+}
+
+func triggerSubject(s a2ainbound.Subject) *ir.TriggerSubject {
+	return &ir.TriggerSubject{Type: s.Type, ID: s.ID}
+}
+
+func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
+	if b.api.isAllowed(config.PermissionRunDAGs) != nil {
+		return false
+	}
+	return b.api.requireExecuteForWorkspace(ctx, dagWorkspaceName(entry.Target)) == nil
+}
+
+func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
+	a := b.api
+	if !b.MayRun(ctx, entry) {
+		return errInsufficientPermissions
+	}
+	dag, err := a.dagRepository.GetDetails(ctx, entry.DAG, persis.DAGLoadOptions{AllowBuildErrors: true})
+	if err != nil {
+		return fmt.Errorf("load DAG of agent %s: %w", entry.ID, err)
+	}
+	if err := a.checkProjectDAGRun(ctx, entry.DAG, dag); err != nil {
+		return err
+	}
+	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
+	if _, err := a.dagRunRepository.FindAttempt(ctx, ref); err == nil {
+		return b.replay(ctx, dag, ref, adm)
+	} else if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return err
+	}
+	if entry.Retired {
+		return a2ainbound.ErrRetired
+	}
+	if err := a.requireAdmission(); err != nil {
+		return err
+	}
+	err = b.enqueue(ctx, entry, dag, adm)
+	if errors.Is(err, dagrun.ErrDAGRunAlreadyExists) {
+		return b.replay(ctx, dag, ref, adm)
+	}
+	return err
+}
+
+// enqueue queues the run as an ordinary enqueue does, with the attributes of
+// an A2A run.
+func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG, adm a2ainbound.Admission) error {
+	a := b.api
+	if err := launchParamsError(adm.Params); err != nil {
+		return invalidParams(err)
+	}
+	profileName, err := a.runProfileForDAG(ctx, entry.DAG, dagWorkspaceName(dag), nil)
+	if err != nil {
+		return err
+	}
+	slot, err := a.resolveRequestedSlot(dag, profileName, nil)
+	if err != nil {
+		return invalidParams(err)
+	}
+	if err := a.checkDates(dag, profileName, slot); err != nil {
+		return invalidParams(err)
+	}
+	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
+		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
+		func(req *intake.QueueRequest) {
+			req.TriggerSubject = triggerSubject(adm.Subject)
+			req.RetryDisabled = true
+			req.A2AContextID = adm.ContextID
+		})
+	return invalidParams(err)
+}
+
+// invalidParams marks a request error that the client can fix.
+func invalidParams(err error) error {
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest {
+		return fmt.Errorf("%w: %s", a2ainbound.ErrInvalidParams, apiErr.Message)
+	}
+	return err
+}
+
+// replay answers a message whose run exists: the same params are the same
+// message, other params reuse the messageId.
+func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, adm a2ainbound.Admission) error {
+	a := b.api
+	status, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if status.TriggerSubject == nil || *status.TriggerSubject != *triggerSubject(adm.Subject) {
+		return fmt.Errorf("run %s exists without the subject of the message", ref.ID)
+	}
+	resolved, err := spec.ResolveRuntimeParams(ctx, dag, adm.Params, spec.ResolveRuntimeParamsOptions{
+		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %s", a2ainbound.ErrInvalidParams, err.Error())
+	}
+	if !slices.Equal(resolved.Params, status.ParamsList) {
+		return a2ainbound.ErrParamsConflict
+	}
+	return nil
+}
+
+func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, access a2ainbound.Access) (*a2ainbound.Run, error) {
+	a := b.api
+	subject, ok := a2ainbound.SubjectFrom(ctx)
+	if !ok || ir.ValidateDAGRunID(runID) != nil {
+		return nil, a2ainbound.ErrTaskNotFound
+	}
+	ref := ir.NewDAGRunRef(entry.Target.Name, runID)
+	status, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return nil, a2ainbound.ErrTaskNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status.TriggerSubject == nil || *status.TriggerSubject != *triggerSubject(subject) {
+		return nil, a2ainbound.ErrTaskNotFound
+	}
+	if access == a2ainbound.AccessExecute {
+		err = errors.Join(a.isAllowed(config.PermissionRunDAGs), a.requireDAGRunStatusExecute(ctx, status))
+	} else {
+		err = a.requireDAGRunStatusVisible(ctx, status)
+	}
+	if err != nil {
+		return nil, a2ainbound.ErrTaskNotFound
+	}
+	run := &a2ainbound.Run{Status: status}
+	if !status.Status.IsSuccess() {
+		return run, nil
+	}
+	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if run.DAG, err = attempt.ReadDAG(ctx); err != nil {
+		return nil, fmt.Errorf("read DAG of run %s: %w", runID, err)
+	}
+	return run, nil
+}
+
+func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string) error {
+	a := b.api
+	run, err := b.Run(ctx, entry, runID, a2ainbound.AccessExecute)
+	if err != nil {
+		return err
+	}
+	if run.Status.Status.IsTerminal() {
+		return a2ainbound.ErrNotCancelable
+	}
+	name := entry.Target.Name
+	switch run.Status.Status {
+	case ir.NotStarted, ir.Queued:
+		_, err = a.DequeueDAGRun(ctx, api.DequeueDAGRunRequestObject{Name: name, DagRunId: runID})
+	default:
+		_, err = a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
+	}
+	if err == nil {
+		return nil
+	}
+	// The run can have ended while the cancel was on its way.
+	if again, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil && again.Status.Status.IsTerminal() {
+		return a2ainbound.ErrNotCancelable
+	}
+	return err
+}
+
+func (b a2aBackend) Audit(ctx context.Context, action string, entry a2apub.Entry, runID string) {
+	details := map[string]any{
+		"agent":      entry.ID,
+		"dag_name":   entry.Target.Name,
+		"dag_run_id": runID,
+	}
+	if subject, ok := a2ainbound.SubjectFrom(ctx); ok {
+		details["subject_type"] = subject.Type
+		details["subject_id"] = subject.ID
+	}
+	b.api.logAudit(ctx, audit.CategoryDAG, action, details)
+}
