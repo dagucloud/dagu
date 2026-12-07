@@ -14,6 +14,7 @@ type Client = ReturnType<typeof useClient>;
 // Pages of one DAG, run, or wiki page. A switch keeps a DAG or wiki page
 // when the other project has one of that name, and shows the list otherwise.
 const DAG_PAGE = /^\/dags\/([^/]+)/;
+const LOG_TABS = new Set(['log', 'dagRun-log']);
 const WIKI_PAGE = /^\/wiki\/(.+)$/;
 const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
 
@@ -61,9 +62,12 @@ export async function equivalentPage(
       })
     );
     if (!exists) return '/dags';
+    // A log tab shows a run of the project shown before.
+    const tab = pathname.slice(dag[0].length + 1);
+    const page = LOG_TABS.has(tab) ? dag[0] : pathname;
     return pageNode
-      ? `${pathname}?${new URLSearchParams({ remoteNode: pageNode })}`
-      : pathname;
+      ? `${page}?${new URLSearchParams({ remoteNode: pageNode })}`
+      : page;
   }
   const wiki = WIKI_PAGE.exec(pathname);
   if (wiki) {

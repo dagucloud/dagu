@@ -193,6 +193,13 @@ describe('ProjectSelector', () => {
     expect(location()).toBe('/dags');
   });
 
+  it('leaves the log of a run for its workflow', async () => {
+    renderSelector('/dags/etl/dagRun-log');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dags/etl'));
+  });
+
   // A wiki link may end in .md; the page is named without it.
   it('keeps a wiki page that the other project has', async () => {
     const { selectProject } = renderSelector('/wiki/ops/deploy.md');
