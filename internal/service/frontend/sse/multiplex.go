@@ -1050,6 +1050,10 @@ func (m *Multiplexer) recheckSession(ctx context.Context, session *streamSession
 func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 	session.mutationMu.Lock()
 	defer session.mutationMu.Unlock()
+	// Every topic leaves session, its queued messages unsent, before any
+	// retires: a retiring topic waits for its fetch in flight, which slow
+	// storage may hold up.
+	var unused []*multiplexTopic
 	for _, key := range session.topicKeys() {
 		topic := session.topicFor(key)
 		if topic == nil || serverWideTopicTypes[topic.topicType] {
@@ -1063,8 +1067,13 @@ func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 		if marshalErr != nil {
 			continue
 		}
-		m.unsubscribeTopic(session, key)
+		if topic := m.detachTopic(session, key); topic != nil {
+			unused = append(unused, topic)
+		}
 		session.enqueueTopicError(data)
+	}
+	for _, topic := range unused {
+		m.retireTopicIfUnused(topic)
 	}
 }
 
@@ -1098,9 +1107,15 @@ func (m *Multiplexer) retireTopicIfUnused(topic *multiplexTopic) {
 }
 
 func (m *Multiplexer) unsubscribeTopic(session *streamSession, topicKey string) {
+	m.retireTopicIfUnused(m.detachTopic(session, topicKey))
+}
+
+// detachTopic removes the topic of topicKey from session, with its queued
+// messages, and returns the topic when no session holds it any longer.
+func (m *Multiplexer) detachTopic(session *streamSession, topicKey string) *multiplexTopic {
 	topic := session.removeTopic(topicKey)
 	if topic == nil {
-		return
+		return nil
 	}
 
 	topic.removeSession(session)
@@ -1108,8 +1123,9 @@ func (m *Multiplexer) unsubscribeTopic(session *streamSession, topicKey string) 
 		m.metrics.TopicMutation("unsubscribe", string(topic.topicType))
 	}
 	if topic.sessionCount() == 0 {
-		m.retireTopicIfUnused(topic)
+		return topic
 	}
+	return nil
 }
 
 func (m *Multiplexer) removeSession(session *streamSession) {

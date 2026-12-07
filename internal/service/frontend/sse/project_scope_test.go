@@ -383,6 +383,42 @@ func TestSlowSnapshotsAreRechecked(t *testing.T) {
 	}
 }
 
+// Lost access takes every project topic off a stream at once: a topic whose
+// fetch stalls on storage holds up none of the others.
+func TestEndedTopicsLeaveTogether(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	started, release := make(chan struct{}), make(chan struct{})
+	mux.RegisterFetcher(TopicTypeDAG, func(_ context.Context, id string) (any, error) {
+		// The read of dag:a stalls past cancellation, as a hung storage
+		// read does.
+		if id == "a" {
+			close(started)
+			<-release
+		}
+		return map[string]any{"dag": id}, nil
+	})
+	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
+	require.NoError(t, err)
+	session := result.session
+	t.Cleanup(func() { mux.removeSession(session) })
+	_, err = mux.mutate(t.Context(), session, []string{"dag:a", "dag:b"}, nil, nil)
+	require.NoError(t, err)
+	mux.WakeTopic("id-a", TopicTypeDAG, "a")
+	<-started
+
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		mux.endSessionTopics(session, errors.New(`access to project "a" ended`))
+	}()
+	assert.Eventually(t, func() bool { return len(session.topicKeys()) == 0 }, 2*time.Second, 5*time.Millisecond,
+		"a stalled topic kept the others on the stream")
+	close(release)
+	<-ended
+}
+
 // A watch that is slow to start, as on a slow event store, holds up only
 // the topics of its own project: a stream of another project still opens.
 func TestSlowWatchHoldsUpOnlyItsProject(t *testing.T) {
