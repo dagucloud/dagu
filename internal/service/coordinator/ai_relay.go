@@ -310,6 +310,13 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 			IdleTimeoutSec:   int32(min(limits.IdleTimeout/time.Second, 1<<30)), //nolint:gosec // bounded above
 		},
 	}}); err != nil {
+		// A lease that ended during the send refuses the request as one on
+		// an ended lease.
+		if leaseLost.Load() {
+			failure := aigateway.Fail(aigateway.ReasonConnectionForbidden, "the lease of the attempt ended")
+			h.modelGateway.AuditRefusal(ctx, auth.subject, auth.conn.Name, auth.conn.Workspace, open.GetMethod(), failure)
+			return h.refuseRelay(stream, failure)
+		}
 		return nil
 	}
 
