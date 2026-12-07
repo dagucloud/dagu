@@ -57,12 +57,13 @@ type attentionItem struct {
 // each workspace's project.
 //
 // v2 keeps most of a DAG's state by the DAG's name, so DAGs of the same name
-// share it, and names whose runs share a directory, as cleanup and
-// cleanup.yaml, count as one name. A name that only one project's DAGs have
-// moves with all of that state. For a name that DAGs of several projects
-// have, each run moves to the project of the workspace that the run's
-// labels name, as v2 showed it to that workspace's users, and the rest
-// stays in the default project.
+// share it. A name that only one project's DAGs have moves with all of that
+// state. For a name that DAGs of several projects have, each run moves to
+// the project of the workspace that the run's labels name, as v2 showed it
+// to that workspace's users, and the rest stays in the default project.
+// Names whose runs share a directory, as cleanup and cleanup.yaml, split
+// that directory's runs the same way, and each name's other state goes as
+// that name alone decides.
 //
 // v2 keeps the suspend flag, DAG settings, scheduler record, and webhook of
 // a DAG by its file's name, which follows its file's project; see
@@ -111,33 +112,40 @@ func planWorkspaceMoves(
 		attention []attentionItem
 	)
 	runDir := func(name string) string { return filedagrun.DAGDirName(from.DAGRunsDir, name) }
-	nameOwners := groupOwners(dags, func(dag scannedDAG) string { return runDir(dag.name) })
+	dirOwners := groupOwners(dags, func(dag scannedDAG) string { return runDir(dag.name) })
+	nameOwners := groupOwners(dags, func(dag scannedDAG) string { return dag.name })
 	planned := make(map[string]bool)
+	split := make(map[string]bool)
 	for _, dag := range dags {
 		if dag.workspace == "" || !keysOwnState(from, dag.name) || planned[planKey(dag.name)] {
 			continue
 		}
 		planned[planKey(dag.name)] = true
 		var found []persisfile.DAGStatePath
-		if key := planKey(runDir(dag.name)); len(nameOwners[key]) > 1 {
-			attention = append(attention, sharedItem(attentionSharedName, dag.name, nameOwners[key], projectOf))
-			for _, spelling := range spellings(dags, key, runDir) {
-				planned[planKey(spelling)] = true
+		dirKey := planKey(runDir(dag.name))
+		sharedRuns := len(dirOwners[dirKey]) > 1
+		if sharedRuns && !split[dirKey] {
+			split[dirKey] = true
+			attention = append(attention, sharedItem(attentionSharedName, dag.name, dirOwners[dirKey], projectOf))
+			for _, spelling := range spellings(dags, dirKey, runDir) {
 				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, byRunLabels)
 				if err != nil {
 					return nil, err
 				}
 				found = append(found, runs...)
 			}
-		} else {
-			found, err = persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
-				Name:     dag.name,
-				OwnQueue: ownsQueue(cfg, dags, dag),
-				Others:   slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
+		}
+		if len(nameOwners[planKey(dag.name)]) == 1 {
+			state, err := persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
+				Name:       dag.name,
+				OwnQueue:   ownsQueue(cfg, dags, dag),
+				Others:     slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
+				SharedRuns: sharedRuns,
 			})
 			if err != nil {
 				return nil, err
 			}
+			found = append(found, state...)
 		}
 		moves = appendMoves(moves, found)
 	}

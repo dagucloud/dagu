@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -85,12 +86,13 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 // A workspace DAG takes only the runs labelled with its workspace from a
 // run directory it shares with a default DAG: one whose name the run store
 // keeps with its own, as report.yaml with report, or one whose file does
-// not build.
+// not build. The rest of the state of a name of its own, as report.yaml,
+// moves with it; that of a name the default DAG has too stays.
 func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 	t.Parallel()
-	for name, files := range map[string]struct{ defaultDAG, billingName string }{
-		"SharedRunDirectory": {"steps:\n  - run: echo default\n", "report.yaml"},
-		"BrokenDefaultFile":  {"timeout_sec: abc\nsteps:\n  - run: echo default\n", "report"},
+	for name, files := range map[string]struct{ defaultDAG, billingName, stateTo string }{
+		"SharedRunDirectory": {"steps:\n  - run: echo default\n", "report.yaml", "billing"},
+		"BrokenDefaultFile":  {"timeout_sec: abc\nsteps:\n  - run: echo default\n", "report", "default"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -101,6 +103,14 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 			runs := filepath.Join(in.root, "data", "dag-runs")
 			billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
 			defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+			key := hex.EncodeToString([]byte(files.billingName))
+			nameState := []string{
+				"slot-index/" + key + "/2026-01-02.jsonl",
+				"dag-state/v1/dag/" + key + "/6b.json",
+			}
+			for _, rel := range nameState {
+				writeFile(t, filepath.Join(in.root, "data", rel))
+			}
 
 			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
@@ -111,6 +121,9 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 			assert.DirExists(t, runDir("billing", billingRun))
 			assert.DirExists(t, runDir("default", defaultRun))
 			assert.NoDirExists(t, runDir("billing", defaultRun))
+			for _, rel := range nameState {
+				assert.FileExists(t, filepath.Join(state, files.stateTo, "state", rel))
+			}
 		})
 	}
 }
