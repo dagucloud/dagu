@@ -24105,7 +24105,7 @@ export interface operations {
                 action?: string;
                 /** @description Filter by audit source (e.g., mcp, ui, rest, cli) */
                 source?: string;
-                /** @description Filter by accepted credential surface (e.g., mcp, rest_api) */
+                /** @description Filter by accepted credential surface (e.g., mcp, rest_api, a2a) */
                 surface?: string;
                 /** @description Filter by result (succeeded, failed, denied) */
                 result?: string;
@@ -33389,7 +33389,8 @@ export enum LicenseRemoteAccessLevel {
 }
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum APIKeyAttributionClass {
     user_owned = "user_owned",
@@ -33397,7 +33398,8 @@ export enum APIKeyAttributionClass {
 }
 export enum CreateAPIKeyRequestAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum CreateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
@@ -33405,7 +33407,8 @@ export enum CreateAPIKeyRequestAttributionClass {
 }
 export enum UpdateAPIKeyRequestAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
