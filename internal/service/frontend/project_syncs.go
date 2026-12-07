@@ -231,7 +231,12 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		}
 	}
 	p.mu.Unlock()
-	for id, proj := range live {
+	// In name order, so of two projects whose settings conflict, the same
+	// one runs at each start.
+	for _, proj := range slices.SortedFunc(maps.Values(live), func(a, b project.Project) int {
+		return strings.Compare(a.Name, b.Name)
+	}) {
+		id := proj.ID
 		stores, ok := p.stores.Get(id)
 		if !ok {
 			p.mu.Lock()
@@ -342,12 +347,21 @@ func (p *projectSyncs) applyLocked(proj project.Project, running *projectSync, s
 	if settings == nil || !settings.Enabled {
 		return
 	}
-	if conflict := gitsync.CheckProjectSync(p.gitSync, proj.Name, settings, nil); conflict != nil {
+	// Another project's settings conflict only when servers sharing the
+	// data directory saved them at once; the project read first keeps its
+	// path.
+	others := make(map[string]*gitsync.Config, len(p.settings))
+	for id, other := range p.settings {
+		if id != proj.ID && !p.blocked[id] {
+			others[p.names[id]] = other
+		}
+	}
+	if conflict := gitsync.CheckProjectSync(p.gitSync, proj.Name, settings, others); conflict != nil {
 		// As when git_sync was turned on in config.yaml after the
 		// project's settings were saved.
 		p.blocked[proj.ID] = true
 		running.err = conflict
-		logger.Error(p.ctx, "Not starting the git sync of a project whose settings conflict with git_sync",
+		logger.Error(p.ctx, "Not starting the git sync of a project whose settings conflict with git_sync's or another project's",
 			slog.String("project", proj.Name), tag.Error(conflict))
 		return
 	}
@@ -550,6 +564,11 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
 		return err
 	}
+	// Another server sharing the data directory may have saved settings
+	// that this one has not read.
+	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
+		return err
+	}
 	store, err := running.stores.GitSyncStore()
 	if err != nil {
 		return fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
@@ -618,6 +637,37 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 		p.onSave(proj)
 	}
 	return nil
+}
+
+// storedOthers returns, by project name, the git sync settings stored for
+// the projects other than proj whose stores are open. A project whose
+// settings cannot be read is left out, as its cached settings were checked.
+func (p *projectSyncs) storedOthers(proj project.Project) map[string]*gitsync.Config {
+	p.mu.Lock()
+	names := make(map[string]string, len(p.settings))
+	for id := range p.settings {
+		if id != proj.ID {
+			names[id] = p.names[id]
+		}
+	}
+	p.mu.Unlock()
+	stored := make(map[string]*gitsync.Config, len(names))
+	for id, name := range names {
+		stores, ok := p.stores.Get(id)
+		if !ok {
+			continue
+		}
+		settings, err := p.read(stores)
+		if settings == nil {
+			if err != nil {
+				logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
+					slog.String("project", name), tag.Error(err))
+			}
+			continue
+		}
+		stored[name] = settings
+	}
+	return stored
 }
 
 // restart starts the sync of proj again with settings, whose credentials

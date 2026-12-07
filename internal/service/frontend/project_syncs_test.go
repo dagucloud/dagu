@@ -209,6 +209,39 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	assert.Contains(t, barrier.seen, "ops")
 }
 
+// Servers sharing a data directory each check a save against the settings
+// stored by the others. Overlapping settings saved at once leave the
+// project first by name running and the other stopped with the conflict.
+func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
+	alpha := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	beta := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops/beta"}
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{
+		"alpha": alpha, "beta": beta, "gamma": nil,
+	})
+	conflict := gitsync.CheckProjectSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
+	require.Error(t, conflict)
+	status, err := projectSyncService{syncs: syncs, project: projects["alpha"]}.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+	_, err = projectSyncService{syncs: syncs, project: projects["beta"]}.Pull(t.Context())
+	requireAPIError(t, err, http.StatusConflict, conflict.Error())
+
+	// Another server saves gamma's settings, which this one has not read.
+	gammaSync, err := syncs.lookup(projects["gamma"])
+	require.NoError(t, err)
+	store, err := gammaSync.stores.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web",
+	}))
+	err = projectSyncService{syncs: syncs, project: projects["alpha"]}.UpdateConfig(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web/alpha",
+	})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project gamma")
+}
+
 // barrierGitSync stands for git_sync's service. A save reads its settings
 // to wait for its operation in flight; barrierGitSync then records the
 // paths an operation starting at that moment would leave out.
