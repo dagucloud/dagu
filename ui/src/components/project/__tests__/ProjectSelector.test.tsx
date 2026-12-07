@@ -140,12 +140,21 @@ describe('ProjectSelector', () => {
     });
   });
 
+  // The draft is made while the other project is still being checked; the
+  // guard leaves only when there is no draft, as the editor's does.
   it('asks a page with a draft first, and stays when the user keeps it', async () => {
-    const guard = vi.fn<LeaveGuard>();
+    let answer: (value: unknown) => void = () => undefined;
+    clientGET.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    let draft = false;
+    const guard = vi.fn<LeaveGuard>((leave) => {
+      if (!draft) leave();
+    });
     const { selectProject } = renderSelector('/dags/etl', {}, guard);
     await choose('Infrastructure Team');
+    draft = true;
+    answer({ response: { status: 200 } });
 
-    expect(guard).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
     expect(selectProject).not.toHaveBeenCalled();
     expect(location()).toBe('/dags/etl');
 

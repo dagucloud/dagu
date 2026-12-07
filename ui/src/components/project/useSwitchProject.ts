@@ -101,17 +101,18 @@ export function useSwitchProject(): (name: string) => void {
   return React.useCallback(
     (name: string) => {
       if (name === project) return;
-      // The switch takes every page away, so a page with a draft asks first.
-      guardLeave(() => {
-        const current = ++attempt.current;
-        void equivalentPage(
-          client,
-          remoteNode,
-          name,
-          location.pathname,
-          location.search
-        ).then((page) => {
-          if (current !== attempt.current) return;
+      const current = ++attempt.current;
+      void equivalentPage(
+        client,
+        remoteNode,
+        name,
+        location.pathname,
+        location.search
+      ).then((page) => {
+        if (current !== attempt.current) return;
+        // The switch takes every page away, so a page with a draft asks
+        // first, with the draft as it is once the check answers.
+        guardLeave(() => {
           selectProject(name);
           navigate(page, {
             replace: page === `${location.pathname}${location.search}`,
