@@ -159,7 +159,14 @@ export function UserFormModal({
       return;
     }
     if (projects.enabled) {
-      if (!workspaceAccessManaged && !hasProjectAccess(projectAccess)) {
+      // An edit that leaves access as saved sends none, so needs no check.
+      const changed =
+        Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
+      if (
+        !workspaceAccessManaged &&
+        changed &&
+        !hasProjectAccess(projectAccess)
+      ) {
         setError(t('common.needRole'));
         return;
       }
@@ -218,7 +225,7 @@ export function UserFormModal({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <DialogTitle>

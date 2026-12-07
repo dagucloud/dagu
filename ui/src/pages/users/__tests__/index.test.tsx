@@ -509,6 +509,48 @@ describe('UsersPage', () => {
     });
   });
 
+  // A user limited to workspaces has no role the editor shows, but an edit
+  // that leaves access alone is still saved.
+  it('saves a rename of a user limited to workspaces', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider value={appBarValue}>
+          <ProjectContext.Provider
+            value={{
+              enabled: true,
+              projects: [],
+              loaded: true,
+              error: null,
+              project: 'payments',
+              selectProject: () => undefined,
+              refresh: () => undefined,
+            }}
+          >
+            <UserFormModal
+              open
+              user={makeUser({ authProvider: UserAuthProvider.builtin })}
+              onClose={() => undefined}
+              onSuccess={() => undefined}
+            />
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    await user.type(screen.getByLabelText('Username'), '2');
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toEqual({
+      username: 'oidc-user@example.com2',
+    });
+  });
+
   // A role set by SSO stays, but local access may still drop it server-wide.
   it('lets an SSO role apply to granted projects only', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });

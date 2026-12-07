@@ -145,7 +145,10 @@ export function APIKeyFormModal({
     setError(null);
 
     if (projects.enabled) {
-      if (!hasProjectAccess(projectAccess)) {
+      // An edit that leaves access as saved sends none, so needs no check.
+      const changed =
+        Object.keys(projectAccessPayload(projectAccess, apiKey)).length > 0;
+      if (changed && !hasProjectAccess(projectAccess)) {
         setError(t('common.needRole'));
         setIsLoading(false);
         return;
@@ -317,7 +320,7 @@ export function APIKeyFormModal({
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {isEditing ? (
