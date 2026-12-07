@@ -1896,28 +1896,25 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 		return
 	}
 
-	bridgeCtx := srv.sseMultiplexer.Context()
-	events, unsubscribe := srv.appStream.Subscribe(bridgeCtx)
-	go func() {
-		defer unsubscribe()
-		for {
-			select {
-			case <-bridgeCtx.Done():
-				return
-			case event, ok := <-events:
-				if !ok {
-					return
-				}
-				srv.wakeMultiplexedTopicsForAppEvent("", event)
-				if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
-					for _, scope := range srv.projectStreams.inPlaceScopes() {
-						srv.wakeMultiplexedTopicsForAppEvent(scope, event)
-					}
-				}
+	srv.bridgeAppEvents(srv.sseMultiplexer.Context(), srv.appStream.Subscribe)
+	logger.Info(ctx, "SSE invalidation stream configured for multiplexed topics")
+}
+
+// bridgeAppEvents wakes, until ctx ends, the topics that the file changes
+// of the default project's directories reach: the default project's, and
+// those of the watched projects that a migration made from a v2 workspace,
+// whose files may stay there. subscribe subscribes to the changes; after a
+// burst that drops the subscription, every file-backed topic reads again.
+func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
+	events, unsubscribe := subscribe(ctx)
+	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
+		srv.wakeMultiplexedTopicsForAppEvent("", event)
+		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
+			for _, scope := range srv.projectStreams.inPlaceScopes() {
+				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
 			}
 		}
-	}()
-	logger.Info(ctx, "SSE invalidation stream configured for multiplexed topics")
+	})
 }
 
 // wakeMultiplexedTopicsForAppEvent wakes the topics of scope that a file
