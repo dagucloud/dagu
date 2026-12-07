@@ -16,7 +16,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/stretchr/testify/require"
@@ -381,39 +380,6 @@ func TestStartNeedsRegistrationWithProjects(t *testing.T) {
 	require.ErrorContains(t, sc.Start(context.Background()), "read-only")
 }
 
-// A scheduler that Stop ends while startup reads the project registry,
-// which does not stop when its context ends, starts nothing once the read
-// returns.
-func TestStopDuringRegistryReadEndsStart(t *testing.T) {
-	t.Parallel()
-
-	fixture := newHASchedulerFixture(t)
-	sc := newHASchedulerForTest(t, fixture, TestHooks{})
-	reader := &initCountingReader{}
-	sc.entryReader = reader
-	sc.serviceRegistry = &statusRecorder{}
-	registry := &heldListRegistry{listing: make(chan struct{}), release: make(chan struct{})}
-	sc.units = newProjectUnits(sc, persisfile.NewProjectStoreCache(registry, nil, nil, nil), nil, nil)
-
-	errCh := make(chan error, 1)
-	go func() { errCh <- sc.Start(context.Background()) }()
-	select {
-	case <-registry.listing:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "startup did not read the project registry")
-	}
-	sc.Stop(context.Background())
-	close(registry.release)
-
-	select {
-	case err := <-errCh:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "Start did not return after Stop")
-	}
-	require.Zero(t, reader.inits.Load(), "a stopped scheduler went on to start")
-}
-
 // A scheduler that Stop ends while startup initializes its entry reader,
 // which does not always end when its context does, saves no watermark state
 // once Init returns: a standby may hold the lock by then, and the stale DAG
@@ -468,33 +434,5 @@ type heldInitReader struct {
 func (r *heldInitReader) Init(context.Context) error {
 	close(r.initializing)
 	<-r.release
-	return nil
-}
-
-// heldListRegistry holds the first List until release closes and lists no
-// project.
-type heldListRegistry struct {
-	project.Registry
-	listing chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (r *heldListRegistry) List(context.Context) ([]project.Project, error) {
-	r.once.Do(func() {
-		close(r.listing)
-		<-r.release
-	})
-	return nil, nil
-}
-
-// initCountingReader counts its Inits.
-type initCountingReader struct {
-	staticEntryReader
-	inits atomic.Int32
-}
-
-func (r *initCountingReader) Init(context.Context) error {
-	r.inits.Add(1)
 	return nil
 }

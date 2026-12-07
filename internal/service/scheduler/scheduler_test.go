@@ -394,59 +394,6 @@ func TestScheduler_StopReleasesLock(t *testing.T) {
 	defer stopSchedulerAndWait(t, sc2, errCh2, ctx)
 }
 
-// An entry reader's Stop waits for its file I/O under way, which a stalled
-// DAG directory can hold up. The scheduler's Stop returns and releases the
-// lock meanwhile, so start-all's shutdown timeout applies and a standby
-// takes over without waiting for the lock to go stale.
-func TestScheduler_StopReleasesLockWhileReaderStops(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-
-	th := setupSchedulerWithoutDAGs(t)
-	ctx := context.Background()
-
-	reader := &heldStopEntryReader{mockJobManager: newMockJobManager(), stopping: make(chan struct{}), release: make(chan struct{})}
-	sc1, err := scheduler.New(th.Config, schedulerDependencies(th, reader))
-	require.NoError(t, err)
-	sc1.SetClock(clock)
-	errCh := startSchedulerAsync(t, sc1, ctx)
-	defer close(reader.release)
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); sc1.Stop(ctx) }()
-	<-reader.stopping
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stop waited for the entry reader to stop")
-	}
-	select {
-	case err := <-errCh:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("scheduler Start() did not return after Stop()")
-	}
-
-	sc2, err := scheduler.New(th.Config, schedulerDependencies(th, newMockJobManager()))
-	require.NoError(t, err)
-	sc2.SetClock(clock)
-	errCh2 := startSchedulerAsync(t, sc2, ctx)
-	stopSchedulerAndWait(t, sc2, errCh2, ctx)
-}
-
-// heldStopEntryReader holds Stop until release closes.
-type heldStopEntryReader struct {
-	*mockJobManager
-	stopping chan struct{}
-	release  chan struct{}
-}
-
-func (er *heldStopEntryReader) Stop() {
-	close(er.stopping)
-	<-er.release
-}
-
 func TestScheduler_StopAfterContextCancellation(t *testing.T) {
 	t.Parallel()
 

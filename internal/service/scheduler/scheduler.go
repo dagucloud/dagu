@@ -955,12 +955,6 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		}
 		return fmt.Errorf("migrate suspension state: %w", err)
 	}
-	// The read can fail the startup, so it comes before startUnit starts
-	// the background loops. It does not stop when ctx ends, so it also
-	// comes before the check below.
-	if err := s.units.refresh(ctx); err != nil {
-		return fmt.Errorf("start the project units: %w", err)
-	}
 	if err := ctx.Err(); err != nil {
 		if s.stopping() {
 			return nil
@@ -975,7 +969,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		}
 		return err
 	}
-	s.units.start(ctx, &wg)
+	if err := s.units.start(ctx, &wg); err != nil {
+		return fmt.Errorf("start the project units: %w", err)
+	}
 	if s.units != nil {
 		s.serverQueues.start(ctx, s.units.ready)
 	}
@@ -1022,9 +1018,9 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 		return err
 	}
 	state.entryReaderInitialized = true
-	// Stop can release the lock while Init runs, and Init does not always
-	// end when ctx does. A stopped startup initializes no planner, whose
-	// state would overwrite what the next lock holder saved.
+	// Stop can release the lock while a recursive Init loads DAGs, which
+	// does not always end when ctx does. A stopped startup initializes no
+	// planner, whose state would overwrite what the next lock holder saved.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1531,12 +1527,10 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// The reader's Stop waits for its file I/O under way, which a stalled
-		// DAG directory can hold up. Start returns only after the reader's
-		// Start does, so neither the lock release nor Stop, which start-all
-		// calls before its shutdown timeout begins, waits for it. The Stop
-		// also ends any event send that the stopped planner no longer drains.
-		go s.entryReader.Stop()
+		// Stop the producer (entryReader) synchronously BEFORE the consumer (planner).
+		// This ensures er.quit is closed before drainEvents exits, so any in-flight
+		// sendEvent unblocks via the select on er.quit.
+		s.entryReader.Stop()
 
 		if zd != nil {
 			zd.Stop(ctx)
