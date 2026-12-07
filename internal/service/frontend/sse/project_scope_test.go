@@ -481,10 +481,10 @@ func TestEndOfStoppedWatchKeepsTopics(t *testing.T) {
 	}
 }
 
-// A watch that ends closes only the topics it serves. A stream that joins
-// the scope once the ended watch stopped gets a new watch, not the old
-// watch's error.
-func TestEndedWatchSparesLaterStreams(t *testing.T) {
+// A watch that ends closes only the topics it serves. A subscription that
+// joins the project once the ended watch stopped gets a new watch, not the
+// old watch's error.
+func TestEndedWatchSparesLaterTopics(t *testing.T) {
 	t.Parallel()
 	var (
 		mu     sync.Mutex
@@ -508,48 +508,39 @@ func TestEndedWatchSparesLaterStreams(t *testing.T) {
 		}
 	}
 	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watch})
-	server := newProjectServer(t, mux)
-	query := url.Values{"project": {"a"}, "topic": {"dag:etl"}}
-	_, first := openProjectStream(t, server, query)
-	readTestMessage(t, first)
-
-	// As the ended watch stops, its last topic gone, a second stream joins.
-	responses := make(chan *http.Response, 1)
-	// The second stream's topic counts in the scope before it subscribes.
-	joined := func() bool {
-		mux.mu.RLock()
-		defer mux.mu.RUnlock()
-		return mux.topics[topicID("id-a", "dag:etl")] != nil
+	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	open := func() *streamSession {
+		result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
+		require.NoError(t, err)
+		return result.session
 	}
+	first, second := open(), open()
+	_, err := mux.mutate(t.Context(), first, []string{"dag:etl"}, nil, nil)
+	require.NoError(t, err)
+
+	// The ended watch stops once the first session's topic is gone. It is
+	// then held, before it closes the first session's topic error, until a
+	// second session joins the project.
+	joined := make(chan struct{})
 	mu.Lock()
 	onStop = func() {
+		first.mu.Lock()
 		go func() {
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
-			if err != nil {
-				close(responses)
-				return
-			}
-			response, err := server.Client().Do(req)
-			if err != nil {
-				close(responses)
-				return
-			}
-			responses <- response
+			defer first.mu.Unlock()
+			<-joined
 		}()
-		assert.Eventually(t, joined, 5*time.Second, time.Millisecond)
+		go func() {
+			defer close(joined)
+			_, err := mux.mutate(t.Context(), second, []string{"dag:etl"}, nil, nil)
+			assert.NoError(t, err)
+		}()
 	}
 	end := ends[0]
 	mu.Unlock()
 	end(errors.New(`project "a" cannot be watched`))
 
-	response, ok := <-responses
-	require.True(t, ok, "the second stream opens")
-	t.Cleanup(func() { _ = response.Body.Close() })
-	second := bufio.NewReader(response.Body)
-	for frame := readTestFrame(t, second); frame.event != "message"; frame = readTestFrame(t, second) {
-		require.NotEqual(t, "topic_error", frame.event, "the ended watch closed a later stream's topic")
-	}
+	assert.Equal(t, []string{"dag:etl"}, second.topicKeys(), "the ended watch closed a later topic")
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, 2, starts, "a new watch serves the later stream")
+	assert.Equal(t, 2, starts, "a new watch serves the later topic")
 }
