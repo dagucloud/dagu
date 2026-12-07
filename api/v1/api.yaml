@@ -20799,6 +20799,7 @@ components:
         - "file"
         - "restart"
         - "backfill"
+        - "a2a"
 
     RestartPolicy:
       type: string

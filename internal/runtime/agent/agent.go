@@ -1980,6 +1980,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithBackfillID(source.BackfillID),
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
+				ir.WithA2AContextID(source.A2AContextID),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2050,6 +2051,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithBackfillID(source.BackfillID),
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
+			ir.WithA2AContextID(source.A2AContextID),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)

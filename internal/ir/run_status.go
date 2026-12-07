@@ -281,6 +281,9 @@ type DAGRunStatus struct {
 	// TriggerSubject names the external subject that owns the run, such as an
 	// A2A task. Later attempts keep it.
 	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
+	// A2AContextID is the A2A contextId the client supplied. Later attempts
+	// keep it.
+	A2AContextID string `json:"a2aContextId,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`

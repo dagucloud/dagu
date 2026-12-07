@@ -33019,7 +33019,8 @@ export enum TriggerType {
     catchup = "catchup",
     file = "file",
     restart = "restart",
-    backfill = "backfill"
+    backfill = "backfill",
+    a2a = "a2a"
 }
 export enum RestartPolicy {
     always = "always",
