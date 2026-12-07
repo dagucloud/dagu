@@ -1613,3 +1613,47 @@ func TestMultiplexTopicSurvivesFetchPanic(t *testing.T) {
 		assert.Equal(t, int32(2), fetches.Load())
 	})
 }
+
+// A stream proxied to a remote node ends once its caller's credentials no
+// longer authenticate, as a local stream does, though the node serves it
+// with a credential of its own.
+func TestRemoteStreamEndsWithCaller(t *testing.T) {
+	t.Parallel()
+
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": open\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(remoteServer.Close)
+	var revoked atomic.Bool
+	mux := NewMultiplexer(StreamConfig{
+		HeartbeatInterval: 20 * time.Millisecond,
+		RecheckStream: func(context.Context) error {
+			if revoked.Load() {
+				return ErrUnauthenticated
+			}
+			return nil
+		},
+	}, nil)
+	t.Cleanup(mux.Shutdown)
+	handler := NewMultiplexHandler(mux, remotenode.NewResolver([]config.RemoteNode{
+		{Name: "remote1", APIBaseURL: remoteServer.URL},
+	}, nil), nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?remoteNode=remote1&topic=dag%3Aetl", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	revoked.Store(true)
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err, "the proxied stream ends once the caller is gone")
+}

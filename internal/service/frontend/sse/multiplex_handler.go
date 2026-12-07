@@ -303,7 +303,14 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		return
 	}
 
-	req, err := newRemoteEventRequest(r.Context(), http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
+	// The node serves the stream with its own credential, so the caller's
+	// are checked here at each heartbeat, as a local stream's are.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if h.mux.recheckStream != nil {
+		go recheckProxy(ctx, h.mux.heartbeatInterval, h.mux.recheckStream, cancel)
+	}
+	req, err := newRemoteEventRequest(ctx, http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
 	if err != nil {
 		http.Error(w, "failed to create proxy request", http.StatusInternalServerError)
 		return
@@ -335,6 +342,24 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		return
 	}
 	streamResponse(w, flusher, resp.Body)
+}
+
+// recheckProxy calls check at each interval until ctx ends, and cancel once
+// a check fails: a proxied stream cannot end single topics.
+func recheckProxy(ctx context.Context, interval time.Duration, check func(context.Context) error, cancel func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := check(ctx); err != nil {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func (h *MultiplexHandler) proxyTopicMutationToRemoteNode(w http.ResponseWriter, r *http.Request, nodeName string) {
