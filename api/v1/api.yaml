@@ -6846,12 +6846,13 @@ paths:
   /queues:
     get:
       summary: "List all execution queues with summary statistics"
-      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing."
+      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others."
       operationId: "listQueues"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "A successful response"
@@ -6869,12 +6870,13 @@ paths:
   /queues/{name}:
     get:
       summary: "Get summary information for a specific queue"
-      description: "Returns queue metadata, running items, and queued counts for the specified queue."
+      description: "Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's."
       operationId: "getQueue"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: name
           in: path
           description: "Queue name"
@@ -6904,12 +6906,13 @@ paths:
   /queues/{name}/items:
     get:
       summary: "Get queued items for a specific queue"
-      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry."
+      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's."
       operationId: "listQueueItems"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/QueueListLimit"
         - $ref: "#/components/parameters/QueueListCursor"
         - name: "backfill"
@@ -21726,6 +21729,9 @@ components:
         workspace:
           type: string
           description: "Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels."
+        project:
+          type: string
+          description: "Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
         status:
           $ref: "#/components/schemas/Status"
         statusLabel:
@@ -24746,9 +24752,17 @@ components:
         queuedCountCapped:
           type: boolean
           description: "True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total"
+        hiddenRunningCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share."
+          minimum: 0
+        hiddenQueuedCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml."
+          minimum: 0
         running:
           type: array
-          description: "List of currently running DAG-runs (bounded by maxConcurrency)"
+          description: "List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
       required:
@@ -24764,12 +24778,16 @@ components:
       properties:
         items:
           type: array
-          description: "List of queued DAG-run summaries"
+          description: "List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
         nextCursor:
           type: string
           description: "Opaque cursor for loading the next page of queued DAG-runs"
+        hiddenQueuedCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml."
+          minimum: 0
       required:
         - items
 
@@ -24792,6 +24810,14 @@ components:
         totalQueuedCapped:
           type: boolean
           description: "True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound"
+        totalHiddenRunning:
+          type: integer
+          description: "Sum of the queues' hiddenRunningCount. Set only while projects are on."
+          minimum: 0
+        totalHiddenQueued:
+          type: integer
+          description: "Sum of the queues' hiddenQueuedCount. Set only while projects are on."
+          minimum: 0
         totalCapacity:
           type: integer
           description: "Sum of all queue maxConcurrency values"
@@ -24799,7 +24825,7 @@ components:
         utilizationPercentage:
           type: number
           format: float
-          description: "System-wide utilization (totalRunning / totalCapacity * 100)"
+          description: "System-wide utilization ((totalRunning + totalHiddenRunning) / totalCapacity * 100). The runs of projects the caller cannot see count, since they hold slots of the queues defined in config.yaml."
           minimum: 0.0
           maximum: 100.0
       required:

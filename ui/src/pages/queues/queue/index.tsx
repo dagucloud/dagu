@@ -40,13 +40,18 @@ import {
 import { useServiceDAGs } from '@/features/service-dags/hooks/useServiceDAGs';
 import { formatQueuedCount } from '@/features/queues/components/QueueCard';
 import QueueRunsTable from '@/features/queues/components/QueueRunsTable';
+import RunProjectLabel from '@/features/queues/components/RunProjectLabel';
 import { BackfillRunsFilter } from '@/features/backfills/components/BackfillRunsFilter';
 import {
   QueueBatchResult,
   useQueueBatchDequeue,
 } from '@/features/queues/hooks/useQueueBatchDequeue';
 import { useQueuedItemsFeed } from '@/features/queues/hooks/useQueuedItemsFeed';
-import { useQueueSelection } from '@/features/queues/hooks/useQueueSelection';
+import {
+  getQueueSelectionKey,
+  useQueueSelection,
+} from '@/features/queues/hooks/useQueueSelection';
+import { otherProject } from '@/features/queues/lib/otherProject';
 import { useQuery } from '@/hooks/api';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
@@ -101,7 +106,8 @@ function queueRefreshToken(
     name: queue.name,
     queuedCount: queue.queuedCount,
     running: (queue.running ?? []).map(
-      (dagRun) => `${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
+      (dagRun) =>
+        `${dagRun.project ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
     ),
   });
 }
@@ -246,10 +252,12 @@ function QueueDetailsPage() {
   );
   useRevealShownRow();
   usePeekSequence(
-    [...(queue?.running ?? []), ...queuedItems].map((dagRun) => ({
-      dag: dagRun.name,
-      run: dagRun.dagRunId,
-    }))
+    [...(queue?.running ?? []), ...queuedItems]
+      .filter((dagRun) => !otherProject(dagRun))
+      .map((dagRun) => ({
+        dag: dagRun.name,
+        run: dagRun.dagRunId,
+      }))
   );
 
   const headerCheckboxState =
@@ -517,6 +525,7 @@ function QueueDetailsPage() {
                       toggleSelection({
                         name: dagRun.name,
                         dagRunId: dagRun.dagRunId,
+                        project: dagRun.project,
                       })
                     }
                     showQueuedAt
@@ -648,11 +657,11 @@ function QueueDetailsPage() {
               </p>
               <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border bg-muted/20 p-3">
                 {activeBatch.snapshot.map((dagRun) => (
-                  <div
-                    key={`${dagRun.name}-${dagRun.dagRunId}`}
-                    className="text-sm"
-                  >
-                    <div className="font-medium">{dagRun.name}</div>
+                  <div key={getQueueSelectionKey(dagRun)} className="text-sm">
+                    <div className="font-medium">
+                      {dagRun.name}
+                      <RunProjectLabel dagRun={dagRun} />
+                    </div>
                     <div className="font-mono text-xs text-muted-foreground">
                       {dagRun.dagRunId}
                     </div>
@@ -708,6 +717,7 @@ function QueueDetailsPage() {
                   <>
                     <div className="font-medium">
                       {progress.currentItem.name}
+                      <RunProjectLabel dagRun={progress.currentItem} />
                     </div>
                     <div className="font-mono text-xs text-muted-foreground">
                       {progress.currentItem.dagRunId}
@@ -751,7 +761,10 @@ function QueueDetailsPage() {
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="font-medium">{result.name}</div>
+                            <div className="font-medium">
+                              {result.name}
+                              <RunProjectLabel dagRun={result} />
+                            </div>
                             <div className="font-mono text-xs text-muted-foreground">
                               {result.dagRunId}
                             </div>

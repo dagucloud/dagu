@@ -4,10 +4,14 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,4 +59,104 @@ func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
 		return errA == nil && errB == nil
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "both queued runs did not finish")
 	require.NoFileExists(t, filepath.Join(marks, "overlap"), "the two projects' runs ran at once")
+}
+
+// TestConfigQueuePageAcrossProjects proves Spec 102 "Queues": the page of a
+// queue defined in config.yaml lists the waiting runs of every project the
+// caller can see, each with its project, and counts the waiting runs of the
+// other projects without naming them, the same on every page and on the
+// queue list.
+func TestConfigQueuePageAcrossProjects(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "config.yaml"),
+		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
+	queued := "queue: shared\nsteps:\n  - run: echo queued\n"
+	for _, rel := range []string{"projects/intraday/forecast.yaml", "projects/day-ahead/auction.yaml", "dags/cleanup.yaml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(in.home, filepath.FromSlash(rel)), []byte(queued), 0o600))
+	}
+	for _, run := range [][]string{
+		{"intraday", "forecast", "seen-1"},
+		{"day-ahead", "auction", "other-1"},
+		{"default", "cleanup", "other-2"},
+		{"intraday", "forecast", "seen-2"},
+	} {
+		in.run(t, "enqueue", "--project", run[0], "--run-id="+run[2], run[1]).ExpectExitCode(0)
+	}
+
+	env := append(slices.Clone(in.env),
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
+	)
+	port := harness.FreePort(t)
+	server := in.dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+	session := login(t, base)
+	require.Eventually(t, func() bool {
+		code, _ := authorized(t, http.MethodGet, base+"/dags?project=intraday", session, "")
+		return code == http.StatusOK
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
+	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer","role":"viewer",`+
+		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"intraday","role":"viewer"}]}`)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created struct {
+		Key string `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+
+	type page struct {
+		Items []struct {
+			DagRunID string `json:"dagRunId"`
+			Project  string `json:"project"`
+		} `json:"items"`
+		NextCursor        string `json:"nextCursor"`
+		HiddenQueuedCount int    `json:"hiddenQueuedCount"`
+	}
+	read := func(path string) (page, string) {
+		t.Helper()
+		code, body := authorized(t, http.MethodGet, base+path, created.Key, "")
+		require.Equal(t, http.StatusOK, code, body)
+		var p page
+		require.NoError(t, json.Unmarshal([]byte(body), &p))
+		return p, body
+	}
+	first, body1 := read("/queues/shared/items?project=intraday&limit=1")
+	require.Len(t, first.Items, 1)
+	require.Equal(t, "seen-1", first.Items[0].DagRunID)
+	require.Equal(t, "intraday", first.Items[0].Project)
+	require.Equal(t, 2, first.HiddenQueuedCount)
+	require.NotEmpty(t, first.NextCursor)
+	second, body2 := read("/queues/shared/items?project=intraday&limit=1&cursor=" + url.QueryEscape(first.NextCursor))
+	require.Len(t, second.Items, 1)
+	require.Equal(t, "seen-2", second.Items[0].DagRunID)
+	require.Equal(t, 2, second.HiddenQueuedCount, "every page counts the whole queue")
+	for _, hidden := range []string{"other-1", "other-2", "auction", "cleanup", "day-ahead"} {
+		require.NotContains(t, body1+body2, hidden)
+	}
+
+	code, body = authorized(t, http.MethodGet, base+"/queues?project=intraday", created.Key, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var list struct {
+		Queues []struct {
+			Name              string `json:"name"`
+			QueuedCount       int    `json:"queuedCount"`
+			HiddenQueuedCount int    `json:"hiddenQueuedCount"`
+		} `json:"queues"`
+		Summary struct {
+			TotalHiddenQueued int `json:"totalHiddenQueued"`
+		} `json:"summary"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.Queues, 1)
+	require.Equal(t, "shared", list.Queues[0].Name)
+	require.Equal(t, 2, list.Queues[0].QueuedCount)
+	require.Equal(t, 2, list.Queues[0].HiddenQueuedCount)
+	require.Equal(t, 2, list.Summary.TotalHiddenQueued)
+	require.NotContains(t, body, "other-")
 }

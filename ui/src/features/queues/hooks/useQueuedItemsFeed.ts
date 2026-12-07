@@ -9,6 +9,7 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useClient } from '@/hooks/api';
+import { getQueueSelectionKey } from './useQueueSelection';
 
 const defaultQueuePageSize = 20;
 
@@ -33,9 +34,6 @@ const BACKFILL_QUERY: Record<
   [RunBackfillFilter.only]: PathsQueuesNameItemsGetParametersQueryBackfill.only,
 };
 
-const getQueueFeedKey = (dagRun: QueueDAGRun): string =>
-  `${dagRun.name}\u0000${dagRun.dagRunId}`;
-
 const mergeQueuedItems = (
   previous: QueueDAGRun[],
   next: QueueDAGRun[]
@@ -44,10 +42,10 @@ const mergeQueuedItems = (
     return next;
   }
 
-  const seen = new Set(previous.map(getQueueFeedKey));
+  const seen = new Set(previous.map(getQueueSelectionKey));
   const merged = [...previous];
   for (const item of next) {
-    const key = getQueueFeedKey(item);
+    const key = getQueueSelectionKey(item);
     if (seen.has(key)) {
       continue;
     }

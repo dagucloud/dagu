@@ -433,6 +433,9 @@ func wakesInPlaceProjects(eventType sse.AppEventType) bool {
 	case sse.AppEventTypeQueue, sse.AppEventTypeScheduler:
 		// Queue and scheduler state are each project's own.
 		return false
+	case sse.AppEventTypeSharedQueue:
+		// It wakes every project's queue topics apart.
+		return false
 	}
 	return false
 }

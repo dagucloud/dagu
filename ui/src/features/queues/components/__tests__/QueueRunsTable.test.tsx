@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -235,5 +235,50 @@ describe('QueueRunsTable', () => {
     const marks = screen.getAllByText('Backfill');
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveAttribute('title', 'Backfill bf123456');
+  });
+
+  // A shared queue lists the runs of other projects too; the page cannot open
+  // them, so their rows name the project instead.
+  it('names the project of a run of another project and does not open it', () => {
+    const run = (
+      dagRunId: string,
+      project?: string
+    ): components['schemas']['DAGRunSummary'] => ({
+      dagRunId,
+      name: 'etl',
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      startedAt: '-',
+      finishedAt: '-',
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      queuedAt: '2026-05-19T01:00:00Z',
+      project,
+    });
+    const onDAGRunClick = vi.fn();
+
+    render(
+      <QueueRunsTable
+        items={[run('own-run', 'default'), run('other-run', 'payments')]}
+        onDAGRunClick={onDAGRunClick}
+        showQueuedAt
+      />
+    );
+
+    const other = screen.getByText('other-run').closest('tr')!;
+    expect(other).toHaveAttribute(
+      'title',
+      'This run belongs to project payments'
+    );
+    expect(screen.getByText('payments')).toBeInTheDocument();
+    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    fireEvent.click(other);
+    expect(onDAGRunClick).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('own-run').closest('tr')!);
+    expect(onDAGRunClick).toHaveBeenCalledWith(
+      expect.objectContaining({ dagRunId: 'own-run' }),
+      expect.anything()
+    );
   });
 });

@@ -1505,6 +1505,7 @@ export const baseChinese = {
   'No error recorded': '未记录错误',
   'Run of {time}': '{time} 的运行',
   'Backfill {id}': '回填 {id}',
+  'This run belongs to project {project}': '此运行属于项目 {project}',
   Slot: '时段',
   'the latest fire': '最近一次触发',
   'from the clock': '取自当前时间',
