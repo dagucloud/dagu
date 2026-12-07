@@ -298,6 +298,22 @@ type projectStreams struct {
 type projectWatch struct {
 	project project.Project
 	end     func(error)
+
+	// mu is held while the watch starts, so halt waits for a start and then
+	// finds what it started.
+	mu   sync.Mutex
+	stop func()
+}
+
+// halt stops the wakes of the watch and its use of the project's stores
+// and directories. It runs once; later calls do nothing.
+func (w *projectWatch) halt() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stop != nil {
+		w.stop()
+		w.stop = nil
+	}
 }
 
 func newProjectStreams(srv *Server, stores *persisfile.ProjectStoreCache, wikiDir func(context.Context, project.Project) (string, error)) *projectStreams {
@@ -316,6 +332,8 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 	// that closes them either shows here or calls changed, which finds the
 	// watch.
 	watch := &projectWatch{end: end}
+	watch.mu.Lock()
+	defer watch.mu.Unlock()
 	p.mu.Lock()
 	p.watches[id] = watch
 	p.mu.Unlock()
@@ -372,10 +390,13 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 	if srv.eventService != nil {
 		stopRunEvents = p.startRunEventWakes(ctx, proj, stores)
 	}
-	return func() {
+	watch.stop = func() {
 		cancel()
 		wg.Wait()
 		stopRunEvents()
+	}
+	return func() {
+		watch.halt()
 		forget()
 	}
 }
@@ -486,22 +507,27 @@ func (f *runEventFeed) stop() {
 // longer holds: the project was deleted, or its stores closed.
 func (p *projectStreams) changed(projects []project.Project) {
 	p.mu.Lock()
-	ended := make(map[string]projectWatch)
+	ended := make(map[string]*projectWatch)
 	for id, watch := range p.watches {
 		if _, open := p.stores.Get(id); !open {
-			ended[id] = *watch
+			ended[id] = watch
 		}
 	}
 	p.mu.Unlock()
 	for id, watch := range ended {
+		// The cache records the project released once this returns, so the
+		// watch stops using its stores and directories first.
+		watch.halt()
 		proj, registered := findProject(projects, id)
 		if !registered {
 			// A deleted project leaves the registry; its name is the one
 			// the watch knew.
+			p.mu.Lock()
 			proj = watch.project
+			p.mu.Unlock()
 		}
-		// The store cache tells of changes under its own lock, and ending
-		// the topics waits for their fetches, so they end apart from it.
+		// Ending the topics waits for their fetches, so they end apart from
+		// the cache's call.
 		go watch.end(p.closedError(id, proj, registered))
 	}
 }

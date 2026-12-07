@@ -157,13 +157,15 @@ func TestStreamCallerAuthorizesAgain(t *testing.T) {
 	assert.ErrorIs(t, err, errStreamCallerGone)
 }
 
-// The store cache tells of a closed project under its own lock, and ending
-// the project's topics waits for their fetches, so a stalled fetch must not
-// hold up the cache.
+// The store cache records a closed project released once it has told the
+// streams, so the project's watch stops at once. Ending the project's
+// topics waits for their fetches, so a stalled fetch must not hold up the
+// cache.
 func TestClosedProjectEndsTopicsApart(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
 	ended := make(chan error, 1)
+	var halted atomic.Bool
 	streams := newProjectStreams(nil, &persisfile.ProjectStoreCache{}, nil)
 	streams.watches["id-infra"] = &projectWatch{
 		project: project.Project{ID: "id-infra", Name: "infra"},
@@ -171,6 +173,7 @@ func TestClosedProjectEndsTopicsApart(t *testing.T) {
 			<-release
 			ended <- err
 		},
+		stop: func() { halted.Store(true) },
 	}
 
 	returned := make(chan struct{})
@@ -183,6 +186,7 @@ func TestClosedProjectEndsTopicsApart(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the change waited for the topics to end")
 	}
+	assert.True(t, halted.Load(), "the watch stops before the change returns")
 	close(release)
 	assert.EqualError(t, <-ended, `project "infra" not found`)
 }
