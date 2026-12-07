@@ -1817,13 +1817,18 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 
-// newAppStream watches the default project's state where its stores keep it.
+// newAppStream watches the default project's state where its stores keep it,
+// and, while projects are on, the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	return sse.NewAppStreamService(sse.AppStreamConfig{Paths: cfg.Paths, Project: paths})
+	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
+	if cfg.ProjectsEnabled {
+		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
+	}
+	return sse.NewAppStreamService(streamCfg)
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {

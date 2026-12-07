@@ -821,6 +821,9 @@ type AppStreamConfig struct {
 	// Project holds the directories of the project whose scheduler state,
 	// queue, and suspend flags the stream watches.
 	Project config.ProjectPaths
+	// SharedQueueDir, when set, holds the queues that every project shares,
+	// which the stream watches as it watches the project's queue.
+	SharedQueueDir string
 }
 
 func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
@@ -933,6 +936,7 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 	service.watchers = append(service.watchers,
 		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, ownsDirs, service.handleWikiPageEvent, service.publishReset),
 		newOneLevelDirectoryWatcher(service.mux, cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
+		newOneLevelDirectoryWatcher(service.mux, cfg.SharedQueueDir, false, service.handleQueueEvent, service.publishReset),
 	)
 	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
@@ -1068,7 +1072,9 @@ func (s *AppStreamService) handleSchedulerStateEvent(_, relPath string, op fsnot
 
 func (s *AppStreamService) handleQueueEvent(_, relPath string, op fsnotify.Op) {
 	base := filepath.Base(relPath)
-	if !strings.HasPrefix(base, "item_") || filepath.Ext(base) != ".json" {
+	// An item waits in its queue. An admitted record holds a slot of a
+	// queue that every project shares.
+	if !strings.HasPrefix(base, "item_") && !strings.HasPrefix(base, "admitted_") || filepath.Ext(base) != ".json" {
 		return
 	}
 	// The queue's directory holds its name escaped as a record ID segment.

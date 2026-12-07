@@ -50,6 +50,28 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	}
 }
 
+// A slot taken in a queue that every project shares refreshes the queues.
+func TestSharedQueueEvent(t *testing.T) {
+	t.Parallel()
+	queueDir := filepath.Join(t.TempDir(), "queues", "shared")
+	require.NoError(t, os.MkdirAll(queueDir, 0o750))
+	service, err := NewAppStreamService(AppStreamConfig{SharedQueueDir: filepath.Dir(queueDir)})
+	require.NoError(t, err)
+	t.Cleanup(service.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events, unsubscribe := service.Subscribe(ctx)
+	defer unsubscribe()
+	require.NoError(t, os.WriteFile(filepath.Join(queueDir, "admitted_0a1b.json"), []byte("{}"), 0o600))
+	select {
+	case event := <-events:
+		assert.Equal(t, AppEventTypeQueue, event.Type)
+		assert.Equal(t, "shared", event.QueueName)
+	case <-ctx.Done():
+		t.Fatal("a slot taken in a shared queue did not refresh the queues")
+	}
+}
+
 // Every DAG inherits the global and its workspace base config, so a write to
 // either has to refresh the DAGs.
 func TestBaseConfigEvent(t *testing.T) {
