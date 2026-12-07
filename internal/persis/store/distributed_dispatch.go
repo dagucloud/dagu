@@ -28,7 +28,7 @@ import (
 
 const (
 	dispatchTaskStoreVersion      = 1
-	defaultDispatchReservationTTL = dispatch.DefaultReservationTTL
+	defaultDispatchReservationTTL = 90 * time.Second
 	minDispatchCleanupInterval    = 100 * time.Millisecond
 	maxDispatchCleanupInterval    = time.Second
 
