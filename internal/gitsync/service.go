@@ -699,6 +699,9 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
 	_ = s.scanLocalItems(state)
+	// The files of the path are synced now, so writes there are safe. The
+	// inventories come after, and one that fails to import does not hold
+	// up writes until it is fixed.
 	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
