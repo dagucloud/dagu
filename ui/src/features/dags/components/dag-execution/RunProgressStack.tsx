@@ -150,8 +150,6 @@ function RunProgressCard({
     },
     enabled: true,
     pollIntervalMs: 2000,
-    // Cards of one project share its stream; an ended run leaves it.
-    stopWhenDone: true,
   });
 
   React.useEffect(() => {

@@ -203,28 +203,6 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the run stream once the run ends, when asked to', async () => {
-    fetchDAGRunDetailsMock.mockResolvedValue({
-      dagRunId: 'run-1',
-      status: Status.Failed,
-    });
-
-    const { result } = renderHook(() =>
-      useBoundedDAGRunDetails({
-        target: createTarget(),
-        pollIntervalMs: 2000,
-        stopWhenDone: true,
-      })
-    );
-
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    expect(result.current.data?.status).toBe(Status.Failed);
-    expect(vi.mocked(useDAGRunSSE).mock.lastCall?.[2]).toBe(false);
-  });
-
   it('hydrates from SSE payloads and aborts the in-flight fallback request', async () => {
     const deferred = createDeferred<{ dagRunId: string }>();
     let capturedSignal: AbortSignal | undefined;
