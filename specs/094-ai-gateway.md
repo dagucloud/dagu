@@ -35,8 +35,8 @@ Implemented so far:
   states.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
-  release. A worker under a coordinator without the RPC fails such a step
-  with `relay_unavailable` before any request. A child DAG that a worker
+  release. A worker under a coordinator without the RPC fails such a run
+  at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
   `harness.run` step that uses a model connection goes to such a worker

@@ -289,15 +289,16 @@ func TestRemoteConnectionsModelBinding(t *testing.T) {
 }
 
 // A coordinator that names no protocol of a model connection does not relay
-// model requests: the step fails with relay_unavailable before any request,
-// also once admission has kept the binding.
+// model requests: admission fails with relay_unavailable, so no step of the
+// run sends a request, and so does a later read of the binding.
 func TestRemoteConnectionsModelOldCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	conns, _ := newTestConnections(modelBinding())
 
-	require.NoError(t, conns.CheckConnection(ctx, "ops", ir.ConnectionRef{Name: "anthropic-main"}))
-	_, err := conns.Connection(ctx, "anthropic-main")
+	err := conns.CheckConnection(ctx, "ops", ir.ConnectionRef{Name: "anthropic-main"})
+	require.ErrorIs(t, err, &aigateway.Failure{Reason: aigateway.ReasonRelayUnavailable})
+	_, err = conns.Connection(ctx, "anthropic-main")
 	require.ErrorIs(t, err, &aigateway.Failure{Reason: aigateway.ReasonRelayUnavailable})
 	assert.EqualError(t, err, `connection "anthropic-main": relay_unavailable: the coordinator does not relay the model requests of workers; upgrade the coordinator`)
 }

@@ -158,7 +158,9 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 // also comes from. Under a coordinator that cannot check connections, the
 // check is skipped, and a step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
-	_, err := c.call(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: ref.Name, CheckOnly: true})
+	// The binding fails for a model connection that the coordinator does not
+	// relay, so the run ends before a step can use another credential.
+	_, err := c.Connection(ctx, ref.Name)
 	if errors.Is(err, errCoordinatorUpgrade) {
 		logger.Warn(ctx, "Connection is not checked before the run starts", tag.Name(ref.Name), tag.Error(err))
 		return nil
