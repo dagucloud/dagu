@@ -616,6 +616,12 @@ conformance test confirms them.
 - An adapter lists the aliases of its CLI, such as `sonnet` and `opus` for
   `claude`. The editor offers them, and they pass the editor's model
   warning. Dagu passes an alias to the CLI unchanged.
+- An adapter controls the CLI's environment, arguments, and config
+  directory, not the policy that the host's administrator installs for
+  the CLI, such as the managed settings of Claude Code. That policy ranks
+  above everything the adapter sets, so on a host whose policy sets the
+  CLI's base URL or credential, the CLI uses them in place of the relay.
+  Dagu does not detect such a policy.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
   refuses `mcp_servers` there. Such a step fails validation with
