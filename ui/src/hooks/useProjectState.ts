@@ -56,6 +56,8 @@ export function useProjectState({
   const [project, setProject] = React.useState(() =>
     enabled ? initialProject() : ''
   );
+  // The project selected last, for a link to a project the user cannot see.
+  const [stored] = React.useState(() => (enabled ? getStoredProject() : ''));
   const [listing, setListing] = React.useState<Listing | null>(null);
   const [generation, setGeneration] = React.useState(0);
 
@@ -104,10 +106,14 @@ export function useProjectState({
 
   const current = listing?.remoteNode === remoteNode ? listing : null;
   const projects = current?.projects ?? NO_PROJECTS;
-  // Until the list answers, the requests address the project selected last.
-  // Once it does, a project the user cannot see gives way to the first one.
+  // Until the list answers, the requests address the linked or last
+  // selected project. Once it does, a project the user cannot see gives way
+  // to the one selected last, then to the first one.
   const selected =
-    findProject(projects, project)?.name ?? projects[0]?.name ?? project;
+    findProject(projects, project)?.name ??
+    findProject(projects, stored)?.name ??
+    projects[0]?.name ??
+    project;
 
   const selectProject = React.useCallback((name: string) => {
     setProject(name);

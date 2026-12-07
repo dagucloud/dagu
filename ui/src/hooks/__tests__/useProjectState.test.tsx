@@ -94,6 +94,7 @@ describe('useProjectState', () => {
     const { result } = renderState();
 
     await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.project).toBe('infra');
     expect(localStorage.getItem('dagu-selected-project')).toBe('infra');
   });
 
