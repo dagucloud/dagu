@@ -674,7 +674,7 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		return dags, nil
 	}
 	// The base configs apply to every DAG, so they are checked once.
-	baseState := store.refreshBaseConfigState()
+	baseState := store.metadataBaseConfigState()
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -690,7 +690,21 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 
 // GetMetadata retrieves the metadata of a DAG by its name.
 func (store *Store) GetMetadata(ctx context.Context, name string) (*ir.DAG, error) {
-	return store.metadata(ctx, name, store.refreshBaseConfigState())
+	return store.metadata(ctx, name, store.metadataBaseConfigState())
+}
+
+// metadataBaseConfigState returns the state of the base configs for a read
+// of DAG metadata. Until the store first loads its catalog, it leaves the
+// saved index alone: a metadata read does not use the index, and a command
+// that reads one DAG must not discard the index that other processes share.
+func (store *Store) metadataBaseConfigState() string {
+	store.baseConfigMu.Lock()
+	observed := store.baseConfigState != ""
+	store.baseConfigMu.Unlock()
+	if observed {
+		return store.refreshBaseConfigState()
+	}
+	return describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir)
 }
 
 // metadata reads the metadata of a DAG by its name, with the base configs in
