@@ -443,3 +443,40 @@ func TestReconnectReadsNewTopics(t *testing.T) {
 	})
 	assert.Contains(t, string(readTestMessage(t, again).data), `"dag":"report"`)
 }
+
+// The end of a watch that no longer runs closes nothing: a project's topics
+// stay with the watch that serves them now.
+func TestEndOfStoppedWatchKeepsTopics(t *testing.T) {
+	t.Parallel()
+	watches := newScopeWatches()
+	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
+	server := newProjectServer(t, mux)
+	query := url.Values{"project": {"a"}, "topic": {"dag:etl"}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
+	require.NoError(t, err)
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	readTestMessage(t, bufio.NewReader(response.Body))
+	watches.mu.Lock()
+	ended := watches.ends["id-a"]
+	watches.mu.Unlock()
+	cancel()
+	_ = response.Body.Close()
+	require.Eventually(t, func() bool {
+		active, _, _ := watches.state("id-a")
+		return active == 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, reader := openProjectStream(t, server, query)
+	readTestMessage(t, reader)
+	ended(errors.New(`project "a" not found`))
+
+	mux.WakeTopic("id-a", TopicTypeDAG, "etl")
+	frame := readTestFrame(t, reader)
+	for frame.event != "message" {
+		require.NotEqual(t, "topic_error", frame.event, "the stopped watch closed a topic of the running one")
+		frame = readTestFrame(t, reader)
+	}
+}

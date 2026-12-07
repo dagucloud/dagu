@@ -885,6 +885,9 @@ type scopeWatch struct {
 	mu       sync.Mutex
 	watching bool
 	stop     func()
+	// generation counts the starts, so an end tells whether it is of the
+	// watch that runs.
+	generation uint64
 }
 
 // syncScope starts the watch of scope while it has topics, and stops it once
@@ -903,7 +906,9 @@ func (m *Multiplexer) syncScope(scope string) {
 	m.mu.RUnlock()
 	switch {
 	case active && !w.watching:
-		w.stop, w.watching = m.watchScope(scope, func(err error) { m.endScope(scope, err) }), true
+		w.generation++
+		generation := w.generation
+		w.stop, w.watching = m.watchScope(scope, func(err error) { m.endWatch(scope, w, generation, err) }), true
 	case !active && w.watching:
 		w.stopWatch()
 	}
@@ -944,6 +949,26 @@ func (m *Multiplexer) stopScopes() {
 		}
 		w.mu.Unlock()
 	}
+}
+
+// endWatch closes the topics of scope, whose watch of generation ended with
+// err. An end of a watch that no longer runs closes nothing. A topic that
+// joins while the topics close is left with no ended watch: a new watch
+// serves it, or ends it in turn.
+func (m *Multiplexer) endWatch(scope string, w *scopeWatch, generation uint64, err error) {
+	w.mu.Lock()
+	current := w.watching && w.generation == generation
+	w.mu.Unlock()
+	if !current {
+		return
+	}
+	m.endScope(scope, err)
+	w.mu.Lock()
+	if w.watching && w.generation == generation {
+		w.stopWatch()
+	}
+	w.mu.Unlock()
+	m.syncScope(scope)
 }
 
 // endScope closes every topic of scope. Each subscriber gets a topic error
