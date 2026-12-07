@@ -204,7 +204,7 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	// path of the settings that repair the conflict.
 	barrier := &barrierGitSync{excluded: func() ([]string, error) { return syncs.excluded(global) }}
 	syncs.gitSyncService = barrier
-	require.NoError(t, svc.UpdateConfig(t.Context(), &gitsync.Config{
+	require.NoError(t, replaceConfig(t.Context(), svc, gitsync.Config{
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops",
 	}))
 	assert.Contains(t, barrier.seen, "ops")
@@ -234,7 +234,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	require.NoError(t, err)
 	saved := make(chan error, 1)
 	go func() {
-		saved <- projectSyncService{syncs: syncs, project: projects["alpha"]}.UpdateConfig(t.Context(), &gitsync.Config{
+		saved <- replaceConfig(t.Context(), projectSyncService{syncs: syncs, project: projects["alpha"]}, gitsync.Config{
 			Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web/alpha",
 		})
 	}()
@@ -255,6 +255,38 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, err.Error(), "project gamma")
+}
+
+// An update starts from the settings stored, not from those this server
+// read: a token that another server sharing the data directory rotated
+// since is kept when this server changes another field, and this server
+// runs the result.
+func TestProjectSyncsUpdateStored(t *testing.T) {
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "old-token"}}
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{"ops": new(settings)})
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	running, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	store, err := running.stores.GitSyncStore()
+	require.NoError(t, err)
+	rotated := settings
+	rotated.Auth.Token = "new-token"
+	require.NoError(t, store.Save(t.Context(), &rotated))
+
+	saved, err := svc.UpdateConfig(t.Context(), func(cfg *gitsync.Config) error {
+		cfg.PushEnabled = true
+		return nil
+	})
+	require.NoError(t, err)
+	stored, err := store.Get(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "new-token", stored.Auth.Token)
+	assert.True(t, stored.PushEnabled)
+	assert.Equal(t, stored, saved)
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, stored, current)
 }
 
 // barrierGitSync stands for git_sync's service. A save reads its settings
@@ -289,7 +321,7 @@ func TestProjectSyncsSave(t *testing.T) {
 		"git sync is off for project ops: an admin sets its repository and turns it on in the project's git sync settings")
 
 	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
-	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
 	status, err := svc.GetStatus(t.Context())
 	require.NoError(t, err)
 	assert.True(t, status.Enabled)
@@ -304,14 +336,14 @@ func TestProjectSyncsSave(t *testing.T) {
 	require.NoError(t, os.WriteFile(dagFile, []byte("steps: []\n"), 0o600))
 	require.NoError(t, os.MkdirAll(clone, 0o750))
 	settings.Path = "ops/dags"
-	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
 	assert.DirExists(t, clone)
 	settings.Branch = "release"
-	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
 	assert.NoDirExists(t, clone)
 	assert.FileExists(t, dagFile)
 
-	err = svc.UpdateConfig(t.Context(), &gitsync.Config{
+	err = replaceConfig(t.Context(), svc, gitsync.Config{
 		Enabled: true, Repository: "https://EXAMPLE.com/acme/dags", Branch: "main", Path: "web/ops",
 	})
 	var validation *gitsync.ValidationError
@@ -325,7 +357,7 @@ func TestProjectSyncsSave(t *testing.T) {
 	assert.Equal(t, "release", stored.Branch)
 
 	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
-	err = svc.UpdateConfig(t.Context(), &gitsync.Config{
+	err = replaceConfig(t.Context(), svc, gitsync.Config{
 		Enabled: true, Repository: "https://ci:s3cret@example.com/acme/dags.git", Branch: "main", Path: "ops/dags",
 	})
 	require.ErrorAs(t, err, &validation)
@@ -351,7 +383,7 @@ func TestProjectSyncsSaveFailure(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(clones, 0o750) })
 
 	settings.Branch = "release"
-	err = svc.UpdateConfig(t.Context(), new(settings))
+	err = replaceConfig(t.Context(), svc, settings)
 	require.ErrorContains(t, err, "the settings did not change")
 	current, err := svc.GetConfig(t.Context())
 	require.NoError(t, err)
@@ -364,12 +396,12 @@ func TestProjectSyncsSaveFailure(t *testing.T) {
 	assert.Equal(t, "main", status.Branch, "the sync runs with the settings it had")
 
 	require.NoError(t, os.Chmod(clones, 0o750))
-	require.NoError(t, svc.UpdateConfig(t.Context(), new(settings)))
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
 	assert.NoDirExists(t, filepath.Join(clones, "repo"))
 
 	running.stop()
 	settings.Path = "ops/dags"
-	err = svc.UpdateConfig(t.Context(), new(settings))
+	err = replaceConfig(t.Context(), svc, settings)
 	requireAPIError(t, err, http.StatusServiceUnavailable,
 		"the git sync settings of project ops have not been read yet; retry in a few seconds, and see the server log if this persists")
 	stored, err = syncs.read(running.stores)
@@ -387,7 +419,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	global := gitsync.NewService(&gitsync.Config{}, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
 	checked := checkedGitSync{Service: global, projects: syncs}
 
-	err := checked.UpdateConfig(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, err.Error(), "project ops")
@@ -395,7 +427,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, current.Enabled)
 
-	require.NoError(t, checked.UpdateConfig(t.Context(), &gitsync.Config{
+	require.NoError(t, replaceConfig(t.Context(), checked, gitsync.Config{
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "dags",
 	}))
 	current, err = global.GetConfig(t.Context())
@@ -406,6 +438,15 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 // testSyncRepo is a repository the tests never reach: their settings start
 // no pull.
 const testSyncRepo = "https://example.com/acme/dags.git"
+
+// replaceConfig saves cfg as the settings of svc, whatever they were.
+func replaceConfig(ctx context.Context, svc apiv1.SyncService, cfg gitsync.Config) error {
+	_, err := svc.UpdateConfig(ctx, func(current *gitsync.Config) error {
+		*current = cfg
+		return nil
+	})
+	return err
+}
 
 // startProjectSyncs runs the git syncs of an install with cfg's git_sync
 // and a project of each name in settings, which has those git sync

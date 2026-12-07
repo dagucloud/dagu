@@ -534,14 +534,16 @@ func (p *projectSyncs) settingsOf(proj project.Project) *gitsync.Config {
 	return &gitsync.Config{}
 }
 
-// save makes settings the git sync settings of proj and applies them on
-// this server: it stops the project's sync, once the API calls in flight
-// have ended, and starts it again with settings. A change of repository or
-// branch removes the project's clone, which the next pull makes again from
-// the new source; the sync state and the DAG files stay, so a local edit
-// not yet published is kept. Settings that conflict with git_sync's or
-// another project's are refused, and a save that fails changes nothing.
-func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings *gitsync.Config) error {
+// save applies update to the stored git sync settings of proj, read afresh
+// so that what another server saved is kept, saves the result, and applies
+// it on this server, returning it: it stops the project's sync, once the
+// API calls in flight have ended, and starts it again with the result. A
+// change of repository or branch removes the project's clone, which the
+// next pull makes again from the new source; the sync state and the DAG
+// files stay, so a local edit not yet published is kept. Settings that
+// conflict with git_sync's or another project's are refused, and a save
+// that fails changes nothing.
+func (p *projectSyncs) save(ctx context.Context, proj project.Project, update func(*gitsync.Config) error) (*gitsync.Config, error) {
 	p.saves.Lock()
 	defer p.saves.Unlock()
 
@@ -556,17 +558,14 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	}
 	p.mu.Unlock()
 	if !open {
-		return errSyncUnready(proj)
+		return nil, errSyncUnready(proj)
 	}
 	if !known {
-		return errSettingsNotKnown
-	}
-	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
-		return err
+		return nil, errSettingsNotKnown
 	}
 	store, err := running.stores.GitSyncStore()
 	if err != nil {
-		return fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
+		return nil, fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
 	}
 
 	// The release of the project's stores, before a delete removes its
@@ -574,8 +573,36 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	running.ops.Lock()
 	defer running.ops.Unlock()
 	if running.stopped {
-		return errSyncUnready(proj)
+		return nil, errSyncUnready(proj)
 	}
+	// Servers sharing the data directory take turns from the read of the
+	// stored settings to their save, so of two saves at once the later one
+	// starts from the earlier one's result.
+	lock, err := p.lockSettings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+	}
+	unlock := sync.OnceFunc(func() { _ = lock.Unlock() })
+	defer unlock()
+	settings, err := store.Get(ctx)
+	if settings == nil {
+		if err != nil {
+			return nil, fmt.Errorf("the settings did not change: read the git sync settings of project %s: %w", proj.Name, err)
+		}
+		settings = &gitsync.Config{}
+	}
+	// A credential that does not decrypt is left empty, for update to set
+	// it again.
+	if err := update(settings); err != nil {
+		return nil, err
+	}
+	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
+		return nil, err
+	}
+	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
+		return nil, err
+	}
+
 	undecryptable := errors.Is(running.err, errUndecryptable)
 	running.halt()
 	// A clone fetches only the branch it was made for, and refuses to reach
@@ -591,11 +618,13 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			p.restart(proj, running, previous, undecryptable)
-			return fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
+			return nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
 				proj.Name, err)
 		}
 	}
-	if err := p.saveShared(ctx, proj, settings, store.Save); err != nil {
+	err = store.Save(ctx, settings)
+	unlock()
+	if err != nil {
 		if setAside {
 			if renameErr := fileutil.Rename(aside, clone); renameErr != nil {
 				// The next pull clones the repository again.
@@ -604,7 +633,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 			}
 		}
 		p.restart(proj, running, previous, undecryptable)
-		return err
+		return nil, err
 	}
 	if setAside {
 		if err := fileutil.RemoveAll(aside); err != nil {
@@ -631,29 +660,13 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, settings 
 	if p.onSave != nil {
 		p.onSave(proj)
 	}
-	return nil
+	saved := *settings
+	return &saved, nil
 }
 
 // settingsLockFile is the file in the data directory that servers sharing
-// it lock while one checks and saves a project's git sync settings.
+// it lock while one reads, checks, and saves a project's git sync settings.
 const settingsLockFile = "project-git-sync.lock"
-
-// saveShared saves settings, the git sync settings of proj, with save
-// unless they conflict with another project's stored settings. Servers
-// sharing the data directory take turns, so of two saves at once the later
-// one checks against the earlier.
-func (p *projectSyncs) saveShared(ctx context.Context, proj project.Project, settings *gitsync.Config,
-	save func(context.Context, *gitsync.Config) error) error {
-	lock, err := p.lockSettings(ctx)
-	if err != nil {
-		return fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
-	}
-	defer func() { _ = lock.Unlock() }()
-	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
-		return err
-	}
-	return save(ctx, settings)
-}
 
 // lockSettings waits, until ctx ends, for the lock of settingsLockFile.
 func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, error) {

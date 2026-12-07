@@ -34,7 +34,10 @@ type SyncService interface {
 	GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error)
 	GetSyncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
 	GetConfig(ctx context.Context) (*gitsync.Config, error)
-	UpdateConfig(ctx context.Context, cfg *gitsync.Config) error
+	// UpdateConfig applies update to the current settings and saves the
+	// result, which it returns. When update returns an error, nothing is
+	// saved.
+	UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error)
 	TestConnection(ctx context.Context) (*gitsync.ConnectionResult, error)
 }
 
@@ -363,22 +366,18 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 
 	syncConfigUpdates.Lock()
 	defer syncConfigUpdates.Unlock()
-	cfg, err := a.syncService.GetConfig(ctx)
-	if err != nil {
-		return nil, internalError(err)
-	}
-
-	applyConfigUpdates(cfg, req.Body)
-
-	if cfg.Enabled && !cfg.IsValid() {
-		return nil, &Error{
-			Code:       api.ErrorCodeBadRequest,
-			Message:    "Git sync configuration is incomplete - repository and branch are required",
-			HTTPStatus: http.StatusBadRequest,
+	cfg, err := a.syncService.UpdateConfig(ctx, func(cfg *gitsync.Config) error {
+		applyConfigUpdates(cfg, req.Body)
+		if cfg.Enabled && !cfg.IsValid() {
+			return &Error{
+				Code:       api.ErrorCodeBadRequest,
+				Message:    "Git sync configuration is incomplete - repository and branch are required",
+				HTTPStatus: http.StatusBadRequest,
+			}
 		}
-	}
-
-	if err := a.syncService.UpdateConfig(ctx, cfg); err != nil {
+		return nil
+	})
+	if err != nil {
 		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
 			return nil, &Error{
 				Code:       api.ErrorCodeBadRequest,

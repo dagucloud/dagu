@@ -1048,6 +1048,9 @@ Rules:
   each credential is set and never return its value.
 - The server that saves a project's settings applies them at once, with
   no restart. Another server applies them at its next start.
+  An update changes only the fields it gives, on the settings as stored,
+  so what another server sharing the data directory saved, such as a new
+  token, is kept.
   A change of repository or branch removes the project's clone, which the
   next pull makes again. The project's DAG files and sync state stay.
   A save that fails keeps the clone.

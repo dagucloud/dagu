@@ -111,7 +111,13 @@ func (m *mockSyncService) GetSyncItemDiff(ctx context.Context, itemID string) (*
 
 func (m *mockSyncService) GetConfig(_ context.Context) (*gitsync.Config, error) { return nil, nil }
 
-func (m *mockSyncService) UpdateConfig(_ context.Context, _ *gitsync.Config) error { return nil }
+func (m *mockSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+	cfg := &gitsync.Config{}
+	if err := update(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
 
 func (m *mockSyncService) TestConnection(_ context.Context) (*gitsync.ConnectionResult, error) {
 	return nil, nil
@@ -1042,9 +1048,13 @@ func (s *configSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 	return &cfg, nil
 }
 
-func (s *configSyncService) UpdateConfig(_ context.Context, cfg *gitsync.Config) error {
-	s.cfg = *cfg
-	return nil
+func (s *configSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+	cfg := s.cfg
+	if err := update(&cfg); err != nil {
+		return nil, err
+	}
+	s.cfg = cfg
+	return &cfg, nil
 }
 
 // git_sync's repository URL may carry a token. Responses show the URL

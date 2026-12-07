@@ -110,23 +110,29 @@ func (s projectSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 	return s.syncs.settingsOf(s.project), nil
 }
 
-// UpdateConfig saves cfg as the project's git sync settings and applies
-// them at once. A project's credentials are kept in its settings, so its
-// SSH key is the key itself, never a file on the server.
-func (s projectSyncService) UpdateConfig(ctx context.Context, cfg *gitsync.Config) error {
-	if cfg.Auth.SSHKeyPath != "" {
-		return &gitsync.ValidationError{Field: "auth.sshKeyPath",
-			Message: "a project's git sync takes its SSH key as auth.sshKey, kept encrypted with its settings; only git_sync in config.yaml reads a key file on the server"}
-	}
-	if cfg.Enabled {
-		switch {
-		case cfg.Auth.Type == gitsync.AuthTypeToken && cfg.Auth.Token == "":
-			return &gitsync.ValidationError{Field: "auth.token", Message: "token authentication needs a token: give auth.token"}
-		case cfg.Auth.Type == gitsync.AuthTypeSSH && cfg.Auth.SSHKey == "":
-			return &gitsync.ValidationError{Field: "auth.sshKey", Message: "SSH authentication needs a key: give auth.sshKey, the private key in PEM form"}
+// UpdateConfig applies update to the project's stored git sync settings,
+// saves the result, and applies it at once. A project's credentials are
+// kept in its settings, so its SSH key is the key itself, never a file on
+// the server.
+func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+	return s.syncs.save(ctx, s.project, func(cfg *gitsync.Config) error {
+		if err := update(cfg); err != nil {
+			return err
 		}
-	}
-	return s.syncs.save(ctx, s.project, cfg)
+		if cfg.Auth.SSHKeyPath != "" {
+			return &gitsync.ValidationError{Field: "auth.sshKeyPath",
+				Message: "a project's git sync takes its SSH key as auth.sshKey, kept encrypted with its settings; only git_sync in config.yaml reads a key file on the server"}
+		}
+		if cfg.Enabled {
+			switch {
+			case cfg.Auth.Type == gitsync.AuthTypeToken && cfg.Auth.Token == "":
+				return &gitsync.ValidationError{Field: "auth.token", Message: "token authentication needs a token: give auth.token"}
+			case cfg.Auth.Type == gitsync.AuthTypeSSH && cfg.Auth.SSHKey == "":
+				return &gitsync.ValidationError{Field: "auth.sshKey", Message: "SSH authentication needs a key: give auth.sshKey, the private key in PEM form"}
+			}
+		}
+		return nil
+	})
 }
 
 // TestConnection tests the project's repository with its settings, also
@@ -207,6 +213,35 @@ type checkedGitSync struct {
 	projects *projectSyncs
 }
 
-func (g checkedGitSync) UpdateConfig(ctx context.Context, cfg *gitsync.Config) error {
-	return g.projects.updateGitSync(ctx, g.Service, cfg)
+func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+	return updateGitSyncConfig(ctx, g.Service, update, func(ctx context.Context, cfg *gitsync.Config) error {
+		return g.projects.updateGitSync(ctx, g.Service, cfg)
+	})
+}
+
+// gitSyncAPI is git_sync's service as the API takes it while projects are
+// off.
+type gitSyncAPI struct {
+	gitsync.Service
+}
+
+func (g gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+	return updateGitSyncConfig(ctx, g.Service, update, g.Service.UpdateConfig)
+}
+
+// updateGitSyncConfig applies update to the settings of svc, git_sync's
+// service, and saves the result with save.
+func updateGitSyncConfig(ctx context.Context, svc gitsync.Service, update func(*gitsync.Config) error,
+	save func(context.Context, *gitsync.Config) error) (*gitsync.Config, error) {
+	cfg, err := svc.GetConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := update(cfg); err != nil {
+		return nil, err
+	}
+	if err := save(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }

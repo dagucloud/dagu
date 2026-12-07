@@ -562,7 +562,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
 		projectGitSyncs.gitSyncService = syncSvc
 	case syncSvc != nil:
-		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
+		apiOpts = append(apiOpts, apiv1.WithSyncService(gitSyncAPI{Service: syncSvc}))
 	}
 
 	if stores.BaseConfig != nil {
