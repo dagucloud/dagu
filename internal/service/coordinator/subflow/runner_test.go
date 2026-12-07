@@ -5,6 +5,7 @@ package subflow_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -474,6 +475,29 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 	}
 }
 
+// A coordinator that stops answering, as while it restarts, leaves the
+// child's outcome unknown, so the parent keeps waiting for the child however
+// long the outage lasts.
+func TestRunnerRunWaitsOutCoordinatorOutage(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &outageDispatcher{
+		mockDispatcher: &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+			{Found: false},
+			{Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}},
+		}},
+		outagePolls: 20,
+	}
+	result, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ir.Succeeded, result.Status)
+	assert.Zero(t, dispatcher.outagePolls)
+}
+
 func TestRunnerRunPreservesDAGBaseConfigWithWorkspace(t *testing.T) {
 	t.Parallel()
 
@@ -869,4 +893,24 @@ func (m *mockDispatcher) GetDAGRunStatus(
 func (m *mockDispatcher) RequestCancel(_ context.Context, name, id string, root *ir.DAGRunRef) error {
 	m.cancels = append(m.cancels, cancelRequest{name: name, id: id, root: root})
 	return nil
+}
+
+// outageDispatcher fails outagePolls status lookups after the child's
+// dispatch with the coordinator unavailable, then lets mockDispatcher answer.
+type outageDispatcher struct {
+	*mockDispatcher
+	outagePolls int
+}
+
+func (d *outageDispatcher) GetDAGRunStatus(
+	ctx context.Context,
+	name string,
+	id string,
+	root *ir.DAGRunRef,
+) (*dispatch.DAGRunStatusResult, error) {
+	if len(d.dispatches) > 0 && d.outagePolls > 0 {
+		d.outagePolls--
+		return nil, fmt.Errorf("health check failed: %w", dispatch.ErrCoordinatorUnavailable)
+	}
+	return d.mockDispatcher.GetDAGRunStatus(ctx, name, id, root)
 }
