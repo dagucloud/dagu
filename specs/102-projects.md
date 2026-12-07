@@ -604,6 +604,10 @@ Rules:
 - A project's file changes and run events wake only that project's topics.
   The server watches a project's files and reads its run events only
   while a stream has a topic of it.
+- The run events of the time no stream had a topic of a project are never
+  read. When a stream watches the project again, its change feed starts
+  again with a `since` after every row a list read before, so the list
+  reads each row once more.
 
 #### Webhooks
 

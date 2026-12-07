@@ -115,16 +115,18 @@ func (w runWakes) wakeOrLimit(service bool, fire func()) {
 // called for each batch of events, so it must not wait on such a build.
 type ServiceDAGNames func() ([]string, bool)
 
-// DAGRunsChanged is told, after each read of DAG-run events, the snapshots of
-// the root runs whose state changed in them, in event order, possibly none. It
-// hears of a change before the topics that show the run wake.
+// DAGRunsChanged is told, once the cursor of the DAG-run events starts and
+// after each read of them, the snapshots of the root runs whose state changed
+// in them, in event order, possibly none. It hears of a change before the
+// topics that show the run wake.
 type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot)
 
 // StartDAGRunEventInvalidation wakes the topics of scope that show the runs
 // of new DAG-run events in service. The empty scope holds the default
 // project's topics. serviceDAGs tells which events concern a service DAG;
 // when it is nil or does not know them, every event counts as one that may.
-// changed, when set, is told the DAGs whose runs changed after each read.
+// changed, when set, is told no changes once the cursor starts, and the DAGs
+// whose runs changed after each read.
 // connectionsChanged, when set, is told of connection events before the
 // connection attention topic wakes.
 func StartDAGRunEventInvalidation(
@@ -156,6 +158,16 @@ func StartDAGRunEventInvalidation(
 	// topic that the start serves read its first snapshot still wakes it.
 	cursor, headErr := service.NotificationHeadCursor(ctx)
 	bootstrapped := headErr == nil
+	// changed learns at once that the events are followed from the cursor,
+	// so its change feed starts there rather than at the first read.
+	started := func() {
+		if changed != nil {
+			changed(nil)
+		}
+	}
+	if bootstrapped {
+		started()
+	}
 	go func() {
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
@@ -171,6 +183,7 @@ func StartDAGRunEventInvalidation(
 				} else {
 					cursor = head
 					bootstrapped = true
+					started()
 				}
 			}
 

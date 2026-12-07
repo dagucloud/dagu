@@ -5,17 +5,20 @@ package api_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,8 +45,14 @@ type sseControl struct {
 // returns its control event and the frames that follow it.
 func openStream(t *testing.T, server test.Server, token string, query url.Values) (sseControl, <-chan sseFrame) {
 	t.Helper()
+	return openStreamUntil(t.Context(), t, server, token, query)
+}
+
+// openStreamUntil is openStream for a stream that closes when ctx ends.
+func openStreamUntil(ctx context.Context, t *testing.T, server test.Server, token string, query url.Values) (sseControl, <-chan sseFrame) {
+	t.Helper()
 	endpoint := fmt.Sprintf("http://%s:%d/api/v1/events/stream?%s", server.Config.Server.Host, server.Config.Server.Port, query.Encode())
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+token)
 	// A compressed response would hold events back in the compressor.
@@ -202,4 +211,52 @@ func TestProjectParam_SSEProjectDeleteEndsTopics(t *testing.T) {
 	assert.Equal(t, "dag:etl", topicErr.Topic)
 	assert.Equal(t, "invalid_project", topicErr.Code)
 	assert.Equal(t, `project "payments" not found`, topicErr.Message)
+}
+
+// A list reads its rows again when a stream watches a project again: the
+// run events of the time no stream watched it are never read, so the change
+// feed starts again and the activity kept before is dropped.
+func TestProjectParam_SSERereadsRunsMissedUnwatched(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
+
+	watching, unwatch := context.WithCancel(t.Context())
+	_, frames := openStreamUntil(watching, t, server, token, streamQuery("infra", "dagrunchanges:all", "daghistory:report"))
+	// The history wakes only once the server read the run's events.
+	report := startProjectRun(t, server, token, "infra", "report", succeeded)
+	nextFrame(t, frames, topicMessage("daghistory:report", report.DagRunId))
+	listed := projectActivity(t, server, token, "infra", "etl")
+	require.Len(t, listed.Dags, 1)
+	assert.Empty(t, activityRunIDs(&listed.Dags[0].Activity))
+	unwatch()
+
+	missed := startProjectRun(t, server, token, "infra", "etl", succeeded)
+
+	_, frames = openStream(t, server, token, streamQuery("infra", "dagrunchanges:all"))
+	frame := nextFrame(t, frames, topicMessage("dagrunchanges:all", "since"))
+	var message struct {
+		Payload api.DAGRunChanges `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &message))
+	feed := message.Payload
+	// The rule a list follows to read a row again.
+	reread := !feed.Since.Before(listed.ReadAt) || slices.ContainsFunc(feed.Changes, func(change api.DAGRunChange) bool {
+		return change.FileName == "etl" && !change.ChangedAt.Before(listed.ReadAt)
+	})
+	assert.True(t, reread, "the feed since %s tells the list read at %s that etl did not change", feed.Since, listed.ReadAt)
+
+	current := projectActivity(t, server, token, "infra", "etl")
+	require.Len(t, current.Dags, 1)
+	assert.Contains(t, activityRunIDs(&current.Dags[0].Activity), missed.DagRunId)
+}
+
+// projectActivity reads the activity over the last hour of the DAG of
+// fileName in the project.
+func projectActivity(t *testing.T, server test.Server, token, projectName, fileName string) api.DAGListActivityPage {
+	t.Helper()
+	var page api.DAGListActivityPage
+	server.Client().Get("/api/v1/dag-list-activity?project="+projectName+"&"+activityQuery("3600", fileName)).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &page)
+	return page
 }

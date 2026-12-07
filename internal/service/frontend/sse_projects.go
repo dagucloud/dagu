@@ -285,12 +285,14 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 			}
 		})
 	}
+	stopRunEvents := func() {}
 	if srv.eventService != nil {
-		p.startRunEventWakes(ctx, proj, stores)
+		stopRunEvents = p.startRunEventWakes(ctx, proj, stores)
 	}
 	return func() {
 		cancel()
 		wg.Wait()
+		stopRunEvents()
 		forget()
 	}
 }
@@ -348,20 +350,51 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	return stream
 }
 
-// startRunEventWakes wakes the topics of proj that its run events reach
-// until ctx ends.
-func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) {
+// startRunEventWakes wakes the topics of proj that its run events reach, and
+// tells the project's API of the runs they change, until ctx ends. The
+// returned stop, called once ctx ended, tells the API that the events are no
+// longer read: the next watch reads only the events after its start.
+func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (stop func()) {
 	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
-		return
+		return func() {}
 	}
 	var changed sse.DAGRunsChanged
+	stop = func() {}
 	if api, ok := p.srv.projectAPIs.get(proj); ok {
-		changed = api.DAGRunsChanged
+		feed := &runEventFeed{api: api}
+		changed, stop = feed.changed, feed.stop
 	}
 	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
 		stores.DAGRepository.SavedServiceDAGNames, changed, nil, slog.Default(), time.Second)
+	return stop
+}
+
+// runEventFeed passes the runs that a project's run events change to the
+// project's API until it stops.
+type runEventFeed struct {
+	api *apiv1.API
+
+	mu      sync.Mutex
+	stopped bool
+}
+
+func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.stopped {
+		f.api.DAGRunsChanged(changes)
+	}
+}
+
+// stop tells the API that the events are no longer read. A read that ends
+// after it reaches the API no more.
+func (f *runEventFeed) stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	f.api.ForgetRunEvents()
 }
 
 // changed ends the topics of each watched project whose stores the cache no
