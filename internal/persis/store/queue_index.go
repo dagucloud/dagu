@@ -625,9 +625,10 @@ func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, p
 
 // attributeQueueIndexItemsLocked records in the named queue's index the
 // runs and projects of items, by item ID, whose projects it did not know.
-// A failure leaves them for a later read to learn again.
+// It tries once: a failure, or a write of another that came first, leaves
+// them for a later read to learn again.
 func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]projectRun) {
-	_ = s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
+	_ = s.mutateQueueIndexOnceLocked(ctx, name, func(idx *queueReadIndex) bool {
 		changed := false
 		for itemID, owner := range owners {
 			if idx.attribute(itemID, owner.project, owner.dagRun) {
@@ -661,32 +662,43 @@ func (s *QueueStore) mutateQueueIndexLocked(
 	mutate func(*queueReadIndex) bool,
 ) error {
 	return retryConflict(ctx, func(ctx context.Context) error {
-		version, versioned := s.queueIndexVersionLocked(ctx, name)
-		current, err := s.col.Get(ctx, queueIndexRecordID(name))
-		missing := errors.Is(err, persis.ErrNotFound)
-		if missing {
-			current = nil
-		} else if errors.Is(err, persis.ErrCorrupt) {
-			_, retryErr := removeCorruptRecordForRetry(ctx, s.col, queueIndexRecordID(name), err)
-			return retryErr
-		} else if err != nil {
+		return s.mutateQueueIndexOnceLocked(ctx, name, mutate)
+	})
+}
+
+// mutateQueueIndexOnceLocked applies mutate to the named queue's index and
+// writes it once, returning [persis.ErrConflict] when another write came
+// first.
+func (s *QueueStore) mutateQueueIndexOnceLocked(
+	ctx context.Context,
+	name string,
+	mutate func(*queueReadIndex) bool,
+) error {
+	version, versioned := s.queueIndexVersionLocked(ctx, name)
+	current, err := s.col.Get(ctx, queueIndexRecordID(name))
+	missing := errors.Is(err, persis.ErrNotFound)
+	if missing {
+		current = nil
+	} else if errors.Is(err, persis.ErrCorrupt) {
+		_, retryErr := removeCorruptRecordForRetry(ctx, s.col, queueIndexRecordID(name), err)
+		return retryErr
+	} else if err != nil {
+		return err
+	}
+
+	idx, valid := s.queueIndexFromRecord(current)
+	if !valid {
+		idx, err = s.buildQueueIndexLocked(ctx, name)
+		if err != nil {
 			return err
 		}
-
-		idx, valid := s.queueIndexFromRecord(current)
-		if !valid {
-			idx, err = s.buildQueueIndexLocked(ctx, name)
-			if err != nil {
-				return err
-			}
-		}
-		changed := mutate(idx)
-		if !missing && valid && !changed {
-			s.cacheQueueIndexLocked(name, idx, version, versioned)
-			return nil
-		}
-		return s.saveQueueIndexLocked(ctx, name, current, idx)
-	})
+	}
+	changed := mutate(idx)
+	if !missing && valid && !changed {
+		s.cacheQueueIndexLocked(name, idx, version, versioned)
+		return nil
+	}
+	return s.saveQueueIndexLocked(ctx, name, current, idx)
 }
 
 // queueIndexFromRecord decodes the index in rec, and reports false when it

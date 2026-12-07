@@ -248,6 +248,9 @@ type readLog struct {
 	// each record swapped.
 	afterGet  func(*persis.Record)
 	afterSwap func(id string)
+	// contended refuses every swap, as when other writers keep coming
+	// first.
+	contended bool
 }
 
 func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
@@ -267,6 +270,12 @@ func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
 }
 
 func (c *readLog) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
+	c.mu.Lock()
+	contended := c.contended
+	c.mu.Unlock()
+	if contended {
+		return persis.ErrConflict
+	}
 	err := c.Collection.CompareAndSwap(ctx, id, expected, next)
 	c.mu.Lock()
 	afterSwap := c.afterSwap
@@ -536,6 +545,42 @@ func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
 	}
 }
 
+// A page that finds an item gone builds the index again when it names the
+// same items as when the line was read, also once it was read again
+// unchanged, so the index stops naming the item.
+func TestServerQueueReadSharedRebuildsAfterUnchangedReread(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	resumes, ok := f.seen.(queue.RetryAdmissionStore)
+	require.True(t, ok)
+	identity := queue.RetryAdmissionIdentity{ID: "resume", AttemptID: "attempt-2", QueuedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	ensure := func() {
+		_, err := resumes.EnsureRetryAdmission(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen"), identity)
+		require.NoError(t, err)
+	}
+	ensure()
+	items, err := f.server.List(ctx, "shared")
+	require.NoError(t, err)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+
+	// a-seen's item goes and its index entry stays, as a dequeue cut off
+	// between the two writes leaves it. Ensuring the resume again reads
+	// the index again, unchanged.
+	gone := items[0].ID()
+	rec, err := f.col.Collection.Get(ctx, "shared/"+gone)
+	require.NoError(t, err)
+	require.NoError(t, f.col.CompareAndDelete(ctx, rec))
+	ensure()
+
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen", "f-seen", "g-seen"}, runIDs(t, page.Items))
+	index, err := f.col.Collection.Get(ctx, "shared/.queue-index")
+	require.NoError(t, err)
+	assert.NotContains(t, string(index.Data), gone)
+}
+
 // A page that reads the line again, after a run left the queue, keeps the
 // hidden count the line was read with. A slot holder released and queued
 // again since then still holds its slot in the line, so it does not also
@@ -685,6 +730,47 @@ func TestServerQueueReadsRebuiltItemsUnlocked(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, enqueued.Load())
 	assert.Equal(t, 2, line.Hidden(), "c-default and e-other wait")
+}
+
+// A read whose index write keeps losing to other writers returns without
+// it, and a later read learns what it learned again.
+func TestServerQueueReadSharedLeavesContendedIndex(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	writeOlderIndex(t, f)
+	setContended := func(contended bool) {
+		f.col.mu.Lock()
+		defer f.col.mu.Unlock()
+		f.col.contended = contended
+	}
+	// Writers contend once the line reads the items of the rebuilt index.
+	f.col.afterGet = func(rec *persis.Record) {
+		if strings.Contains(rec.ID, "item_") {
+			setContended(true)
+		}
+	}
+	t.Cleanup(func() { setContended(false) })
+	type read struct {
+		hidden int
+		err    error
+	}
+	done := make(chan read, 1)
+	go func() {
+		line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+		if err != nil {
+			done <- read{err: err}
+			return
+		}
+		done <- read{hidden: line.Hidden()}
+	}()
+
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		assert.Equal(t, 2, got.hidden, "c-default and e-other wait")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read waited on an index write that kept losing")
+	}
 }
 
 // An item that cannot be read while the index is built again stays in line,

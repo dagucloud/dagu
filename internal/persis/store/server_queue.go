@@ -340,15 +340,15 @@ func (s *ServerQueueStore) queuedRun(ctx context.Context, recordID string) (ir.D
 }
 
 // refresh reads the line's visible runs again once an item it names has no
-// record: from the queue's index as it is now, or, when that has not
-// changed since, from a rebuilt index, since that one names an item that is
-// gone. The hidden count stays as first read, so it never counts a run
+// record: from the queue's index as it is now, or, when that names the same
+// items as when the line was read, from a rebuilt index, since that one
+// names an item that is gone. The hidden count stays as first read, so it never counts a run
 // released and queued again since as waiting while the admitted runs, read
 // with it, still count it as holding a slot.
 func (l *sharedLine) refresh(ctx context.Context) error {
 	l.refreshed = true
 	idx, err := l.load(ctx, false)
-	if err == nil && idx == l.index {
+	if err == nil && idx.Revision == l.index.Revision {
 		idx, err = l.load(ctx, true)
 	}
 	if err != nil {
