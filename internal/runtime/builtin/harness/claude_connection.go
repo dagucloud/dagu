@@ -30,6 +30,10 @@ const (
 	// claudeConfigDirEnv names the config directory of Claude Code, which
 	// holds its settings, its login, and its state.
 	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
+	// claudeHostRoutingEnv makes Claude Code ignore the provider, endpoint,
+	// and credential variables of its settings files, so no settings file,
+	// managed ones included, routes the CLI past the relay.
+	claudeHostRoutingEnv = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 	// claudeSettingSourcesFlag selects the settings files that Claude Code
 	// loads. Only "user", the empty config directory, is passed, so no
 	// project or local settings file sets a variable or a credential.
@@ -153,13 +157,14 @@ func (e *harnessExecutor) startClaudeConnection(ctx context.Context, name string
 }
 
 // environ returns env with the relay as the CLI's only route and
-// credential, and the attempt's config directory.
+// credential, routing that no settings file overrides, and the attempt's
+// config directory.
 func (c *claudeConnection) environ(env []string) []string {
 	env = slices.DeleteFunc(relayEnvironment(env, c.relay.URL(), c.relay.Secret()), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, claudeConfigDirEnv)
+		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
 	})
-	return append(env, claudeConfigDirEnv+"="+c.configDir)
+	return append(env, claudeConfigDirEnv+"="+c.configDir, claudeHostRoutingEnv+"=1")
 }
 
 // failed returns err of the attempt with the connection and the reason that

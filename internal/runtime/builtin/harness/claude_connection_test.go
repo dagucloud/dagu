@@ -153,7 +153,7 @@ func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, op
 			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
 			"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_OAUTH_TOKEN=oauth", "CLAUDE_CONFIG_DIR=/home/user/.claude",
-			"NO_PROXY=example.org",
+			"NO_PROXY=example.org", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
@@ -251,6 +251,7 @@ func TestClaudeConnection(t *testing.T) {
 	for _, name := range []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN"} {
 		assert.NotContains(t, env, name)
 	}
+	assert.Equal(t, "1", env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"], "no settings file, managed ones included, routes the CLI")
 	assert.Equal(t, "example.org,127.0.0.1,localhost", env["NO_PROXY"])
 	assert.Equal(t, env["NO_PROXY"], env["no_proxy"])
 	configDir := env["CLAUDE_CONFIG_DIR"]
