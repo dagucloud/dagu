@@ -1,0 +1,127 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@/api/v1/schema';
+import type { Project } from '@/lib/project';
+import { useProjectState } from '../useProjectState';
+
+const clientGET = vi.hoisted(() => vi.fn());
+// The app's client is stable across renders.
+const client = vi.hoisted(() => ({ GET: clientGET }));
+
+vi.mock('@/hooks/api', () => ({
+  useClient: () => client,
+}));
+
+function project(name: string, state: Project['state'] = 'active'): Project {
+  return {
+    name,
+    displayName: name.toUpperCase(),
+    createdAt: '2026-01-01T00:00:00Z',
+    state,
+    role: UserRole.viewer,
+  };
+}
+
+function listed(...projects: Project[]) {
+  return { data: { projects }, response: { status: 200 } };
+}
+
+function renderState(enabled = true) {
+  return renderHook(() =>
+    useProjectState({ enabled, remoteNode: 'local', canFetch: true })
+  );
+}
+
+describe('useProjectState', () => {
+  beforeEach(() => {
+    clientGET.mockReset();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('selects the project selected last when the user still sees it', async () => {
+    localStorage.setItem('dagu-selected-project', 'infra');
+    clientGET.mockResolvedValue(
+      listed(project('default'), project('infra'), project('old', 'deleting'))
+    );
+    const { result } = renderState();
+
+    // The requests address it before the list answers too.
+    expect(result.current.project).toBe('infra');
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.project).toBe('infra');
+    expect(result.current.projects.map((item) => item.name)).toEqual([
+      'default',
+      'infra',
+    ]);
+  });
+
+  it('selects the first project when the user cannot see the one selected last', async () => {
+    localStorage.setItem('dagu-selected-project', 'gone');
+    clientGET.mockResolvedValue(listed(project('default'), project('infra')));
+    const { result } = renderState();
+
+    await waitFor(() => expect(result.current.project).toBe('default'));
+  });
+
+  it('selects the project a link names and keeps it', async () => {
+    window.history.replaceState(null, '', '/dags/etl?project=INFRA');
+    clientGET.mockResolvedValue(listed(project('default'), project('infra')));
+    const { result } = renderState();
+
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.project).toBe('infra');
+    expect(localStorage.getItem('dagu-selected-project')).toBe('INFRA');
+  });
+
+  it('keeps a selection for the next page', async () => {
+    clientGET.mockResolvedValue(listed(project('default'), project('infra')));
+    const { result } = renderState();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    act(() => result.current.selectProject('infra'));
+    expect(result.current.project).toBe('infra');
+    expect(localStorage.getItem('dagu-selected-project')).toBe('infra');
+  });
+
+  it('turns projects off for a node that answers that they are off', async () => {
+    clientGET.mockResolvedValue({
+      error: { message: 'not found' },
+      response: { status: 404 },
+    });
+    const { result } = renderState();
+
+    await waitFor(() => expect(result.current.enabled).toBe(false));
+    expect(result.current.project).toBe('');
+  });
+
+  it('reports a list that fails, and reads it again on refresh', async () => {
+    clientGET.mockResolvedValueOnce({
+      error: { message: 'server down' },
+      response: { status: 500 },
+    });
+    const { result } = renderState();
+    await waitFor(() =>
+      expect(result.current.error?.message).toBe('server down')
+    );
+    expect(result.current.enabled).toBe(true);
+
+    clientGET.mockResolvedValue(listed(project('default')));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.projects).toHaveLength(1);
+  });
+
+  it('reads nothing while the server has projects off', () => {
+    const { result } = renderState(false);
+    expect(result.current.enabled).toBe(false);
+    expect(result.current.project).toBe('');
+    expect(clientGET).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,137 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import type { ProjectContextValue } from '@/contexts/ProjectContext';
+import {
+  DEFAULT_PROJECT_NAME,
+  PROJECT_PARAM,
+  findProject,
+  getStoredProject,
+  persistProject,
+  selectableProjects,
+  type Project,
+} from '@/lib/project';
+import { useClient } from './api';
+
+type Listing = {
+  remoteNode: string;
+  enabled: boolean;
+  projects: Project[];
+  error: Error | null;
+};
+
+const NO_PROJECTS: Project[] = [];
+
+type Options = {
+  /** Whether the server that serves the page has projects on. */
+  enabled: boolean;
+  remoteNode: string;
+  /** Whether the user is signed in, so the list can be read. */
+  canFetch: boolean;
+};
+
+/**
+ * The project a link opened the page in, which becomes the selection, or
+ * the one selected last.
+ */
+function initialProject(): string {
+  const linked = new URLSearchParams(window.location.search)
+    .get(PROJECT_PARAM)
+    ?.trim();
+  if (linked) {
+    persistProject(linked);
+    return linked;
+  }
+  return getStoredProject() || DEFAULT_PROJECT_NAME;
+}
+
+/**
+ * Reads the projects the user can see on the selected node and keeps the
+ * selected one. A node that answers that projects are off turns them off
+ * for the page, which then works with workspaces.
+ */
+export function useProjectState({
+  enabled,
+  remoteNode,
+  canFetch,
+}: Options): ProjectContextValue {
+  const client = useClient();
+  const [project, setProject] = React.useState(() =>
+    enabled ? initialProject() : ''
+  );
+  const [listing, setListing] = React.useState<Listing | null>(null);
+  const [generation, setGeneration] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!enabled || !canFetch) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await client.GET('/projects', {
+          params: { query: { remoteNode } },
+        });
+        if (cancelled) return;
+        if (response.response.status === 404) {
+          setListing({ remoteNode, enabled: false, projects: [], error: null });
+          return;
+        }
+        if (response.error || !response.data) {
+          throw new Error(response.error?.message || 'Failed to load projects');
+        }
+        setListing({
+          remoteNode,
+          enabled: true,
+          projects: selectableProjects(response.data.projects),
+          error: null,
+        });
+      } catch (error) {
+        if (cancelled) return;
+        // A failed reload keeps the projects read before for the node.
+        setListing((previous) => ({
+          remoteNode,
+          enabled: true,
+          projects:
+            previous?.remoteNode === remoteNode ? previous.projects : [],
+          error:
+            error instanceof Error
+              ? error
+              : new Error('Failed to load projects'),
+        }));
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [canFetch, client, enabled, generation, remoteNode]);
+
+  const current = listing?.remoteNode === remoteNode ? listing : null;
+  const projects = current?.projects ?? NO_PROJECTS;
+  // Until the list answers, the requests address the project selected last.
+  // Once it does, a project the user cannot see gives way to the first one.
+  const selected =
+    findProject(projects, project)?.name ?? projects[0]?.name ?? project;
+
+  const selectProject = React.useCallback((name: string) => {
+    setProject(name);
+    persistProject(name);
+  }, []);
+  const refresh = React.useCallback(() => {
+    setGeneration((value) => value + 1);
+  }, []);
+
+  const on = enabled && (current?.enabled ?? true);
+  return React.useMemo(
+    () => ({
+      enabled: on,
+      projects,
+      loaded: !!current && !current.error,
+      error: current?.error ?? null,
+      project: on ? selected : '',
+      selectProject,
+      refresh,
+    }),
+    [current, on, projects, refresh, selectProject, selected]
+  );
+}
