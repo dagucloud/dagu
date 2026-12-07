@@ -244,8 +244,10 @@ type readLog struct {
 	mu      sync.Mutex
 	read    []string
 	failing string
-	// afterGet, when set, sees each record read.
-	afterGet func(*persis.Record)
+	// afterGet, when set, sees each record read, and afterSwap the ID of
+	// each record swapped.
+	afterGet  func(*persis.Record)
+	afterSwap func(id string)
 }
 
 func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
@@ -262,6 +264,17 @@ func (c *readLog) Get(ctx context.Context, id string) (*persis.Record, error) {
 		afterGet(rec)
 	}
 	return rec, err
+}
+
+func (c *readLog) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
+	err := c.Collection.CompareAndSwap(ctx, id, expected, next)
+	c.mu.Lock()
+	afterSwap := c.afterSwap
+	c.mu.Unlock()
+	if err == nil && afterSwap != nil {
+		afterSwap(id)
+	}
+	return err
 }
 
 func (c *readLog) reset() []string {
@@ -543,30 +556,49 @@ func TestServerQueueReadSharedPagesPastSlotHolder(t *testing.T) {
 	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
 }
 
-// An index that another process writes while this one reads it is read
-// again on the next read, never kept as the one written.
-func TestServerQueueReadSharedRereadsIndexWrittenDuringRead(t *testing.T) {
+// An index that another process writes while this one reads it, or right
+// after this one wrote it, is read again on the next read, never kept as
+// the one this process read or wrote.
+func TestServerQueueRereadsIndexWrittenElsewhere(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
 	// A store of its own on the same records stands in for another process.
 	writer := store.NewServerQueueStore(f.col.Collection).
 		ForProject("seen", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
-	require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen")))
-	var written atomic.Bool
-	f.col.afterGet = func(rec *persis.Record) {
-		if strings.HasSuffix(rec.ID, ".queue-index") && written.CompareAndSwap(false, true) {
-			require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "h-seen")))
+	enqueueOnce := func(written *atomic.Bool, runID string) {
+		if written.CompareAndSwap(false, true) {
+			require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", runID)))
 		}
 	}
+	readLine := func() []string {
+		line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+		require.NoError(t, err)
+		page, err := line.Page(ctx, "", 10)
+		require.NoError(t, err)
+		return runIDs(t, page.Items)
+	}
 
-	_, err := f.server.ReadShared(ctx, "shared", seenOnly)
-	require.NoError(t, err)
-	require.True(t, written.Load())
-	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
-	require.NoError(t, err)
-	page, err := line.Page(ctx, "", 10)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen", "g-seen", "h-seen"}, runIDs(t, page.Items))
+	require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen")))
+	var duringRead atomic.Bool
+	f.col.afterGet = func(rec *persis.Record) {
+		if strings.HasSuffix(rec.ID, ".queue-index") {
+			enqueueOnce(&duringRead, "h-seen")
+		}
+	}
+	readLine()
+	require.True(t, duringRead.Load())
+	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen", "g-seen", "h-seen"}, readLine())
+
+	f.col.afterGet = nil
+	var afterWrite atomic.Bool
+	f.col.afterSwap = func(id string) {
+		if strings.HasSuffix(id, ".queue-index") {
+			enqueueOnce(&afterWrite, "j-seen")
+		}
+	}
+	require.NoError(t, f.seen.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "i-seen")))
+	require.True(t, afterWrite.Load())
+	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen", "g-seen", "h-seen", "i-seen", "j-seen"}, readLine())
 }
 
 // An index that an older process wrote names no item's project, so the

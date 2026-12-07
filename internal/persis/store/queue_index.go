@@ -374,10 +374,7 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 		return cached, nil
 	}
 
-	// The version is read before the record, so a write by another process
-	// in between leaves the index cached under the older version, which
-	// the next read finds stale.
-	version, versioned, versionErr := s.queueIndexRecordVersion(ctx, name)
+	version, versioned := s.queueIndexVersionLocked(ctx, name)
 	rec, err := s.col.Get(ctx, queueIndexRecordID(name))
 	if errors.Is(err, persis.ErrNotFound) {
 		return s.rebuildQueueIndexLocked(ctx, name)
@@ -390,11 +387,7 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 	if !ok {
 		return s.rebuildQueueIndexLocked(ctx, name)
 	}
-	if versioned && versionErr == nil {
-		s.indices[name] = &queueReadIndexCache{index: loaded, recordVersion: version}
-	} else {
-		delete(s.indices, name)
-	}
+	s.cacheQueueIndexLocked(name, loaded, version, versioned)
 	return loaded, nil
 }
 
@@ -516,7 +509,9 @@ func (s *QueueStore) saveQueueIndexLocked(
 	}); err != nil {
 		return err
 	}
-	s.cacheQueueIndexLocked(ctx, name, idx)
+	// The version after the write may already be another process's, so
+	// the next read loads the index again.
+	delete(s.indices, name)
 	return nil
 }
 
@@ -571,9 +566,19 @@ func (s *QueueStore) cachedQueueIndexLocked(ctx context.Context, name string) (*
 	return cached.index, true, nil
 }
 
-func (s *QueueStore) cacheQueueIndexLocked(ctx context.Context, name string, idx *queueReadIndex) {
+// queueIndexVersionLocked returns the version of the named queue's index
+// record, and false when it cannot be read. It is read before the record
+// that is cached under it, so a write by another process in between leaves
+// the cache under the older version, which the next read finds stale.
+func (s *QueueStore) queueIndexVersionLocked(ctx context.Context, name string) (string, bool) {
 	version, ok, err := s.queueIndexRecordVersion(ctx, name)
-	if !ok || err != nil {
+	return version, ok && err == nil
+}
+
+// cacheQueueIndexLocked keeps idx as the named queue's index at the record
+// version read before it, or nothing when that version could not be read.
+func (s *QueueStore) cacheQueueIndexLocked(name string, idx *queueReadIndex, version string, versioned bool) {
+	if !versioned {
 		delete(s.indices, name)
 		return
 	}
@@ -633,6 +638,7 @@ func (s *QueueStore) mutateQueueIndexLocked(
 	mutate func(*queueReadIndex) bool,
 ) error {
 	return retryConflict(ctx, func(ctx context.Context) error {
+		version, versioned := s.queueIndexVersionLocked(ctx, name)
 		current, err := s.col.Get(ctx, queueIndexRecordID(name))
 		missing := errors.Is(err, persis.ErrNotFound)
 		if missing {
@@ -653,7 +659,7 @@ func (s *QueueStore) mutateQueueIndexLocked(
 		}
 		changed := mutate(idx)
 		if !missing && valid && !changed {
-			s.cacheQueueIndexLocked(ctx, name, idx)
+			s.cacheQueueIndexLocked(name, idx, version, versioned)
 			return nil
 		}
 		return s.saveQueueIndexLocked(ctx, name, current, idx)
