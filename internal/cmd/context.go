@@ -466,10 +466,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	switch cmd.Name() {
 	case "server", "scheduler", "start-all":
 	default:
-		eventService = newEventService(ctx, cfg, projectStores.Paths.EventStoreDir)
-		if eventService != nil && projectStores.Paths.EventStoreDir != settings.Paths.EventStoreDir {
-			connectionEvents = newEventService(ctx, cfg, settings.Paths.EventStoreDir)
-		}
+		eventService, connectionEvents = newRunEventServices(ctx, cfg, projectStores.Paths.EventStoreDir, settings.Paths.EventStoreDir)
 	}
 	if eventService != nil {
 		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
