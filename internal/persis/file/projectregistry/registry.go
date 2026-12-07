@@ -260,6 +260,25 @@ func (r *Registry) endInPlace(ctx context.Context, id string, ended []string) er
 	})
 }
 
+// endUnsettled ends the unsettled-label record of the file at path, as the
+// record stores it.
+func (r *Registry) endUnsettled(ctx context.Context, path string) error {
+	return r.update(ctx, func(entries []entry) ([]entry, bool, error) {
+		i := indexByName(entries, project.DefaultName)
+		if i < 0 {
+			return nil, false, nil
+		}
+		kept := slices.DeleteFunc(slices.Clone(entries[i].unsettled), func(file unsettledFile) bool {
+			return file.path == path
+		})
+		if len(kept) == len(entries[i].unsettled) {
+			return nil, false, nil
+		}
+		entries[i].unsettled = kept
+		return entries, true, nil
+	})
+}
+
 // RecordUnsettled replaces the records of the DAG files that migration found
 // with an unsettled workspace label. Each map holds files, absolute with
 // their symbolic links resolved, with their labels. A file of blocked does

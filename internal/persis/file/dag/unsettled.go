@@ -7,9 +7,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -51,34 +54,61 @@ func (scope *projectScope) unsettledAccess(owner Owner, fallbackOnly func() (boo
 	return unsettledHidden, nil
 }
 
-// unsettledOwner returns the owner of the default project's file at path,
-// with the record migration made of it for an unsettled workspace label. A
-// record applies while the file's first document has a workspace label,
-// and also while the file is absent or does not parse. labelled reports
-// that the caller read such a label, so the file is not read again.
-func (o *Owners) unsettledOwner(ctx context.Context, path string, labelled bool) (Owner, error) {
+// firstLabel is the workspace label of a file's first document, as a
+// caller read it.
+type firstLabel struct {
+	value string
+	state workspace.WorkspaceLabelState
+}
+
+// defaultOwner returns the owner of the default project's file at path. A
+// record that migration made of the file for an unsettled workspace label
+// applies while the file's first document has a workspace label, and also
+// while the file is absent or does not parse; a read that finds no label
+// ends it. Without a record, a label that names a project made from a v2
+// workspace keeps the file from loading. label is the label the caller
+// read, or nil to read it from the file.
+func (o *Owners) defaultOwner(ctx context.Context, path string, label *firstLabel) (Owner, error) {
 	owner := Owner{Project: project.DefaultName}
 	if o.inPlace == nil {
 		return owner, nil
 	}
-	label, hideOnly, err := o.inPlace.UnsettledLabel(ctx, path)
-	if err != nil || label == "" {
+	recorded, hideOnly, err := o.inPlace.UnsettledLabel(ctx, path)
+	if err != nil {
 		return owner, err
 	}
-	if !labelled {
-		dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
-		if err == nil {
-			if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
-				return owner, nil
+	if label == nil {
+		label = readFirstLabel(ctx, path)
+	}
+	switch {
+	case label != nil && label.state == workspace.WorkspaceLabelMissing:
+		if recorded != "" {
+			// The read stays served as unlabelled; the next read that finds
+			// the record tries again.
+			if err := o.inPlace.EndUnsettled(ctx, path); err != nil {
+				logger.Warn(ctx, "Failed to end the record of a DAG file without a workspace label",
+					tag.File(path), tag.Error(err))
 			}
 		}
+	case recorded != "" && hideOnly:
+		owner.hiddenLabel = recorded
+	case recorded != "":
+		owner.UnsettledLabel = recorded
+	case label != nil && label.state == workspace.WorkspaceLabelValid:
+		owner.migratedTo, err = o.inPlace.MigratedProject(ctx, label.value)
 	}
-	if hideOnly {
-		owner.hiddenLabel = label
-	} else {
-		owner.UnsettledLabel = label
+	return owner, err
+}
+
+// readFirstLabel returns the workspace label of the first document of the
+// file at path, or nil when the file is absent or does not parse.
+func readFirstLabel(ctx context.Context, path string) *firstLabel {
+	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	if err != nil {
+		return nil
 	}
-	return owner, nil
+	value, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	return &firstLabel{value: value, state: state}
 }
 
 // fallbackOnly reports whether the role of the caller of ctx in the default
@@ -103,6 +133,9 @@ func (o *Owners) fallbackOnly(ctx context.Context) (bool, error) {
 // load error of a blocking record, or not found for a hidden file. It
 // returns nil otherwise.
 func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, owner Owner) error {
+	if owner.migratedTo != "" {
+		return scope.owners.migratedLabelError(target, owner.migratedTo)
+	}
 	access, err := scope.unsettledAccess(owner, func() (bool, error) { return scope.owners.fallbackOnly(ctx) })
 	switch {
 	case err != nil:
@@ -117,10 +150,10 @@ func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, o
 }
 
 // unsettledError reports a file that does not load until its workspace
-// label is settled. Callers treat it as a DAG they cannot find, as
-// persis.ErrDAGNotFound and os.ErrNotExist, but one that must tell it
-// apart from a missing file matches persis.ErrDAGBlocked: the file exists
-// and stays refused.
+// label is settled: removed, or its file moved into a project. Callers
+// treat it as a DAG they cannot find, as persis.ErrDAGNotFound and
+// os.ErrNotExist, but one that must tell it apart from a missing file
+// matches persis.ErrDAGBlocked: the file exists and stays refused.
 type unsettledError struct {
 	msg string
 }
@@ -140,9 +173,19 @@ func unsettledLoadError(target, label string) error {
 		target, label)}
 }
 
+// migratedLabelError is the error of a default-project file whose
+// workspace label names the project called name, made from a v2 workspace.
+func (o *Owners) migratedLabelError(target, name string) error {
+	return &unsettledError{msg: fmt.Sprintf(
+		"DAG %s does not load: its workspace label names project %q; "+
+			"move the file to %s or remove the workspace label from its first document",
+		target, name, filepath.Join(o.dirs.ProjectsDir, name)+string(filepath.Separator))}
+}
+
 // unsettledFilter leaves out of one listing of a store the files that the
 // caller may not read. It looks up the record of each labelled file by its
-// path alone, and finds the file's owner only for a recorded file. It
+// path alone, and finds the file's owner only for a recorded file or one
+// whose label names a project made from a v2 workspace. It
 // decides once per listing whether the caller is fallback-only.
 type unsettledFilter struct {
 	store *Store
@@ -157,22 +200,37 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	if scope == nil || dag == nil || scope.owners.inPlace == nil {
 		return false, "", nil
 	}
-	// A file that does not build may have lost its labels in the index, so
-	// its record still applies until it builds without a workspace label.
-	if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing &&
-		len(dag.BuildErrors) == 0 {
-		return false, "", nil
+	value, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	if state == workspace.WorkspaceLabelMissing {
+		if len(dag.BuildErrors) == 0 {
+			return false, "", nil
+		}
+		// A file that does not build may have lost its labels in the index,
+		// so its record still applies until it builds without one.
+		state = workspace.WorkspaceLabelInvalid
 	}
 	real, err := resolveExisting(dag.Location)
 	if err != nil {
 		return false, "", err
 	}
-	if label, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real); err != nil || label == "" {
-		return false, "", err
-	}
-	owner, _, err := scope.owners.of(ctx, real, true)
+	recorded, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real)
 	if err != nil {
 		return false, "", err
+	}
+	if recorded == "" {
+		if state != workspace.WorkspaceLabelValid {
+			return false, "", nil
+		}
+		if migrated, err := scope.owners.inPlace.MigratedProject(ctx, value); err != nil || migrated == "" {
+			return false, "", err
+		}
+	}
+	owner, _, err := scope.owners.of(ctx, real, &firstLabel{value: value, state: state})
+	if err != nil {
+		return false, "", err
+	}
+	if owner.migratedTo != "" {
+		return true, scope.owners.migratedLabelError(dag.FileName(), owner.migratedTo).Error(), nil
 	}
 	access, err := scope.unsettledAccess(owner, func() (bool, error) {
 		if f.fallback == nil {

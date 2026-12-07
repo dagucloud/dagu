@@ -57,6 +57,7 @@ func TestDAGFileSourceSnapshotSkipsUnsettled(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, snapshot.exists)
+	assert.True(t, snapshot.blocked)
 	assert.Equal(t, 1, attempts)
 }
 
