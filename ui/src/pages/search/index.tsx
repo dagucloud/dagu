@@ -277,8 +277,9 @@ function CursorSearchFeed<T extends SearchPageResult>({
             // The DAG and Wiki pages open the selected project's items, so
             // the page searches that project alone, on this server and on
             // remote nodes; the default one while projects are off here.
-            // Servers with projects off ignore the parameter.
-            ...(projectRefused ? {} : { project: project || 'default' }),
+            // Servers with projects off ignore the parameter; an older
+            // remote node refuses it and is asked again without it.
+            project: projectRefused ? undefined : project || 'default',
           },
         },
       };

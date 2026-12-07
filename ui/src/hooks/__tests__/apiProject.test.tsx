@@ -84,6 +84,9 @@ describe('project of API requests', () => {
     expect(await queryInit(projects(true), '/projects', list)).toBe(list);
     const named = { params: { query: { project: 'infra' } } };
     expect(await queryInit(projects(true), '/dags', named)).toBe(named);
+    // A page asks for no project with the key set to undefined.
+    const none = { params: { query: { project: undefined } } };
+    expect(await queryInit(projects(true), '/dags', none)).toBe(none);
     expect(await queryInit(projects(true), '/dags', null)).toBeNull();
   });
 
