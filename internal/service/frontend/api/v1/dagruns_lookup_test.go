@@ -77,6 +77,7 @@ func TestDAGRunLookupStatus(t *testing.T) {
 	}
 	rootRoutes := append([]string{
 		"/sub-dag-runs", "/steps/s/outputs", "/steps/s/samples", "/steps/s/events", "/steps/s/availability",
+		"/dequeue",
 	}, statusRoutes...)
 
 	check := func(t *testing.T, path string, want int) {
