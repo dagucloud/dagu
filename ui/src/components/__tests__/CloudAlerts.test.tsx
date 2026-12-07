@@ -4,7 +4,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LicenseMonitoringLevel } from '@/api/v1/schema';
+import {
+  LicenseMonitoringLevel,
+  LicenseStatusResponseConnectedVia,
+} from '@/api/v1/schema';
 import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
@@ -39,7 +42,7 @@ const connected: LicenseStatus = {
   valid: true,
   plan: 'free',
   serverId: 'srv-1',
-  connectedVia: 'console',
+  connectedVia: LicenseStatusResponseConnectedVia.console,
   consoleUrl: 'https://console.example.com/servers',
 };
 
