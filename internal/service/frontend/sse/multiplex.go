@@ -1762,10 +1762,13 @@ func (t *multiplexTopic) markRetiringIfUnused() bool {
 	return true
 }
 
+// changedSince reports whether a client that saw the event lastEventID may
+// miss a change of the topic. A topic that has published nothing, as one
+// made again after its last subscriber left, may have changed meanwhile.
 func (t *multiplexTopic) changedSince(lastEventID uint64) bool {
 	t.clientsMu.RLock()
 	defer t.clientsMu.RUnlock()
-	return t.lastChangeEventID > lastEventID
+	return t.lastChangeEventID == 0 || t.lastChangeEventID > lastEventID
 }
 
 func (t *multiplexTopic) start() {

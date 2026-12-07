@@ -171,7 +171,13 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	ctx, scopeErr := h.mutationScope(r.Context(), session)
+	scopeErr := h.checkMutationScope(r.Context(), session)
+	// The topics that a mutation adds are checked and read as the stream's
+	// caller, as its other topics are, so a stream never shows what its own
+	// caller may not read. The mutation's request still bounds the reads.
+	ctx, cancel := context.WithCancel(session.fetchCtx)
+	defer cancel()
+	defer context.AfterFunc(r.Context(), cancel)()
 	result, err := h.mux.mutate(ctx, session, req.Add, req.Remove, scopeErr)
 	if err != nil {
 		switch {
@@ -243,20 +249,21 @@ func describeProject(query url.Values) string {
 	return desc
 }
 
-// mutationScope resolves the project of session again for the caller of a
-// topic mutation, whose access may differ from the stream's.
-func (h *MultiplexHandler) mutationScope(ctx context.Context, session *streamSession) (context.Context, error) {
-	scope, scoped := h.scopeOf(ctx, session.scope.query)
+// checkMutationScope resolves the project of session again for the caller
+// of a topic mutation, whose access may differ from the stream's, and tells
+// why the mutation may not add project topics.
+func (h *MultiplexHandler) checkMutationScope(ctx context.Context, session *streamSession) error {
+	scope, _ := h.scopeOf(ctx, session.scope.query)
 	if scope.err != nil {
-		return ctx, scope.err
+		return scope.err
 	}
 	if session.scope.err != nil {
-		return ctx, fmt.Errorf("the stream opened while %s could not be served; open a new stream", describeProject(session.scope.query))
+		return fmt.Errorf("the stream opened while %s could not be served; open a new stream", describeProject(session.scope.query))
 	}
 	if scope.key != session.scope.key {
-		return ctx, fmt.Errorf("the stream's %s was deleted or replaced since the stream opened; open a new stream", describeProject(session.scope.query))
+		return fmt.Errorf("the stream's %s was deleted or replaced since the stream opened; open a new stream", describeProject(session.scope.query))
 	}
-	return scoped, nil
+	return nil
 }
 
 // namesLocalOnlyTopic reports whether raw names a topic of

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -381,4 +382,64 @@ func TestSlowWatchHoldsUpOnlyItsProject(t *testing.T) {
 
 	control, _ := openProjectStream(t, server, url.Values{"project": {"b"}, "topic": {"dag:etl"}})
 	assert.Equal(t, []string{"dag:etl"}, control.Subscribed)
+}
+
+type callerKey struct{}
+
+// A topic that a mutation adds is checked and read as the stream's caller,
+// not as the mutation's sender, so a stream never shows what its own caller
+// may not read.
+func TestTopicMutationReadsAsStreamCaller(t *testing.T) {
+	t.Parallel()
+	mux := NewMultiplexer(StreamConfig{}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, _ string) (any, error) {
+		return map[string]any{"caller": ctx.Value(callerKey{})}, nil
+	})
+	mux.RegisterValidator(TopicTypeDAG, func(ctx context.Context, _ string) error {
+		if ctx.Value(callerKey{}) != "opener" {
+			return errors.New("only the stream's caller may read it")
+		}
+		return nil
+	})
+	handler := NewMultiplexHandler(mux, nil, resolveTestProject)
+	// The caller parameter stands in for the credentials of a request.
+	asCaller := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, r.URL.Query().Get("caller"))))
+		}
+	}
+	router := http.NewServeMux()
+	router.HandleFunc("/stream", asCaller(handler.HandleStream))
+	router.HandleFunc("/stream/topics", asCaller(handler.HandleTopicMutation))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	control, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "caller": {"opener"}})
+	body, err := json.Marshal(TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dag:etl"}})
+	require.NoError(t, err)
+	resp, err := server.Client().Post(server.URL+"/stream/topics?project=a&caller=other", "application/json", bytes.NewReader(body))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"payload":{"caller":"opener"}`)
+}
+
+// A client that reconnects after an event gets the snapshot of each topic
+// that has published nothing since, as one made again after its last
+// subscriber left: it may have changed while no one watched.
+func TestReconnectReadsNewTopics(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	server := newProjectServer(t, mux)
+
+	_, first := openProjectStream(t, server, url.Values{"topic": {"dag:etl"}})
+	seen := readTestMessage(t, first).id
+	require.Positive(t, seen)
+
+	_, again := openProjectStream(t, server, url.Values{
+		"topic":       {"dag:report"},
+		"lastEventId": {strconv.FormatUint(seen, 10)},
+	})
+	assert.Contains(t, string(readTestMessage(t, again).data), `"dag":"report"`)
 }
