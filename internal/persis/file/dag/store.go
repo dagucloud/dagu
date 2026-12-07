@@ -777,23 +777,52 @@ func (store *Store) metadataCacheKey(resolved ResolvedFile, baseState string) st
 // FileMode used for newly created DAG files
 const defaultPerm os.FileMode = 0600
 
+const maxLocateLockRetries = 8
+
+func (store *Store) locateAndLockForWrite(ctx context.Context, name string, allowUnlockedFallback bool) (ResolvedFile, func(), error) {
+	for range maxLocateLockRetries {
+		resolved, err := store.locateDAG(ctx, name)
+		if err != nil {
+			return ResolvedFile{}, nil, fmt.Errorf("failed to locate DAG %s: %w", name, err)
+		}
+		if resolved.ExternalSymlink {
+			return ResolvedFile{}, nil, fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+		}
+		unlock, err := store.lockSpec(ctx, name, resolved)
+		if err != nil {
+			if ctx.Err() != nil || !allowUnlockedFallback {
+				return ResolvedFile{}, nil, err
+			}
+			// A lock directory that cannot hold the lock fails every conditional
+			// write as well, so no write can race with this one.
+			logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Name(name), tag.Error(err))
+			return resolved, nil, nil
+		}
+
+		current, err := store.locateDAG(ctx, name)
+		if err != nil {
+			unlock()
+			return ResolvedFile{}, nil, fmt.Errorf("failed to locate DAG %s: %w", name, err)
+		}
+		if current.ExternalSymlink {
+			unlock()
+			return ResolvedFile{}, nil, fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+		}
+		if current.ResolvedPath == resolved.ResolvedPath {
+			return current, unlock, nil
+		}
+		unlock()
+	}
+	return ResolvedFile{}, nil, fmt.Errorf("%w: DAG %s moved while acquiring write lock", persis.ErrConflict, name)
+}
+
 func (store *Store) Update(ctx context.Context, name string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateAndLockForWrite(ctx, name, true)
 	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	switch unlock, err := store.lockSpec(ctx, name, resolved); {
-	case err == nil:
-		defer unlock()
-	case ctx.Err() != nil:
 		return err
-	default:
-		// A lock directory that cannot hold the lock fails every conditional
-		// write as well, so no write can race with this one.
-		logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Name(name), tag.Error(err))
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 	return store.write(ctx, resolved, yamlSpec)
 }
@@ -802,14 +831,7 @@ func (store *Store) Update(ctx context.Context, name string, yamlSpec []byte) er
 // expectedSHA256. The check and the write hold the lock of the file that
 // Update takes too, so no other write lands between them.
 func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
-	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	unlock, err := store.lockSpec(ctx, name, resolved)
+	resolved, unlock, err := store.locateAndLockForWrite(ctx, name, false)
 	if err != nil {
 		return err
 	}
@@ -966,23 +988,15 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 
 // Delete deletes a DAG by its name.
 func (store *Store) Delete(ctx context.Context, name string) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateAndLockForWrite(ctx, name, true)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	switch unlock, err := store.lockSpec(ctx, name, resolved); {
-	case err == nil:
-		defer unlock()
-	case ctx.Err() != nil:
 		return err
-	default:
-		logger.Warn(ctx, "Deleting DAG file without the spec lock", tag.Name(name), tag.Error(err))
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 	if err := fileutil.Remove(resolved.EntryPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1161,31 +1175,60 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if err := persis.ValidateNewDAGName(newID); err != nil {
 		return err
 	}
-	resolved, err := store.locateDAG(ctx, oldID)
-	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", oldID, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	oldFilePath := resolved.EntryPath
-	newFilePath := store.generateFilePath(newID)
-	exceptPath := ""
-	if store.recursive {
-		if relPath, ok := relativeToBase(store.baseDir, oldFilePath); ok {
-			newFilePath = fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(oldFilePath), filepath.Base(newID)))
-			exceptPath = relPath
+	var resolved ResolvedFile
+	var oldFilePath, newFilePath, exceptPath string
+	var unlock func()
+	for attempt := range maxLocateLockRetries {
+		var err error
+		resolved, err = store.locateDAG(ctx, oldID)
+		if err != nil {
+			return fmt.Errorf("failed to locate DAG %s: %w", oldID, err)
 		}
-	}
-	if newResolvedPath, err := canonicalPathForLock(newFilePath); err == nil {
-		switch unlock, lockErr := store.lockResolvedPaths(ctx, oldID, []string{resolved.ResolvedPath, newResolvedPath}); {
+		if resolved.ExternalSymlink {
+			return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+		}
+		oldFilePath = resolved.EntryPath
+		newFilePath = store.generateFilePath(newID)
+		exceptPath = ""
+		if store.recursive {
+			if relPath, ok := relativeToBase(store.baseDir, oldFilePath); ok {
+				newFilePath = fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(oldFilePath), filepath.Base(newID)))
+				exceptPath = relPath
+			}
+		}
+		newResolvedPath, err := canonicalPathForLock(newFilePath)
+		if err != nil {
+			break
+		}
+		switch fn, lockErr := store.lockResolvedPaths(ctx, oldID, []string{resolved.ResolvedPath, newResolvedPath}); {
 		case lockErr == nil:
-			defer unlock()
+			current, relErr := store.locateDAG(ctx, oldID)
+			if relErr != nil {
+				fn()
+				return fmt.Errorf("failed to locate DAG %s: %w", oldID, relErr)
+			}
+			if current.ExternalSymlink {
+				fn()
+				return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+			}
+			if current.ResolvedPath == resolved.ResolvedPath {
+				unlock = fn
+			} else {
+				fn()
+				if attempt == maxLocateLockRetries-1 {
+					return fmt.Errorf("%w: DAG %s moved while acquiring rename lock", persis.ErrConflict, oldID)
+				}
+				continue
+			}
 		case ctx.Err() != nil:
 			return lockErr
 		default:
 			logger.Warn(ctx, "Renaming DAG file without the spec lock", tag.Name(oldID), tag.Error(lockErr))
 		}
+		break
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
 		return persis.ErrDAGAlreadyExists

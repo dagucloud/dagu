@@ -3493,3 +3493,95 @@ func TestRenameWaitsForSpecLock(t *testing.T) {
 	require.NoError(t, <-renameBackDone)
 	assert.FileExists(t, filepath.Join(dagsDir, "rename-src.yaml"))
 }
+
+func TestUpdateReResolvesAfterExtensionMoveAndDelete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("FollowsExtensionMigrationWithoutRecreatingOldFile", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		dagsDir := t.TempDir()
+		indexDir := t.TempDir()
+		store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
+
+		require.NoError(t, store.Create(ctx, "move-dag", []byte("steps:\n  - run: echo init\n")))
+		oldPath := filepath.Join(dagsDir, "move-dag.yaml")
+		newPath := filepath.Join(dagsDir, "move-dag.yml")
+
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		lockDone := make(chan error, 1)
+		go func() {
+			lockDone <- store.WithWriteLock(ctx, oldPath, func() error {
+				close(locked)
+				<-release
+				require.NoError(t, os.WriteFile(newPath, []byte("steps:\n  - run: echo migrated\n"), 0o600))
+				require.NoError(t, os.Remove(oldPath))
+				return nil
+			})
+		}()
+		<-locked
+
+		updateDone := make(chan error, 1)
+		go func() {
+			updateDone <- store.Update(ctx, "move-dag", []byte("steps:\n  - run: echo api-save\n"))
+		}()
+		select {
+		case err := <-updateDone:
+			close(release)
+			t.Fatalf("Update returned while lock was held: %v", err)
+		case <-time.After(250 * time.Millisecond):
+		}
+
+		close(release)
+		require.NoError(t, <-lockDone)
+		require.NoError(t, <-updateDone)
+		assert.NoFileExists(t, oldPath)
+		got, err := os.ReadFile(newPath)
+		require.NoError(t, err)
+		assert.Contains(t, string(got), "echo api-save")
+	})
+
+	t.Run("DoesNotResurrectDeletedDAGWhileWaitingOnLock", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		dagsDir := t.TempDir()
+		indexDir := t.TempDir()
+		store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
+
+		require.NoError(t, store.Create(ctx, "gone-dag", []byte("steps:\n  - run: echo init\n")))
+		dagPath := filepath.Join(dagsDir, "gone-dag.yaml")
+
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		lockDone := make(chan error, 1)
+		go func() {
+			lockDone <- store.WithWriteLock(ctx, dagPath, func() error {
+				close(locked)
+				<-release
+				require.NoError(t, os.Remove(dagPath))
+				return nil
+			})
+		}()
+		<-locked
+
+		updateDone := make(chan error, 1)
+		go func() {
+			updateDone <- store.Update(ctx, "gone-dag", []byte("steps:\n  - run: echo resurrected\n"))
+		}()
+		select {
+		case err := <-updateDone:
+			close(release)
+			t.Fatalf("Update returned while lock was held: %v", err)
+		case <-time.After(250 * time.Millisecond):
+		}
+
+		close(release)
+		require.NoError(t, <-lockDone)
+		err := <-updateDone
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.NoFileExists(t, dagPath)
+	})
+}

@@ -412,4 +412,47 @@ func TestDAGWriteLock_DeleteAndStatusMissingCreateAndMoveDrift(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, gitsync.StatusModified, movedStatus.Status)
 	})
+
+	t.Run("PullPreservesRemoteDeletedStatusMissingRecreatedByStoreCreate", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, workPath, workRepo, dagsDir, _, store, dagRepo, makeSvc := setupGitSyncWithSpecLock(t)
+		svc := makeSvc()
+
+		gammaPath := filepath.Join(dagsDir, "gamma.yaml")
+		_ = commitPullExternalTestFile(t, workRepo, workPath, "gamma.yaml", "steps:\n  - run: echo gamma-v1\n", "add gamma")
+		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
+		_, err := svc.Pull(ctx)
+		require.NoError(t, err)
+
+		require.NoError(t, store.Update(ctx, "gamma", []byte("steps:\n  - run: echo gamma-local-conflict\n")))
+		_ = removePullExternalTestFile(t, workRepo, "gamma.yaml", "remote delete gamma")
+		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
+		conflictPull, err := svc.Pull(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, conflictPull.Conflicts, "gamma")
+
+		require.NoError(t, os.Remove(gammaPath))
+		allStatus, err := svc.GetStatus(ctx)
+		require.NoError(t, err)
+		missingStatus := allStatus.Items["gamma"]
+		require.NotNil(t, missingStatus)
+		assert.Equal(t, gitsync.StatusMissing, missingStatus.Status)
+		assert.True(t, missingStatus.RemoteDeleted)
+
+		_ = commitPullExternalTestFile(t, workRepo, workPath, "gamma.yaml", "steps:\n  - run: echo gamma-remote-readded\n", "readd gamma")
+		require.NoError(t, workRepo.PushContext(ctx, &git.PushOptions{RemoteName: "bare"}))
+
+		var recreateOnce atomic.Bool
+		recreateSvc := makeSvc(gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+			if filepath.Clean(target) == filepath.Clean(gammaPath) && recreateOnce.CompareAndSwap(false, true) {
+				require.NoError(t, store.Create(c, "gamma", []byte("steps:\n  - run: echo gamma-recreated\n")))
+			}
+			return dagRepo.WithWriteLock(c, target, fn)
+		}))
+		rePull, err := recreateSvc.Pull(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, rePull.Conflicts, "gamma")
+		assert.Contains(t, readPullExternalTestFile(t, gammaPath), "echo gamma-recreated")
+	})
 }

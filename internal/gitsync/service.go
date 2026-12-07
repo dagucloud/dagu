@@ -765,10 +765,14 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
 				(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
 			// Re-verify against LastSyncedHash inside the file lock so an editor
-			// save that landed after refreshLocalHashes is never overwritten.
+			// save or recreated DAG that landed after refreshLocalHashes/reconcile
+			// is never overwritten.
 			neverSynced := itemState == nil || itemState.Status == StatusUntracked
-			editedSinceSync := itemState != nil && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) && !itemState.RemoteDeleted && localHash != itemState.LastSyncedHash
-			localChanged := neverSynced || editedSinceSync || itemState.Status == StatusModified || itemState.Status == StatusConflict
+			editedSinceSync := itemState != nil && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) &&
+				(localHash != itemState.LastSyncedHash || (item.kind == SyncItemKindFile && localExecutable != itemState.LastSyncedExecutable))
+			recreatedRemoteDeleted := itemState != nil && itemState.RemoteDeleted &&
+				(itemState.Status == StatusMissing || itemState.Status == StatusSynced)
+			localChanged := neverSynced || editedSinceSync || recreatedRemoteDeleted || itemState.Status == StatusModified || itemState.Status == StatusConflict
 			if localChanged {
 				if remoteChanged {
 					var remoteAuthor, remoteMessage string
