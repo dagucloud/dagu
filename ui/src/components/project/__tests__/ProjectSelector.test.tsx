@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@/api/v1/schema';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
   ProjectContext,
   type ProjectContextValue,
@@ -25,7 +25,7 @@ function project(name: string, displayName: string): Project {
     name,
     displayName,
     createdAt: '2026-01-01T00:00:00Z',
-    state: 'active',
+    state: ProjectState.active,
     role: UserRole.developer,
   };
 }

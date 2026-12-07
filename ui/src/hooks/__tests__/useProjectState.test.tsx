@@ -3,7 +3,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@/api/v1/schema';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import type { Project } from '@/lib/project';
 import { useProjectState } from '../useProjectState';
 
@@ -15,7 +15,10 @@ vi.mock('@/hooks/api', () => ({
   useClient: () => client,
 }));
 
-function project(name: string, state: Project['state'] = 'active'): Project {
+function project(
+  name: string,
+  state: Project['state'] = ProjectState.active
+): Project {
   return {
     name,
     displayName: name.toUpperCase(),
@@ -48,7 +51,11 @@ describe('useProjectState', () => {
   it('selects the project selected last when the user still sees it', async () => {
     localStorage.setItem('dagu-selected-project', 'infra');
     clientGET.mockResolvedValue(
-      listed(project('default'), project('infra'), project('old', 'deleting'))
+      listed(
+        project('default'),
+        project('infra'),
+        project('old', ProjectState.deleting)
+      )
     );
     const { result } = renderState();
 

@@ -4,7 +4,7 @@
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@/api/v1/schema';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
   ProjectContext,
   type ProjectContextValue,
@@ -22,7 +22,7 @@ const INFRA: Project = {
   name: 'infra',
   displayName: 'Infrastructure',
   createdAt: '2026-01-01T00:00:00Z',
-  state: 'active',
+  state: ProjectState.active,
   role: UserRole.viewer,
 };
 

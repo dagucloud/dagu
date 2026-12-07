@@ -59,7 +59,7 @@ async function queryInit(
     () => (useQuery as unknown as (...a: unknown[]) => unknown)(path, init),
     { wrapper: wrapper(value, scoped) }
   );
-  return swrQuery.mock.calls.at(-1)?.[1];
+  return swrQuery.mock.calls[swrQuery.mock.calls.length - 1]?.[1];
 }
 
 describe('project of API requests', () => {
@@ -80,8 +80,8 @@ describe('project of API requests', () => {
   });
 
   it('leaves out a query that takes no project, or names its own', async () => {
-    const users = { params: { query: { remoteNode: 'local' } } };
-    expect(await queryInit(projects(true), '/users', users)).toBe(users);
+    const list = { params: { query: { remoteNode: 'local' } } };
+    expect(await queryInit(projects(true), '/projects', list)).toBe(list);
     const named = { params: { query: { project: 'infra' } } };
     expect(await queryInit(projects(true), '/dags', named)).toBe(named);
     expect(await queryInit(projects(true), '/dags', null)).toBeNull();
@@ -106,7 +106,7 @@ describe('project of API requests', () => {
     void result.current.GET('/dag-runs', {
       params: { query: { remoteNode: 'local' } },
     });
-    void result.current.GET('/users', {
+    void result.current.GET('/projects', {
       params: { query: { remoteNode: 'local' } },
     });
     expect(clientGET.mock.calls).toEqual([
@@ -114,7 +114,7 @@ describe('project of API requests', () => {
         '/dag-runs',
         { params: { query: { remoteNode: 'local', project: 'ops' } } },
       ],
-      ['/users', { params: { query: { remoteNode: 'local' } } }],
+      ['/projects', { params: { query: { remoteNode: 'local' } } }],
     ]);
   });
 });
