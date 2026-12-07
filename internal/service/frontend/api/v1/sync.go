@@ -121,6 +121,7 @@ func (a *API) GetSyncStatus(ctx context.Context, _ api.GetSyncStatusRequestObjec
 		LastSyncCommit: ptrOf(status.LastSyncCommit),
 		LastSyncStatus: ptrOf(status.LastSyncStatus),
 		LastError:      status.LastError,
+		PendingPath:    ptrOf(status.PendingPath),
 		Items:          toAPISyncItems(status.Items),
 		Counts:         toAPISyncCounts(status.Counts),
 	}, nil
@@ -575,7 +576,7 @@ func (a *API) SyncDeleteMissing(ctx context.Context, req api.SyncDeleteMissingRe
 
 	deleted, err := a.syncService.DeleteAllMissing(ctx, message)
 	if err != nil {
-		if errors.Is(err, gitsync.ErrPushDisabled) {
+		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok || errors.Is(err, gitsync.ErrPushDisabled) {
 			return api.SyncDeleteMissing400JSONResponse{
 				Code:    api.ErrorCodeBadRequest,
 				Message: err.Error(),
@@ -1028,6 +1029,13 @@ func handlePublishError(err error) (api.PublishSyncItemResponseObject, error) {
 			Code:    api.ErrorCodeNotFound,
 			Message: err.Error(),
 		}, nil
+	}
+	if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
+		return nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    err.Error(),
+			HTTPStatus: http.StatusBadRequest,
+		}
 	}
 	return nil, internalError(err)
 }

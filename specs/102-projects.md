@@ -1056,6 +1056,11 @@ Rules:
   only the old path has is handled as one the remote deleted: removed
   when not edited locally, a conflict when edited. This holds for
   `git_sync` too.
+- A change of path starts that pull at once. Until it finishes, the sync
+  status names the new path, and publish, delete, and move are refused
+  with `400`: the error names the new path and says to retry once the pull
+  finishes. A sync state written before it recorded the synced path counts
+  as synced at the configured path.
 - A project whose git sync is on with push off is read-only, as `git_sync`
   makes the default project: DAG edits in it are refused. `git_sync`'s
   mode applies to the default project alone.
@@ -1588,7 +1593,8 @@ changes nothing, when:
   such as `ssh.github.com` for `github.com` or a host alias of the SSH
   config, which `git_sync` would not leave out;
 - its path is, holds, or lies in the path that another project syncs from
-  the same branch of the same repository;
+  the same branch of the same repository, as this server knows it or as
+  another server sharing the data directory saved it;
 - its inventory file lies in the path that another project syncs from the
   same branch of the same repository, or its path holds the inventory file
   of such a project, so one project's users could change the other's node
@@ -1607,6 +1613,13 @@ The error names the conflict and how to fix it.
   project's path. The project's sync status reports the conflict and how
   to fix it, and each pull or push of the project answers `409` with the
   same text.
+- When two projects' saved git syncs conflict in those ways, as when
+  servers sharing the data directory saved them at once, the project
+  first by name runs and the other is handled as one in conflict with
+  `git_sync`.
+- A sync status and error never show the credentials that the repository
+  URL carries; a URL that does not parse is named without all that may be
+  them.
 - A pull or push of a project whose git sync is off answers `503`, and the
   error says that an admin turns it on in the project's settings.
 

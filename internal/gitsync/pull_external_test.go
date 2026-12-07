@@ -1744,24 +1744,19 @@ func TestPullWithStateWithoutPath(t *testing.T) {
 	dataDir := filepath.Join(root, "data")
 	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
 	dagsDir := filepath.Join(root, "dags")
-	svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main", Path: "dags"},
-		dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
-	_, err := svc.Pull(ctx)
+	service := func() gitsync.Service {
+		return gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main", Path: "dags"},
+			dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	}
+	_, err := service().Pull(ctx)
 	require.NoError(t, err)
-
-	statePath := filepath.Join(dataDir, "gitsync", "state.json")
-	data, err := os.ReadFile(statePath)
-	require.NoError(t, err)
-	var state map[string]any
-	require.NoError(t, json.Unmarshal(data, &state))
-	require.Equal(t, "dags", state["path"])
-	delete(state, "path")
-	data, err = json.Marshal(state)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(statePath, data, 0600))
+	removeStatePath(t, dataDir, "dags")
 	edited := filepath.Join(dagsDir, "edited.yaml")
 	require.NoError(t, os.WriteFile(edited, []byte("steps: [local]\n"), 0600))
 
+	// A new service reads the state file, as a server started after an
+	// upgrade does.
+	svc := service()
 	result, err := svc.Pull(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, result.Conflicts)
@@ -1770,4 +1765,93 @@ func TestPullWithStateWithoutPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, gitsync.StatusModified, status.Items["edited"].Status)
 	assert.Equal(t, gitsync.StatusSynced, status.Items["unchanged"].Status)
+}
+
+// A state file written before it recorded the synced path counts as
+// synced at the configured path, so publish goes on after an upgrade.
+func TestWritesAfterUpgrade(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "dags/etl.yaml", content: "steps: []\n"}})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	cfg.Path = "dags"
+	service := func() gitsync.Service {
+		return gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
+	}
+	_, err = service().Pull(env.ctx)
+	require.NoError(t, err)
+	removeStatePath(t, env.dataDir, "dags")
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "etl.yaml"), []byte("steps: [edited]\n"), 0600))
+
+	svc := service()
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, status.PendingPath)
+	_, err = svc.Publish(env.ctx, "etl", "", false)
+	require.NoError(t, err)
+}
+
+// After a change of path, publish, delete, and move are refused until a
+// pull of the new path finishes, and the status names the path until
+// then. Starting the service, or a change of its configuration, starts
+// that pull.
+func TestWritesWaitForPathPull(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "old/kept.yaml", content: "steps: [kept]\n"},
+		{path: "new/kept.yaml", content: "steps: [kept]\n"},
+	})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	withPath := func(path string) *gitsync.Config {
+		copied := *cfg
+		copied.Path = path
+		return &copied
+	}
+	_, err = gitsync.NewService(withPath("old"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir).Pull(env.ctx)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "kept.yaml"), []byte("steps: [edited]\n"), 0600))
+
+	svc := gitsync.NewService(withPath("new"), env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "new", status.PendingPath)
+	var validation *gitsync.ValidationError
+	_, err = svc.Publish(env.ctx, "kept", "", false)
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
+	require.ErrorAs(t, svc.Delete(env.ctx, "kept", "", false), &validation)
+	require.ErrorAs(t, svc.Move(env.ctx, "kept", "moved", "", false), &validation)
+
+	require.NoError(t, svc.Start(env.ctx))
+	t.Cleanup(func() { _ = svc.Stop() })
+	status, err = svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, status.PendingPath)
+	_, err = svc.Publish(env.ctx, "kept", "", false)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.UpdateConfig(env.ctx, withPath("old")))
+	require.Eventually(t, func() bool {
+		status, err := svc.GetStatus(env.ctx)
+		return err == nil && status.PendingPath == ""
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+// removeStatePath rewrites the sync state in dataDir, whose recorded path
+// is want, as a state written before the synced path was recorded.
+func removeStatePath(t *testing.T, dataDir, want string) {
+	t.Helper()
+	statePath := filepath.Join(dataDir, "gitsync", "state.json")
+	data, err := os.ReadFile(statePath)
+	require.NoError(t, err)
+	var state map[string]any
+	require.NoError(t, json.Unmarshal(data, &state))
+	require.Equal(t, want, state["path"])
+	delete(state, "path")
+	data, err = json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(statePath, data, 0600))
 }

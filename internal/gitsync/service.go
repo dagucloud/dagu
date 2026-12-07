@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -115,6 +116,10 @@ type OverallStatus struct {
 	LastError      *string                   `json:"lastError,omitempty"`
 	Items          map[string]*SyncItemState `json:"dags,omitempty"`
 	Counts         StatusCounts              `json:"counts"`
+
+	// PendingPath is the configured path while the last pull synced
+	// another one; publish, delete, and move wait for a pull of it.
+	PendingPath string `json:"pendingPath,omitempty"`
 }
 
 // SummaryStatus represents the summary status for the header badge.
@@ -202,6 +207,9 @@ type serviceImpl struct {
 
 	// loops runs the auto-sync loop, so Stop can wait for it to end.
 	loops sync.WaitGroup
+	// pathPulls counts the pulls of a changed path that are running or
+	// about to run.
+	pathPulls atomic.Int32
 
 	// inventories are the node inventories a pull keeps in step with the
 	// inventory file, or nil.
@@ -431,7 +439,8 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	s.refreshLocalHashes(state, time.Now())
 
 	// An item synced from the path the configuration named before may
-	// differ from the item of that ID in this path at the same commit.
+	// differ from the item of that ID in this path at the same commit. A
+	// state with no recorded path is compared as synced at the root.
 	samePath := cleanRepoPath(state.Path) == cleanRepoPath(s.cfg.Path)
 
 	repoFileSet := make(map[string]struct{}, len(items))
@@ -634,7 +643,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
 	_ = s.scanLocalItems(state)
-	state.Path = s.cfg.Path
+	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts}, nil
@@ -1239,6 +1248,9 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return nil, err
+	}
 
 	dagState := state.Items[dagID]
 	if dagState == nil {
@@ -1341,6 +1353,9 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 
@@ -1611,6 +1626,9 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	if err != nil {
 		return err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return err
+	}
 
 	dagState, exists := state.Items[itemID]
 	if !exists {
@@ -1712,6 +1730,9 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 
@@ -1875,6 +1896,9 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return nil, err
+	}
 
 	// Collect missing items.
 	var missingIDs []string
@@ -1933,6 +1957,9 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return err
 	}
 
@@ -2177,6 +2204,9 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 		status.Summary = SummaryPending
 	} else {
 		status.Summary = SummarySynced
+	}
+	if status.PendingPath = s.pendingPath(state); status.PendingPath != "" && status.Summary == SummarySynced {
+		status.Summary = SummaryPending
 	}
 
 	if state.LastError != nil {
@@ -2430,15 +2460,78 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 	return &cfg, nil
 }
 
-// UpdateConfig updates the configuration.
-func (s *serviceImpl) UpdateConfig(_ context.Context, cfg *Config) error {
+// UpdateConfig updates the configuration. A change of path starts a pull
+// of the new path, which publish, delete, and move wait for.
+func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	previous := s.cfg
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
-
+	pull := false
+	if cfg.Enabled && previous != nil && cleanRepoPath(previous.Path) != cleanRepoPath(cfg.Path) {
+		if state, err := s.stateManager.GetState(); err == nil && state.Path == "" && state.LastSyncCommit != "" {
+			// The last pull, made before the synced path was recorded,
+			// synced the previous path.
+			state.Path = cleanRepoPath(previous.Path)
+			_ = s.stateManager.Save(state)
+		}
+		pull = s.markPathPull()
+	}
+	s.mu.Unlock()
+	if pull {
+		s.loops.Go(func() { s.pullPath(context.WithoutCancel(ctx)) })
+	}
 	return nil
+}
+
+// pendingPath returns the configured path when the last pull synced
+// another one, and "" otherwise. A state with no recorded path, written
+// before the synced path was recorded, counts as synced at the configured
+// path. The caller holds mu.
+func (s *serviceImpl) pendingPath(state *State) string {
+	configured := cleanRepoPath(s.cfg.Path)
+	if state.Path == "" || cleanRepoPath(state.Path) == configured {
+		return ""
+	}
+	return configured
+}
+
+// markPathPull reports whether the configured path is not the one the last
+// pull synced, and if so counts a pull of it as about to run. The caller
+// holds mu.
+func (s *serviceImpl) markPathPull() bool {
+	state, err := s.stateManager.GetState()
+	if err != nil || s.pendingPath(state) == "" {
+		return false
+	}
+	s.pathPulls.Add(1)
+	return true
+}
+
+// pullPath runs the pull that markPathPull counted.
+func (s *serviceImpl) pullPath(ctx context.Context) {
+	defer s.pathPulls.Add(-1)
+	_, _ = s.Pull(ctx)
+}
+
+// requirePulledPath refuses a change of the remote while the last pull
+// synced another path than the configured one: the items' state does not
+// yet tell what a change would overwrite there. The caller holds mu.
+func (s *serviceImpl) requirePulledPath(state *State) error {
+	path := s.pendingPath(state)
+	if path == "" {
+		return nil
+	}
+	where := fmt.Sprintf("%q", path)
+	if path == "." {
+		where = "the repository root"
+	}
+	if s.pathPulls.Load() > 0 {
+		return &ValidationError{Field: "path", Message: fmt.Sprintf(
+			"the sync path changed to %s and a pull of it is running; retry once it finishes", where)}
+	}
+	return &ValidationError{Field: "path", Message: fmt.Sprintf(
+		"the sync path changed to %s and no pull of it has finished; pull, then retry", where)}
 }
 
 // TestConnection tests the connection to the remote repository.
@@ -2490,8 +2583,15 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	s.stopCh = stop
 	s.loopMu.Unlock()
 
-	// Initial sync on startup
-	if cfg.AutoSync.OnStartup {
+	// Initial sync on startup. A path the configuration changed to since
+	// the last pull is pulled at once, as publish, delete, and move wait
+	// for that pull.
+	s.mu.Lock()
+	pathChanged := s.markPathPull()
+	s.mu.Unlock()
+	if pathChanged {
+		s.pullPath(ctx)
+	} else if cfg.AutoSync.OnStartup {
 		_, _ = s.Pull(ctx)
 	}
 

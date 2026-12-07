@@ -10737,6 +10737,8 @@ export interface components {
             lastSyncStatus?: string;
             /** @description Error message from last failed sync */
             lastError?: string;
+            /** @description The configured path in the repository, set while the last pull synced another path. Publish, delete, and move are refused until a pull of it finishes; a change of path starts that pull. */
+            pendingPath?: string;
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];
             counts: components["schemas"]["SyncStatusCounts"];
