@@ -2120,7 +2120,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		// the event store it is unsupported, and the badge polls instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
-			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, streamCallerFetch(srv.apiV1.GetConnectionAttentionData))
 			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
 			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
 			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)

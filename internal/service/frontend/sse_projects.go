@@ -52,12 +52,9 @@ type streamProjectKey struct{}
 // must not decide what a server-wide topic shows. While projects are off,
 // it returns the API and ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
-	if caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller); ok {
-		user, err := caller.current()
-		if err != nil {
-			return nil, ctx, err
-		}
-		ctx = authmodel.WithUser(ctx, user)
+	ctx, err := asStreamCaller(ctx)
+	if err != nil {
+		return nil, ctx, err
 	}
 	name, _ := ctx.Value(streamProjectKey{}).(string)
 	target, scoped, err := srv.apiV1.InProject(ctx, name, false)
@@ -65,6 +62,33 @@ func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Con
 		return nil, ctx, apiErrorText(err)
 	}
 	return target, scoped, nil
+}
+
+// asStreamCaller returns ctx carrying the caller of its stream as the
+// stream's credentials authenticate it now. Without a stream caller, as
+// while projects are off, it returns ctx unchanged.
+func asStreamCaller(ctx context.Context) (context.Context, error) {
+	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
+	if !ok {
+		return ctx, nil
+	}
+	user, err := caller.current(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return authmodel.WithUser(ctx, user), nil
+}
+
+// streamCallerFetch returns a fetcher that reads fetch as the stream's
+// current caller, for a server-wide topic.
+func streamCallerFetch(fetch sse.FetchFunc) sse.FetchFunc {
+	return func(ctx context.Context, identifier string) (any, error) {
+		ctx, err := asStreamCaller(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return fetch(ctx, identifier)
+	}
 }
 
 // streamFetch returns a fetcher that reads with the API of the stream's
@@ -117,22 +141,24 @@ type streamCaller struct {
 }
 
 // current returns the caller as the stream's credentials authenticate it,
-// reusing the last answer for streamCallerRecheck.
-func (c *streamCaller) current() (*authmodel.User, error) {
+// reusing the last answer for streamCallerRecheck. ctx carries the user
+// that opened the stream.
+func (c *streamCaller) current(ctx context.Context) (*authmodel.User, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.checkedAt.IsZero() || time.Since(c.checkedAt) >= streamCallerRecheck {
 		c.check()
 	}
-	return c.answer()
+	return c.answer(ctx)
 }
 
 // fresh returns the caller as the stream's credentials authenticate it now.
-func (c *streamCaller) fresh() (*authmodel.User, error) {
+// ctx carries the user that opened the stream.
+func (c *streamCaller) fresh(ctx context.Context) (*authmodel.User, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.check()
-	return c.answer()
+	return c.answer(ctx)
 }
 
 // check authenticates the caller again. The caller holds mu.
@@ -143,8 +169,14 @@ func (c *streamCaller) check() {
 	c.user, c.checkedAt = user, time.Now()
 }
 
-func (c *streamCaller) answer() (*authmodel.User, error) {
+// answer returns the last answer. Credentials that now authenticate a user
+// other than the one that opened the stream, as a desktop socket bound to
+// another account does, no longer authenticate the stream's caller.
+func (c *streamCaller) answer(ctx context.Context) (*authmodel.User, error) {
 	if c.user == nil {
+		return nil, errStreamCallerGone
+	}
+	if opener, ok := authmodel.UserFromContext(ctx); ok && opener.ID != c.user.ID {
 		return nil, errStreamCallerGone
 	}
 	return c.user, nil
@@ -230,7 +262,7 @@ func (srv *Server) recheckStream(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	user, err := caller.fresh()
+	user, err := caller.fresh(ctx)
 	if err != nil {
 		return err
 	}
