@@ -271,19 +271,22 @@ func (c *Config) WorkspaceBaseConfigDir() string {
 	return workspace.BaseConfigDir(c.Paths.DAGsDir)
 }
 
-// DiscoverySkipRoots returns paths.dags_dir, paths.projects_dir, and
-// paths.alt_dags_dir. DAG discovery skips each of them that it finds below
-// the directory it scans, so each DAG file belongs to one project or to the
-// library. It is empty while projects are off.
+// DiscoverySkipRoots returns the directories that DAG discovery skips when it
+// finds them below the directory it scans: paths.a2a_dir, which holds
+// publishing files rather than DAGs, and, while projects are on,
+// paths.dags_dir, paths.projects_dir, and paths.alt_dags_dir, so each DAG file
+// belongs to one project or to the library.
 func (c *Config) DiscoverySkipRoots() []string {
-	if !c.ProjectsEnabled {
-		return nil
-	}
 	var roots []string
-	for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir} {
-		if dir != "" {
-			roots = append(roots, dir)
+	if c.ProjectsEnabled {
+		for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir} {
+			if dir != "" {
+				roots = append(roots, dir)
+			}
 		}
+	}
+	if c.Paths.A2ADir != "" {
+		roots = append(roots, c.Paths.A2ADir)
 	}
 	return roots
 }

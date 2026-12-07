@@ -1,0 +1,287 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package a2apub
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+var (
+	// ErrNotFound means no publishing file has the agent ID.
+	ErrNotFound = errors.New("a2a agent not found")
+	// ErrInvalid means the publishing file of the agent ID is invalid, so
+	// the agent is not served.
+	ErrInvalid = errors.New("invalid a2a publishing file")
+)
+
+// racyWindow is how recent a file's mtime may be, relative to the read,
+// before the cached parse is not trusted: an edit within the same clock tick
+// can keep both mtime and size.
+const racyWindow = 2 * time.Second
+
+// Resolver loads the DAG that a publishing file names, without evaluating
+// it. It returns an error when the DAG does not exist or is invalid.
+type Resolver func(ctx context.Context, name string) (*ir.DAG, error)
+
+// Entry is a valid publishing file with its DAG.
+type Entry struct {
+	// ID is the base name of the file, the agent's stable address.
+	ID string
+	// File is the path of the publishing file.
+	File string
+	// DAG is the DAG reference as written in the file.
+	DAG string
+	// Name and Description default to those of the DAG.
+	Name        string
+	Description string
+	Tags        []string
+	// TextParam names the DAG parameter that receives a text part, or "".
+	TextParam string
+	// Retired entries accept no new messages but keep their tasks reachable.
+	Retired bool
+	// Target is the DAG as the resolver loaded it.
+	Target *ir.DAG
+}
+
+// Problem is a publishing file that is not served. A file that cannot be
+// told apart from another, such as one of two files that publish the same
+// DAG, is a problem too.
+type Problem struct {
+	File string
+	// ID is the base name of the file.
+	ID  string
+	Err error
+}
+
+func (p Problem) Error() string { return fmt.Sprintf("%s: %v", p.File, p.Err) }
+
+func (p Problem) Unwrap() error { return p.Err }
+
+// Result is what one read of the publishing directory finds, both sorted by ID.
+type Result struct {
+	Entries  []Entry
+	Problems []Problem
+}
+
+// Registry reads the publishing files in one directory on demand. It holds no
+// state beyond a parse cache with one entry per file in the directory,
+// refreshed when a file's mtime or size changes and pruned when a file
+// disappears. It starts no goroutine.
+type Registry struct {
+	dir     string
+	resolve Resolver
+
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+type cached struct {
+	modTime time.Time
+	size    int64
+	parsed  fields
+}
+
+// New returns a registry of the publishing files in dir. The directory may be
+// absent, which means no agent is published.
+func New(dir string, resolve Resolver) *Registry {
+	return &Registry{dir: dir, resolve: resolve, cache: map[string]cached{}}
+}
+
+// Dir returns the publishing directory.
+func (r *Registry) Dir() string { return r.dir }
+
+// List returns the valid entries, sorted by ID, retired ones included.
+func (r *Registry) List(ctx context.Context) ([]Entry, error) {
+	res, err := r.Load(ctx)
+	return res.Entries, err
+}
+
+// Get returns the entry of an agent ID. It returns ErrNotFound when no file
+// has the ID, and an error wrapping ErrInvalid when the file is not valid.
+func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
+	res, err := r.Load(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	if i := slices.IndexFunc(res.Entries, func(e Entry) bool { return e.ID == id }); i >= 0 {
+		return res.Entries[i], nil
+	}
+	if i := slices.IndexFunc(res.Problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, res.Problems[i])
+	}
+	return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// Load reads the directory and returns every file as an entry or a problem.
+// An error means the directory itself cannot be read.
+func (r *Registry) Load(ctx context.Context) (Result, error) {
+	dirEntries, err := fileutil.ReadDir(r.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		r.prune(nil)
+		return Result{}, nil
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("read publishing directory: %w", err)
+	}
+
+	var res Result
+	var parsed []parsedFile
+	seen := map[string]struct{}{}
+	for _, de := range dirEntries {
+		id, ok := idOf(de.Name())
+		if !ok || de.IsDir() {
+			continue
+		}
+		path := filepath.Join(r.dir, de.Name())
+		seen[path] = struct{}{}
+		f, err := r.read(path, id)
+		if err != nil {
+			res.Problems = append(res.Problems, Problem{File: path, ID: id, Err: err})
+			continue
+		}
+		parsed = append(parsed, parsedFile{id: id, path: path, fields: f})
+	}
+	r.prune(seen)
+
+	r.resolveAll(ctx, parsed, &res)
+	slices.SortFunc(res.Entries, func(a, b Entry) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(res.Problems, func(a, b Problem) int { return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.File, b.File)) })
+	return res, nil
+}
+
+type parsedFile struct {
+	id, path string
+	fields   fields
+}
+
+// read returns the fields of the file at path, from the cache while its
+// mtime and size are unchanged. A link must resolve inside the directory.
+func (r *Registry) read(path, id string) (fields, error) {
+	if err := ValidateID(id); err != nil {
+		return fields{}, err
+	}
+	target, err := fileutil.ResolveExistingPathWithinBase(r.dir, filepath.Base(path))
+	if err != nil {
+		return fields{}, fmt.Errorf("file must lie inside the publishing directory: %w", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return fields{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return fields{}, errors.New("not a regular file")
+	}
+	if info.Size() > maxFileSize {
+		return fields{}, fmt.Errorf("file exceeds %d bytes", maxFileSize)
+	}
+
+	r.mu.Lock()
+	c, ok := r.cache[path]
+	r.mu.Unlock()
+	if ok && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
+		return c.parsed, nil
+	}
+
+	data, err := fileutil.ReadFile(target)
+	if err != nil {
+		return fields{}, err
+	}
+	f, err := parse(data)
+	if err != nil {
+		return fields{}, err
+	}
+	if time.Since(info.ModTime()) > racyWindow {
+		r.mu.Lock()
+		r.cache[path] = cached{modTime: info.ModTime(), size: info.Size(), parsed: f}
+		r.mu.Unlock()
+	}
+	return f, nil
+}
+
+// prune drops the cache entries of files that are no longer listed.
+func (r *Registry) prune(seen map[string]struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for path := range r.cache {
+		if _, ok := seen[path]; !ok {
+			delete(r.cache, path)
+		}
+	}
+}
+
+// resolveAll resolves each file's DAG and splits the files into entries and
+// problems. Files that publish the same DAG, or share an ID that differs only
+// in the extension, are all problems.
+func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
+	type resolved struct {
+		file   parsedFile
+		target *ir.DAG
+	}
+	var ok []resolved
+	byID := map[string]int{}
+	for _, pf := range files {
+		byID[pf.id]++
+	}
+	byDAG := map[string]int{}
+	for _, pf := range files {
+		if byID[pf.id] > 1 {
+			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: errors.New("agent ID is used by more than one file")})
+			continue
+		}
+		target, err := r.resolve(ctx, pf.fields.DAG)
+		if err != nil {
+			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})
+			continue
+		}
+		byDAG[identity(target)]++
+		ok = append(ok, resolved{pf, target})
+	}
+	for _, rf := range ok {
+		if byDAG[identity(rf.target)] > 1 {
+			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: fmt.Errorf("dag %q is published by more than one file", rf.file.fields.DAG)})
+			continue
+		}
+		f := rf.file.fields
+		if err := checkTextParam(f.TextParam, rf.target); err != nil {
+			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: err})
+			continue
+		}
+		res.Entries = append(res.Entries, Entry{
+			ID:          rf.file.id,
+			File:        rf.file.path,
+			DAG:         f.DAG,
+			Name:        cmp.Or(f.Name, rf.target.Name),
+			Description: cmp.Or(f.Description, rf.target.Description),
+			Tags:        f.Tags,
+			TextParam:   f.TextParam,
+			Retired:     f.Retired,
+			Target:      rf.target,
+		})
+	}
+}
+
+// identity names a DAG independent of how a file refers to it.
+func identity(dag *ir.DAG) string { return cmp.Or(dag.Location, dag.Name) }
+
+func checkTextParam(name string, dag *ir.DAG) error {
+	if name == "" {
+		return nil
+	}
+	if slices.ContainsFunc(dag.ParamDefs, func(p ir.ParamDef) bool { return p.Name == name }) {
+		return nil
+	}
+	return fmt.Errorf("text_param %q is not a parameter of dag %q", name, dag.Name)
+}

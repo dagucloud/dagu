@@ -1,0 +1,246 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package a2apub
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func fakeResolver(ctx context.Context, name string) (*ir.DAG, error) {
+	switch strings.TrimSuffix(name, ".yaml") {
+	case "incident":
+		return &ir.DAG{Name: "incident", Description: "Diagnose", Location: "/d/incident.yaml", ParamDefs: []ir.ParamDef{{Name: "PROMPT"}}}, nil
+	case "other":
+		return &ir.DAG{Name: "other", Location: "/d/other.yaml"}, nil
+	}
+	return nil, errors.New("not found")
+}
+
+func write(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	return path
+}
+
+func problemIDs(res Result) []string {
+	var ids []string
+	for _, p := range res.Problems {
+		ids = append(ids, p.ID)
+	}
+	return ids
+}
+
+func TestRegistryValid(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "incident-diagnostics.yaml", "dag: incident\ntags: [ops, diag]\ntext_param: PROMPT\n")
+	write(t, dir, "old.yml", "dag: other\nname: Old\ndescription: D\nretired: true\n")
+	write(t, dir, "README.md", "ignored")
+
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, res.Problems)
+	require.Len(t, res.Entries, 2)
+
+	e := res.Entries[0]
+	assert.Equal(t, "incident-diagnostics", e.ID)
+	assert.Equal(t, "incident", e.Name)
+	assert.Equal(t, "Diagnose", e.Description)
+	assert.Equal(t, []string{"ops", "diag"}, e.Tags)
+	assert.Equal(t, "PROMPT", e.TextParam)
+	assert.False(t, e.Retired)
+
+	old := res.Entries[1]
+	assert.Equal(t, "old", old.ID)
+	assert.Equal(t, "Old", old.Name)
+	assert.Equal(t, "D", old.Description)
+	assert.True(t, old.Retired)
+}
+
+func TestRegistryMissingDirectory(t *testing.T) {
+	res, err := New(filepath.Join(t.TempDir(), "absent"), fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, res.Entries)
+	assert.Empty(t, res.Problems)
+}
+
+func TestRegistryInvalidFiles(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]string{
+		"unknown":               "dag: incident\nextra: 1\n",
+		"nodag":                 "name: x\n",
+		"empty":                 "",
+		"missingdag":            "dag: nope\n",
+		"badparam":              "dag: other\ntext_param: PROMPT\n",
+		"badtype":               "dag: incident\nretired: maybe\n",
+		"twodocs":               "dag: incident\n---\ndag: other\n",
+		"dupkey":                "dag: incident\ndag: other\n",
+		"bad id":                "dag: incident\n",
+		"a.b":                   "dag: incident\n",
+		strings.Repeat("x", 65): "dag: incident\n",
+	}
+	for name, content := range cases {
+		write(t, dir, name+".yaml", content)
+	}
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, res.Entries, "problems: %v", res.Problems)
+	assert.Len(t, res.Problems, len(cases))
+}
+
+func TestIDBoundaries(t *testing.T) {
+	require.NoError(t, ValidateID(strings.Repeat("a", 64)))
+	require.Error(t, ValidateID(strings.Repeat("a", 65)))
+	require.NoError(t, ValidateID("A_b-9"))
+	for _, id := range []string{"", "a b", "a.b", "é", "a/b"} {
+		require.Error(t, ValidateID(id), id)
+	}
+
+	dir := t.TempDir()
+	write(t, dir, strings.Repeat("a", 64)+".yaml", "dag: incident\n")
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, res.Entries, 1)
+}
+
+func TestDuplicatePublicationsAreAllRejected(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: incident.yaml\nretired: true\n")
+	write(t, dir, "c.yaml", "dag: other\n")
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, problemIDs(res))
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "c", res.Entries[0].ID)
+}
+
+func TestSameIDWithBothExtensions(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "a.yml", "dag: other\n")
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, res.Entries)
+	assert.Len(t, res.Problems, 2)
+}
+
+func TestGet(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "ok.yaml", "dag: incident\n")
+	write(t, dir, "bad.yaml", "dag: nope\n")
+	reg := New(dir, fakeResolver)
+
+	e, err := reg.Get(t.Context(), "ok")
+	require.NoError(t, err)
+	assert.Equal(t, "ok", e.ID)
+
+	_, err = reg.Get(t.Context(), "bad")
+	require.ErrorIs(t, err, ErrInvalid)
+
+	_, err = reg.Get(t.Context(), "gone")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestFileChangesAndRemovalAreSeen(t *testing.T) {
+	dir := t.TempDir()
+	path := write(t, dir, "a.yaml", "dag: incident\n")
+	reg := New(dir, fakeResolver)
+
+	entries, err := reg.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.False(t, entries[0].Retired)
+	assert.Len(t, reg.cache, 1)
+
+	// Same size, new mtime: the cache must refresh.
+	require.NoError(t, os.WriteFile(path, []byte("dag: other\n"), 0o600))
+	later := time.Now().Add(-30 * time.Minute)
+	require.NoError(t, os.Chtimes(path, later, later))
+	entries, err = reg.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "other", entries[0].DAG)
+
+	require.NoError(t, os.WriteFile(path, []byte("dag: other\nretired: true\n"), 0o600))
+	require.NoError(t, os.Chtimes(path, later, later))
+	entries, err = reg.List(t.Context())
+	require.NoError(t, err)
+	assert.True(t, entries[0].Retired)
+
+	require.NoError(t, os.Remove(path))
+	entries, err = reg.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	assert.Empty(t, reg.cache)
+	_, err = reg.Get(t.Context(), "a")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestUnchangedFileIsNotReparsed(t *testing.T) {
+	dir := t.TempDir()
+	path := write(t, dir, "a.yaml", "dag: incident\n")
+	reg := New(dir, fakeResolver)
+	_, err := reg.List(t.Context())
+	require.NoError(t, err)
+
+	// Corrupt the cache: an unchanged file must be served from it.
+	reg.mu.Lock()
+	c := reg.cache[path]
+	c.parsed.DAG = "other"
+	reg.cache[path] = c
+	reg.mu.Unlock()
+
+	entries, err := reg.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "other", entries[0].DAG)
+}
+
+func TestRecentFileIsNotCached(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("dag: incident\n"), 0o600))
+	reg := New(dir, fakeResolver)
+	_, err := reg.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, reg.cache)
+}
+
+func TestSymlinkOutsideDirectoryIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	outside := write(t, t.TempDir(), "x.yaml", "dag: incident\n")
+	if err := os.Symlink(outside, filepath.Join(dir, "link.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "store"), 0o750))
+	real := write(t, filepath.Join(dir, "store"), "real.yaml", "dag: other\n")
+	require.NoError(t, os.Symlink(real, filepath.Join(dir, "inner.yaml")))
+
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"link"}, problemIDs(res))
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "inner", res.Entries[0].ID)
+}
+
+func TestSubdirectoriesAndOversizeFiles(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub.yaml"), 0o750))
+	write(t, dir, "big.yaml", "dag: incident\n#"+strings.Repeat("x", maxFileSize))
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, res.Entries)
+	assert.Equal(t, []string{"big"}, problemIDs(res))
+}

@@ -789,6 +789,7 @@ func (l *ConfigLoader) loadPathsConfig(cfg *Config, def Definition) error {
 		{"EventStoreDir", &cfg.Paths.EventStoreDir, def.Paths.EventStoreDir},
 		{"BaseConfig", &cfg.Paths.BaseConfig, def.Paths.BaseConfig},
 		{"CalendarsDir", &cfg.Paths.CalendarsDir, def.Paths.CalendarsDir},
+		{"A2ADir", &cfg.Paths.A2ADir, def.Paths.A2ADir},
 		{"Executable", &cfg.Paths.Executable, def.Paths.Executable},
 		{"DAGRunsDir", &cfg.Paths.DAGRunsDir, def.Paths.DAGRunsDir},
 		{"DAGRunWorkDir", &cfg.Paths.DAGRunWorkDir, def.Paths.DAGRunWorkDir},
@@ -1618,6 +1619,18 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 		cfg.Server.Terminal.MaxSessions = *def.Terminal.MaxSessions
 	}
 
+	cfg.Server.A2A.Enabled = false
+	if def.A2A != nil && def.A2A.Enabled != nil {
+		cfg.Server.A2A.Enabled = *def.A2A.Enabled
+	}
+	cfg.Server.A2A.MaxWait = l.v.GetDuration("a2a.max_wait")
+	if def.A2A != nil && def.A2A.MaxWait != nil {
+		cfg.Server.A2A.MaxWait = l.parseDuration("a2a.max_wait", *def.A2A.MaxWait)
+	}
+	if cfg.Server.A2A.MaxWait == 0 {
+		cfg.Server.A2A.MaxWait = 30 * time.Second
+	}
+
 	cfg.Server.Audit.Enabled = true
 	if def.Audit != nil && def.Audit.Enabled != nil {
 		cfg.Server.Audit.Enabled = *def.Audit.Enabled
@@ -2350,6 +2363,10 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 		}
 	}
 
+	if cfg.Paths.A2ADir == "" {
+		cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+	}
+
 	if cfg.Paths.Executable == "" {
 		if executable, err := os.Executable(); err == nil {
 			cfg.Paths.Executable = executable
@@ -2650,6 +2667,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 
 	// Terminal
 	l.v.SetDefault("terminal.max_sessions", 5)
+	l.v.SetDefault("a2a.max_wait", "30s")
 
 	// SSE
 	l.v.SetDefault("sse.max_topics_per_connection", 20)
@@ -2701,6 +2719,8 @@ var envBindings = []envBinding{
 	{key: "server.local_socket_user", env: "SERVER_LOCAL_SOCKET_USER"},
 	{key: "cache", env: "CACHE"},
 
+	{key: "a2a.enabled", env: "A2A_ENABLED"},
+	{key: "a2a.max_wait", env: "A2A_MAX_WAIT"},
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},
 	{key: "terminal.max_sessions", env: "TERMINAL_MAX_SESSIONS"},
 	{key: "audit.enabled", env: "AUDIT_ENABLED"},
@@ -2848,6 +2868,7 @@ var envBindings = []envBinding{
 	{key: "paths.event_store_dir", env: "EVENT_STORE_DIR", isPath: true},
 	{key: "paths.base_config", env: "BASE_CONFIG", isPath: true},
 	{key: "paths.calendars_dir", env: "CALENDARS_DIR", isPath: true},
+	{key: "paths.a2a_dir", env: "A2A_DIR", isPath: true},
 	{key: "paths.dag_runs_dir", env: "DAG_RUNS_DIR", isPath: true},
 	{key: "paths.dag_run_work_dir", env: "DAG_RUN_WORK_DIR", isPath: true},
 	{key: "paths.proc_dir", env: "PROC_DIR", isPath: true},
