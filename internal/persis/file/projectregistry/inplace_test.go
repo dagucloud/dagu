@@ -147,6 +147,40 @@ func TestUnsettledRecords(t *testing.T) {
 	}
 }
 
+// A name may be written composed or decomposed, as macOS lists it. Where
+// the file system opens both forms as one file, each record matches the
+// other form; where they are two files, neither does.
+func TestRecordsMatchOtherUnicodeForm(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	dags := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dags, 0o750))
+	// "が" and "ば", each decomposed and composed.
+	invoices, invoicesComposed := filepath.Join(dags, "が.yaml"), filepath.Join(dags, "が.yaml")
+	typo, typoComposed := filepath.Join(dags, "ば.yaml"), filepath.Join(dags, "ば.yaml")
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	_, err := reg.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{invoices}})
+	require.NoError(t, err)
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, nil))
+	for _, path := range []string{invoices, invoicesComposed, typo, typoComposed} {
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+	}
+
+	records := reg.InPlace(filepath.Join(root, "projects"))
+	owner, err := records.InPlaceOwner(ctx, invoicesComposed)
+	require.NoError(t, err)
+	label, _, err := records.UnsettledLabel(ctx, typoComposed)
+	require.NoError(t, err)
+	if sameFile(t, typo, typoComposed) {
+		require.Equal(t, "billing", owner)
+		require.Equal(t, "workspace=nowhere", label)
+	} else {
+		require.Empty(t, owner)
+		require.Empty(t, label)
+	}
+}
+
 // sameFile reports whether a and b name one existing file, as where the
 // file system ignores case.
 func sameFile(t *testing.T, a, b string) bool {
