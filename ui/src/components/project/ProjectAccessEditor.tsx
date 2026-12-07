@@ -207,7 +207,9 @@ export function ProjectAccessEditor({
                         )
                       }
                     />
-                    <span className="truncate">{row.label}</span>
+                    <span className="min-w-0 whitespace-normal break-words">
+                      {row.label}
+                    </span>
                   </label>
                   <Select
                     value={grant?.role ?? UserRole.viewer}
