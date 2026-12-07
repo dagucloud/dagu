@@ -89,7 +89,7 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 	}
 	sort.Strings(queueNames)
 	var totalRunning, totalQueued, totalCapacity int
-	var totalHiddenRunning, totalHiddenQueued int
+	var totalHiddenRunning, totalHiddenQueued, totalHeld int
 	var totalQueuedCapped bool
 	for _, queueName := range queueNames {
 		q := queueMap[queueName]
@@ -101,6 +101,7 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 		totalQueued += q.queuedCount
 		totalHiddenRunning += q.hiddenRunning
 		totalHiddenQueued += q.hiddenQueued
+		totalHeld += q.slotsInUse()
 		totalQueuedCapped = totalQueuedCapped || q.queuedCountCapped
 		if q.maxConcurrency > 0 {
 			totalCapacity += q.maxConcurrency
@@ -108,11 +109,10 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 		queues = append(queues, queue)
 	}
 
-	// Calculate utilization percentage. The runs of the projects the
-	// caller cannot see hold slots too.
+	// Calculate utilization percentage
 	var utilizationPercentage float32
 	if totalCapacity > 0 {
-		utilizationPercentage = float32(totalRunning+totalHiddenRunning) / float32(totalCapacity) * 100
+		utilizationPercentage = float32(totalHeld) / float32(totalCapacity) * 100
 	}
 
 	// Build response
@@ -243,10 +243,22 @@ type queueInfo struct {
 	workerBlockReason string
 	// shared reports a queue defined in config.yaml while projects are on.
 	// Its runs of the projects the caller cannot see are only counted:
-	// hiddenRunning hold its slots, and hiddenQueued wait.
+	// hiddenRunning hold its slots, and hiddenQueued wait. held counts
+	// every run that holds one of its slots, listed or not.
 	shared        bool
 	hiddenRunning int
 	hiddenQueued  int
+	held          int
+}
+
+// slotsInUse returns how many of the queue's slots runs hold: for a shared
+// queue, every run admitted to one, whether or not the caller can see the
+// run or read its status.
+func (q *queueInfo) slotsInUse() int {
+	if q.shared {
+		return q.held
+	}
+	return len(q.running)
 }
 
 // getOrCreateQueue returns an existing queue from the map or creates a new one.

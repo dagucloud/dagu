@@ -120,6 +120,28 @@ func TestSharedQueue_ListsVisibleProjects(t *testing.T) {
 	resp = server.Client().Get("/api/v1/queues?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 	resp.Unmarshal(t, &list)
 	assert.InDelta(t, 100, list.Summary.UtilizationPercentage, 0.01, "the hidden run holds a slot")
+
+	// A visible slot holder whose status cannot be read is not listed, but
+	// it holds its slot all the same.
+	ctx := context.Background()
+	store := file.NewServerStores(server.Config).QueueStore
+	admitted, err := store.ListAdmitted(ctx, "shared")
+	require.NoError(t, err)
+	for _, run := range admitted {
+		if run.DAGRun.ID != first {
+			continue
+		}
+		require.NoError(t, store.Release(ctx, "shared", run))
+		run.DAGRun.ID, run.ItemID = "unreadable", ""
+		_, err := store.Admit(ctx, "shared", run)
+		require.NoError(t, err)
+	}
+	resp = server.Client().Get("/api/v1/queues?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	var unreadable api.ListQueues200JSONResponse
+	resp.Unmarshal(t, &unreadable)
+	require.Len(t, unreadable.Queues, 1)
+	assert.Empty(t, unreadable.Queues[0].Running)
+	assert.InDelta(t, 100, unreadable.Summary.UtilizationPercentage, 0.01, "every slot holder counts")
 }
 
 // admit admits the queued runs with the given IDs to slots of the queue

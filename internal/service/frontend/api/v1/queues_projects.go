@@ -123,6 +123,7 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 		if err != nil {
 			return err
 		}
+		q.held = len(runs)
 		for _, run := range runs {
 			access, ok := view.projects[run.ProjectID]
 			if !ok {
