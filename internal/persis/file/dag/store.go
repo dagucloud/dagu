@@ -253,7 +253,8 @@ type Store struct {
 	baseConfigPath         string                   // Optional base config file applied when loading DAGs
 	workspaceBaseConfigDir string                   // Optional directory containing workspace base configs
 	calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	baseConfigState        string                   // Empty until first load so indexes from previous processes are invalidated
+	baseConfigState        string                   // Base configs as of the last metadata cache check
+	indexBaseConfigState   string                   // Empty until first index check so indexes from previous processes are invalidated
 	calendarsState         string                   // Calendar files as of the last index check
 	skipExamples           bool                     // Skip creating example DAGs
 	recursive              bool                     // Discover DAG definitions in subdirectories
@@ -483,10 +484,24 @@ func (store *Store) refreshBaseConfigState() string {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
 		}
-		store.resetIndex()
 		store.baseConfigState = state
 	}
 	return store.baseConfigState
+}
+
+// refreshIndexBaseConfigState removes the saved index when the base configs
+// changed since the last index check, the first check in a process included:
+// the index records no base configs, and another process may have saved it
+// under others. A metadata read does not use the index, so it leaves the
+// index alone.
+func (store *Store) refreshIndexBaseConfigState() {
+	state := store.refreshBaseConfigState()
+	store.baseConfigMu.Lock()
+	defer store.baseConfigMu.Unlock()
+	if state != store.indexBaseConfigState {
+		store.resetIndex()
+		store.indexBaseConfigState = state
+	}
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -674,7 +689,7 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		return dags, nil
 	}
 	// The base configs apply to every DAG, so they are checked once.
-	baseState := store.metadataBaseConfigState()
+	baseState := store.refreshBaseConfigState()
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -690,21 +705,7 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 
 // GetMetadata retrieves the metadata of a DAG by its name.
 func (store *Store) GetMetadata(ctx context.Context, name string) (*ir.DAG, error) {
-	return store.metadata(ctx, name, store.metadataBaseConfigState())
-}
-
-// metadataBaseConfigState returns the state of the base configs for a read
-// of DAG metadata. Until the store first loads its catalog, it leaves the
-// saved index alone: a metadata read does not use the index, and a command
-// that reads one DAG must not discard the index that other processes share.
-func (store *Store) metadataBaseConfigState() string {
-	store.baseConfigMu.Lock()
-	observed := store.baseConfigState != ""
-	store.baseConfigMu.Unlock()
-	if observed {
-		return store.refreshBaseConfigState()
-	}
-	return describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir)
+	return store.metadata(ctx, name, store.refreshBaseConfigState())
 }
 
 // metadata reads the metadata of a DAG by its name, with the base configs in
@@ -888,7 +889,7 @@ func (store *Store) ensureDirExist() error {
 // loadIndex returns the index entries of the DAG files, which a scan begun at
 // scannedAt found, and saves them when they differ from the saved index.
 func (store *Store) loadIndex(ctx context.Context, files []DiscoveredFile, scannedAt time.Time) ([]*indexv1.DAGIndexEntry, error) {
-	store.refreshBaseConfigState()
+	store.refreshIndexBaseConfigState()
 	store.refreshCalendarsState()
 
 	store.indexMu.Lock()
