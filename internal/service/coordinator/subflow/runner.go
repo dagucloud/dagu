@@ -511,8 +511,8 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 	start := time.Now()
 	var consecutiveErrors int
-	// unavailableSince is when the current run of polls that no
-	// coordinator could serve began; zero while a coordinator answers.
+	// unavailableSince is when the first of the current run of polls that
+	// no coordinator could serve started; zero while a coordinator answers.
 	var unavailableSince time.Time
 
 	for {
@@ -527,7 +527,13 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			return r.waitForCancellation(cancelCtx, req, start)
 
 		case <-poll.C:
-			status, err := r.getFullStatus(ctx, req)
+			// A lookup no coordinator answers within the limit reports the
+			// coordinator unavailable, so one that accepts the call but
+			// never answers cannot hold the wait.
+			polledAt := time.Now()
+			lookupCtx, cancelLookup := context.WithTimeout(ctx, r.unavailableLimit)
+			status, err := r.getFullStatus(lookupCtx, req)
+			cancelLookup()
 			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
 				// The child's outcome is unknown, not failed, so the wait
 				// outlasts a coordinator restart. An outage past the limit
@@ -539,8 +545,9 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
 						tag.Error(err),
 					)
-					unavailableSince = time.Now()
-				} else if time.Since(unavailableSince) >= r.unavailableLimit {
+					unavailableSince = polledAt
+				}
+				if time.Since(unavailableSince) >= r.unavailableLimit {
 					return nil, fmt.Errorf("no coordinator reported the child workflow status for %s: %w", r.unavailableLimit, err)
 				}
 				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
