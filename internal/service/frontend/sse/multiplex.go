@@ -888,6 +888,10 @@ type scopeWatch struct {
 	// generation counts the starts, so an end tells whether it is of the
 	// watch that runs.
 	generation uint64
+	// ending is set while an ended watch closes its scope's topics. No new
+	// watch starts meanwhile, so the closing never reaches the topics of a
+	// watch that runs.
+	ending bool
 }
 
 // syncScope starts the watch of scope while it has topics, and stops it once
@@ -905,7 +909,7 @@ func (m *Multiplexer) syncScope(scope string) {
 	active := m.scopeTopics[scope] > 0 && m.ctx.Err() == nil
 	m.mu.RUnlock()
 	switch {
-	case active && !w.watching:
+	case active && !w.watching && !w.ending:
 		w.generation++
 		generation := w.generation
 		w.stop, w.watching = m.watchScope(scope, func(err error) { m.endWatch(scope, w, generation, err) }), true
@@ -951,19 +955,26 @@ func (m *Multiplexer) stopScopes() {
 	}
 }
 
-// endWatch closes the topics of scope, whose watch of generation ended with
-// err. An end of a watch that no longer runs closes nothing. A topic that
-// joins while the topics close is left with no ended watch: a new watch
-// serves it, or ends it in turn.
+// endWatch closes the topics of scope that its watch of generation serves,
+// which ended with err. It closes topics only while that watch runs: once
+// its topics are gone and it stops, a topic that joins is left to a new
+// watch, which serves it or ends it in turn.
 func (m *Multiplexer) endWatch(scope string, w *scopeWatch, generation uint64, err error) {
 	w.mu.Lock()
-	current := w.watching && w.generation == generation
-	w.mu.Unlock()
-	if !current {
+	if !w.watching || w.generation != generation || w.ending {
+		w.mu.Unlock()
 		return
 	}
-	m.endScope(scope, err)
+	w.ending = true
+	w.mu.Unlock()
+	serving := func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.watching && w.generation == generation
+	}
+	m.endScope(scope, err, serving)
 	w.mu.Lock()
+	w.ending = false
 	if w.watching && w.generation == generation {
 		w.stopWatch()
 	}
@@ -971,19 +982,19 @@ func (m *Multiplexer) endWatch(scope string, w *scopeWatch, generation uint64, e
 	m.syncScope(scope)
 }
 
-// endScope closes every topic of scope. Each subscriber gets a topic error
-// that carries err.
-func (m *Multiplexer) endScope(scope string, err error) {
+// endScope closes the topics of scope while serving reports true. Each
+// subscriber gets a topic error that carries err.
+func (m *Multiplexer) endScope(scope string, err error, serving func() bool) {
 	// A subscription whose request resolved the project before it closed
 	// may join a topic of the scope while the topics end, so the scope is
 	// read again until a pass ends nothing.
-	for m.endScopeTopics(scope, err) {
+	for m.endScopeTopics(scope, err, serving) {
 	}
 }
 
-// endScopeTopics ends the topics of scope that exist now, and reports
-// whether it ended any subscription or topic.
-func (m *Multiplexer) endScopeTopics(scope string, err error) bool {
+// endScopeTopics ends the topics of scope that exist now while serving
+// reports true, and reports whether it ended any subscription or topic.
+func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() bool) bool {
 	m.mu.RLock()
 	var topics []*multiplexTopic
 	for _, topic := range m.topics {
@@ -994,6 +1005,9 @@ func (m *Multiplexer) endScopeTopics(scope string, err error) bool {
 	m.mu.RUnlock()
 	ended := false
 	for _, topic := range topics {
+		if !serving() {
+			return false
+		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   topic.key,
 			Code:    topicErrorCodeInvalidProject,
