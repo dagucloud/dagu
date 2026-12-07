@@ -263,6 +263,58 @@ func TestCheckDAGFile(t *testing.T) {
 	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "cleanup.yaml")}), "only a DAG argument is checked")
 }
 
+// blockedDAG writes the default project's DAG file name.yaml and records it
+// as migration records a file whose workspace label it could not place,
+// which does not load until the label is settled.
+func (h projectsHome) blockedDAG(t *testing.T, name string) string {
+	t.Helper()
+	// The first command migrates the install, which would record the file
+	// on its own.
+	_, err := NewContext(h.command(t, "status", ""), nil)
+	require.NoError(t, err)
+	path := filepath.Join(h.dags, name+".yaml")
+	require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: nowhere\nsteps:\n  - run: echo ok\n"), 0o600))
+	resolved, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	registry := projectregistry.New(filepath.Join(h.home, "data"))
+	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{resolved: "workspace=nowhere"}, nil))
+	return path
+}
+
+// A command that loads the DAG its argument names, to run, plan, or stop
+// it, refuses a blocked file by name and by path, and the error names the
+// label.
+func TestProjectBlockedDAGArgument(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.blockedDAG(t, "typo")
+
+	for _, args := range [][]string{
+		{"start", "typo"}, {"start", path}, {"enqueue", "typo"}, {"dry", "typo"}, {"restart", "typo"},
+		{"stop", "typo"}, {"backfill", "start", "typo"}, {"calendar", "fires", "typo"},
+	} {
+		commands := []*cobra.Command{Start(), Enqueue(), Dry(), Restart(), Stop(), Backfill(), Calendar()}
+		_, _, err := h.runDagu(t, commands, args...)
+		require.ErrorContains(t, err, `workspace label "workspace=nowhere"`, args)
+	}
+}
+
+// A command that loads each DAG file it selects reports a blocked file as
+// one that does not load, and the error names the label.
+func TestProjectBlockedDAGFiles(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.blockedDAG(t, "typo")
+	require.NoError(t, os.WriteFile(filepath.Join(h.dags, "typo.test.yaml"), []byte("cases:\n  - name: runs\n    expect:\n      status: succeeded\n"), 0o600))
+
+	_, _, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", path)
+	require.ErrorContains(t, err, `workspace label "workspace=nowhere"`)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--format=json", filepath.Join(h.dags, "typo.test.yaml"))
+	require.Error(t, err)
+	assert.Contains(t, stdout, `workspace label \"workspace=nowhere\"`)
+}
+
 // TestProjectTestFiles proves Spec 102 criterion 47: dagu test with no
 // argument selects the addressed project's test files and no other
 // project's, and a test file given by path runs in its own project.
