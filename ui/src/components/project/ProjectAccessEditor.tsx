@@ -149,7 +149,7 @@ export function ProjectAccessEditor({
           }
           disabled={roleDisabled}
         >
-          <SelectTrigger id="server-wide-role" className="h-9">
+          <SelectTrigger id="server-wide-role" className="h-7">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
