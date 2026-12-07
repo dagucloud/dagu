@@ -6,9 +6,15 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { UserAuthProvider, UserRole, type components } from '@/api/v1/schema';
+import {
+  ProjectState,
+  UserAuthProvider,
+  UserRole,
+  type components,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import UsersPage from '..';
 import { UserFormModal } from '../UserFormModal';
 
@@ -387,6 +393,74 @@ describe('UsersPage', () => {
       },
     });
     expect(onSuccess).toHaveBeenCalledOnce();
+  });
+
+  // While projects are on, a user may have roles in single projects only.
+  it('creates a user with a role in one project and no server-wide role', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    const project = (name: string, displayName: string) => ({
+      name,
+      displayName,
+      createdAt: '2026-01-01T00:00:00Z',
+      state: ProjectState.active,
+      role: UserRole.admin,
+    });
+
+    render(
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider value={appBarValue}>
+          <ProjectContext.Provider
+            value={{
+              enabled: true,
+              projects: [
+                project('payments', 'Payments'),
+                project('infra', 'Infrastructure'),
+              ],
+              loaded: true,
+              error: null,
+              project: 'payments',
+              selectProject: () => undefined,
+              refresh: () => undefined,
+            }}
+          >
+            <UserFormModal
+              open
+              onClose={() => undefined}
+              onSuccess={() => undefined}
+            />
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    await user.type(screen.getByLabelText('Username'), 'alice');
+    await user.type(screen.getByLabelText('Password'), 'password123');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(
+      screen.getByText(
+        'Choose a server-wide role or a role in at least one project.'
+      )
+    ).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Payments' }));
+    await user.click(
+      screen.getByRole('combobox', { name: 'Payments Project roles' })
+    );
+    await user.click(screen.getByRole('option', { name: 'Developer' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toEqual({
+      username: 'alice',
+      password: 'password123',
+      role: UserRole.viewer,
+      workspaceAccess: { all: false, grants: [] },
+      projectGrants: [{ project: 'payments', role: UserRole.developer }],
+    });
   });
 
   it('renders proxy authorization as read-only when managed', () => {

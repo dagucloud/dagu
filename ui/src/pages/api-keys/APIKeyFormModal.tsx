@@ -5,6 +5,7 @@ import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
@@ -16,6 +17,13 @@ import {
   normalizeWorkspaceAccess,
   WorkspaceAccessEditor,
 } from '@/components/WorkspaceAccessEditor';
+import {
+  hasProjectAccess,
+  ProjectAccessEditor,
+  projectAccessOf,
+  projectAccessPayload,
+  type ProjectAccess,
+} from '@/components/project/ProjectAccessEditor';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -39,6 +47,7 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { buildMCPServerURL, buildMCPSetupPrompt } from './mcpSetupPrompt';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
 
 type APIKey = components['schemas']['APIKey'];
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
@@ -58,7 +67,9 @@ export function APIKeyFormModal({
   onSuccess,
 }: APIKeyFormModalProps) {
   const config = useConfig();
+  const { t } = useI18n();
   const appBarContext = useContext(AppBarContext);
+  const projects = useProjects();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const isEditing = !!apiKey;
   const [name, setName] = useState('');
@@ -67,6 +78,10 @@ export function APIKeyFormModal({
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess>(
     defaultWorkspaceAccess()
   );
+  const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
+    role: UserRole.viewer,
+    grants: [],
+  });
   const [allowedSurfaces, setAllowedSurfaces] = useState<APIKeySurface[]>([
     APIKeyAllowedSurfaces.rest_api,
     APIKeyAllowedSurfaces.mcp,
@@ -88,6 +103,13 @@ export function APIKeyFormModal({
         setDescription(apiKey.description || '');
         setRole(apiKey.role);
         setWorkspaceAccess(normalizeWorkspaceAccess(apiKey.workspaceAccess));
+        setProjectAccess(
+          projectAccessOf(
+            apiKey.role,
+            apiKey.workspaceAccess,
+            apiKey.projectGrants
+          )
+        );
         setAllowedSurfaces(
           apiKey.allowedSurfaces?.length
             ? apiKey.allowedSurfaces
@@ -103,6 +125,7 @@ export function APIKeyFormModal({
         setDescription('');
         setRole(UserRole.viewer);
         setWorkspaceAccess(defaultWorkspaceAccess());
+        setProjectAccess({ role: UserRole.viewer, grants: [] });
         setAllowedSurfaces([
           APIKeyAllowedSurfaces.rest_api,
           APIKeyAllowedSurfaces.mcp,
@@ -121,7 +144,13 @@ export function APIKeyFormModal({
     setIsLoading(true);
     setError(null);
 
-    if (!workspaceAccess.all && workspaceAccess.grants.length === 0) {
+    if (projects.enabled) {
+      if (!hasProjectAccess(projectAccess)) {
+        setError(t('common.needRole'));
+        setIsLoading(false);
+        return;
+      }
+    } else if (!workspaceAccess.all && workspaceAccess.grants.length === 0) {
       setError('Select at least one workspace');
       setIsLoading(false);
       return;
@@ -144,6 +173,13 @@ export function APIKeyFormModal({
       const url = isEditing
         ? `${config.apiURL}/api-keys/${apiKey.id}?remoteNode=${remoteNode}`
         : `${config.apiURL}/api-keys?remoteNode=${remoteNode}`;
+      const access = projects.enabled
+        ? projectAccessPayload(projectAccess)
+        : {
+            role: workspaceAccess.all ? role : UserRole.viewer,
+            workspaceAccess,
+            projectGrants: undefined,
+          };
 
       const response = await fetch(url, {
         method: isEditing ? 'PATCH' : 'POST',
@@ -154,8 +190,7 @@ export function APIKeyFormModal({
         body: JSON.stringify({
           name,
           description: description || undefined,
-          role: workspaceAccess.all ? role : UserRole.viewer,
-          workspaceAccess,
+          ...access,
           allowedSurfaces,
           attributionClass,
           ownerUserId:
@@ -329,52 +364,62 @@ export function APIKeyFormModal({
               </I18nProps>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="role">
-                <I18nText text={'Role'} />
-              </Label>
-              <Select
-                value={workspaceAccess.all ? role : UserRole.viewer}
-                onValueChange={(v) => setRole(v as UserRole)}
-                disabled={!workspaceAccess.all}
-              >
-                <SelectTrigger>
-                  <I18nProps>
-                    <SelectValue placeholder="Select role" />
-                  </I18nProps>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="admin">
-                    <I18nText text={'Admin - Full access'} />
-                  </SelectItem>
-                  <SelectItem value="manager">
-                    <I18nText
-                      text={'Manager - DAG CRUD, execution, and audit logs'}
-                    />
-                  </SelectItem>
-                  <SelectItem value="developer">
-                    <I18nText text={'Developer - DAG CRUD and execution'} />
-                  </SelectItem>
-                  <SelectItem value="operator">
-                    <I18nText text={'Operator - DAG execution only'} />
-                  </SelectItem>
-                  <SelectItem value="viewer">
-                    <I18nText text={'Viewer - Read-only access'} />
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            {projects.enabled ? (
+              <ProjectAccessEditor
+                value={projectAccess}
+                onChange={setProjectAccess}
+                projects={projects.projects}
+              />
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="role">
+                    <I18nText text={'Role'} />
+                  </Label>
+                  <Select
+                    value={workspaceAccess.all ? role : UserRole.viewer}
+                    onValueChange={(v) => setRole(v as UserRole)}
+                    disabled={!workspaceAccess.all}
+                  >
+                    <SelectTrigger>
+                      <I18nProps>
+                        <SelectValue placeholder="Select role" />
+                      </I18nProps>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="admin">
+                        <I18nText text={'Admin - Full access'} />
+                      </SelectItem>
+                      <SelectItem value="manager">
+                        <I18nText
+                          text={'Manager - DAG CRUD, execution, and audit logs'}
+                        />
+                      </SelectItem>
+                      <SelectItem value="developer">
+                        <I18nText text={'Developer - DAG CRUD and execution'} />
+                      </SelectItem>
+                      <SelectItem value="operator">
+                        <I18nText text={'Operator - DAG execution only'} />
+                      </SelectItem>
+                      <SelectItem value="viewer">
+                        <I18nText text={'Viewer - Read-only access'} />
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-            <WorkspaceAccessEditor
-              value={workspaceAccess}
-              onChange={(next) => {
-                setWorkspaceAccess(next);
-                if (!next.all) {
-                  setRole(UserRole.viewer);
-                }
-              }}
-              workspaces={appBarContext.workspaces ?? []}
-            />
+                <WorkspaceAccessEditor
+                  value={workspaceAccess}
+                  onChange={(next) => {
+                    setWorkspaceAccess(next);
+                    if (!next.all) {
+                      setRole(UserRole.viewer);
+                    }
+                  }}
+                  workspaces={appBarContext.workspaces ?? []}
+                />
+              </>
+            )}
 
             <div className="space-y-2">
               <Label>
@@ -480,7 +525,11 @@ export function APIKeyFormModal({
             <Button type="button" variant="outline" onClick={onClose}>
               <I18nText text={'Cancel'} />
             </Button>
-            <Button type="submit" variant="primary" disabled={isLoading || !name}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isLoading || !name}
+            >
               {isLoading ? (
                 <I18nText text={'Saving...'} />
               ) : isEditing ? (

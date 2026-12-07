@@ -4,6 +4,7 @@
 import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
@@ -13,6 +14,13 @@ import {
   WorkspaceAccessEditor,
   WorkspaceAccessSummary,
 } from '@/components/WorkspaceAccessEditor';
+import {
+  hasProjectAccess,
+  ProjectAccessEditor,
+  projectAccessOf,
+  projectAccessPayload,
+  type ProjectAccess,
+} from '@/components/project/ProjectAccessEditor';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -84,9 +92,10 @@ export function UserFormModal({
   onClose,
   onSuccess,
 }: UserFormModalProps) {
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const projects = useProjects();
   const isEditing = !!user;
   const roleManaged =
     isEditing &&
@@ -114,6 +123,10 @@ export function UserFormModal({
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess>(
     defaultWorkspaceAccess()
   );
+  const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
+    role: null,
+    grants: [],
+  });
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const effectiveRole = workspaceAccess.all ? role : UserRole.viewer;
@@ -123,12 +136,16 @@ export function UserFormModal({
       setUsername(user.username);
       setRole(user.role);
       setWorkspaceAccess(normalizeWorkspaceAccess(user.workspaceAccess));
+      setProjectAccess(
+        projectAccessOf(user.role, user.workspaceAccess, user.projectGrants)
+      );
       setPassword('');
     } else {
       setUsername('');
       setPassword('');
       setRole('viewer');
       setWorkspaceAccess(emptyWorkspaceAccess());
+      setProjectAccess({ role: null, grants: [] });
     }
     setError(null);
   }, [user, open]);
@@ -141,7 +158,12 @@ export function UserFormModal({
       setError('Password must be at least 8 characters');
       return;
     }
-    if (
+    if (projects.enabled) {
+      if (!workspaceAccessManaged && !hasProjectAccess(projectAccess)) {
+        setError(t('common.needRole'));
+        return;
+      }
+    } else if (
       !workspaceAccessManaged &&
       !workspaceAccess.all &&
       workspaceAccess.grants.length === 0
@@ -156,10 +178,16 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
+      const access = projects.enabled
+        ? projectAccessPayload(projectAccess)
+        : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
       const payload = {
         username,
-        ...(!roleManaged && { role: effectiveRole }),
-        ...(!workspaceAccessManaged && { workspaceAccess }),
+        ...(!roleManaged && { role: access.role }),
+        ...(!workspaceAccessManaged && {
+          workspaceAccess: access.workspaceAccess,
+          projectGrants: access.projectGrants,
+        }),
       };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
@@ -249,75 +277,87 @@ export function UserFormModal({
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <Label htmlFor="role" className="text-sm">
-              <I18nText text={'Role'} />
-            </Label>
-            {roleManaged ? (
-              <div
-                aria-label={ts('Role managed by {provider}', {
-                  provider: managedProviderLabel,
-                })}
-                className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm capitalize"
-              >
-                <I18nText text={user.role} />
-              </div>
-            ) : (
-              <Select
-                value={effectiveRole}
-                onValueChange={setRole}
-                disabled={!workspaceAccess.all}
-              >
-                <SelectTrigger className="h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      <div className="flex flex-col">
-                        <span>
-                          <I18nText text={r.label} />
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          <I18nText text={r.description} />
-                        </span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          {workspaceAccessManaged ? (
-            <div className="space-y-1.5">
-              <Label className="text-sm">
-                <I18nText text={'Workspace Access'} />
-              </Label>
-              <WorkspaceAccessSummary
-                value={workspaceAccess}
-                workspaces={appBarContext.workspaces}
-              />
-              <p className="text-xs text-slate-500 dark:text-slate-500">
-                {ts(
-                  roleManaged
-                    ? 'Role and workspace access are updated by {provider} at sign-in.'
-                    : 'Workspace access is updated by {provider} at sign-in.',
-                  { provider: managedProviderLabel }
-                )}
-              </p>
-            </div>
-          ) : (
-            <WorkspaceAccessEditor
-              value={workspaceAccess}
-              onChange={(next) => {
-                setWorkspaceAccess(next);
-                if (!next.all) {
-                  setRole(UserRole.viewer);
-                }
-              }}
-              workspaces={appBarContext.workspaces ?? []}
+          {projects.enabled ? (
+            <ProjectAccessEditor
+              value={projectAccess}
+              onChange={setProjectAccess}
+              projects={projects.projects}
+              roleDisabled={roleManaged}
+              grantsDisabled={workspaceAccessManaged}
             />
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="role" className="text-sm">
+                  <I18nText text={'Role'} />
+                </Label>
+                {roleManaged ? (
+                  <div
+                    aria-label={ts('Role managed by {provider}', {
+                      provider: managedProviderLabel,
+                    })}
+                    className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm capitalize"
+                  >
+                    <I18nText text={user.role} />
+                  </div>
+                ) : (
+                  <Select
+                    value={effectiveRole}
+                    onValueChange={setRole}
+                    disabled={!workspaceAccess.all}
+                  >
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ROLES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          <div className="flex flex-col">
+                            <span>
+                              <I18nText text={r.label} />
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              <I18nText text={r.description} />
+                            </span>
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+
+              {workspaceAccessManaged ? (
+                <div className="space-y-1.5">
+                  <Label className="text-sm">
+                    <I18nText text={'Workspace Access'} />
+                  </Label>
+                  <WorkspaceAccessSummary
+                    value={workspaceAccess}
+                    workspaces={appBarContext.workspaces}
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-500">
+                    {ts(
+                      roleManaged
+                        ? 'Role and workspace access are updated by {provider} at sign-in.'
+                        : 'Workspace access is updated by {provider} at sign-in.',
+                      { provider: managedProviderLabel }
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <WorkspaceAccessEditor
+                  value={workspaceAccess}
+                  onChange={(next) => {
+                    setWorkspaceAccess(next);
+                    if (!next.all) {
+                      setRole(UserRole.viewer);
+                    }
+                  }}
+                  workspaces={appBarContext.workspaces ?? []}
+                />
+              )}
+            </>
           )}
 
           <div className="flex justify-end gap-2 pt-2">

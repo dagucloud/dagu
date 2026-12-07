@@ -58,6 +58,13 @@ export const messages = {
       'You have no role in any project. Ask an administrator for one.',
     'common.projectNotFound':
       'Project "{project}" does not exist, or you have no role in it.',
+    'common.serverWideRole': 'Server-wide role',
+    'common.serverWideRoleHint': 'Applies to every project.',
+    'common.noServerWideRole': 'None, project roles only',
+    'common.projectRoles': 'Project roles',
+    'common.noProjectRoles': 'No role in a single project.',
+    'common.needRole':
+      'Choose a server-wide role or a role in at least one project.',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -246,6 +253,12 @@ export const messages = {
     'common.projectsFailed': '项目加载失败：{message}',
     'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
     'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
+    'common.serverWideRole': '服务器级角色',
+    'common.serverWideRoleHint': '适用于所有项目。',
+    'common.noServerWideRole': '无，仅项目角色',
+    'common.projectRoles': '项目角色',
+    'common.noProjectRoles': '没有单个项目中的角色。',
+    'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -429,6 +442,13 @@ export const messages = {
       'どのプロジェクトにもロールがありません。管理者に依頼してください。',
     'common.projectNotFound':
       'プロジェクト「{project}」は存在しないか、そこでのロールがありません。',
+    'common.serverWideRole': 'サーバー全体のロール',
+    'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
+    'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
+    'common.projectRoles': 'プロジェクトのロール',
+    'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
+    'common.needRole':
+      'サーバー全体のロールか、少なくとも1つのプロジェクトでのロールを選んでください。',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -619,6 +639,13 @@ export const messages = {
       'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
     'common.projectNotFound':
       'Das Projekt „{project}“ existiert nicht, oder Sie haben darin keine Rolle.',
+    'common.serverWideRole': 'Serverweite Rolle',
+    'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
+    'common.noServerWideRole': 'Keine, nur Projektrollen',
+    'common.projectRoles': 'Projektrollen',
+    'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
+    'common.needRole':
+      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Projekt.',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -814,6 +841,13 @@ export const messages = {
       'Vous n’avez de rôle dans aucun projet. Demandez-en un à un administrateur.',
     'common.projectNotFound':
       'Le projet «\u00a0{project}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
+    'common.serverWideRole': 'Rôle sur tout le serveur',
+    'common.serverWideRoleHint': 'S’applique à chaque projet.',
+    'common.noServerWideRole': 'Aucun, rôles de projet seulement',
+    'common.projectRoles': 'Rôles de projet',
+    'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
+    'common.needRole':
+      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un projet.',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',
