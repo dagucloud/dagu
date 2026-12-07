@@ -443,8 +443,23 @@ mod tests {
             };
             assert_eq!(free_port_or_any(port), 0, "{address} holds the port");
             drop(taken);
-            assert_eq!(free_port_or_any(port), port, "{address} freed the port");
+            assert!(freed(port), "{address} freed the port");
         }
+    }
+
+    /// Reports whether the probe finds the port free within a second. A
+    /// process that another test spawns holds a copy of each open socket
+    /// until it starts its program, so a closed listener may keep the port
+    /// for a moment.
+    fn freed(port: u16) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while free_port_or_any(port) != port {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Returns a port that the OS picks and that the probe finds free, since
