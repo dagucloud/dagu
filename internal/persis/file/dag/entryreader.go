@@ -672,8 +672,8 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 
 func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	// A canceled refresh, as when the reader stops, reads nothing more. The
-	// scan and the watches do not check ctx, so the refresh checks it before
-	// each step.
+	// scans and the watches do not check ctx, so the refresh checks it
+	// before each step.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -682,8 +682,14 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	// matches, and kept only once the refresh succeeds, so a failed one is
 	// retried by the next symlink poll.
 	symlinkTargets := er.observeSymlinkTargets()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: er.recursive, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	er.syncWatches(ctx, scan.Dirs)
