@@ -545,66 +545,6 @@ func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
 	}
 }
 
-// A waiting run of another DAG that shares the run ID of its project's
-// slot holder is read once to tell it from the holder, and not again.
-func TestServerQueueReadSharedReadsSharedRunIDOnce(t *testing.T) {
-	ctx := context.Background()
-	f := newSharedQueueFixture(t)
-	held, other := startOther(t, f)
-	for _, dag := range []string{"report", "audit"} {
-		require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef(dag, held.DAGRun.ID)))
-	}
-	// readLine reads the line and returns the IDs of the records it read.
-	readLine := func() []string {
-		line, err := f.server.ReadShared(ctx, "shared", seenOnly)
-		require.NoError(t, err)
-		assert.Equal(t, 3, line.Hidden(), "c-default and the runs of report and audit wait")
-		return f.col.reset()
-	}
-
-	f.col.reset()
-	readLine()
-	for _, id := range readLine() {
-		assert.NotContains(t, id, "item_", "read an item again to tell it from a slot holder")
-	}
-}
-
-// A page that finds an item gone builds the index again when it names the
-// same items as when the line was read, also once it was read again
-// unchanged, so the index stops naming the item.
-func TestServerQueueReadSharedRebuildsAfterUnchangedReread(t *testing.T) {
-	ctx := context.Background()
-	f := newSharedQueueFixture(t)
-	resumes, ok := f.seen.(queue.RetryAdmissionStore)
-	require.True(t, ok)
-	identity := queue.RetryAdmissionIdentity{ID: "resume", AttemptID: "attempt-2", QueuedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	ensure := func() {
-		_, err := resumes.EnsureRetryAdmission(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen"), identity)
-		require.NoError(t, err)
-	}
-	ensure()
-	items, err := f.server.List(ctx, "shared")
-	require.NoError(t, err)
-	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
-	require.NoError(t, err)
-
-	// a-seen's item goes and its index entry stays, as a dequeue cut off
-	// between the two writes leaves it. Ensuring the resume again reads
-	// the index again, unchanged.
-	gone := items[0].ID()
-	rec, err := f.col.Collection.Get(ctx, "shared/"+gone)
-	require.NoError(t, err)
-	require.NoError(t, f.col.CompareAndDelete(ctx, rec))
-	ensure()
-
-	page, err := line.Page(ctx, "", 10)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"d-seen", "f-seen", "g-seen"}, runIDs(t, page.Items))
-	index, err := f.col.Collection.Get(ctx, "shared/.queue-index")
-	require.NoError(t, err)
-	assert.NotContains(t, string(index.Data), gone)
-}
-
 // A page that reads the line again, after a run left the queue, keeps the
 // hidden count the line was read with. A slot holder released and queued
 // again since then still holds its slot in the line, so it does not also

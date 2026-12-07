@@ -250,18 +250,16 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 
 // walk returns the index offsets of the visible projects' waiting items in
 // idx, and how many of the other projects' runs wait. It records in the
-// index what it reads from items: the runs and projects of items whose
-// project the index did not know, and the runs of items it reads to tell
-// them from slot holders. Later reads then need not read those items. It
-// records them also when ctx ends before it is done.
+// index the runs and projects it learns of items whose project the index
+// did not know, so later reads need not read those items, also when ctx
+// ends before it is done.
 func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int, err error) {
 	learned := make(map[string]projectRun)
-	read := make(map[string]ir.DAGRunRef)
 	defer func() {
-		if len(learned) > 0 || len(read) > 0 {
+		if len(learned) > 0 {
 			l.store.mu.Lock()
 			defer l.store.mu.Unlock()
-			l.store.attributeQueueIndexItemsLocked(context.WithoutCancel(ctx), l.name, learned, read)
+			l.store.attributeQueueIndexItemsLocked(context.WithoutCancel(ctx), l.name, learned)
 		}
 	}()
 	for pos := range idx.total() {
@@ -286,12 +284,7 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		}
 		// A run whose project cannot be learned is counted, unnamed.
 		if !known || !l.visible(project) {
-			if known && !runKnown && l.mayHoldSlot(project, id) {
-				if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, id)); runKnown {
-					read[id] = run
-				}
-			}
-			if !known || !runKnown || !l.holdsSlot(project, run) {
+			if !known || !l.holdsSlot(ctx, project, id, run, runKnown) {
 				hidden++
 			}
 			continue
@@ -301,28 +294,31 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 	return positions, hidden, nil
 }
 
-// holdsSlot reports whether the run of the project holds a slot, as one
-// queued again for a retry before its slot is released does.
-func (l *sharedLine) holdsSlot(project string, run ir.DAGRunRef) bool {
-	_, held := l.holders[projectRun{project: project, dagRun: run}]
-	return held
-}
-
-// mayHoldSlot reports whether the item with the given ID, of the project,
-// whose run the index does not record, may queue a run that holds a slot:
-// its ID ends with the run ID of a slot holder of the project. A run ID is
-// unique only within its DAG, so only the item tells.
-func (l *sharedLine) mayHoldSlot(project, itemID string) bool {
+// holdsSlot reports whether the item with the given ID, of the project,
+// queues a run that holds a slot, as a retry queued before its slot is
+// released does. run is the run the item queues when runKnown. Otherwise
+// the item's ID ends with its run's ID, and only an item of a project that
+// holds a slot whose ID ends with a slot holder's run ID is read, to learn
+// its run: a run ID is unique only within its DAG.
+func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string, run ir.DAGRunRef, runKnown bool) bool {
 	runs := l.heldRunIDs[project]
 	if len(runs) == 0 {
 		return false
 	}
-	m := queueItemIDPattern.FindStringSubmatch(itemID)
-	if m == nil {
-		return false
+	if !runKnown {
+		m := queueItemIDPattern.FindStringSubmatch(itemID)
+		if m == nil {
+			return false
+		}
+		if _, ok := runs[m[4]]; !ok {
+			return false
+		}
+		if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, itemID)); !runKnown {
+			return false
+		}
 	}
-	_, ok := runs[m[4]]
-	return ok
+	_, held := l.holders[projectRun{project: project, dagRun: run}]
+	return held
 }
 
 // queuedRun returns the run that the item record queues, and false when
@@ -344,15 +340,15 @@ func (s *ServerQueueStore) queuedRun(ctx context.Context, recordID string) (ir.D
 }
 
 // refresh reads the line's visible runs again once an item it names has no
-// record: from the queue's index as it is now, or, when that names the same
-// items as when the line was read, from a rebuilt index, since that one
-// names an item that is gone. The hidden count stays as first read, so it never counts a run
+// record: from the queue's index as it is now, or, when that has not
+// changed since, from a rebuilt index, since that one names an item that is
+// gone. The hidden count stays as first read, so it never counts a run
 // released and queued again since as waiting while the admitted runs, read
 // with it, still count it as holding a slot.
 func (l *sharedLine) refresh(ctx context.Context) error {
 	l.refreshed = true
 	idx, err := l.load(ctx, false)
-	if err == nil && idx.Revision == l.index.Revision {
+	if err == nil && idx == l.index {
 		idx, err = l.load(ctx, true)
 	}
 	if err != nil {
