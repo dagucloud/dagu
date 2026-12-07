@@ -335,15 +335,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
-				notificationservice.WithConnections(deps.NotificationConnections))
+				notificationservice.WithConnections(deps.NotificationConnections),
+				notificationservice.WithProject(scheduler.projectName()))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps)
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps)
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -759,7 +760,8 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 		s.queueProcessor.Stop()
 	}
 	if state.entryReaderInitialized {
-		s.entryReader.Stop()
+		// As in Stop, the lock release does not wait for the reader's I/O.
+		go s.entryReader.Stop()
 	}
 	if state.plannerStarted {
 		s.planner.Stop(cleanupCtx)
@@ -964,6 +966,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
+		if errors.Is(err, context.Canceled) && s.stopping() {
+			return nil
+		}
 		return err
 	}
 	if err := s.units.start(ctx, &wg); err != nil {
@@ -1015,10 +1020,18 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 		return err
 	}
 	state.entryReaderInitialized = true
+	// Stop can release the lock while Init runs or Entries waits for the
+	// reader's lock, and neither ends when ctx does. A stopped startup
+	// initializes no planner, whose state would overwrite what the next lock
+	// holder saved.
+	entries := s.entryReader.Entries()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// planner.Init is best-effort: if watermark loading fails, Init falls back
 	// to an empty state internally, so catch-up windows replay from scratch.
-	if err := s.planner.Init(ctx, s.entryReader.Entries()); err != nil {
+	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
 
@@ -1518,10 +1531,12 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// Stop the producer (entryReader) synchronously BEFORE the consumer (planner).
-		// This ensures er.quit is closed before drainEvents exits, so any in-flight
-		// sendEvent unblocks via the select on er.quit.
-		s.entryReader.Stop()
+		// The entry reader's Stop waits for its file I/O under way, which a
+		// stalled DAG directory can hold up, so neither the lock release nor
+		// start-all's shutdown waits for it. Start returns only once the
+		// reader's Start has. The Stop also ends any event send that the
+		// stopped planner no longer drains.
+		go s.entryReader.Stop()
 
 		if zd != nil {
 			zd.Stop(ctx)

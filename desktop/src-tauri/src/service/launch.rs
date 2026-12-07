@@ -8,7 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, PipeReader, Read};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,6 +21,15 @@ use super::{Paths, os};
 
 /// The port that the first start takes when it is free.
 pub(super) const FIRST_PORT: u16 = 8080;
+/// The addresses at which another listener would share a port with the
+/// service. macOS and Windows let a bind on one succeed beside a listener
+/// on another, so each is probed.
+const PROBED_ADDRESSES: [IpAddr; 4] = [
+    IpAddr::V4(Ipv4Addr::LOCALHOST),
+    IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    IpAddr::V6(Ipv6Addr::LOCALHOST),
+    IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+];
 /// The prefix of the variables that Dagu reads.
 const DAGU_PREFIX: &str = "DAGU_";
 const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
@@ -289,12 +298,25 @@ pub(super) fn read_report(pipe: PipeReader) -> Option<Report> {
         .ok()
 }
 
-/// Returns preferred when it is free on loopback, else 0, with which the
-/// service listens on a port the OS picks.
+/// Returns preferred when no process listens on it at a loopback or
+/// wildcard address of either IP family, else 0, with which the service
+/// listens on a port the OS picks.
 pub(super) fn free_port_or_any(preferred: u16) -> u16 {
-    match TcpListener::bind((Ipv4Addr::LOCALHOST, preferred)) {
-        Ok(_) => preferred,
-        Err(_) => 0,
+    let held = |address: IpAddr| {
+        TcpListener::bind((address, preferred)).is_err_and(|err| {
+            // Windows denies a port that another socket holds exclusively or
+            // that the system reserves. Other errors, such as on a host
+            // without IPv6, show no listener.
+            matches!(
+                err.kind(),
+                io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+            )
+        })
+    };
+    if PROBED_ADDRESSES.into_iter().any(held) {
+        0
+    } else {
+        preferred
     }
 }
 
@@ -401,13 +423,55 @@ mod tests {
         );
     }
 
+    // A listener on either loopback or either wildcard holds the port, though
+    // macOS and Windows let a bind on another of those addresses succeed.
     #[test]
     fn free_port_or_any_avoids_a_taken_port() {
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
-        assert_eq!(free_port_or_any(port), 0);
-        drop(taken);
-        assert_eq!(free_port_or_any(port), port);
+        let addresses: [IpAddr; 4] = [
+            Ipv4Addr::LOCALHOST.into(),
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv6Addr::LOCALHOST.into(),
+            Ipv6Addr::UNSPECIFIED.into(),
+        ];
+        for address in addresses {
+            let port = free_port();
+            let taken = match TcpListener::bind((address, port)) {
+                Ok(listener) => listener,
+                // A host without IPv6 lacks the address, so nothing holds it.
+                Err(err) if err.kind() == io::ErrorKind::AddrNotAvailable => continue,
+                Err(err) => panic!("bind {address}: {err}"),
+            };
+            assert_eq!(free_port_or_any(port), 0, "{address} holds the port");
+            drop(taken);
+            assert!(freed(port), "{address} freed the port");
+        }
+    }
+
+    /// Reports whether the probe finds the port free within a second. A
+    /// process that another test spawns holds a copy of each open socket
+    /// until it starts its program, so a closed listener may keep the port
+    /// for a moment.
+    fn freed(port: u16) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while free_port_or_any(port) != port {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// Returns a port that the OS picks and that the probe finds free, since
+    /// a listener in the other IP family may hold the port the OS picks.
+    fn free_port() -> u16 {
+        (0..100)
+            .map(|_| {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.local_addr().unwrap().port()
+            })
+            .find(|&port| free_port_or_any(port) == port)
+            .expect("no free port")
     }
 
     #[test]

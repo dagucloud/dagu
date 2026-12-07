@@ -3,6 +3,7 @@
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useI18n } from '@/i18n/I18nProvider';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import {
   createContext,
   createElement,
@@ -159,6 +160,7 @@ function useGuardController(): SettingsLeaveGuard {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [anyRisk]);
+  useHoldUnsavedEdits(anyRisk);
 
   const dismiss = useCallback(
     () => setPrompt((current) => current && { ...current, open: false }),

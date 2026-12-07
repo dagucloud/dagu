@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import type { ReferenceCandidate } from '../../contracts';
 import { MonacoField } from '../MonacoField';
 import type { StepYamlCheck } from '../stepYamlText';
@@ -50,6 +51,7 @@ export function YamlBox({
   }, [original]);
 
   const dirty = text !== original;
+  useHoldUnsavedEdits(dirty);
   const apply = () => {
     const checked = check(text);
     if (!checked.ok) {

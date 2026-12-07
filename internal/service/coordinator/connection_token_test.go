@@ -276,7 +276,7 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 
 	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	require.NoError(t, err)
-	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model"}, resp.GetBinding()), resp.GetBinding())
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 

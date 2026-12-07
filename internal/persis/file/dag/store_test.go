@@ -2890,6 +2890,29 @@ func TestSavedServiceDAGNames(t *testing.T) {
 	assert.Equal(t, []string{"svc"}, names)
 }
 
+// A command that starts one DAG opens a store of its own to read the DAG's
+// metadata. The read keeps the index that the server saved.
+func TestMetadataReadKeepsSavedIndex(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q1\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "svc.yaml"),
+		[]byte("restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"), 0600))
+	server := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err := server.Catalog(t.Context())
+	require.NoError(t, err)
+
+	command := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err = command.GetMetadata(t.Context(), "svc")
+	require.NoError(t, err)
+
+	names, ok := server.SavedServiceDAGNames()
+	assert.True(t, ok)
+	assert.Equal(t, []string{"svc"}, names)
+}
+
 // The saved service DAGs come from an index that exists, with what a listing
 // gives of each. The read never builds an index and takes no DAG file, so a
 // file written outside the store counts only after the next listing.
@@ -2905,14 +2928,14 @@ func TestSavedServiceDAGs(t *testing.T) {
 	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
 	write("plain", "steps:\n  - run: echo ok\n")
 
-	_, ok := store.SavedServiceDAGs()
+	_, ok := store.SavedServiceDAGs(t.Context())
 	assert.False(t, ok)
 	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
 
 	_, err := store.Catalog(context.Background())
 	require.NoError(t, err)
 	write("later", service)
-	items, ok := store.SavedServiceDAGs()
+	items, ok := store.SavedServiceDAGs(t.Context())
 	require.True(t, ok)
 	require.Len(t, items, 1)
 	assert.Equal(t, "svc", items[0].ID)

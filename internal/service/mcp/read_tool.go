@@ -2321,6 +2321,14 @@ func classifyReadToolError(input readInput, err error) *readToolError {
 			URI:     resourceURIForReadError(input),
 		}
 	}
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		return &readToolError{
+			Code:    readErrorResourceUnavailable,
+			Message: err.Error(),
+			Target:  input.Target,
+			URI:     resourceURIForReadError(input),
+		}
+	}
 	if isReadResourceNotFound(err) {
 		return resourceNotFoundReadError(input, err.Error())
 	}
@@ -2335,7 +2343,6 @@ func classifyReadToolError(input readInput, err error) *readToolError {
 func isReadResourceNotFound(err error) bool {
 	return isDAGNotFound(err) ||
 		errors.Is(err, dagrun.ErrDAGRunIDNotFound) ||
-		errors.Is(err, dagrun.ErrNoStatusData) ||
 		looksNotFound(err)
 }
 

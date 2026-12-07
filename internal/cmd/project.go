@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -172,13 +173,26 @@ func takesDAGFile(commandName string) bool {
 	}
 }
 
+// loadsDAGFile reports whether the command loads the DAG that its first
+// argument names, to run, plan, or check it, rather than only reading the
+// runs stored for that name.
+func loadsDAGFile(commandName string) bool {
+	switch commandName {
+	case "start", "enqueue", "dry", "restart", "backfill start", "calendar fires":
+		return true
+	default:
+		return false
+	}
+}
+
 // checkDAGFile refuses a DAG argument whose file, found as the loader finds
 // it, lies in the DAG directory of a project other than the addressed one. A
 // file in the library, or in no project's DAG directory, is the addressed
-// project's to run.
+// project's to run. A command that loads the DAG also refuses a file that
+// does not load until its workspace label is settled.
 func (c *Context) checkDAGFile(args []string) error {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 ||
-		!takesDAGFile(commandFamilyName(c.Command)) {
+	name := commandFamilyName(c.Command)
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.projectPaths().DAGsDir)
@@ -187,11 +201,38 @@ func (c *Context) checkDAGFile(args []string) error {
 		return nil
 	}
 	owner, err := c.projectOf(path)
-	if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
-		args[0], owner, c.project.Name, owner)
+	if owner != "" && !strings.EqualFold(owner, c.project.Name) {
+		return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
+			args[0], owner, c.project.Name, owner)
+	}
+	// A start from a past run runs the definition saved with that run.
+	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
+		return nil
+	}
+	return c.refuseBlocked(path)
+}
+
+// refuseBlocked refuses the DAG file that target names, a path or a DAG
+// name found as the loader finds it, when its workspace label keeps it from
+// loading: a label migration could not place in a project, or one that
+// names a project made from a v2 workspace. The error says how to settle
+// the label. It refuses nothing while projects are off.
+func (c *Context) refuseBlocked(target string) error {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return nil
+	}
+	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
+	if err != nil || !fileutil.FileExists(path) {
+		return nil
+	}
+	// Any other error is left to the command's own load to report.
+	if _, err := c.projectStores.DAGRepository.GetMetadata(c, path); errors.Is(err, persis.ErrDAGBlocked) {
+		return err
+	}
+	return nil
 }
 
 // projectOf returns the name of the project the file at path belongs to,

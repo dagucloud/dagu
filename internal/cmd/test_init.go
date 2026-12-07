@@ -50,6 +50,9 @@ func factsOfRun(_ dagtest.Expect, tc *testCase, status *ir.DAGRunStatus) dagtest
 // finish, expects status: succeeded, and its report follows the path. An
 // interrupted run writes nothing.
 func runTestInit(ctx *Context, dagPath string, opts testOptions) error {
+	if err := ctx.refuseBlocked(dagPath); err != nil {
+		return &exitStatusError{code: testExitInvalid, err: err}
+	}
 	draft, err := dagtest.NewDraft(ctx, dagPath, testLoadOptions(ctx)...)
 	if err != nil {
 		return &exitStatusError{code: testExitInvalid, err: err}

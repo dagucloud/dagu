@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/user"
 	"path/filepath"
@@ -330,6 +331,11 @@ func extractDAGName(ctx *Context, name string) (string, error) {
 	}
 
 	dag, err := dagRepository.GetMetadata(ctx, absolutePath)
+	if errors.Is(err, persis.ErrDAGBlocked) {
+		// A file that does not load until its workspace label is settled
+		// still names the runs stored for it. Only its name is read.
+		dag, err = spec.Load(ctx, absolutePath, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	}
 	if err != nil {
 		return "", fmt.Errorf("failed to read DAG metadata from file %s: %w", name, err)
 	}

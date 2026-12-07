@@ -693,6 +693,18 @@ type projectWiki struct {
 	project project.Project
 }
 
+// dirOf returns the wiki directory in the DAG directory of p, a registered
+// project other than the default one, whether or not it exists. The pages
+// of a project migrated from a v2 workspace stay in the default wiki
+// directory until that directory appears.
+func (w *projectWikis) dirOf(_ context.Context, p project.Project) (string, error) {
+	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(paths.DAGsDir, projectWikiDirName), nil
+}
+
 // projectStore returns the wiki of p, a registered project.
 func (w *projectWikis) projectStore(p project.Project) wiki.PageStore {
 	return projectWiki{wikis: w, project: p}

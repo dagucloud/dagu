@@ -3,9 +3,20 @@
 
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
+import { PROJECT_PARAM } from '@/lib/project';
 
 function insideBase(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+/**
+ * Whether url stays on the page shown: under its base, and naming no
+ * project other than project, since a switch shows another page.
+ */
+function staysOn(url: URL, base: string, project: string): boolean {
+  if (!insideBase(url.pathname.replace(/\/+$/, ''), base)) return false;
+  const linked = url.searchParams.get(PROJECT_PARAM)?.trim().toLowerCase();
+  return !project || !linked || linked === project.toLowerCase();
 }
 
 /**
@@ -23,6 +34,7 @@ export function useLeaveGuardLinks({
   atRisk = false,
   leaveAtRisk,
   baseHref,
+  project = '',
   guard,
 }: {
   dirty: boolean;
@@ -32,6 +44,8 @@ export function useLeaveGuardLinks({
   leaveAtRisk?: () => boolean;
   /** The href of the page that holds the draft, without a trailing slash. */
   baseHref: string;
+  /** The project of the page, when a link to another project leaves it. */
+  project?: string;
   guard: (next: () => void) => void;
 }): void {
   const { key } = useLocation();
@@ -61,7 +75,7 @@ export function useLeaveGuardLinks({
       if (anchor.hasAttribute('download')) return;
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (insideBase(url.pathname.replace(/\/+$/, ''), baseHref)) return;
+      if (staysOn(url, baseHref, project)) return;
       event.preventDefault();
       event.stopPropagation();
       guard(() => {
@@ -81,9 +95,7 @@ export function useLeaveGuardLinks({
       if (typeof from !== 'number' || typeof to !== 'number' || from === to) {
         return;
       }
-      if (insideBase(window.location.pathname.replace(/\/+$/, ''), baseHref)) {
-        return;
-      }
+      if (staysOn(new URL(window.location.href), baseHref, project)) return;
       if (leaveAtRisk && !leaveAtRisk()) return;
       // Keep the router on the page, then ask.
       event.stopImmediatePropagation();
@@ -100,5 +112,5 @@ export function useLeaveGuardLinks({
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('popstate', onPopState, true);
     };
-  }, [dirty, atRisk, baseHref, guard, leaveAtRisk]);
+  }, [dirty, atRisk, baseHref, guard, leaveAtRisk, project]);
 }

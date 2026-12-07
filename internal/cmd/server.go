@@ -117,14 +117,18 @@ func newServer(
 }
 
 // servedProjects returns the server options that let webhook requests
-// reach the projects whose stores cache holds. It returns none on a nil
-// cache.
+// reach the projects whose stores cache holds, and the queue paths read the
+// queues every project shares. It returns none on a nil cache.
 func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend.ServerOption {
 	if cache == nil {
 		return nil
 	}
 	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
-	return []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
+	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
+	if c.serverStores.QueueStore != nil {
+		opts = append(opts, frontend.WithAPIOption(apiv1.WithSharedQueues(c.serverStores.QueueStore)))
+	}
+	return opts
 }
 
 // registerServer lists the server in the service registry, where the

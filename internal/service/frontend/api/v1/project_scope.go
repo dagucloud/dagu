@@ -521,6 +521,10 @@ type webhookManager interface {
 	ConfigureWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*auth.Webhook, error)
 	RegenerateWebhookHMACSecret(ctx context.Context, dagName string) (*authservice.WebhookHMACSecretResult, error)
 	DisableWebhookHMAC(ctx context.Context, dagName string) (*auth.Webhook, error)
+	EnablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
+	DisablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
+	RegeneratePublicWebhookToken(ctx context.Context, dagName string) (*auth.Webhook, error)
+	ConfigurePublicWebhookSender(ctx context.Context, dagName string, input authservice.PublicWebhookSenderInput) (*authservice.PublicWebhookSenderResult, error)
 }
 
 // webhookManagement checks that the caller may manage webhooks and returns

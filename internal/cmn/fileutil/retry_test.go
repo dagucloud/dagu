@@ -12,6 +12,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// RemoveInRoot deletes a file inside the root and refuses a name that
+// leaves it, also through a symbolic link.
+func TestRemoveInRoot(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "inside.txt"), []byte("in"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "outside.txt"), []byte("out"), 0o600))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+
+	require.NoError(t, RemoveInRoot(root, "inside.txt"))
+	require.NoFileExists(t, filepath.Join(dir, "inside.txt"))
+	require.Error(t, RemoveInRoot(root, filepath.Join("..", filepath.Base(outside), "outside.txt")))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+		require.Error(t, RemoveInRoot(root, filepath.Join("link", "outside.txt")))
+	}
+	require.FileExists(t, filepath.Join(outside, "outside.txt"))
+}
+
 // TestReplaceFile verifies replacing existing and missing target files.
 func TestReplaceFile(t *testing.T) {
 	t.Parallel()

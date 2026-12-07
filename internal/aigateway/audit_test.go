@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
@@ -63,4 +64,27 @@ func TestDo_AuditLineHasNoKey(t *testing.T) {
 	// A text field with no value is absent: the refusal has no route and the
 	// success has no reason.
 	assert.NotContains(t, line, `":""`)
+}
+
+// A request that an identity check refuses before the gateway has its audit
+// line too, with the reason and its status, and no run ID when the check
+// gave none.
+func TestAuditRefusal(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t, sourceFor("https://api.example.com", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), testLimits(), nil)
+	buf := &syncBuffer{b: &bytes.Buffer{}}
+	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
+
+	g.AuditRefusal(ctx, aigateway.Subject{DAGName: "chat-dag", StepName: "ask", WorkerID: "worker-1"}, "anthropic-main", "", http.MethodPost,
+		aigateway.Fail(aigateway.ReasonConnectionForbidden, "model relay access denied"))
+
+	buf.mu.Lock()
+	line := buf.b.String()
+	buf.mu.Unlock()
+	for _, want := range []string{`"action":"model_relay_request"`, `"reason":"connection_forbidden"`, `"status":403`,
+		`"dag":"chat-dag"`, `"step":"ask"`, `"worker_id":"worker-1"`, `"connection":"anthropic-main"`, `"method":"POST"`} {
+		assert.Contains(t, line, want)
+	}
+	assert.NotContains(t, line, `"run_id"`)
+	assert.NotContains(t, line, `"project"`)
 }

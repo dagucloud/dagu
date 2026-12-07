@@ -491,9 +491,16 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 		return attempt, nil
 	}
 
+	runs, err := root.Latest(ctx, latestAttemptLookback)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, dagrun.ErrDAGRunIDNotFound
+	}
 	// A run without a visible attempt, such as one whose creation was cut
 	// short, does not hide the runs before it.
-	for _, run := range root.Latest(ctx, latestAttemptLookback) {
+	for _, run := range runs {
 		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if errors.Is(err, dagrun.ErrNoStatusData) {
 			continue

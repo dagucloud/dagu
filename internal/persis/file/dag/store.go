@@ -253,7 +253,8 @@ type Store struct {
 	baseConfigPath         string                   // Optional base config file applied when loading DAGs
 	workspaceBaseConfigDir string                   // Optional directory containing workspace base configs
 	calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	baseConfigState        string                   // Empty until first load so indexes from previous processes are invalidated
+	baseConfigState        string                   // Base configs as of the last metadata cache check
+	indexBaseConfigState   string                   // Empty until first index check so indexes from previous processes are invalidated
 	calendarsState         string                   // Calendar files as of the last index check
 	skipExamples           bool                     // Skip creating example DAGs
 	recursive              bool                     // Discover DAG definitions in subdirectories
@@ -329,18 +330,28 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 
 // SavedServiceDAGs is SavedServiceDAGNames with the listing item of each DAG.
 // It builds the items of the service DAGs alone, so its cost does not grow
-// with the other DAGs.
-func (store *Store) SavedServiceDAGs() ([]persis.DAGListItem, bool) {
+// with the other DAGs. It reports false when the unsettled-label records
+// cannot be read, so the caller builds a full listing.
+func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
 	}
 	items := make([]persis.DAGListItem, 0)
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
 		if entry.RestartPolicy == "" {
 			continue
 		}
-		if item := store.listItem(entry); item.RestartPolicy.Enabled() {
+		item := store.listItem(entry)
+		if !item.RestartPolicy.Enabled() {
+			continue
+		}
+		leftOut, _, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return nil, false
+		}
+		if !leftOut {
 			items = append(items, item)
 		}
 	}
@@ -418,8 +429,19 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 		Items:  make([]persis.DAGListItem, 0, len(catalog.entries)),
 		Issues: append([]string(nil), catalog.errors...),
 	}
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
-		result.Items = append(result.Items, store.listItem(entry))
+		item := store.listItem(entry)
+		leftOut, issue, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return persis.DAGCatalog{}, err
+		}
+		if issue != "" {
+			result.Issues = append(result.Issues, issue)
+		}
+		if !leftOut {
+			result.Items = append(result.Items, item)
+		}
 	}
 	return result, nil
 }
@@ -462,10 +484,24 @@ func (store *Store) refreshBaseConfigState() string {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
 		}
-		store.resetIndex()
 		store.baseConfigState = state
 	}
 	return store.baseConfigState
+}
+
+// refreshIndexBaseConfigState removes the saved index when the base configs
+// changed since the last index check, the first check in a process included:
+// the index records no base configs, and another process may have saved it
+// under others. A metadata read does not use the index, so it leaves the
+// index alone.
+func (store *Store) refreshIndexBaseConfigState() {
+	state := store.refreshBaseConfigState()
+	store.baseConfigMu.Lock()
+	defer store.baseConfigMu.Unlock()
+	if state != store.indexBaseConfigState {
+		store.resetIndex()
+		store.indexBaseConfigState = state
+	}
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -639,9 +675,13 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("failed to read DAGs directory %s: %w", store.baseDir, err)
 		}
+		unsettled := unsettledFilter{store: store}
 		for _, id := range ids {
 			if entry, ok := catalog.byStem[id]; ok {
 				dag := dagindex.DAGFromEntry(entry, store.baseDir)
+				if leftOut, _, err := unsettled.check(ctx, dag); err != nil || leftOut {
+					continue
+				}
 				spec.BindScheduleCalendars(dag.Schedule, store.calendars)
 				dags[id] = dag
 			}
@@ -849,7 +889,7 @@ func (store *Store) ensureDirExist() error {
 // loadIndex returns the index entries of the DAG files, which a scan begun at
 // scannedAt found, and saves them when they differ from the saved index.
 func (store *Store) loadIndex(ctx context.Context, files []DiscoveredFile, scannedAt time.Time) ([]*indexv1.DAGIndexEntry, error) {
-	store.refreshBaseConfigState()
+	store.refreshIndexBaseConfigState()
 	store.refreshCalendarsState()
 
 	store.indexMu.Lock()

@@ -11,19 +11,24 @@ export type NodeEventPath =
   | `/inventories/${string}/node-tests`;
 
 /**
- * Posts body to a node test or trust endpoint and reads its server-sent
- * event stream: onResult gets each `result` event as it arrives, and the
- * promise resolves with the closing `done` event. A refused request, or a
- * stream that ends without `done`, rejects.
+ * Posts body to a node test or trust endpoint of project, or of the default
+ * project when empty, and reads its server-sent event stream: onResult gets
+ * each `result` event as it arrives, and the promise resolves with the
+ * closing `done` event. A refused request, or a stream that ends without
+ * `done`, rejects.
  */
 export async function postNodeEvents<Result, Done>(
   apiURL: string,
   path: NodeEventPath,
   body: unknown,
   onResult: (result: Result) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  project = ''
 ): Promise<Done> {
-  const response = await fetch(`${apiURL}${path}`, {
+  const query = project
+    ? `?${new URLSearchParams({ project }).toString()}`
+    : '';
+  const response = await fetch(`${apiURL}${path}${query}`, {
     method: 'POST',
     headers: getAuthHeaders({ Accept: 'text/event-stream' }),
     body: JSON.stringify(body),

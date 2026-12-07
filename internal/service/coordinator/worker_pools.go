@@ -44,8 +44,7 @@ var poolWorkerMethods = map[string]struct{}{
 	coordinatorv1.CoordinatorService_ResolveRuntimeProfile_FullMethodName:       {},
 	coordinatorv1.CoordinatorService_ClaimAgentSessionCleanup_FullMethodName:    {},
 	coordinatorv1.CoordinatorService_CompleteAgentSessionCleanup_FullMethodName: {},
-	coordinatorv1.CoordinatorService_CheckAIEndpoint_FullMethodName:             {},
-	coordinatorv1.CoordinatorService_RelayAIRequest_FullMethodName:              {},
+	coordinatorv1.CoordinatorService_RelayModelRequest_FullMethodName:           {},
 }
 
 // IsWorkerMethod reports whether the full gRPC method name is a call of a worker.

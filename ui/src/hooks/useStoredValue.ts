@@ -60,3 +60,14 @@ export function useStoredValue(
   );
   return [value, setValue];
 }
+
+/** Unsets the browser-stored value of a key for every component reading it. */
+export function forgetStoredValue(key: string): void {
+  unstored.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+  listeners.get(key)?.forEach((onChange) => onChange());
+}

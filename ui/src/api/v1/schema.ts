@@ -1191,8 +1191,10 @@ export interface paths {
          * @description Lists the DAG files whose root runs changed lately, as the run events
          *     that this server reads tell, so that a DAG list reads the activity of
          *     those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-         *     same feed, at most once a minute. A file is listed when the caller can
-         *     see the run, by the workspace label of the run.
+         *     same feed, at most once a minute. While projects are on, the feed is
+         *     of the project that `project` names, and lists every file of it to a
+         *     caller who can see the project. While they are off, a file is listed
+         *     when the caller can see the run, by the workspace label of the run.
          *
          */
         get: operations["getDAGRunChanges"];
@@ -2564,7 +2566,7 @@ export interface paths {
         };
         /**
          * List all execution queues with summary statistics
-         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing.
+         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others.
          */
         get: operations["listQueues"];
         put?: never;
@@ -2584,7 +2586,7 @@ export interface paths {
         };
         /**
          * Get summary information for a specific queue
-         * @description Returns queue metadata, running items, and queued counts for the specified queue.
+         * @description Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's.
          */
         get: operations["getQueue"];
         put?: never;
@@ -2604,7 +2606,7 @@ export interface paths {
         };
         /**
          * Get queued items for a specific queue
-         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry.
+         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's.
          */
         get: operations["listQueueItems"];
         put?: never;
@@ -3741,7 +3743,7 @@ export interface paths {
         put?: never;
         /**
          * Test connection to remote repository
-         * @description Tests authentication and connectivity to the configured Git repository
+         * @description Tests authentication and connectivity to the configured Git repository of the project the request addresses. Only an admin may.
          */
         post: operations["syncTestConnection"];
         delete?: never;
@@ -3759,12 +3761,12 @@ export interface paths {
         };
         /**
          * Get Git sync configuration
-         * @description Returns the current Git sync configuration
+         * @description Returns the current Git sync configuration of the project the request addresses. Credentials are never returned: tokenSet, sshKeySet, and sshPassphraseSet tell whether each is set, and repository omits the credentials its URL may carry.
          */
         get: operations["getSyncConfig"];
         /**
          * Update Git sync configuration
-         * @description Updates the Git sync configuration
+         * @description Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits.
          */
         put: operations["updateSyncConfig"];
         post?: never;
@@ -8876,6 +8878,8 @@ export interface components {
             name: components["schemas"]["DAGName"];
             /** @description Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels. */
             workspace?: string;
+            /** @description Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
+            project?: string;
             status: components["schemas"]["Status"];
             statusLabel: components["schemas"]["StatusLabel"];
             /** @description RFC 3339 timestamp when the DAG-run was queued */
@@ -10492,15 +10496,21 @@ export interface components {
             queuedCount: number;
             /** @description True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total */
             queuedCountCapped?: boolean;
-            /** @description List of currently running DAG-runs (bounded by maxConcurrency) */
+            /** @description Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share. */
+            hiddenRunningCount?: number;
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml. */
+            hiddenQueuedCount?: number;
+            /** @description List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included. */
             running: components["schemas"]["DAGRunSummary"][];
         };
         /** @description Forward-only paginated queued DAG-run response */
         QueuedDAGRunsPageResponse: {
-            /** @description List of queued DAG-run summaries */
+            /** @description List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see. */
             items: components["schemas"]["DAGRunSummary"][];
             /** @description Opaque cursor for loading the next page of queued DAG-runs */
             nextCursor?: string;
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml. */
+            hiddenQueuedCount?: number;
         };
         /** @description Summary statistics across all queues */
         QueuesSummary: {
@@ -10512,11 +10522,15 @@ export interface components {
             totalQueued: number;
             /** @description True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound */
             totalQueuedCapped?: boolean;
+            /** @description Sum of the queues' hiddenRunningCount. Set only while projects are on. */
+            totalHiddenRunning?: number;
+            /** @description Sum of the queues' hiddenQueuedCount. Set only while projects are on. */
+            totalHiddenQueued?: number;
             /** @description Sum of all queue maxConcurrency values */
             totalCapacity: number;
             /**
              * Format: float
-             * @description System-wide utilization (totalRunning / totalCapacity * 100)
+             * @description System-wide utilization ((totalRunning + totalHiddenRunning) / totalCapacity * 100). The runs of projects the caller cannot see count, since they hold slots of the queues defined in config.yaml.
              */
             utilizationPercentage: number;
         };
@@ -10585,7 +10599,7 @@ export interface components {
             project: string;
             role: components["schemas"]["UserRole"];
         };
-        /** @description Roles in single projects, read and written only while projects are on. A key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        /** @description Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
         ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
@@ -10768,6 +10782,7 @@ export interface components {
             password: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
@@ -10775,6 +10790,7 @@ export interface components {
             username?: string;
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
         };
@@ -10786,6 +10802,7 @@ export interface components {
             username: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             authProvider?: components["schemas"]["UserAuthProvider"];
             /** @description Whether the user account is disabled */
             isDisabled?: boolean;
@@ -11011,6 +11028,8 @@ export interface components {
             lastSyncStatus?: string;
             /** @description Error message from last failed sync */
             lastError?: string;
+            /** @description The configured path in the repository, set while the last pull synced another path. A change of path starts a pull of it. Until one finishes, publish, delete, and move answer 409, except that one arriving while the pull runs waits for it and then runs. */
+            pendingPath?: string;
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];
             counts: components["schemas"]["SyncStatusCounts"];
@@ -11117,10 +11136,20 @@ export interface components {
         SyncAuthConfig: {
             /** @enum {string} */
             type: SyncAuthConfigType;
-            /** @description Personal access token (write-only) */
+            /** @description Personal access token (write-only). An empty string clears it. */
             token?: string;
-            /** @description Path to SSH private key */
+            /** @description Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey. */
             sshKeyPath?: string;
+            /** @description SSH private key in PEM form (write-only). An empty string clears it. */
+            sshKey?: string;
+            /** @description Passphrase of the SSH key (write-only). An empty string clears it. */
+            sshPassphrase?: string;
+            /** @description Whether a token is set */
+            readonly tokenSet?: boolean;
+            /** @description Whether an SSH key is set */
+            readonly sshKeySet?: boolean;
+            /** @description Whether an SSH key passphrase is set */
+            readonly sshPassphraseSet?: boolean;
         };
         /** @description Auto-sync configuration */
         SyncAutoSyncConfig: {
@@ -11144,6 +11173,10 @@ export interface components {
             autoSync?: components["schemas"]["SyncAutoSyncConfig"];
             pushEnabled?: boolean;
             commit?: components["schemas"]["SyncCommitConfig"];
+            /** @description Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. Empty means a pull leaves them alone. */
+            inventoryPath?: string;
+            /** @description What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none. */
+            warnings?: string[];
         };
         /** @description Request to update Git sync configuration */
         SyncConfigUpdateRequest: {
@@ -11155,6 +11188,8 @@ export interface components {
             autoSync?: components["schemas"]["SyncAutoSyncConfig"];
             pushEnabled?: boolean;
             commit?: components["schemas"]["SyncCommitConfig"];
+            /** @description Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. An empty string stops applying one. */
+            inventoryPath?: string;
         };
         CreateRemoteNodeRequest: {
             /** @description Display name for the remote node */
@@ -16577,6 +16612,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -20936,6 +20973,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -20968,6 +21007,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -21012,6 +21053,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Maximum number of queued DAG-runs to return (default 100) */
                 limit?: components["parameters"]["QueueListLimit"];
                 /** @description Opaque cursor for loading the next page of queued DAG-runs */
@@ -23524,6 +23567,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -23568,6 +23613,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -23630,6 +23677,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -23674,6 +23723,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -23718,6 +23769,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -23775,6 +23828,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24647,6 +24702,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24679,6 +24736,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24711,6 +24770,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24731,6 +24792,15 @@ export interface operations {
                     "application/json": components["schemas"]["SyncResultResponse"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -24747,6 +24817,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24779,6 +24851,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24811,6 +24885,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24831,6 +24907,15 @@ export interface operations {
                     "application/json": components["schemas"]["SyncConfigResponse"];
                 };
             };
+            /** @description The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -24847,6 +24932,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24891,6 +24978,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24923,7 +25012,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict detected */
+            /** @description Conflict detected, or the sync path changed and no pull of it has finished; retry once it does */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24948,6 +25037,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24992,6 +25083,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25045,6 +25138,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25091,6 +25186,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -25107,6 +25211,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25155,7 +25261,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict detected */
+            /** @description Conflict detected, or the sync path changed and no pull of it has finished; retry once it does */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25180,6 +25286,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25217,6 +25325,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -25233,6 +25350,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25276,6 +25395,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The sync path changed and no pull of it has finished; retry once it does */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -25292,6 +25420,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;

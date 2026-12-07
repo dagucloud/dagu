@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentsession"
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -230,10 +231,14 @@ type Handler struct {
 	connectionStore           connection.Store                   // Connections that runs on workers declare
 	connectionTokens          broker.Source                      // Access tokens of those connections
 	connectionsEnabled        bool                               // Whether experimental_connections is on
+	modelGateway              *aigateway.Gateway                 // Model gateway of the steps on workers; nil serves none
+	relayRecheckInterval      time.Duration                      // How often an open relay stream checks its lease; 0 is the default
+	relayOpenTimeout          time.Duration                      // How long a relay stream may take to send its open message; 0 is the default
+	relayStreams              relayStreams                       // Open relay streams of each attempt
+	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	workerPools               *WorkerPools                       // Labels bound to certificate identities (Spec 092)
 	aiGateway                 *aigatewayold.Gateway              // Model gateway for the relay of the workers (Spec 094)
-	relayRecheckInterval      time.Duration                      // How often an open relay stream checks its lease
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
 	joinReadiness             JoinReadinessConfig                // Settings reported by GetJoinReadiness
@@ -353,6 +358,10 @@ type HandlerConfig struct {
 	// ConnectionsEnabled answers connection tokens. While it is off,
 	// ResolveConnectionToken refuses every request with PermissionDenied.
 	ConnectionsEnabled bool
+	// ModelGateway serves the model requests of steps on workers (Spec
+	// 094). Optional - when nil, RelayModelRequest refuses each request
+	// with connection_unavailable.
+	ModelGateway *aigateway.Gateway
 	// Projects finds the stores of the runs of the projects other than the
 	// default project's own DAGs, which the fields above hold. Optional -
 	// when nil, a call that addresses another project is refused.
@@ -473,6 +482,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionStore:           cfg.ConnectionStore,
 		connectionTokens:          cfg.ConnectionTokens,
 		connectionsEnabled:        cfg.ConnectionsEnabled,
+		modelGateway:              cfg.ModelGateway,
 		projectsEnabled:           cfg.ProjectsEnabled,
 		workerPools:               cfg.WorkerPools,
 		aiGateway:                 cfg.AIGateway,

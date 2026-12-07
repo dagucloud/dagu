@@ -77,6 +77,9 @@ func runStop(ctx *Context, args []string) error {
 		}
 		dag = d
 	} else {
+		if err := ctx.refuseBlocked(args[0]); err != nil {
+			return err
+		}
 		d, err := spec.Load(ctx, args[0], ctx.projectLoadOptions()...)
 		if err != nil {
 			return fmt.Errorf("failed to load DAG from %s: %w", args[0], err)

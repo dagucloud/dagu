@@ -26,7 +26,7 @@ import {
 import { LabelCombobox } from '@/components/ui/label-combobox';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import { useCanWriteForWorkspace } from '../../contexts/AuthContext';
+import { useCanManageViews } from '../../contexts/AuthContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
@@ -240,7 +240,7 @@ function DAGRuns() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageRunViews = useCanWriteForWorkspace(runViewScope.workspace);
+  const canManageRunViews = useCanManageViews(runViewScope.workspace);
   const {
     views: sharedRunViews,
     isLoading: runViewsLoading,

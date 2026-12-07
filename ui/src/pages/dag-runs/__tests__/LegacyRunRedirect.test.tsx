@@ -87,6 +87,24 @@ describe('LegacyRunRedirect', () => {
     );
   });
 
+  // A notification or incident link names the run's project.
+  it('reads and keeps the project of the link', () => {
+    h.latest = { data: { dagRunDetails: { dagRunId: 'run-9' } } };
+    renderAt('/dag-runs/nightly/latest?project=ops');
+
+    expect(h.calls).toEqual([
+      {
+        params: {
+          path: { name: 'nightly', dagRunId: 'latest' },
+          query: { remoteNode: 'local', project: 'ops' },
+        },
+      },
+    ]);
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/dags/nightly?remoteNode=local&run=run-9&project=ops'
+    );
+  });
+
   it('drops ?run when the DAG has no latest run', () => {
     h.latest = { data: undefined, error: { code: 'not_found' } };
     renderAt('/dag-runs/etl/latest');

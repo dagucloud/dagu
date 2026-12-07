@@ -54,7 +54,7 @@ export function LicenseActions({
     <div className="flex flex-wrap items-center gap-2">
       <Button asChild size="sm" variant="outline">
         {action === 'trial' && license.community ? (
-          <Link to="/settings?trial=1#monitoring">{ts(label)}</Link>
+          <Link to="/settings#monitoring">{ts(label)}</Link>
         ) : (
           <a
             href={

@@ -8,16 +8,19 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
@@ -25,300 +28,293 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Spec 094, "The RPC" and "Identity checks". The coordinator serves the calls of
-// the relay of a worker. It checks the identity of the worker, the lease of the
-// attempt and the target of the step before it passes the request to the gateway.
-// No message carries a key.
+// Spec 094, "The RPC" and "Identity Checks". The coordinator is the model
+// gateway of a step on a worker. It checks the caller, the lease of the
+// attempt, and the step's connection before it passes the request to the
+// gateway. No message carries a key.
 
 const (
-	// defaultRelayRecheckInterval is how often an open stream checks its lease
-	// again (Spec 094, "Identity checks").
+	// defaultRelayRecheckInterval is how often an open stream checks its
+	// lease again.
 	defaultRelayRecheckInterval = 10 * time.Second
-	// relayFinalSendTimeout bounds the last message of a stream, which a client
-	// that does not read can block.
+	// relayFinalSendTimeout bounds the last message of a stream, which a
+	// client that does not read can block.
 	relayFinalSendTimeout = 5 * time.Second
 	// relayBodyBuffer is the number of body chunks that the stream holds. The
 	// flow control of gRPC slows the client when the buffer is full.
 	relayBodyBuffer = 4
-	// relayTransientChecks is the number of checks in a row that an open stream
-	// lets fail with an error of the storage before it ends. A denial ends it at
-	// once.
+	// relayTransientChecks is the number of checks in a row that an open
+	// stream lets fail with an error of the storage before it ends. A denial
+	// ends it at once.
 	relayTransientChecks = 3
+	// relayChunkBytes is the largest chunk of a body in one message.
+	relayChunkBytes = 64 << 10
+	// relayMaxMessageBytes is the largest message that either side accepts.
+	relayMaxMessageBytes = 1 << 20
+	// defaultRelayOpenTimeout is how long a new stream may take to send its
+	// open message.
+	defaultRelayOpenTimeout = 10 * time.Second
 )
 
-const relayDenied = "AI relay access denied"
+const relayDenied = "model relay access denied"
 
 // relayIdentity is what a call of the relay names.
 type relayIdentity struct {
 	workerID   string
 	attemptKey string
 	attemptID  string
+	claimToken string
 	dagName    string
 	stepName   string
-	target     *coordinatorv1.RelayTarget
 }
 
 // relayAuth is the result of the identity checks of one call.
 type relayAuth struct {
-	subject aigatewayold.Subject
-	target  aigatewayold.Target
-	// mcpAllow is the key allow of the step for a MCP target. It comes from the DAG
-	// that the coordinator holds.
-	mcpAllow []string
-	identity relayIdentity
+	subject  aigateway.Subject
+	conn     *connection.Connection
+	protocol connection.Protocol
+	// attempt and dag are what the open stream checks again.
+	attempt dagrun.Attempt
+	dag     *ir.DAG
 }
 
-// CheckAIEndpoint implements the start check of a step that names an endpoint.
-func (h *Handler) CheckAIEndpoint(ctx context.Context, req *coordinatorv1.CheckAIEndpointRequest) (*coordinatorv1.CheckAIEndpointResponse, error) {
-	if req == nil {
-		return nil, status.Error(codes.InvalidArgument, "check request is required")
-	}
-	auth, err := h.authorizeAIRelay(ctx, relayIdentity{
-		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(),
-		dagName: req.GetDagName(), stepName: req.GetStepName(), target: req.GetTarget(),
-	})
-	if err != nil {
-		return nil, relayStatusError(err)
-	}
-	if h.aiGateway == nil {
-		return nil, failureToStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
-	}
-	result, failure := h.aiGateway.CheckModel(ctx, auth.subject, auth.target, req.GetProvider(), req.GetModel())
-	if failure != nil {
-		return nil, failureToStatus(failure)
-	}
-	return &coordinatorv1.CheckAIEndpointResponse{Protocol: string(result.Protocol), ChatType: result.ChatType}, nil
+// relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
+// a RelayError. It names the run that the checks 1 to 3 identified, and the
+// project of the connection once the check 6 has resolved it.
+type relayRefusal struct {
+	runID   string
+	project string
+	failure *aigateway.Failure
 }
 
-// relayFailureError is a refusal of the target. A stream sends it as a message. A
-// unary call turns it into a gRPC error, with the reason at the start of the
-// message, as aigatewayold.ParseFailure reads it.
-type relayFailureError struct{ failure *aigatewayold.Failure }
+func (e *relayRefusal) Error() string { return e.failure.Error() }
 
-func (e *relayFailureError) Error() string { return e.failure.Error() }
-
-func relayFailureStatus(f *aigatewayold.Failure) error {
-	return &relayFailureError{failure: f}
-}
-
-// relayStatusError converts the error of the checks to the error of a unary call.
-func relayStatusError(err error) error {
-	if target, ok := errors.AsType[*relayFailureError](err); ok {
-		return failureToStatus(target.failure)
+// authorizeRelay runs the identity checks of Spec 094 in their order. A
+// refusal of the checks 1 to 3 is a gRPC error with PermissionDenied; a
+// refusal of the checks 4 to 7 is a *relayRefusal. The gateway runs the
+// check 8 when it reads the key.
+func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName, protocol string) (*relayAuth, error) {
+	if id.stepName == "" || connName == "" {
+		return nil, status.Error(codes.InvalidArgument, "step_name and connection are required")
 	}
-	return err
-}
-
-func failureToStatus(f *aigatewayold.Failure) error {
-	code := codes.FailedPrecondition
-	switch f.Reason { //nolint:exhaustive // the other reasons keep FailedPrecondition
-	case aigatewayold.ReasonEndpointForbidden, aigatewayold.ReasonMCPServerForbidden:
-		code = codes.PermissionDenied
-	case aigatewayold.ReasonEndpointUnknown, aigatewayold.ReasonMCPServerUnknown:
-		code = codes.NotFound
-	case aigatewayold.ReasonEndpointUnavailable:
-		code = codes.Unavailable
-	}
-	return status.Error(code, f.Error())
-}
-
-// authorizeAIRelay applies the checks 1 to 5 of Spec 094, "Identity checks". The
-// first failure ends the call. A failure of the checks 1 to 4 is an error of
-// gRPC. A failure of the check 5 is a failure of the gateway, as an error of gRPC
-// with the reason in its message. The gateway makes the checks 6 to 9.
-func (h *Handler) authorizeAIRelay(ctx context.Context, id relayIdentity) (*relayAuth, error) {
-	// 1. A verified client certificate, also when the coordinator has no pools.
-	if _, err := certificateIdentity(ctx); err != nil {
-		return nil, status.Error(codes.PermissionDenied, "the AI relay needs mutual TLS: "+err.Error())
-	}
-	if id.workerID == "" || id.attemptKey == "" || id.attemptID == "" {
-		return nil, status.Error(codes.InvalidArgument, "worker_id, attempt_key and attempt_id are required")
-	}
-	if id.stepName == "" {
-		return nil, status.Error(codes.InvalidArgument, "step_name is required")
-	}
-	if id.target == nil || id.target.GetName() == "" {
-		return nil, status.Error(codes.InvalidArgument, "the target is required")
-	}
-	// 2 to 4. The pool, the lease, the attempt, the DAG and the status of the step.
-	lease, dag, err := h.verifyRelayLease(ctx, id)
+	lease, err := h.relayLease(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	// 5. The step names the target. The name comes from the DAG that the
-	// coordinator holds, never from the request.
-	steps := relaySteps(dag, id.stepName)
-	if len(steps) == 0 {
-		return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
-			"the DAG %q has no step %q", dag.Name, id.stepName))
-	}
-	target := aigatewayold.Target{Kind: aigatewayold.TargetKind(id.target.GetKind()), Name: id.target.GetName()}
-	var mcpAllow []string
-	// A name can be the name of steps at more than one place, such as a step of a
-	// foreach body. The request names no place, so each step of the name must
-	// grant the target, and a MCP allow is the tools that each step allows.
-	for i, step := range steps {
-		switch target.Kind {
-		case aigatewayold.TargetEndpoint:
-			if !slices.Contains(step.AIEndpoints(), target.Name) {
-				return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
-					"the step %q does not name the endpoint %q", id.stepName, target.Name))
-			}
-		case aigatewayold.TargetMCP:
-			if !slices.Contains(step.AIMCPServers(), target.Name) {
-				return nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonMCPServerForbidden,
-					"the step %q does not name the MCP server %q", id.stepName, target.Name))
-			}
-			allow := step.MCPAllow(target.Name)
-			if i == 0 {
-				mcpAllow = slices.Clone(allow)
-			} else {
-				mcpAllow = slices.DeleteFunc(mcpAllow, func(tool string) bool { return !slices.Contains(allow, tool) })
-			}
-		default:
-			return nil, status.Errorf(codes.InvalidArgument, "the target kind %q is not valid", id.target.GetKind())
-		}
-	}
-
-	workspaceName, _ := workspace.WorkspaceNameFromLabels(dag.Labels)
-	return &relayAuth{
-		subject: aigatewayold.Subject{
-			RunID:      lease.DAGRun.ID,
-			DAGName:    dag.Name,
-			Workspace:  workspaceName,
-			StepName:   id.stepName,
-			WorkerID:   id.workerID,
-			AttemptKey: id.attemptKey,
-		},
-		target:   target,
-		mcpAllow: mcpAllow,
-		identity: id,
-	}, nil
-}
-
-// verifyRelayLease applies the checks 2 to 4: the pool of the caller is the pool
-// of the lease, the lease is fresh and matches the worker, the attempt key and the
-// attempt ID, the step belongs to the DAG of the attempt, and neither the attempt
-// nor the step has a final status.
-func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, *ir.DAG, error) {
-	if h.dagRunLeaseStore == nil {
-		return nil, nil, status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
-	}
-	if h.stores(ctx).DAGRunRepository == nil {
-		return nil, nil, status.Error(codes.FailedPrecondition, "DAG-run repository is not configured")
-	}
-	lease, err := h.dagRunLeaseStore.Get(ctx, id.attemptKey)
-	if err != nil {
-		if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-			return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
-		}
-		return nil, nil, status.Error(codes.Internal, err.Error())
-	}
-	if lease.WorkerID != id.workerID || lease.AttemptID != id.attemptID {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
-	}
-	if err := h.checkLeasePool(ctx, lease.WorkerPool); err != nil {
-		return nil, nil, err
-	}
-	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
+	var project string
+	refuse := func(reason aigateway.Reason, format string, args ...any) error {
+		return &relayRefusal{runID: lease.DAGRun.ID, project: project, failure: aigateway.Fail(reason, format, args...)}
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	dag, err := h.authorizedDAG(ctx, attempt, id.dagName, relayDenied)
+	runStatus, err := relayAttemptStatus(ctx, attempt)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if len(relaySteps(dag, id.stepName)) == 0 && id.stepName != "" {
-		return nil, nil, relayFailureStatus(aigatewayold.Fail(aigatewayold.ReasonEndpointForbidden,
-			"the DAG %q has no step %q", dag.Name, id.stepName))
+
+	// 4. The DAG of the attempt, or a child DAG that it names as written,
+	// and a step of that DAG.
+	dag, err := h.authorizedDAG(ctx, attempt, id.dagName, relayDenied)
+	if status.Code(err) == codes.PermissionDenied {
+		return nil, refuse(aigateway.ReasonConnectionForbidden,
+			"DAG %q is not the DAG of the attempt or a child DAG that it names as written", id.dagName)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// 3, for the step: it has no final status. The check reads the DAG, which
+	// tells an action that an agent may run again.
+	if err := relayStepLive(dag, runStatus, id.stepName); err != nil {
+		return nil, err
+	}
+	// 5. The step names the connection. Its name comes from the DAG that the
+	// coordinator holds, never from the request.
+	found, uses := spec.ModelConnectionStep(dag, id.stepName, connName)
+	if !found {
+		return nil, refuse(aigateway.ReasonConnectionForbidden, "the DAG %q has no step %q", dag.Name, id.stepName)
+	}
+	if !uses {
+		return nil, refuse(aigateway.ReasonConnectionForbidden, "the step %q does not name the connection %q", id.stepName, connName)
+	}
+
+	// 6. The connection resolves in the run's project and is a model
+	// connection.
+	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	if state == workspace.WorkspaceLabelInvalid {
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
+	}
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: connName})
+	switch {
+	case errors.Is(err, connection.ErrNotFound):
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's project", connName)
+	case err != nil:
+		return nil, refuse(aigateway.ReasonConnectionUnavailable, "connection %q cannot be read", connName)
+	case !conn.Provider.HoldsModelKey():
+		project = conn.Workspace
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
+	}
+	project = conn.Workspace
+
+	// The coordinator dials the provider, so a base URL that is local to its
+	// host is refused here too, whatever the worker checked before.
+	if !h.relayLocalURLs {
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, refuse(aigateway.ReasonConnectionForbidden, "%s", err.Error())
+		}
+	}
+
+	// 7. The protocol is the one that the step chose for the connection.
+	chosen, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	if err != nil || string(chosen) != protocol {
+		return nil, refuse(aigateway.ReasonProtocolMismatch, "the step %q does not use connection %q in %s", id.stepName, connName, protocol)
+	}
+	return &relayAuth{
+		subject: aigateway.Subject{
+			RunID: lease.DAGRun.ID, DAGName: dag.Name, StepName: id.stepName,
+			WorkerID: id.workerID, AttemptKey: id.attemptKey,
+		},
+		conn:     conn,
+		protocol: chosen,
+		attempt:  attempt,
+		dag:      dag,
+	}, nil
+}
+
+// relayLease runs the identity checks 1 and 2, as the connection token call
+// does: the caller proves the dispatch of the attempt and holds its fresh
+// lease. A failure is a gRPC error; a storage error is Internal.
+func (h *Handler) relayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, error) {
+	// Such a call is refused whatever the lease holds, so it is refused
+	// before the lease is read and tells nothing about the attempt.
+	if id.claimToken == "" && h.callerCertificate(ctx) == nil {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"%s: a worker on the peer token must send the attempt's claim token", relayDenied)
+	}
+	lease, err := h.heldLease(ctx, id.workerID, id.attemptKey, id.attemptID, relayDenied)
+	if err != nil {
+		return nil, err
+	}
+	if !h.dispatchedToCaller(ctx, lease, id.claimToken) {
+		return nil, status.Error(codes.PermissionDenied, relayDenied)
+	}
+	// The call names no project, so the run of a lease that names one is out
+	// of its reach (Spec 094, "Open Items").
+	if lease.Project != (dispatch.ProjectScope{}) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"%s: model connections are not supported yet on workers for runs of a project other than the default one or of library DAGs", relayDenied)
+	}
+	return lease, nil
+}
+
+// relayAttemptStatus runs the identity check 3 for the attempt: it returns
+// its status when that is not final.
+func relayAttemptStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunStatus, error) {
 	runStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
-		// A read can fail while a writer replaces the file: the error is transient.
-		return nil, nil, status.Error(codes.Unavailable, relayDenied+": the status of the attempt cannot be read")
+		// A read can fail while a writer replaces the file: the error is
+		// transient.
+		return nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", relayDenied)
 	}
 	if runStatus == nil {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied+": the status of the attempt is not available")
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", relayDenied)
 	}
 	if !attemptMayFetchSecret(runStatus.Status) {
-		return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
 	}
-	// The status of the attempt holds the steps of its own DAG only.
-	if runStatus.Name == "" || runStatus.Name == dag.Name {
-		if node := statusNode(runStatus, id.stepName); node != nil && !nodeMayFetchSecret(node.Status) {
-			return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, id.stepName, node.Status)
-		}
-	}
-	return lease, dag, nil
+	return runStatus, nil
 }
 
-// relaySteps returns each step of the DAG with the name: the steps, the steps of
-// the foreach bodies and the handlers.
-func relaySteps(dag *ir.DAG, name string) []*ir.Step {
-	var steps []*ir.Step
-	if dag == nil || name == "" {
-		return nil
+// relayStepLive runs the identity check 3 for the step, by the rule of a
+// step secret.
+func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) error {
+	if final, ended := stepFinalStatus(dag, runStatus, stepName); ended {
+		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, stepName, final)
 	}
-	dag.WalkSteps(func(step *ir.Step) {
-		if step.Name == name {
-			steps = append(steps, step)
-		}
-	})
-	return steps
+	return nil
 }
 
-// RelayAIRequest carries one request to the provider and its response.
-func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAIRequestServer) error {
-	first, err := stream.Recv()
+// recheckRelay runs the identity checks 1 to 3 again for an open stream. It
+// reads the lease and the status of the attempt that the stream opened with,
+// and looks up no run. A failure is of the attempt, or of the stream's step
+// alone when stepOnly is true.
+func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) (stepOnly bool, err error) {
+	if _, err := h.relayLease(ctx, id); err != nil {
+		return false, err
+	}
+	runStatus, err := relayAttemptStatus(ctx, auth.attempt)
+	if err != nil {
+		return false, err
+	}
+	return true, relayStepLive(auth.dag, runStatus, id.stepName)
+}
+
+// RelayModelRequest carries one model request of a step on a worker to the
+// gateway, and its answer.
+func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) error {
+	first, err := h.recvRelayOpen(stream)
 	if err != nil {
 		return err
+	}
+	if proto.Size(first) > relayMaxMessageBytes {
+		return status.Error(codes.ResourceExhausted, "the open message is too large")
 	}
 	open := first.GetOpen()
 	if open == nil {
 		return status.Error(codes.InvalidArgument, "the first message must be an open message")
 	}
-	if proto.Size(first) > aigatewayold.MaxMessageBytes {
-		return status.Error(codes.ResourceExhausted, "the open message is too large")
+	if !h.connectionsEnabled {
+		return status.Errorf(codes.PermissionDenied,
+			"connection %q: connections are not enabled on the coordinator; set experimental_connections: true on it to use them", open.GetConnection())
 	}
-	auth, err := h.authorizeAIRelay(stream.Context(), relayIdentity{
-		workerID: open.GetWorkerId(), attemptKey: open.GetAttemptKey(), attemptID: open.GetAttemptId(),
-		dagName: open.GetDagName(), stepName: open.GetStepName(), target: open.GetTarget(),
-	})
-	if err != nil {
-		// Each refusal has an audit line, with the reason that the worker reads. The
-		// line has no run ID: the checks of the identity did not give one.
-		target, isTarget := errors.AsType[*relayFailureError](err)
-		if h.aiGateway != nil {
-			failure := statusFailure(err)
-			if isTarget {
-				failure = target.failure
-			}
-			h.aiGateway.AuditRefusal(stream.Context(), aigatewayold.Subject{
-				DAGName: open.GetDagName(), StepName: open.GetStepName(), WorkerID: open.GetWorkerId(),
-			}, aigatewayold.Target{Kind: aigatewayold.TargetKind(open.GetTarget().GetKind()), Name: open.GetTarget().GetName()},
-				open.GetMethod(), failure)
-		}
-		if isTarget {
-			// A refusal of the target is a message of the stream.
-			return h.refuseRelay(stream, target.failure)
-		}
-		return err
-	}
-	if h.aiGateway == nil {
-		return h.refuseRelay(stream, aigatewayold.Fail(aigatewayold.ReasonEndpointUnavailable, "the coordinator has no AI gateway"))
-	}
-	if _, failure := h.aiGateway.Check(stream.Context(), auth.subject, auth.target, ""); failure != nil {
-		h.aiGateway.AuditRefusal(stream.Context(), auth.subject, auth.target, open.GetMethod(), failure)
-		return h.refuseRelay(stream, failure)
+	if h.modelGateway == nil || h.connectionStore == nil {
+		return h.refuseRelay(stream, aigateway.Fail(aigateway.ReasonConnectionUnavailable, "the coordinator has no model gateway"))
 	}
 
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
+	id := relayIdentity{
+		workerID: open.GetWorkerId(), attemptKey: open.GetAttemptKey(), attemptID: open.GetAttemptId(),
+		claimToken: open.GetClaimToken(), dagName: open.GetDagName(), stepName: open.GetStepName(),
+	}
+	// The stream is kept before its lease is read, so a check of another
+	// stream that refuses the attempt meanwhile ends this one too.
+	var leaseLost atomic.Bool
+	end := &relayEnd{lost: &leaseLost, cancel: cancel}
+	defer h.relayStreams.add(id.attemptKey, end)()
+
+	// Each refusal has an audit line. A refusal of the checks 1 to 3 has no
+	// run ID: they did not give one. It names the project of a connection
+	// that the checks resolved before.
+	var auth *relayAuth
+	refused := func(err error) error {
+		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
+		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
+			subject.RunID = refusal.runID
+			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), refusal.project, open.GetMethod(), refusal.failure)
+			return h.refuseRelay(stream, refusal.failure)
+		}
+		var project string
+		if auth != nil {
+			project = auth.conn.Workspace
+		}
+		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), project, open.GetMethod(), relayStatusFailure(err))
+		return err
+	}
+	// A lease that another stream found ended meanwhile refuses the check 1.
+	errLeaseEnded := status.Errorf(codes.PermissionDenied, "%s: the lease of the attempt ended", relayDenied)
+
+	auth, err = h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
+	if leaseLost.Load() {
+		err = errLeaseEnded
+	}
+	if err != nil {
+		return refused(err)
+	}
+
 	s := &relayStream{stream: stream}
-	limits := h.aiGateway.Limits()
+	limits := h.modelGateway.Limits()
 	if err := s.send(ctx, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Accepted{
 		Accepted: &coordinatorv1.RelayAccepted{
 			MaxRequestBytes:  limits.MaxRequestBytes,
@@ -326,13 +322,15 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 			IdleTimeoutSec:   int32(min(limits.IdleTimeout/time.Second, 1<<30)), //nolint:gosec // bounded above
 		},
 	}}); err != nil {
+		if leaseLost.Load() {
+			return refused(errLeaseEnded)
+		}
 		return nil
 	}
 
 	// The lease is checked again while the stream is open. A lease that ends
-	// cancels the call to the provider.
-	var leaseLost atomic.Bool
-	go h.watchRelayLease(ctx, auth.identity, &leaseLost, cancel)
+	// cancels the call to the provider, on each stream of the attempt.
+	go h.watchRelayLease(ctx, id, auth, end)
 
 	body := newRelayBody(ctx, cancel)
 	go body.receive(stream)
@@ -341,31 +339,40 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 	for _, h := range open.GetHeaders() {
 		header.Add(h.GetName(), h.GetValue())
 	}
-	sink := &relaySink{stream: s}
-	failure := h.aiGateway.Do(ctx, aigatewayold.Request{
+	answer, failure := h.modelGateway.Do(ctx, aigateway.Request{
 		Subject:       auth.subject,
-		Target:        auth.target,
-		MCPAllow:      auth.mcpAllow,
+		Connection:    auth.conn,
+		Protocol:      auth.protocol,
 		Method:        open.GetMethod(),
 		Path:          open.GetPath(),
 		RawQuery:      open.GetQuery(),
 		Header:        header,
 		ContentLength: open.GetContentLength(),
 		Body:          body,
-	}, sink)
+		// A lease that ended is why the call was canceled, and the audit
+		// line says what the worker reads.
+		CancelReason: func() aigateway.Reason {
+			if leaseLost.Load() {
+				return aigateway.ReasonConnectionForbidden
+			}
+			return ""
+		},
+	}, &relaySink{stream: s})
 
-	final, cancel2 := context.WithTimeout(context.WithoutCancel(stream.Context()), relayFinalSendTimeout)
-	defer cancel2()
+	final, cancelFinal := context.WithTimeout(context.WithoutCancel(stream.Context()), relayFinalSendTimeout)
+	defer cancelFinal()
 	switch {
 	case failure == nil:
 		_ = s.send(final, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_End{
-			End: &coordinatorv1.RelayEnd{ResponseBytes: sink.bytes.Load()},
+			End: &coordinatorv1.RelayEnd{Reason: string(answer)},
 		}})
-	case failure.Reason == aigatewayold.ReasonCanceled:
+	case failure.Reason == aigateway.ReasonCanceled:
+		// A request on an ended lease gets connection_forbidden; one whose
+		// answer has started ends early with it. A client that went away
+		// reads nothing.
 		if leaseLost.Load() {
-			// The call to the provider is canceled. The client learns why.
-			logger.Warn(ctx, "AI relay stream canceled: the lease of the attempt ended")
-			_ = s.send(final, relayErrorMessage(aigatewayold.Fail(aigatewayold.ReasonRelayUnavailable, "the lease of the attempt ended")))
+			logger.Warn(ctx, "Model relay stream canceled: the lease of the attempt ended", tag.AttemptKey(id.attemptKey))
+			_ = s.send(final, relayErrorMessage(aigateway.Fail(aigateway.ReasonConnectionForbidden, "the lease of the attempt ended")))
 		}
 	default:
 		_ = s.send(final, relayErrorMessage(failure))
@@ -373,8 +380,46 @@ func (h *Handler) RelayAIRequest(stream coordinatorv1.CoordinatorService_RelayAI
 	return nil
 }
 
+// recvRelayOpen reads the first message of a stream. A client that opens a
+// stream and sends nothing holds it only for the open timeout.
+func (h *Handler) recvRelayOpen(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) (*coordinatorv1.RelayClientMessage, error) {
+	timeout := h.relayOpenTimeout
+	if timeout <= 0 {
+		timeout = defaultRelayOpenTimeout
+	}
+	type received struct {
+		msg *coordinatorv1.RelayClientMessage
+		err error
+	}
+	// The read ends when the handler returns and gRPC closes the stream.
+	done := make(chan received, 1)
+	go func() {
+		msg, err := stream.Recv()
+		done <- received{msg: msg, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		return got.msg, got.err
+	case <-timer.C:
+		return nil, status.Error(codes.DeadlineExceeded, "the stream sent no open message in time")
+	case <-stream.Context().Done():
+		return nil, status.FromContextError(stream.Context().Err()).Err()
+	}
+}
+
+// relayStatusFailure returns the failure that the worker reads from a gRPC
+// error of the checks 1 to 3, for the audit line.
+func relayStatusFailure(err error) *aigateway.Failure {
+	if status.Code(err) == codes.PermissionDenied {
+		return aigateway.Fail(aigateway.ReasonConnectionForbidden, "%s", status.Convert(err).Message())
+	}
+	return aigateway.Fail(aigateway.ReasonRelayUnavailable, "%s", status.Convert(err).Message())
+}
+
 // refuseRelay sends the failure as the last message of the stream.
-func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayAIRequestServer, failure *aigatewayold.Failure) error {
+func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayModelRequestServer, failure *aigateway.Failure) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(stream.Context()), relayFinalSendTimeout)
 	defer cancel()
 	s := &relayStream{stream: stream}
@@ -382,17 +427,69 @@ func (h *Handler) refuseRelay(stream coordinatorv1.CoordinatorService_RelayAIReq
 	return nil
 }
 
-func relayErrorMessage(failure *aigatewayold.Failure) *coordinatorv1.RelayServerMessage {
+// relayErrorMessage returns the RelayError of failure. Its message starts
+// with the reason and a colon.
+func relayErrorMessage(failure *aigateway.Failure) *coordinatorv1.RelayServerMessage {
 	return &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Error{
-		Error: &coordinatorv1.RelayError{Reason: string(failure.Reason), Message: failure.Message},
+		Error: &coordinatorv1.RelayError{Reason: string(failure.Reason), Message: failure.Error()},
 	}}
 }
 
-// watchRelayLease checks the lease of the attempt again once every interval. It
-// cancels the call when a check denies the call, or when relayTransientChecks
-// checks in a row fail with an error of the storage. A stream that streams for
-// a long time is not cut by one slow read of a shared file system.
-func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, lost *atomic.Bool, cancel context.CancelFunc) {
+// relayEnd ends one open stream whose lease is lost.
+type relayEnd struct {
+	lost   *atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (e *relayEnd) end() {
+	e.lost.Store(true)
+	e.cancel()
+}
+
+// relayStreams holds the open streams of each attempt, so the check of one
+// stream that refuses the attempt ends them all (Spec 094 "Identity
+// Checks").
+type relayStreams struct {
+	mu        sync.Mutex
+	byAttempt map[string]map[*relayEnd]struct{}
+}
+
+// add keeps an open stream of the attempt until the returned func is called.
+func (s *relayStreams) add(attemptKey string, end *relayEnd) (remove func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byAttempt == nil {
+		s.byAttempt = make(map[string]map[*relayEnd]struct{})
+	}
+	if s.byAttempt[attemptKey] == nil {
+		s.byAttempt[attemptKey] = make(map[*relayEnd]struct{})
+	}
+	s.byAttempt[attemptKey][end] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.byAttempt[attemptKey], end)
+		if len(s.byAttempt[attemptKey]) == 0 {
+			delete(s.byAttempt, attemptKey)
+		}
+	}
+}
+
+// end cancels each open stream of the attempt as one whose lease is lost.
+func (s *relayStreams) end(attemptKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for end := range s.byAttempt[attemptKey] {
+		end.end()
+	}
+}
+
+// watchRelayLease runs the checks 1 to 3 again once every interval. It
+// cancels the streams of the attempt when a check denies the attempt, or when
+// relayTransientChecks checks in a row fail with an error of the storage, so
+// one slow read of a shared file system does not cut a long stream. A step
+// that has ended cancels its own stream only.
+func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *relayAuth, own *relayEnd) {
 	interval := h.relayRecheckInterval
 	if interval <= 0 {
 		interval = defaultRelayRecheckInterval
@@ -405,27 +502,35 @@ func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, lost *a
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _, err := h.verifyRelayLease(ctx, id)
-			if err == nil || ctx.Err() != nil {
+			stepOnly, err := h.recheckRelay(ctx, id, auth)
+			if err == nil {
 				failures = 0
 				continue
 			}
+			// A stream that ends during its check still reports a denial of
+			// the attempt, which the other streams have not read yet.
+			if ctx.Err() != nil && (stepOnly || status.Code(err) != codes.PermissionDenied) {
+				return
+			}
 			if transientRelayCheck(err) {
 				if failures++; failures < relayTransientChecks {
-					logger.Warn(ctx, "AI relay: the check of the lease failed; the stream stays open",
+					logger.Warn(ctx, "Model relay: the check of the lease failed; the stream stays open",
 						tag.AttemptKey(id.attemptKey), tag.Error(err))
 					continue
 				}
 			}
-			lost.Store(true)
-			cancel()
+			if stepOnly {
+				own.end()
+			} else {
+				h.relayStreams.end(id.attemptKey)
+			}
 			return
 		}
 	}
 }
 
-// transientRelayCheck reports whether a failed check of the lease comes from the
-// storage, not from a denial.
+// transientRelayCheck reports whether a failed check of the lease comes from
+// the storage, not from a denial.
 func transientRelayCheck(err error) bool {
 	switch status.Code(err) { //nolint:exhaustive // each other code is a denial
 	case codes.Internal, codes.Unavailable:
@@ -437,7 +542,7 @@ func transientRelayCheck(err error) bool {
 // relayStream serializes the sends of one stream. A send waits for the flow
 // control of gRPC and ends with the context.
 type relayStream struct {
-	stream coordinatorv1.CoordinatorService_RelayAIRequestServer
+	stream coordinatorv1.CoordinatorService_RelayModelRequestServer
 	mu     sync.Mutex
 }
 
@@ -452,15 +557,15 @@ func (s *relayStream) send(ctx context.Context, msg *coordinatorv1.RelayServerMe
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		// The goroutine ends when the handler returns and gRPC closes the stream.
+		// The goroutine ends when the handler returns and gRPC closes the
+		// stream.
 		return ctx.Err()
 	}
 }
 
-// relaySink writes the response of the gateway to the stream.
+// relaySink writes the answer of the gateway to the stream.
 type relaySink struct {
 	stream *relayStream
-	bytes  atomic.Int64
 }
 
 func (s *relaySink) Head(ctx context.Context, statusCode int, header http.Header) error {
@@ -475,21 +580,22 @@ func (s *relaySink) Head(ctx context.Context, statusCode int, header http.Header
 
 func (s *relaySink) Write(ctx context.Context, chunk []byte) error {
 	for len(chunk) > 0 {
-		n := min(len(chunk), aigatewayold.ChunkBytes)
+		n := min(len(chunk), relayChunkBytes)
+		// The gateway reuses its buffer, and a send may outlive the call.
 		data := append([]byte(nil), chunk[:n]...)
 		if err := s.stream.send(ctx, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Body{
 			Body: &coordinatorv1.RelayBody{Data: data},
 		}}); err != nil {
 			return err
 		}
-		s.bytes.Add(int64(n))
 		chunk = chunk[n:]
 	}
 	return nil
 }
 
-// relayBody is the request body that the client sends in chunks. The channel is
-// small, so a slow reader slows the client through the flow control of gRPC.
+// relayBody is the request body that the client sends in chunks. The channel
+// is small, so a slow reader slows the client through the flow control of
+// gRPC.
 type relayBody struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -503,10 +609,10 @@ func newRelayBody(ctx context.Context, cancel context.CancelFunc) *relayBody {
 }
 
 // receive reads the messages of the client until a cancel or an error. The
-// reader sees the end of the body at the first message with the end flag, but
-// the loop goes on: a cancel can come while the response streams. A cancel and an
-// error cancel the call.
-func (b *relayBody) receive(stream coordinatorv1.CoordinatorService_RelayAIRequestServer) {
+// reader sees the end of the body at the first message with the end flag,
+// but the loop goes on: a cancel can come while the answer streams. A
+// cancel, an error, and a message that breaks the protocol cancel the call.
+func (b *relayBody) receive(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) {
 	var closeOnce sync.Once
 	endBody := func() { closeOnce.Do(func() { close(b.ch) }) }
 	defer endBody()
@@ -521,33 +627,29 @@ func (b *relayBody) receive(stream coordinatorv1.CoordinatorService_RelayAIReque
 			}
 			return
 		}
-		if proto.Size(msg) > aigatewayold.MaxMessageBytes {
+		if proto.Size(msg) > relayMaxMessageBytes {
 			b.cancel()
 			return
 		}
-		switch {
-		case msg.GetCancel() != nil:
+		switch kind := msg.GetKind().(type) {
+		case *coordinatorv1.RelayClientMessage_Cancel:
 			b.cancel()
 			return
-		case msg.GetBody() != nil:
-			body := msg.GetBody()
-			if len(body.GetData()) > aigatewayold.ChunkBytes {
+		case *coordinatorv1.RelayClientMessage_Body:
+			data := kind.Body.GetData()
+			// No data follows the end of the body.
+			if len(data) > relayChunkBytes || ended {
 				b.cancel()
 				return
 			}
-			if ended {
-				// No data follows the end of the body.
-				b.cancel()
-				return
-			}
-			if len(body.GetData()) > 0 {
+			if len(data) > 0 {
 				select {
-				case b.ch <- body.GetData():
+				case b.ch <- data:
 				case <-b.ctx.Done():
 					return
 				}
 			}
-			if body.GetEnd() {
+			if kind.Body.GetEnd() {
 				ended = true
 				endBody()
 			}

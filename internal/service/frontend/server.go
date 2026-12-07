@@ -131,6 +131,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// queuesMaxInterval bounds how stale a queue list gets while projects are
+	// on. A queue defined in config.yaml lists the runs of other projects,
+	// whose run events, such as a worker starting a run that holds a slot,
+	// wake only their own project's topics.
+	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
 	// come before the topic of a run that was just started exists. A run
@@ -211,6 +216,11 @@ type Server struct {
 	// socketUser gives the user that a request on the local socket without a
 	// credential acts as, or is nil.
 	socketUser auth.SocketUser
+
+	// projectAPIs serves the APIs of the projects other than the default
+	// one, and projectStreams their live updates, while projects are on.
+	projectAPIs    *projectAPIs
+	projectStreams *projectStreams
 	// socketServer serves the local socket while it listens, and
 	// socketServed closes once it stops serving.
 	socketServer *http.Server
@@ -332,6 +342,7 @@ func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovi
 		roleMapping.Projects = projects
 		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
 		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
+		roleMapping.DefaultAccessFromWorkspaceKey = policy.RoleMapping.DefaultAccessFromWorkspaceKey
 	}
 	return oidcprovision.Policy{
 		AutoSignup:     policy.AutoSignup,
@@ -386,6 +397,8 @@ func toConfigOIDCMapping(mapping oidcprovision.RoleMapperConfig) config.OIDCRole
 		DefaultRole:            string(mapping.DefaultRole),
 		ProjectMappings:        toConfigProjectMappings(mapping.ProjectMappings),
 		DefaultProjectAccess:   mapping.DefaultProjectAccess,
+
+		DefaultAccessFromWorkspaceKey: mapping.DefaultAccessFromWorkspaceKey,
 	}
 }
 
@@ -557,8 +570,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
 	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
-	if syncSvc != nil {
-		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
+	switch {
+	case syncSvc != nil && projectGitSyncs != nil:
+		// A change of git_sync's settings must not conflict with a
+		// project's git sync.
+		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
+		projectGitSyncs.gitSyncService = syncSvc
+	case syncSvc != nil:
+		apiOpts = append(apiOpts, apiv1.WithSyncService(gitSyncAPI{Service: syncSvc}))
 	}
 
 	if stores.BaseConfig != nil {
@@ -631,6 +650,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				roleMapping.Projects = stores.Projects
 				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
 				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
+				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
@@ -803,11 +823,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		store notification.Store,
 		dags *persis.DAGRepository,
 		runs *persis.DAGRunRepository,
+		projectName string,
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
+			notificationservice.WithProject(projectName),
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
@@ -816,7 +838,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
@@ -824,12 +846,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
 			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			incidentservice.WithProject(projectName),
 		)
 	}
 
 	var notificationSvc *notificationservice.Service
 	if stores.Notification != nil && notificationsAvailable {
-		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository)
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -837,7 +860,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident)
+		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -900,6 +923,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
+			ProjectsEnabled:       cfg.ProjectsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -955,20 +979,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if eventSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithEventService(eventSvc))
 	}
-	apiOpts = append(apiOpts, apiv1.WithDAGMutationNotifier(func(fileName string) {
-		if srv.sseMultiplexer == nil {
-			return
-		}
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-		srv.sseMultiplexer.WakeTopic(sse.TopicTypeDAG, fileName)
-	}))
-	apiOpts = append(apiOpts, apiv1.WithWikiMutationNotifier(func() {
-		if srv.sseMultiplexer == nil {
-			return
-		}
-		srv.wakeWikiTopics()
-	}))
+	apiOpts = append(apiOpts,
+		apiv1.WithDAGMutationNotifier(srv.dagMutationWakes("")),
+		apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes("")))
 	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
@@ -981,11 +994,27 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			return nil, errors.New("project stores are not configured")
 		}
 		apis := &projectAPIs{
-			ctx:    ctx,
-			stores: setup.ProjectStores,
-			root:   func() *apiv1.API { return srv.apiV1 },
-			apis:   make(map[projectAPIKey]projectAPI),
+			ctx:     ctx,
+			stores:  setup.ProjectStores,
+			root:    func() *apiv1.API { return srv.apiV1 },
+			apis:    make(map[projectAPIKey]projectAPI),
+			forgets: make(map[string]int),
 		}
+		// A project's API takes the read-only mode of its git sync when
+		// built, so a save of its settings builds it again.
+		projectGitSyncs.onSave = apis.forget
+		projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
+			for _, itemID := range removed {
+				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
+					"item_id": itemID,
+					"from":    project.DefaultName,
+					"to":      proj.Name,
+				})
+			}
+		}
+		srv.projectAPIs = apis
+		srv.projectStreams = newProjectStreams(srv, setup.ProjectStores, stores.ProjectWikiDir)
+		setup.ProjectStores.OnChange(srv.projectStreams.changed)
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
 		base := allAPIOptions
@@ -1007,7 +1036,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return nil, err
 			}
 			opts = append(opts, settings.options(ctx, p, stores)...)
-			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
+			opts = append(opts,
+				apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)),
+				apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
+				apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes(p.ID)))
 			dags, runs := stores.DAGRepository, stores
 			if library {
 				if dags, runs, err = libraryStores(stores); err != nil {
@@ -1015,6 +1047,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				}
 				pcfg = projectConfig(cfg, runs)
 				opts = append(opts, libraryAPIOptions(runs)...)
+			} else {
+				pcfg.GitSync = projectGitSyncMode(ctx, p, stores)
+				opts = append(opts, apiv1.WithSyncService(projectSyncService{syncs: projectGitSyncs, project: p}))
 			}
 			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
 				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
@@ -1138,14 +1173,14 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {
 			logger.Info(ctx, "Git sync auto-sync started",
-				slog.String("repository", syncCfg.Repository),
+				slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 				slog.String("branch", syncCfg.Branch),
 				slog.Int("interval", syncCfg.AutoSync.Interval))
 		}
 	}
 
 	logger.Info(ctx, "Git sync service initialized",
-		slog.String("repository", syncCfg.Repository),
+		slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 		slog.String("branch", syncCfg.Branch))
 
 	return svc
@@ -1843,13 +1878,18 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 
-// newAppStream watches the default project's state where its stores keep it.
+// newAppStream watches the default project's state where its stores keep it,
+// and, while projects are on, the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	return sse.NewAppStreamService(sse.AppStreamConfig{Paths: cfg.Paths, Project: paths})
+	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
+	if cfg.ProjectsEnabled {
+		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
+	}
+	return sse.NewAppStreamService(streamCfg)
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -1865,13 +1905,20 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		sseMetrics = sse.NewMetrics(srv.metricsRegistry)
 	}
 
-	srv.sseMultiplexer = sse.NewMultiplexer(sse.StreamConfig{
+	streamConfig := sse.StreamConfig{
 		MaxTopicsPerConnection: srv.config.Server.SSE.MaxTopicsPerConnection,
 		MaxClients:             srv.config.Server.SSE.MaxClients,
 		HeartbeatInterval:      srv.config.Server.SSE.HeartbeatInterval,
 		WriteBufferSize:        srv.config.Server.SSE.WriteBufferSize,
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
-	}, sseMetrics)
+	}
+	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
+	if srv.projectStreams != nil {
+		streamConfig.WatchScope = srv.projectStreams.watch
+		streamConfig.RecheckStream = srv.recheckStream
+		resolveProject = srv.resolveStreamProject
+	}
+	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
 	srv.startAppStreamInvalidationBridge(ctx)
 	if srv.eventService != nil {
@@ -1879,19 +1926,29 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
 	}
 
-	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver)
+	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject)
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
+	admission := []func(http.Handler) http.Handler{
+		auth.QueryTokenMiddleware(),
+		auth.ClientIPMiddleware(),
+		auth.Middleware(authOpts),
+		srv.injectDefaultStreamUserMiddleware(),
+		srv.apiV1.RemoteNodeStreamAuthorization,
+	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
-		r.Use(auth.Middleware(authOpts))
-		r.Use(srv.injectDefaultStreamUserMiddleware())
-		r.Use(srv.apiV1.RemoteNodeStreamAuthorization)
+		if srv.projectStreams != nil {
+			// A stream admits its caller again at each heartbeat, and a
+			// project topic as it fetches, so a revoked credential or
+			// remote-node access closes the stream and a revoked grant
+			// ends its topics.
+			r.Use(streamCallerMiddleware(admission...))
+		}
+		r.Use(admission...)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)
@@ -1905,65 +1962,119 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 		return
 	}
 
-	bridgeCtx := srv.sseMultiplexer.Context()
-	events, unsubscribe := srv.appStream.Subscribe(bridgeCtx)
-	go func() {
-		defer unsubscribe()
-		for {
-			select {
-			case <-bridgeCtx.Done():
-				return
-			case event, ok := <-events:
-				if !ok {
-					return
-				}
-				srv.wakeMultiplexedTopicsForAppEvent(event)
-			}
-		}
-	}()
+	srv.bridgeAppEvents(srv.sseMultiplexer.Context(), srv.appStream.Subscribe)
 	logger.Info(ctx, "SSE invalidation stream configured for multiplexed topics")
 }
 
-func (srv *Server) wakeMultiplexedTopicsForAppEvent(event sse.AppEvent) {
+// bridgeAppEvents wakes, until ctx ends, the topics that the file changes
+// of the default project's directories reach: the default project's, and
+// those of the watched projects that a migration made from a v2 workspace,
+// whose files may stay there. A change of the queues every project shares
+// reaches the queue topics of every project. subscribe subscribes to the
+// changes; after a burst that drops the subscription, every file-backed
+// topic reads again.
+func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
+	events, unsubscribe := subscribe(ctx)
+	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
+		if event.Type == sse.AppEventTypeSharedQueue {
+			srv.wakeSharedQueueTopics()
+			return
+		}
+		if event.Type == sse.AppEventTypeReset && srv.projectStreams != nil {
+			// The changes a reset stands for may include the shared queues'.
+			srv.wakeSharedQueueTopics()
+		}
+		srv.wakeMultiplexedTopicsForAppEvent("", event)
+		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
+			for _, scope := range srv.projectStreams.inPlaceScopes() {
+				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
+			}
+		}
+	})
+}
+
+// wakeSharedQueueTopics wakes the queue topics of every project for a change
+// of a queue that every project shares, since each project's queue pages
+// show it.
+func (srv *Server) wakeSharedQueueTopics() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueues)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueueItems)
+}
+
+// wakeMultiplexedTopicsForAppEvent wakes the topics of scope that a file
+// change of its project reaches.
+func (srv *Server) wakeMultiplexedTopicsForAppEvent(scope string, event sse.AppEvent) {
 	if srv.sseMultiplexer == nil {
 		return
 	}
 
+	mux := srv.sseMultiplexer
 	switch event.Type {
 	case sse.AppEventTypeDAGChanged:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGHistory)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+		mux.WakeTopicType(scope, sse.TopicTypeDAG)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGHistory)
 	case sse.AppEventTypeScheduler:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-	case sse.AppEventTypeQueue:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueues)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		mux.WakeTopicType(scope, sse.TopicTypeDAG)
+		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+	case sse.AppEventTypeQueue, sse.AppEventTypeSharedQueue:
+		mux.WakeTopicType(scope, sse.TopicTypeQueues)
 		if event.QueueName != "" {
-			srv.sseMultiplexer.WakeTopic(sse.TopicTypeQueueItems, event.QueueName)
+			mux.WakeTopic(scope, sse.TopicTypeQueueItems, event.QueueName)
 		} else {
-			srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueueItems)
+			mux.WakeTopicType(scope, sse.TopicTypeQueueItems)
 		}
 	case sse.AppEventTypeWiki:
-		srv.wakeWikiTopics()
+		srv.wakeWikiTopics(scope)
 	case sse.AppEventTypeReset:
-		srv.wakeAllMultiplexedFileBackedTopics()
+		srv.wakeAllMultiplexedFileBackedTopics(scope)
 	}
 }
 
-func (srv *Server) wakeAllMultiplexedFileBackedTopics() {
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGRun)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeSubDAGRun)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGHistory)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGRuns)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueueItems)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueues)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-	srv.wakeWikiTopics()
+func (srv *Server) wakeAllMultiplexedFileBackedTopics(scope string) {
+	for _, topicType := range []sse.TopicType{
+		sse.TopicTypeDAGRun,
+		sse.TopicTypeSubDAGRun,
+		sse.TopicTypeDAG,
+		sse.TopicTypeDAGHistory,
+		sse.TopicTypeDAGRuns,
+		sse.TopicTypeQueueItems,
+		sse.TopicTypeQueues,
+		sse.TopicTypeDAGsList,
+		sse.TopicTypeServiceDAGs,
+	} {
+		srv.sseMultiplexer.WakeTopicType(scope, topicType)
+	}
+	srv.wakeWikiTopics(scope)
+}
+
+// dagMutationWakes returns what wakes the topics of scope that a DAG change
+// through the API reaches.
+func (srv *Server) dagMutationWakes(scope string) func(fileName string) {
+	return func(fileName string) {
+		if srv.sseMultiplexer == nil {
+			return
+		}
+		srv.sseMultiplexer.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		srv.sseMultiplexer.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+		srv.sseMultiplexer.WakeTopic(scope, sse.TopicTypeDAG, fileName)
+	}
+}
+
+// wikiMutationWakes returns what wakes the wiki topics of scope after a
+// wiki change through the API.
+func (srv *Server) wikiMutationWakes(scope string) func() {
+	return func() {
+		if srv.sseMultiplexer == nil {
+			return
+		}
+		srv.wakeWikiTopics(scope)
+	}
 }
 
 // wakeConnectionAttention refreshes the attention topic after a change that
@@ -1972,12 +2083,12 @@ func (srv *Server) wakeConnectionAttention() {
 	if srv.sseMultiplexer == nil {
 		return
 	}
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
+	srv.sseMultiplexer.WakeTopicType("", sse.TopicTypeConnectionAttention)
 }
 
-func (srv *Server) wakeWikiTopics() {
+func (srv *Server) wakeWikiTopics(scope string) {
 	for _, topicType := range wikiSSETopicTypes {
-		srv.sseMultiplexer.WakeTopicType(topicType)
+		srv.sseMultiplexer.WakeTopicType(scope, topicType)
 	}
 }
 
@@ -2023,35 +2134,36 @@ func clearWriteDeadlineMiddleware(next http.Handler) http.Handler {
 }
 
 func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
-	registrar.RegisterFetcher(sse.TopicTypeDAGRun, srv.apiV1.GetDAGRunDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeSubDAGRun, srv.apiV1.GetSubDAGRunDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeDAG, srv.apiV1.GetDAGDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.apiV1.GetDAGHistoryData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.apiV1.GetDAGRunLogsData)
-	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.apiV1.GetStepLogData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.apiV1.GetDAGRunsListData)
-	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.apiV1.ValidateDAGRunsListQuery)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.apiV1.GetDAGRunActivityData)
-	registrar.RegisterValidator(sse.TopicTypeDAGRunActivity, srv.apiV1.ValidateDAGRunActivityQuery)
+	// Each project topic reads with the API of its stream's project.
+	registrar.RegisterFetcher(sse.TopicTypeDAGRun, srv.streamFetch((*apiv1.API).GetDAGRunDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeSubDAGRun, srv.streamFetch((*apiv1.API).GetSubDAGRunDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeDAG, srv.streamFetch((*apiv1.API).GetDAGDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.streamFetch((*apiv1.API).GetDAGHistoryData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.streamFetch((*apiv1.API).GetDAGRunLogsData))
+	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.streamFetch((*apiv1.API).GetStepLogData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.streamFetch((*apiv1.API).GetDAGRunsListData))
+	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.streamValidate((*apiv1.API).ValidateDAGRunsListQuery))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.streamFetch((*apiv1.API).GetDAGRunActivityData))
+	registrar.RegisterValidator(sse.TopicTypeDAGRunActivity, srv.streamValidate((*apiv1.API).ValidateDAGRunActivityQuery))
 	// Each activity refetch scans the whole window, so bursts of run events
 	// are merged into at most one refetch per interval.
 	registrar.SetMinInterval(sse.TopicTypeDAGRunActivity, dagRunActivityMinInterval)
 	registrar.SetMaxInterval(sse.TopicTypeDAGRunActivity, dagRunActivityMaxInterval)
 	registrar.SetMaxInterval(sse.TopicTypeDAGRuns, dagRunsMaxInterval)
-	registrar.RegisterFetcher(sse.TopicTypeQueues, srv.apiV1.GetQueuesListData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGsList, srv.apiV1.GetDAGsListData)
-	registrar.RegisterFetcher(sse.TopicTypeServiceDAGs, srv.apiV1.GetServiceDAGsData)
+	registrar.RegisterFetcher(sse.TopicTypeQueues, srv.streamFetch((*apiv1.API).GetQueuesListData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGsList, srv.streamFetch((*apiv1.API).GetDAGsListData))
+	registrar.RegisterFetcher(sse.TopicTypeServiceDAGs, srv.streamFetch((*apiv1.API).GetServiceDAGsData))
 	// A service DAG restarts all the time, and a refetch reads the latest run
 	// of every service DAG, so bursts of run events are merged into one refetch.
 	registrar.SetMinInterval(sse.TopicTypeServiceDAGs, serviceDAGsMinInterval)
 	registrar.SetMaxInterval(sse.TopicTypeServiceDAGs, serviceDAGsMaxInterval)
-	registrar.RegisterFetcher(sse.TopicTypeBackfill, srv.apiV1.GetBackfillData)
+	registrar.RegisterFetcher(sse.TopicTypeBackfill, srv.streamFetch((*apiv1.API).GetBackfillData))
 	registrar.SetMinInterval(sse.TopicTypeBackfill, backfillMinInterval)
 	for _, topicType := range []sse.TopicType{sse.TopicTypeWikiPage, sse.TopicTypeLegacyDoc} {
-		registrar.RegisterFetcher(topicType, srv.apiV1.GetWikiPageContentData)
+		registrar.RegisterFetcher(topicType, srv.streamFetch((*apiv1.API).GetWikiPageContentData))
 	}
 	for _, topicType := range []sse.TopicType{sse.TopicTypeWikiTree, sse.TopicTypeLegacyDocTree} {
-		registrar.RegisterFetcher(topicType, srv.apiV1.GetWikiPageTreeData)
+		registrar.RegisterFetcher(topicType, srv.streamFetch((*apiv1.API).GetWikiPageTreeData))
 	}
 
 	appStreamAvailable := srv.appStream != nil
@@ -2085,7 +2197,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		// Only the run events feed the change feed, so without them the
 		// topic is unsupported and a list polls the activity instead.
-		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.apiV1.GetDAGRunChangesData)
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.streamFetch((*apiv1.API).GetDAGRunChangesData))
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
@@ -2093,7 +2205,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		// the event store it is unsupported, and the badge polls instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
-			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, streamCallerFetch(srv.apiV1.GetConnectionAttentionData))
 			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
 			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
 			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
@@ -2111,6 +2223,9 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
+		if srv.config != nil && srv.config.ProjectsEnabled {
+			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
+		}
 	}
 }
 

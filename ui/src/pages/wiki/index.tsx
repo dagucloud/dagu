@@ -18,6 +18,7 @@ import SplitLayout from '@/components/SplitLayout';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useCanWrite } from '@/contexts/AuthContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import {
   WikiPageTabProvider,
   useWikiPageTabContext,
@@ -694,10 +695,13 @@ function WikiPage() {
   const appBarContext = useContext(AppBarContext);
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
+  // Each project keeps the tabs of its own wiki.
+  const project = useRequestProject();
   const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
     userId: user?.id ?? 'anonymous',
     remoteNode,
     workspace: workspaceSelectionKey(appBarContext.workspaceSelection),
+    project: project || undefined,
   })}`;
 
   return (

@@ -48,8 +48,7 @@ const (
 	CoordinatorService_ResolveRuntimeProfile_FullMethodName       = "/coordinator.v1.CoordinatorService/ResolveRuntimeProfile"
 	CoordinatorService_ResolveNodes_FullMethodName                = "/coordinator.v1.CoordinatorService/ResolveNodes"
 	CoordinatorService_ResolveConnectionToken_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveConnectionToken"
-	CoordinatorService_CheckAIEndpoint_FullMethodName             = "/coordinator.v1.CoordinatorService/CheckAIEndpoint"
-	CoordinatorService_RelayAIRequest_FullMethodName              = "/coordinator.v1.CoordinatorService/RelayAIRequest"
+	CoordinatorService_RelayModelRequest_FullMethodName           = "/coordinator.v1.CoordinatorService/RelayModelRequest"
 	CoordinatorService_GetJoinReadiness_FullMethodName            = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
 	CoordinatorService_CreateInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/CreateInvite"
 	CoordinatorService_ListInvites_FullMethodName                 = "/coordinator.v1.CoordinatorService/ListInvites"
@@ -132,12 +131,10 @@ type CoordinatorServiceClient interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error)
-	// CheckAIEndpoint checks, with no value, that a step may use a target (Spec 094).
-	CheckAIEndpoint(ctx context.Context, in *CheckAIEndpointRequest, opts ...grpc.CallOption) (*CheckAIEndpointResponse, error)
-	// RelayAIRequest carries one HTTP request to a model API and its response
-	// (Spec 094). The coordinator adds the key of the endpoint. No message
-	// carries a key.
-	RelayAIRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error)
+	// RelayModelRequest carries one HTTP request that a step on a worker
+	// sends to a model connection, and its answer (Spec 094). The coordinator
+	// adds the connection's key. No message carries a key.
+	RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error)
 	// GetJoinReadiness reports, from the coordinator's own host, whether a
 	// worker on another host can join it. It takes the peer token.
 	GetJoinReadiness(ctx context.Context, in *GetJoinReadinessRequest, opts ...grpc.CallOption) (*GetJoinReadinessResponse, error)
@@ -450,19 +447,9 @@ func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, i
 	return out, nil
 }
 
-func (c *coordinatorServiceClient) CheckAIEndpoint(ctx context.Context, in *CheckAIEndpointRequest, opts ...grpc.CallOption) (*CheckAIEndpointResponse, error) {
+func (c *coordinatorServiceClient) RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CheckAIEndpointResponse)
-	err := c.cc.Invoke(ctx, CoordinatorService_CheckAIEndpoint_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *coordinatorServiceClient) RelayAIRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayAIRequest_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +458,7 @@ func (c *coordinatorServiceClient) RelayAIRequest(ctx context.Context, opts ...g
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type CoordinatorService_RelayAIRequestClient = grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage]
+type CoordinatorService_RelayModelRequestClient = grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage]
 
 func (c *coordinatorServiceClient) GetJoinReadiness(ctx context.Context, in *GetJoinReadinessRequest, opts ...grpc.CallOption) (*GetJoinReadinessResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -616,12 +603,10 @@ type CoordinatorServiceServer interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error)
-	// CheckAIEndpoint checks, with no value, that a step may use a target (Spec 094).
-	CheckAIEndpoint(context.Context, *CheckAIEndpointRequest) (*CheckAIEndpointResponse, error)
-	// RelayAIRequest carries one HTTP request to a model API and its response
-	// (Spec 094). The coordinator adds the key of the endpoint. No message
-	// carries a key.
-	RelayAIRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error
+	// RelayModelRequest carries one HTTP request that a step on a worker
+	// sends to a model connection, and its answer (Spec 094). The coordinator
+	// adds the connection's key. No message carries a key.
+	RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error
 	// GetJoinReadiness reports, from the coordinator's own host, whether a
 	// worker on another host can join it. It takes the peer token.
 	GetJoinReadiness(context.Context, *GetJoinReadinessRequest) (*GetJoinReadinessResponse, error)
@@ -734,11 +719,8 @@ func (UnimplementedCoordinatorServiceServer) ResolveNodes(context.Context, *Reso
 func (UnimplementedCoordinatorServiceServer) ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveConnectionToken not implemented")
 }
-func (UnimplementedCoordinatorServiceServer) CheckAIEndpoint(context.Context, *CheckAIEndpointRequest) (*CheckAIEndpointResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CheckAIEndpoint not implemented")
-}
-func (UnimplementedCoordinatorServiceServer) RelayAIRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error {
-	return status.Errorf(codes.Unimplemented, "method RelayAIRequest not implemented")
+func (UnimplementedCoordinatorServiceServer) RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method RelayModelRequest not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) GetJoinReadiness(context.Context, *GetJoinReadinessRequest) (*GetJoinReadinessResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetJoinReadiness not implemented")
@@ -1210,30 +1192,12 @@ func _CoordinatorService_ResolveConnectionToken_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
-func _CoordinatorService_CheckAIEndpoint_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CheckAIEndpointRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServiceServer).CheckAIEndpoint(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CoordinatorService_CheckAIEndpoint_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServiceServer).CheckAIEndpoint(ctx, req.(*CheckAIEndpointRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _CoordinatorService_RelayAIRequest_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(CoordinatorServiceServer).RelayAIRequest(&grpc.GenericServerStream[RelayClientMessage, RelayServerMessage]{ServerStream: stream})
+func _CoordinatorService_RelayModelRequest_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).RelayModelRequest(&grpc.GenericServerStream[RelayClientMessage, RelayServerMessage]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type CoordinatorService_RelayAIRequestServer = grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]
+type CoordinatorService_RelayModelRequestServer = grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]
 
 func _CoordinatorService_GetJoinReadiness_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetJoinReadinessRequest)
@@ -1457,10 +1421,6 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _CoordinatorService_ResolveConnectionToken_Handler,
 		},
 		{
-			MethodName: "CheckAIEndpoint",
-			Handler:    _CoordinatorService_CheckAIEndpoint_Handler,
-		},
-		{
 			MethodName: "GetJoinReadiness",
 			Handler:    _CoordinatorService_GetJoinReadiness_Handler,
 		},
@@ -1511,8 +1471,8 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 		},
 		{
-			StreamName:    "RelayAIRequest",
-			Handler:       _CoordinatorService_RelayAIRequest_Handler,
+			StreamName:    "RelayModelRequest",
+			Handler:       _CoordinatorService_RelayModelRequest_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

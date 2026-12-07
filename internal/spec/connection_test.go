@@ -368,6 +368,50 @@ steps:
 	}
 }
 
+// A step name names the connection when each step of that name, in the
+// steps, the foreach bodies, and the handlers, uses it (Spec 094 "Identity
+// Checks").
+func TestModelConnectionStep(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+  - id: loop
+    foreach:
+      items: [a, b]
+      steps:
+        - id: inner
+          action: chat.completion
+          with:
+            prompt: Hi.
+            model:
+              - {provider: openai, name: gpt-4o}
+              - {connection: anthropic-main, name: claude-sonnet-4-6}
+handler_on:
+  exit:
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Bye.}
+`))
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		step, conn  string
+		found, uses bool
+	}{
+		{step: "ask", conn: "anthropic-main", found: true, uses: true},
+		{step: "inner", conn: "anthropic-main", found: true, uses: true},
+		{step: "ask", conn: "openai-team", found: true},
+		{step: "onExit", conn: "anthropic-main", found: true},
+		{step: "missing", conn: "anthropic-main"},
+	} {
+		found, uses := spec.ModelConnectionStep(dag, tt.step, tt.conn)
+		assert.Equal(t, tt.found, found, tt.step)
+		assert.Equal(t, tt.uses, uses, tt.step)
+	}
+}
+
 // A chat step that inherits llm.connection gets a copy of the DAG's llm
 // block without its provider, base_url, and api_key_name, so no reader of
 // the step can use them in place of the connection. The DAG's block keeps

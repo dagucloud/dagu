@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"io"
 	"log/slog"
 	"os"
@@ -238,8 +237,6 @@ func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1
 		profileName: task.ProfileName,
 	}
 
-	ctx = h.withAIRelay(ctx, task, owner)
-
 	loaded, err := h.loadDAG(ctx, task)
 	if err != nil {
 		h.reportTaskLoadFailure(ctx, run, err)
@@ -304,8 +301,6 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	logger.Info(ctx, "Using previous status from task for retry",
 		tag.RunID(task.DagRunId),
 		slog.Int("nodes", len(status.Nodes)))
-
-	ctx = h.withAIRelay(ctx, task, owner)
 
 	loaded, err := h.loadDAG(ctx, task)
 	if err != nil {
@@ -1041,21 +1036,6 @@ func (h *remoteTaskHandler) executeDAGRun(
 		tag.RunID(dagRunID))
 
 	return nil
-}
-
-// withAIRelay gives the steps of the run the client of the gateway (Spec 094).
-// The client sends each request of a step that names an endpoint to the
-// coordinator that owns the task, as the attempt of this worker.
-func (h *remoteTaskHandler) withAIRelay(ctx context.Context, task *coordinatorv1.Task, owner serviceregistry.HostInfo) context.Context {
-	client := coordinator.NewAIRelayClient(h.coordinatorClient, owner, coordinator.AIRelayRun{
-		WorkerID:   h.workerID,
-		AttemptKey: task.AttemptKey,
-		AttemptID:  task.AttemptId,
-	})
-	if client == nil {
-		return ctx
-	}
-	return aigatewayold.WithClient(ctx, client)
 }
 
 func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt) providers.ReferenceResolver {

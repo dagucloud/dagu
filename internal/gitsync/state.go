@@ -149,6 +149,9 @@ type State struct {
 	// Branch is the branch being synced.
 	Branch string `json:"branch"`
 
+	// Path is the path in the repository that the last pull synced.
+	Path string `json:"path,omitempty"`
+
 	// LastSyncAt is the timestamp of the last successful sync.
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 
@@ -226,6 +229,10 @@ type SyncItemState struct {
 
 	// LastStatSize is the file size used for stat-before-hash optimization.
 	LastStatSize *int64 `json:"lastStatSize,omitempty"`
+
+	// HandedOff marks an item whose path another sync took over while its
+	// local file could not be removed yet.
+	HandedOff bool `json:"handedOff,omitempty"`
 }
 
 // StateManager manages the sync state persistence.

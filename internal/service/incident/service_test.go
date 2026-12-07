@@ -592,6 +592,44 @@ func TestServiceSolarWindsTriggerAndResolvePayloads(t *testing.T) {
 	assert.NotContains(t, requests[1], "description")
 }
 
+// Run links name the run's project only while projects are on, so links
+// stay as they were while projects are off.
+func TestIncidentRunLinksProject(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		opts    []Option
+		wantURL string
+	}{
+		{
+			name:    "ProjectsOff",
+			opts:    []Option{WithProject("ops team")},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
+		},
+		{
+			name:    "ProjectsOnWithoutProject",
+			opts:    []Option{WithProjectsEnabled(true)},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
+		},
+		{
+			name:    "ProjectsOn",
+			opts:    []Option{WithProjectsEnabled(true), WithProject("ops team")},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?project=ops+team",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := New(nil, append([]Option{WithPublicURL("https://dagu.example.com")}, tt.opts...)...)
+			event := failedEvent("daily", "run-1")
+			assert.Equal(t, tt.wantURL, incidentCustomDetails(event, svc.runLinks())["runUrl"])
+			assert.Equal(t, tt.wantURL, renderIncidentTemplate("{{run.url}}", event, svc.runLinks()))
+		})
+	}
+}
+
 // A step failure leaves the run-level error empty; incident text and details
 // must fall back to the failed step's error instead of rendering blank.
 func TestIncidentRunErrorFromFailedStep(t *testing.T) {
@@ -605,9 +643,9 @@ func TestIncidentRunErrorFromFailedStep(t *testing.T) {
 		Error:  "exit status 11",
 	}}
 
-	description := renderIncidentTemplate(incidentmodel.DefaultDescriptionTemplate, event, "")
+	description := renderIncidentTemplate(incidentmodel.DefaultDescriptionTemplate, event, runLinks{})
 	assert.Equal(t, "Run run-1 finished with status failed.\n\nfetch: exit status 11", description)
-	assert.Equal(t, "fetch: exit status 11", incidentCustomDetails(event, "")["error"])
+	assert.Equal(t, "fetch: exit status 11", incidentCustomDetails(event, runLinks{})["error"])
 }
 
 // A message template that renders step errors can exceed the Events API v2

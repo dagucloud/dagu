@@ -4,6 +4,7 @@
 import { useEffect } from 'react';
 import { useHref, useLocation, useParams } from 'react-router-dom';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
 import { useLeaveGuardLinks } from './useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from './useSettingsLeaveGuard';
@@ -20,6 +21,7 @@ export function EditorLeaveGuard() {
   const { setEditorDirty, guardLeave, leaveAtRisk, atRisk } =
     useSettingsLeaveGuard();
   const register = useLeaveGuardHost()?.register;
+  const project = useRequestProject();
   const { pathname } = useLocation();
   const { tab } = useParams<{ tab?: string }>();
   const trimmed = pathname.replace(/\/+$/, '');
@@ -40,6 +42,7 @@ export function EditorLeaveGuard() {
     atRisk,
     leaveAtRisk,
     baseHref,
+    project,
     guard: guardLeave,
   });
 

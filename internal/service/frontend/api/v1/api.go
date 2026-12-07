@@ -87,6 +87,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while projects are on
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -649,6 +650,15 @@ func WithWikiMutationNotifier(fn func()) APIOption {
 func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 	return func(a *API) {
 		a.dagRunLeaseStore = store
+	}
+}
+
+// WithSharedQueues sets the store of the queues defined in config.yaml,
+// which every project shares while projects are on. The queue paths read
+// those queues' runs of every project the caller can see from it.
+func WithSharedQueues(store queue.SharedQueues) APIOption {
+	return func(a *API) {
+		a.sharedQueues = store
 	}
 }
 

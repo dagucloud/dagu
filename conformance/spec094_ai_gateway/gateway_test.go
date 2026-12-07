@@ -7,6 +7,7 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -39,21 +40,23 @@ type provider struct {
 
 func (p *provider) start(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.mu.Lock()
-		p.keys = append(p.keys, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key"))
-		p.mu.Unlock()
-		if p.status != 0 {
-			http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`, p.status)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: content_block_delta\n"+
-			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done `+r.Header.Get("X-Api-Key")+`"}}`+"\n\n"+
-			"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(p.serve))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.keys = append(p.keys, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key"))
+	p.mu.Unlock()
+	if p.status != 0 {
+		http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`, p.status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, "event: content_block_delta\n"+
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done `+r.Header.Get("X-Api-Key")+`"}}`+"\n\n"+
+		"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
 }
 
 func (p *provider) requests() []string {
@@ -95,16 +98,31 @@ func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]strin
 func expectNoKey(t *testing.T, dirs ...string) {
 	t.Helper()
 	for _, dir := range dirs {
-		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := fileutil.ReadFile(path)
-			require.NoError(t, err)
-			require.NotContains(t, string(data), modelKey, path)
-			return nil
-		}))
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, modelKey, path)
+		})
 	}
+}
+
+// eachFile calls visit with each file under dir and its text. It passes over
+// a file that a running service removes during the walk.
+func eachFile(t *testing.T, dir string, visit func(path, text string)) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fileutil.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		require.NoError(t, err)
+		visit(path, string(data))
+		return nil
+	}))
 }
 
 // A chat.completion step that names a model connection runs in a local run:

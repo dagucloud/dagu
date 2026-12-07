@@ -102,3 +102,43 @@ func TestBuildRequestBody_ReasoningEffort(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRequestBody_MaxTokensParameter(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	tests := []struct {
+		model      string
+		completion bool
+	}{
+		{"gpt-5", true},
+		{"gpt-5.4-mini", true},
+		{"o3-mini", true},
+		{"gpt-4o", false},
+		{"gpt-oss-20b", false},
+		{"my-deployment", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			t.Parallel()
+			maxTokens := 100
+			req := &llm.ChatRequest{
+				Model:     tt.model,
+				Messages:  []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+				MaxTokens: &maxTokens,
+			}
+			body, err := provider.buildRequestBody(req, false)
+			require.NoError(t, err)
+
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			if tt.completion {
+				assert.Equal(t, float64(100), parsed["max_completion_tokens"])
+				assert.NotContains(t, parsed, "max_tokens")
+			} else {
+				assert.Equal(t, float64(100), parsed["max_tokens"])
+				assert.NotContains(t, parsed, "max_completion_tokens")
+			}
+		})
+	}
+}

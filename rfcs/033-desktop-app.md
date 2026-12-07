@@ -104,6 +104,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
    line tool", and lists any shell credentials it can keep in the OS
    keychain for the service.
 
+Cancel in a question at startup quits Dagu Desktop and records nothing, so
+the next start asks again. A start that fails quits too, once the user
+dismisses the error.
+
 ### Everyday use
 
 - The tray shows the web UI state (ready, starting, stopped, failed) and
@@ -446,8 +450,9 @@ token to a server it has not identified through the OS.
   browser.
 - **Session change:** the server keeps a generation counter for the
   desktop user and rejects requests from an older generation with a
-  distinct `401`; the window then shows "Dagu restarted. Reload to
-  continue." and keeps the page.
+  distinct `401`; the window then reloads the page, or, while the page
+  holds unsaved edits, shows "Dagu restarted. Reload to continue." and
+  keeps it.
 - **Policy:** pages may call only the adapter's commands; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
@@ -463,7 +468,8 @@ token to a server it has not identified through the OS.
 
 - Phase 0 adds one resolver in `internal/cmn/config` for the server and the
   CLI. A binary uses the desktop profile when its folder holds a
-  `desktop-profile` marker; it then selects folders by flags
+  `desktop-profile` marker, and `start-all --lifeline=stdin` uses it on any
+  binary; it then selects folders by flags
   (`--dagu-home`, `--config`), else the desktop profile, else today's
   defaults. Ambient `DAGU_*` path variables do not move the desktop CLI to
   another store; it warns when they disagree with the desktop profile, so

@@ -385,20 +385,30 @@ func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
 
 // CheckStart refuses an explicit start of the library DAG file at path in
 // the project when the project has a DAG of the same name, since the name
-// there addresses the project's own DAG. Any other file passes. It passes
-// everything while projects are off.
+// there addresses the project's own DAG, and a start of a file that does
+// not load until its workspace label is settled. Any other file passes. It
+// passes everything while projects are off.
 func (s *ProjectStores) CheckStart(ctx context.Context, path string) error {
 	if s.dags.owners == nil {
 		return nil
 	}
 	owner, err := s.dags.owners.Of(ctx, path)
-	if err != nil || !owner.Library {
+	if err != nil {
 		return err
+	}
+	if !owner.Library {
+		// The lookup refuses a blocked file with the error that says how
+		// to settle its label; any other error is the start's to report.
+		if _, err := s.DAGRepository.GetMetadata(ctx, path); errors.Is(err, persis.ErrDAGBlocked) {
+			return err
+		}
+		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	// A blocked file of the name still shadows the library DAG.
+	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
 		return nil
 	case err != nil:
 		return fmt.Errorf("library DAG %s cannot start in project %q: read its DAG named %s in %s: %w",
