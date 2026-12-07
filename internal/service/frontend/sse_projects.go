@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -435,17 +434,10 @@ func wakesInPlaceProjects(eventType sse.AppEventType) bool {
 		// Queue and scheduler state are each project's own.
 		return false
 	case sse.AppEventTypeSharedQueue:
-		// It reaches every project, not only those migrated in place.
+		// It wakes every project's queue topics apart.
 		return false
 	}
 	return false
-}
-
-// scopes returns the scopes of the watched projects.
-func (p *projectStreams) scopes() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Collect(maps.Keys(p.watches))
 }
 
 // inPlaceScopes returns the scopes of the watched projects that a migration

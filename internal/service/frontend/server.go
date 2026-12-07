@@ -130,6 +130,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// queuesMaxInterval bounds how stale a queue list gets while projects are
+	// on. A queue defined in config.yaml lists the runs of other projects,
+	// whose run events, such as a worker starting a run that holds a slot,
+	// wake only their own project's topics.
+	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
 	// come before the topic of a run that was just started exists. A run
@@ -1913,23 +1918,28 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
 	events, unsubscribe := subscribe(ctx)
 	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
-		srv.wakeMultiplexedTopicsForAppEvent("", event)
-		if srv.projectStreams == nil {
+		if event.Type == sse.AppEventTypeSharedQueue {
+			srv.wakeSharedQueueTopics()
 			return
 		}
-		var scopes []string
-		switch {
-		case event.Type == sse.AppEventTypeSharedQueue:
-			// Every project's queue pages list the queues that every
-			// project shares.
-			scopes = srv.projectStreams.scopes()
-		case wakesInPlaceProjects(event.Type):
-			scopes = srv.projectStreams.inPlaceScopes()
-		}
-		for _, scope := range scopes {
-			srv.wakeMultiplexedTopicsForAppEvent(scope, event)
+		srv.wakeMultiplexedTopicsForAppEvent("", event)
+		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
+			for _, scope := range srv.projectStreams.inPlaceScopes() {
+				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
+			}
 		}
 	})
+}
+
+// wakeSharedQueueTopics wakes the queue topics of every project for a change
+// of a queue that every project shares, since each project's queue pages
+// show it.
+func (srv *Server) wakeSharedQueueTopics() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueues)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueueItems)
 }
 
 // wakeMultiplexedTopicsForAppEvent wakes the topics of scope that a file
@@ -2151,6 +2161,9 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
+		if srv.config != nil && srv.config.ProjectsEnabled {
+			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
+		}
 	}
 }
 

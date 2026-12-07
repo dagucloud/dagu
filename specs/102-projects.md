@@ -606,7 +606,9 @@ Rules:
   while a stream has a topic of it.
 - A change of a queue defined in `config.yaml` wakes the queue topics of
   every project a stream has a topic of, since each project's queue pages
-  show that queue.
+  show that queue. A queue topic is also read again at least every 30
+  seconds, since the runs of other projects that it lists, such as a run
+  a worker starts, change without waking it.
 - When the server cannot watch a project's files or read its run events,
   each topic of the project ends with a `topic_error` event, code
   `invalid_project`, whose message says that its live updates stopped and

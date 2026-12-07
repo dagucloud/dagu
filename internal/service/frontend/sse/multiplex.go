@@ -357,15 +357,7 @@ func (m *Multiplexer) WakeTopic(scope string, topicType TopicType, identifier st
 // given type in the scope.
 func (m *Multiplexer) WakeTopicType(scope string, topicType TopicType) {
 	scope = topicScope(scope, topicType)
-	m.mu.RLock()
-	topics := make([]*multiplexTopic, 0, len(m.topics))
-	for _, topic := range m.topics {
-		if topic == nil || topic.topicType != topicType || topic.scope != scope {
-			continue
-		}
-		topics = append(topics, topic)
-	}
-	m.mu.RUnlock()
+	topics := m.activeTopics(topicType, func(s string) bool { return s == scope })
 
 	var batch *persis.DAGRunListReadBatch
 	if topicType == TopicTypeDAGRuns {
@@ -374,6 +366,29 @@ func (m *Multiplexer) WakeTopicType(scope string, topicType TopicType) {
 	for _, topic := range topics {
 		topic.requestPoll(batch)
 	}
+}
+
+// WakeTopicTypeInEveryScope requests an immediate refetch for all active
+// topics of the given type, whatever their scope.
+func (m *Multiplexer) WakeTopicTypeInEveryScope(topicType TopicType) {
+	for _, topic := range m.activeTopics(topicType, func(string) bool { return true }) {
+		topic.requestPoll(nil)
+	}
+}
+
+// activeTopics returns the active topics of the given type in the scopes
+// that inScope accepts.
+func (m *Multiplexer) activeTopics(topicType TopicType, inScope func(string) bool) []*multiplexTopic {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	topics := make([]*multiplexTopic, 0, len(m.topics))
+	for _, topic := range m.topics {
+		if topic == nil || topic.topicType != topicType || !inScope(topic.scope) {
+			continue
+		}
+		topics = append(topics, topic)
+	}
+	return topics
 }
 
 // wakeDAGFileTopics requests an immediate refetch for the active topics of the
