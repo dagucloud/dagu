@@ -109,6 +109,8 @@ export function useProjectState({
     };
   }, [canFetch, client, enabled, generation, remoteNode]);
 
+  // A sign-out drops the list, so the next user never sees it or its roles.
+  if (!canFetch && listing !== null) setListing(null);
   const current = listing?.remoteNode === remoteNode ? listing : null;
   const projects = current?.projects ?? NO_PROJECTS;
   // Until the list answers, the requests address the linked or last

@@ -133,6 +133,21 @@ describe('useProjectState', () => {
     expect(result.current.error).toBeNull();
   });
 
+  // Another user may sign in on the same page.
+  it('drops the list when the user signs out', async () => {
+    clientGET.mockResolvedValue(listed(project('default'), project('infra')));
+    const { result, rerender } = renderHook(
+      ({ canFetch }) =>
+        useProjectState({ enabled: true, remoteNode: 'local', canFetch }),
+      { initialProps: { canFetch: true } }
+    );
+    await waitFor(() => expect(result.current.projects).toHaveLength(2));
+
+    rerender({ canFetch: false });
+    expect(result.current.projects).toEqual([]);
+    expect(result.current.loaded).toBe(false);
+  });
+
   it('reports a list that fails, and reads it again on refresh', async () => {
     clientGET.mockResolvedValueOnce({
       error: { message: 'server down' },
