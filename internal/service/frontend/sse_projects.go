@@ -372,18 +372,9 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 		events, unsubscribe := stream.Subscribe(ctx)
 		wg.Go(func() {
 			defer stream.Shutdown()
-			defer unsubscribe()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case event, ok := <-events:
-					if !ok {
-						return
-					}
-					srv.wakeMultiplexedTopicsForAppEvent(id, event)
-				}
-			}
+			followAppEvents(ctx, stream.Subscribe, events, unsubscribe, func(event sse.AppEvent) {
+				srv.wakeMultiplexedTopicsForAppEvent(id, event)
+			})
 		})
 	}
 	stopRunEvents := func() {}
@@ -398,6 +389,37 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 	return func() {
 		watch.halt()
 		forget()
+	}
+}
+
+// followAppEvents passes each file change of the subscription events to
+// wake until ctx ends. A stream drops a subscription that falls behind a
+// burst of changes, and the changes it dropped are unknown, so the follower
+// subscribes again and passes a reset, which every file-backed topic reads
+// again for.
+func followAppEvents(
+	ctx context.Context,
+	subscribe func(context.Context) (<-chan sse.AppEvent, func()),
+	events <-chan sse.AppEvent,
+	unsubscribe func(),
+	wake func(sse.AppEvent),
+) {
+	defer func() { unsubscribe() }()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-events:
+			if ok {
+				wake(event)
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			events, unsubscribe = subscribe(ctx)
+			wake(sse.AppEvent{Type: sse.AppEventTypeReset, Reason: "live updates fell behind a burst of file changes"})
+		}
 	}
 }
 

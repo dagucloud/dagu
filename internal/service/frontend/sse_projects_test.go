@@ -5,6 +5,7 @@ package frontend
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -189,4 +191,36 @@ func TestClosedProjectEndsTopicsApart(t *testing.T) {
 	assert.True(t, halted.Load(), "the watch stops before the change returns")
 	close(release)
 	assert.EqualError(t, <-ended, `project "infra" not found`)
+}
+
+// A project's file changes keep waking its topics after a burst that the
+// stream dropped the subscription for, and the burst wakes every topic.
+func TestAppEventsFollowPastDroppedBurst(t *testing.T) {
+	t.Parallel()
+	hub := sse.NewAppHub()
+	events, unsubscribe := hub.Subscribe(t.Context())
+	// More changes than the subscription buffers, published before any is
+	// read, drop the subscription.
+	for i := range 64 {
+		hub.Publish(sse.AppEvent{Type: sse.AppEventTypeDAGChanged, FileName: fmt.Sprintf("d%d.yaml", i)})
+	}
+
+	woken := make(chan sse.AppEvent, 128)
+	go followAppEvents(t.Context(), hub.Subscribe, events, unsubscribe, func(event sse.AppEvent) { woken <- event })
+	await := func(match func(sse.AppEvent) bool) {
+		t.Helper()
+		for {
+			select {
+			case event := <-woken:
+				if match(event) {
+					return
+				}
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "no wake arrived")
+			}
+		}
+	}
+	await(func(event sse.AppEvent) bool { return event.Type == sse.AppEventTypeReset })
+	hub.Publish(sse.AppEvent{Type: sse.AppEventTypeDAGChanged, FileName: "after.yaml"})
+	await(func(event sse.AppEvent) bool { return event.FileName == "after.yaml" })
 }
