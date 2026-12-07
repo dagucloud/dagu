@@ -32,18 +32,14 @@ type Options = {
 };
 
 /**
- * The project a link opened the page in, which becomes the selection, or
- * the one selected last.
+ * The project a link opened the page in, or the one selected last. A link
+ * is kept for the next visit only once the list shows the user sees it.
  */
 function initialProject(): string {
   const linked = new URLSearchParams(window.location.search)
     .get(PROJECT_PARAM)
     ?.trim();
-  if (linked) {
-    persistProject(linked);
-    return linked;
-  }
-  return getStoredProject() || DEFAULT_PROJECT_NAME;
+  return linked || getStoredProject() || DEFAULT_PROJECT_NAME;
 }
 
 /**

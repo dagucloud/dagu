@@ -77,14 +77,24 @@ describe('useProjectState', () => {
     await waitFor(() => expect(result.current.project).toBe('default'));
   });
 
-  it('selects the project a link names and keeps it', async () => {
+  it('selects the project a link names', async () => {
     window.history.replaceState(null, '', '/dags/etl?project=INFRA');
     clientGET.mockResolvedValue(listed(project('default'), project('infra')));
     const { result } = renderState();
 
     await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.project).toBe('infra');
-    expect(localStorage.getItem('dagu-selected-project')).toBe('INFRA');
+  });
+
+  // The link may name a project the user cannot see.
+  it('keeps the selection of the last visit for a link', async () => {
+    localStorage.setItem('dagu-selected-project', 'infra');
+    window.history.replaceState(null, '', '/dags/etl?project=missing');
+    clientGET.mockResolvedValue(listed(project('default'), project('infra')));
+    const { result } = renderState();
+
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(localStorage.getItem('dagu-selected-project')).toBe('infra');
   });
 
   it('keeps a selection for the next page', async () => {

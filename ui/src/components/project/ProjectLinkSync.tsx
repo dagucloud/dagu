@@ -16,25 +16,29 @@ import { findProject, PROJECT_PARAM } from '@/lib/project';
 export function ProjectLinkSync(): null {
   const [searchParams] = useSearchParams();
   const linked = searchParams.get(PROJECT_PARAM)?.trim() ?? '';
-  const { enabled, loaded, projects, project, selectProject } = useProjects();
+  const { enabled, loaded, projects, selectProject } = useProjects();
   const { showToast } = useSimpleToast();
   const { t } = useI18n();
-  const reported = React.useRef('');
+  // The link handled last, so that each link selects or reports once.
+  const handled = React.useRef('');
 
   React.useEffect(() => {
-    if (!enabled || !linked) return;
-    const match = findProject(projects, linked);
-    if (match) {
-      if (match.name !== project) selectProject(match.name);
+    if (!linked) {
+      handled.current = '';
       return;
     }
-    if (loaded && reported.current !== linked) {
-      reported.current = linked;
-      showToast(t('common.projectNotFound', { project: linked }), {
-        variant: 'error',
-      });
+    if (!enabled || !loaded || handled.current === linked) return;
+    handled.current = linked;
+    const match = findProject(projects, linked);
+    if (match) {
+      // Selecting keeps the project for the next visit too.
+      selectProject(match.name);
+      return;
     }
-  }, [enabled, linked, loaded, project, projects, selectProject, showToast, t]);
+    showToast(t('common.projectNotFound', { project: linked }), {
+      variant: 'error',
+    });
+  }, [enabled, linked, loaded, projects, selectProject, showToast, t]);
 
   return null;
 }
