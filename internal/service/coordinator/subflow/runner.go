@@ -497,6 +497,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 	start := time.Now()
 	var consecutiveErrors int
+	var unreachable bool
 
 	for {
 		select {
@@ -511,6 +512,19 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 		case <-ticker.C:
 			status, err := r.getFullStatus(ctx, req)
+			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
+				// The child's outcome is unknown, not failed. The coordinator
+				// fails a child whose worker stops reporting, so the wait
+				// lasts until a coordinator answers.
+				if !unreachable {
+					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
+						tag.Error(err),
+					)
+					unreachable = true
+				}
+				continue
+			}
+			unreachable = false
 			if err != nil {
 				consecutiveErrors++
 				logger.Warn(waitCtx, "Failed to get child workflow status",
