@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -130,8 +132,9 @@ func (v *sharedQueueView) visible(projectID string) bool {
 
 // collectSharedRunning adds to each shared queue in queueMap, or to
 // onlyQueue alone when set, the runs of the projects the caller can see
-// that hold its slots, and counts those of the others.
-func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, queueMap map[string]*queueInfo, onlyQueue string, scan queueScan, reads *scanBudget) error {
+// that hold its slots, and counts those of the others. A queue whose line
+// cannot be read is left as it is, and the other queues are still read.
+func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, queueMap map[string]*queueInfo, onlyQueue string, scan queueScan, reads *scanBudget) {
 	for _, name := range view.sortedNames() {
 		q, ok := queueMap[name]
 		if !ok || (onlyQueue != "" && name != onlyQueue) {
@@ -139,7 +142,12 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 		}
 		line, err := view.line(ctx, name)
 		if err != nil {
-			return err
+			// Counting the queue's waiting runs reads the line again, and
+			// reports the failure as a failed count does.
+			logger.Warn(ctx, "Failed to read the runs that hold queue slots",
+				tag.Queue(name),
+				tag.Error(err))
+			continue
 		}
 		runs := line.Admitted()
 		q.held = len(runs)
@@ -160,7 +168,6 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 			}
 		}
 	}
-	return nil
 }
 
 // sharedRunningSummary returns the summary of a run of the project access

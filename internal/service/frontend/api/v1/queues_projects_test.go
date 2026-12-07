@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -283,4 +284,34 @@ func TestSharedQueue_ReadsSlotHoldersOnce(t *testing.T) {
 	ids, _ := summaryRuns(shared.Running)
 	assert.Equal(t, []string{runID}, ids)
 	assert.Equal(t, 0, shared.QueuedCount, "the starting run does not also wait")
+}
+
+// failingSharedQueues cannot read any shared queue.
+type failingSharedQueues struct {
+	queue.SharedQueues
+}
+
+func (failingSharedQueues) ReadShared(context.Context, string, func(string) bool) (queue.SharedLine, error) {
+	return nil, errors.New("permission denied")
+}
+
+// A shared queue that cannot be read fails its own page, and the queue
+// list still shows the other queues.
+func TestSharedQueue_ListSurvivesUnreadableQueue(t *testing.T) {
+	t.Parallel()
+	server, token := setupSharedQueueServer(t, func(s *store.ServerQueueStore) queue.SharedQueues {
+		return failingSharedQueues{SharedQueues: s}
+	})
+	writeProjectDAG(t, server, "default", "report")
+	enqueueProjectRun(t, server, token, "default", "report")
+
+	resp := server.Client().Get("/api/v1/queues").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var list api.ListQueues200JSONResponse
+	resp.Unmarshal(t, &list)
+	queued := map[string]int{}
+	for _, q := range list.Queues {
+		queued[q.Name] = q.QueuedCount
+	}
+	assert.Equal(t, 1, queued["report"])
+	server.Client().Get("/api/v1/queues/shared").WithBearerToken(token).ExpectStatus(http.StatusInternalServerError).Send(t)
 }

@@ -435,13 +435,7 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 		queue := getOrCreateQueue(queueMap, queueName, a.config)
 		queue.running = append(queue.running, accepted...)
 	}
-	if err := a.collectSharedRunning(ctx, view, queueMap, onlyQueue, scan, runningReads); err != nil {
-		return nil, &Error{
-			Code:       api.ErrorCodeInternalError,
-			Message:    "Failed to list the runs that hold queue slots",
-			HTTPStatus: 500,
-		}
-	}
+	a.collectSharedRunning(ctx, view, queueMap, onlyQueue, scan, runningReads)
 
 	if a.queueStore == nil {
 		return queueMap, nil
