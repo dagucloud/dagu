@@ -486,7 +486,7 @@ func TestRunnerRunWaitsOutCoordinatorOutage(t *testing.T) {
 			{Found: false},
 			{Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}},
 		}},
-		outagePolls: 50,
+		outagePolls: 20,
 	}
 	result, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
 		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},

@@ -45,6 +45,9 @@ const (
 	defaultCancellationTimeout  = 30 * time.Second
 	defaultCancellationLogDelay = 5 * time.Second
 	defaultMaxConsecutiveErrors = 10
+	// unreachablePollLimit is how many poll intervals apart a child's
+	// status polls grow while no coordinator answers.
+	unreachablePollLimit = 16
 )
 
 var _ executor.SubWorkflowRunner = (*Runner)(nil)
@@ -489,8 +492,9 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 		tag.DAG(req.DAG.Name),
 	)
 
-	ticker := time.NewTicker(r.pollInterval)
-	defer ticker.Stop()
+	pollDelay := r.pollInterval
+	poll := time.NewTimer(pollDelay)
+	defer poll.Stop()
 
 	logTicker := time.NewTicker(r.logInterval)
 	defer logTicker.Stop()
@@ -510,21 +514,26 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			}
 			return r.waitForCancellation(cancelCtx, req, start)
 
-		case <-ticker.C:
+		case <-poll.C:
 			status, err := r.getFullStatus(ctx, req)
 			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
 				// The child's outcome is unknown, not failed. The coordinator
 				// fails a child whose worker stops reporting, so the wait
-				// lasts until a coordinator answers.
+				// lasts until a coordinator answers. Each poll that reaches
+				// no coordinator logs in the client, so the polls back off.
 				if !unreachable {
 					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
 						tag.Error(err),
 					)
 					unreachable = true
 				}
+				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
+				poll.Reset(pollDelay)
 				continue
 			}
 			unreachable = false
+			pollDelay = r.pollInterval
+			poll.Reset(pollDelay)
 			if err != nil {
 				consecutiveErrors++
 				logger.Warn(waitCtx, "Failed to get child workflow status",
@@ -532,7 +541,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					slog.Int("consecutive_errors", consecutiveErrors),
 				)
 				if consecutiveErrors >= r.maxConsecutiveErrors {
-					return nil, fmt.Errorf("lost connection to coordinator after %d attempts: %w", consecutiveErrors, err)
+					return nil, fmt.Errorf("failed to get child workflow status %d times in a row: %w", consecutiveErrors, err)
 				}
 				continue
 			}
