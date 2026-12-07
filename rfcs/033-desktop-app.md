@@ -104,6 +104,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
    line tool", and lists any shell credentials it can keep in the OS
    keychain for the service.
 
+Cancel in a question at startup quits Dagu Desktop and records nothing, so
+the next start asks again. A start that fails quits too, once the user
+dismisses the error.
+
 ### Everyday use
 
 - The tray shows the web UI state (ready, starting, stopped, failed) and
