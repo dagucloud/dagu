@@ -16,6 +16,11 @@ export interface MonitoringOfferState {
   dismiss(): void;
 }
 
+/** Where the browser keeps whether the offer was dismissed for a server. */
+export function monitoringOfferKey(remoteNode: string): string {
+  return `dagu.monitoringOffer:${remoteNode}`;
+}
+
 /**
  * Gates of the monitoring offer: an administrator of a Community server whose
  * license is loaded and not set by the environment, and who has not dismissed
@@ -26,7 +31,7 @@ export function useMonitoringOfferState(): MonitoringOfferState {
   const { license, loading, error } = useLicenseState();
   const { selectedRemoteNode } = useContext(AppBarContext);
   const [state, setState] = useStoredValue(
-    `dagu.monitoringOffer:${selectedRemoteNode || 'local'}`
+    monitoringOfferKey(selectedRemoteNode || 'local')
   );
   const visible =
     isAdmin &&

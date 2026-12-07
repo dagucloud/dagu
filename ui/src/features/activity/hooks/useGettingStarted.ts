@@ -26,6 +26,11 @@ import {
   RETRY_EXAMPLE_FILE,
 } from '../lib/gettingStarted';
 
+/** Where the browser keeps the checklist's state for a server. */
+export function gettingStartedKey(remoteNode: string): string {
+  return `dagu.gettingStarted:${remoteNode}`;
+}
+
 /** Stored per server; unset until the checklist is first evaluated. */
 const STARTED = 'started';
 const DISMISSED = 'dismissed';
@@ -73,9 +78,7 @@ export function useGettingStarted(): GettingStarted {
   const isAdmin = useIsAdmin();
   const canAddChannel = useCanManageNotifications();
   const { license, loading, error: licenseError } = useLicenseState();
-  const [stored, setStored] = useStoredValue(
-    `dagu.gettingStarted:${remoteNode}`
-  );
+  const [stored, setStored] = useStoredValue(gettingStartedKey(remoteNode));
   const active = canWrite && stored !== DISMISSED && stored !== DONE;
   const community = license.community;
   const canConnect = isAdmin && community && !isLicenseManagedByEnv(license);
