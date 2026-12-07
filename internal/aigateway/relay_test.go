@@ -527,7 +527,9 @@ func TestRelayCloseJoins(t *testing.T) {
 	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
 		"\r\nContent-Length: 2\r\n\r\n{}")
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	// The client goes away; its body then closes at once.
 	_ = conn.Close()
+	_ = resp.Body.Close()
 	select {
 	case <-writeFailed:
 	case <-time.After(5 * time.Second):
