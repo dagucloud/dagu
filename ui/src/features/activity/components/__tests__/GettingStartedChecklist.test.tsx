@@ -41,6 +41,15 @@ function renderChecklist(
   return { onDismiss };
 }
 
+// An option card as shown: name, price, what it does, action, and target.
+type ShownOption = [
+  name: string,
+  price: string,
+  detail: string,
+  action: string,
+  href: string,
+];
+
 // Picks a step in the list, and returns the panel that shows it.
 function pick(title: string): HTMLElement {
   fireEvent.click(screen.getByRole('button', { name: title }));
@@ -91,7 +100,7 @@ describe('GettingStartedChecklist', () => {
   // Each option keeps what it does and what it costs beside its action, so
   // the two are told apart without reading line order. Dagu Cloud's option
   // comes first in every step.
-  it.each([
+  it.each<[string, ShownOption[]]>([
     [
       'Get alerted when something fails',
       [
@@ -133,14 +142,14 @@ describe('GettingStartedChecklist', () => {
   ])('offers the options of %s, Dagu Cloud first', (title, options) => {
     renderChecklist();
 
-    const groups = within(pick(title)).getAllByRole('group');
-    expect(groups).toHaveLength(options.length);
-    for (const [
-      index,
-      [name, price, detail, action, href],
-    ] of options.entries()) {
-      const option = groups[index];
-      expect(option).toHaveAccessibleName(name);
+    const panel = pick(title);
+    expect(
+      within(panel)
+        .getAllByRole('heading', { level: 4 })
+        .map((heading) => heading.textContent)
+    ).toEqual(options.map(([name]) => name));
+    for (const [name, price, detail, action, href] of options) {
+      const option = within(panel).getByRole('group', { name });
       expect(option).toHaveTextContent(price);
       expect(option).toHaveTextContent(detail);
       expect(
