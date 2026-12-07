@@ -89,6 +89,7 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 	}
 	sort.Strings(queueNames)
 	var totalRunning, totalQueued, totalCapacity int
+	var totalHiddenRunning, totalHiddenQueued int
 	var totalQueuedCapped bool
 	for _, queueName := range queueNames {
 		q := queueMap[queueName]
@@ -98,6 +99,8 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 		}
 		totalRunning += len(q.running)
 		totalQueued += q.queuedCount
+		totalHiddenRunning += q.hiddenRunning
+		totalHiddenQueued += q.hiddenQueued
 		totalQueuedCapped = totalQueuedCapped || q.queuedCountCapped
 		if q.maxConcurrency > 0 {
 			totalCapacity += q.maxConcurrency
@@ -105,10 +108,11 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 		queues = append(queues, queue)
 	}
 
-	// Calculate utilization percentage
+	// Calculate utilization percentage. The runs of the projects the
+	// caller cannot see hold slots too.
 	var utilizationPercentage float32
 	if totalCapacity > 0 {
-		utilizationPercentage = float32(totalRunning) / float32(totalCapacity) * 100
+		utilizationPercentage = float32(totalRunning+totalHiddenRunning) / float32(totalCapacity) * 100
 	}
 
 	// Build response
@@ -124,6 +128,10 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 	}
 	if totalQueuedCapped {
 		response.Summary.TotalQueuedCapped = &totalQueuedCapped
+	}
+	if a.sharesQueues() {
+		response.Summary.TotalHiddenRunning = &totalHiddenRunning
+		response.Summary.TotalHiddenQueued = &totalHiddenQueued
 	}
 
 	return api.ListQueues200JSONResponse(response), nil
@@ -178,7 +186,18 @@ func (a *API) ListQueueItems(ctx context.Context, req api.ListQueueItemsRequestO
 	if req.Params.Backfill != nil {
 		backfill = string(*req.Params.Backfill)
 	}
-	items, nextCursor, err := a.listVisibleQueuedItems(ctx, req.Name, limit, cursor, backfill)
+	view, err := a.sharedQueueView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reader := a.queuedReaderFor(view, req.Name)
+	items, nextCursor, err := a.listVisibleQueuedItems(ctx, req.Name, reader, limit, cursor, backfill)
+	var hidden *int
+	if shared, ok := reader.(*sharedQueued); ok && err == nil {
+		var count int
+		count, err = shared.hiddenCount(ctx)
+		hidden = &count
+	}
 	if err != nil {
 		if errors.Is(err, pagination.ErrInvalidCursor) {
 			return nil, &Error{
@@ -195,7 +214,8 @@ func (a *API) ListQueueItems(ctx context.Context, req api.ListQueueItemsRequestO
 	}
 
 	response := api.ListQueueItems200JSONResponse{
-		Items: items,
+		Items:             items,
+		HiddenQueuedCount: hidden,
 	}
 	if nextCursor != "" {
 		response.NextCursor = &nextCursor
@@ -221,6 +241,12 @@ type queueInfo struct {
 	// workerBlockReason is why a counted queued run cannot start for want
 	// of a worker, or empty when none it read says so.
 	workerBlockReason string
+	// shared reports a queue defined in config.yaml while projects are on.
+	// Its runs of the projects the caller cannot see are only counted:
+	// hiddenRunning hold its slots, and hiddenQueued wait.
+	shared        bool
+	hiddenRunning int
+	hiddenQueued  int
 }
 
 // getOrCreateQueue returns an existing queue from the map or creates a new one.
@@ -303,6 +329,10 @@ func (s queueScan) runningBudget() *scanBudget {
 // collectQueues gathers running runs and queued counts per queue.
 func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueScan) (map[string]*queueInfo, error) {
 	queueMap := make(map[string]*queueInfo)
+	view, err := a.sharedQueueView(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	if a.config != nil && a.config.Queues.Enabled && a.config.Queues.Config != nil {
 		for _, queueCfg := range a.config.Queues.Config {
@@ -315,6 +345,7 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 				maxConcurrency: queueCfg.MaxActiveRuns,
 				running:        []api.DAGRunSummary{},
 				queuedCount:    0,
+				shared:         view.shares(queueCfg.Name),
 			}
 		}
 	}
@@ -335,7 +366,8 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 	runningReads := scan.runningBudget()
 	localRunningIDs := make(map[string]struct{})
 	for _, groupName := range slices.Sorted(maps.Keys(runningByGroup)) {
-		if onlyQueue != "" && groupName != onlyQueue {
+		// A shared queue's runs are those that hold its slots.
+		if (onlyQueue != "" && groupName != onlyQueue) || view.shares(groupName) {
 			continue
 		}
 		var queue *queueInfo
@@ -376,6 +408,9 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 		getOrCreateQueue(queueMap, queueName, a.config).runningCapped = true
 	}
 	for queueName, summaries := range distributed {
+		if view.shares(queueName) {
+			continue
+		}
 		var accepted []api.DAGRunSummary
 		for _, summary := range summaries {
 			if scan.accepts(summary) {
@@ -388,6 +423,13 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 		queue := getOrCreateQueue(queueMap, queueName, a.config)
 		queue.running = append(queue.running, accepted...)
 	}
+	if err := a.collectSharedRunning(ctx, view, queueMap, onlyQueue, scan, runningReads); err != nil {
+		return nil, &Error{
+			Code:       api.ErrorCodeInternalError,
+			Message:    "Failed to list the runs that hold queue slots",
+			HTTPStatus: 500,
+		}
+	}
 
 	if a.queueStore == nil {
 		return queueMap, nil
@@ -397,7 +439,7 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 	budget := newScanBudget(scan.total)
 
 	if onlyQueue != "" {
-		queued, err := a.countVisibleQueuedItems(ctx, onlyQueue, budget, scan)
+		queued, err := a.countQueued(ctx, view, onlyQueue, budget, scan)
 		if err != nil {
 			return nil, &Error{
 				Code:       api.ErrorCodeInternalError,
@@ -407,7 +449,7 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 		}
 		// A capped scan proves entries exist even when none seen so far were
 		// visible, so the queue must still surface rather than read as absent.
-		if queued.count > 0 || queued.capped {
+		if queued.count > 0 || queued.capped || view.shares(onlyQueue) {
 			queued.applyTo(getOrCreateQueue(queueMap, onlyQueue, a.config))
 		}
 	} else {
@@ -419,8 +461,15 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 				HTTPStatus: 500,
 			}
 		}
+		// A project's own queues leave out the shared ones, which count the
+		// runs of every project the caller can see.
+		if view != nil {
+			queueNames = append(queueNames, view.sortedNames()...)
+			slices.Sort(queueNames)
+			queueNames = slices.Compact(queueNames)
+		}
 		for _, queueName := range queueNames {
-			queued, err := a.countVisibleQueuedItems(ctx, queueName, budget, scan)
+			queued, err := a.countQueued(ctx, view, queueName, budget, scan)
 			if err != nil {
 				logger.Warn(ctx, "Failed to get queue length",
 					tag.Queue(queueName),
@@ -453,13 +502,17 @@ func (a *API) toQueueResource(_ context.Context, q *queueInfo) (api.Queue, error
 	if q.maxConcurrency > 0 {
 		queue.MaxConcurrency = &q.maxConcurrency
 	}
+	if q.shared {
+		queue.HiddenRunningCount = new(q.hiddenRunning)
+		queue.HiddenQueuedCount = new(q.hiddenQueued)
+	}
 	return queue, nil
 }
 
 // listVisibleQueuedItems lists a page of a queue's queued runs. With
 // backfill set to "exclude" or "only", it leaves out the runs a backfill
 // queued, or the others.
-func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, limit int, cursor, backfill string) ([]api.DAGRunSummary, string, error) {
+func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, reader queuedReader, limit int, cursor, backfill string) ([]api.DAGRunSummary, string, error) {
 	if limit <= 0 || a.queueStore == nil {
 		return []api.DAGRunSummary{}, "", nil
 	}
@@ -472,8 +525,8 @@ func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, limi
 	}
 	scanned := 0
 	for len(items) < limit && scanned < scanCap {
-		batchSize := min(max(limit-len(items), 1), queueCursorScanBatch, scanCap-scanned)
-		page, err := a.queueStore.ListCursor(ctx, queueName, currentCursor, batchSize)
+		batchSize := min(max(limit-len(items), 1), reader.batch(), scanCap-scanned)
+		page, err := reader.list(ctx, currentCursor, batchSize)
 		if err != nil {
 			return nil, "", err
 		}
@@ -493,7 +546,7 @@ func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, limi
 				continue
 			}
 
-			summary, err := a.fetchDAGRunSummary(ctx, *dagRunRef)
+			summary, err := reader.summary(ctx, queuedItem, *dagRunRef)
 			if err != nil {
 				var apiErr *Error
 				if errors.As(err, &apiErr) && apiErr.HTTPStatus == 404 {
@@ -539,6 +592,9 @@ type visibleQueued struct {
 	// workerBlockReason is the first worker reason a visible entry records
 	// for not starting.
 	workerBlockReason string
+	// hidden counts, in a shared queue, the waiting runs of the projects the
+	// caller cannot see.
+	hidden int
 }
 
 func (v visibleQueued) applyTo(queue *queueInfo) {
@@ -546,6 +602,7 @@ func (v visibleQueued) applyTo(queue *queueInfo) {
 	queue.queuedCountCapped = v.capped
 	queue.nextQueuedAt = v.nextQueuedAt
 	queue.workerBlockReason = v.workerBlockReason
+	queue.hiddenQueued = v.hidden
 }
 
 // countVisibleQueuedItems counts queued items that are not already running.
@@ -556,7 +613,7 @@ func (v visibleQueued) applyTo(queue *queueInfo) {
 // both bounds the cost grows with queue depth and with the number of queues.
 // When either bound is reached, counting stops and the result is marked as a
 // lower bound.
-func (a *API) countVisibleQueuedItems(ctx context.Context, queueName string, budget *scanBudget, scan queueScan) (visibleQueued, error) {
+func (a *API) countVisibleQueuedItems(ctx context.Context, reader queuedReader, budget *scanBudget, scan queueScan) (visibleQueued, error) {
 	var result visibleQueued
 	if a.queueStore == nil {
 		return result, nil
@@ -571,8 +628,8 @@ func (a *API) countVisibleQueuedItems(ctx context.Context, queueName string, bud
 	cursor := ""
 	for {
 		// Load only the entries this queue and the request may still scan.
-		limit := budget.limit(min(queueCursorScanBatch, scan.perQueue-scanned))
-		page, err := a.queueStore.ListCursor(ctx, queueName, cursor, limit)
+		limit := budget.limit(min(reader.batch(), scan.perQueue-scanned))
+		page, err := reader.list(ctx, cursor, limit)
 		if err != nil {
 			return visibleQueued{}, err
 		}
@@ -587,7 +644,7 @@ func (a *API) countVisibleQueuedItems(ctx context.Context, queueName string, bud
 
 			dagRunRef, err := queuedItem.Data()
 			if err == nil {
-				summary, err := a.fetchDAGRunSummary(ctx, *dagRunRef)
+				summary, err := reader.summary(ctx, queuedItem, *dagRunRef)
 				if err == nil && summary.Status != api.StatusRunning && scan.accepts(summary) {
 					if result.nextQueuedAt.IsZero() {
 						result.nextQueuedAt = parseQueuedAt(summary.QueuedAt)
@@ -727,12 +784,18 @@ func (a *API) runningSummaryFromLease(ctx context.Context, lease dispatch.DAGRun
 	if !a.canAccessWorkspace(ctx, statusWorkspaceName(status)) {
 		return api.DAGRunSummary{}, false
 	}
+	// A fresh lease means the worker owns the queue slot.
+	return slotHolderSummary(status)
+}
+
+// slotHolderSummary returns the summary of a run that owns a queue slot, and
+// false once the run has let it go. A run that owns one reads as running even
+// if its persisted status has not caught up to running yet.
+func slotHolderSummary(status *ir.DAGRunStatus) (api.DAGRunSummary, bool) {
 	switch status.Status {
 	case ir.Running:
 		return toDAGRunSummary(*status), true
 	case ir.NotStarted, ir.Queued:
-		// A fresh lease means the worker owns the queue slot, even if the
-		// persisted status has not caught up to running yet.
 		summary := toDAGRunSummary(*status)
 		summary.Status = api.StatusRunning
 		summary.StatusLabel = api.StatusLabelRunning

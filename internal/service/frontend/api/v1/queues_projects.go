@@ -1,0 +1,274 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pagination"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+)
+
+// While projects are on, every project shares the queues defined in
+// config.yaml, whose limits count the runs of every project. The queue
+// paths list such a queue's runs of the projects the caller can see, and
+// count those of the others without naming them:
+//
+//	shared queue ──▶ admitted runs ──▶ visible project: read, listed
+//	                               └─▶ other project:   counted
+//	             ──▶ queue index   ──▶ visible project: read, listed
+//	                               └─▶ other project:   counted, unread
+
+// sharedQueueView is what one request sees of the shared queues.
+type sharedQueueView struct {
+	store queue.SharedQueues
+	// names holds the names of the shared queues.
+	names map[string]struct{}
+	// projects holds the caller's access to each project it can see, by
+	// the ID that a queued item records for it.
+	projects map[string]projectaccess.Access
+}
+
+// sharesQueues reports whether the queues defined in config.yaml hold the
+// runs of every project.
+func (a *API) sharesQueues() bool {
+	return a.sharedQueues != nil && a.ProjectsEnabled()
+}
+
+// sharedQueueView returns what the caller sees of the shared queues, or nil
+// while projects are off.
+func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
+	if !a.sharesQueues() {
+		return nil, nil
+	}
+	user, err := a.projectCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := a.projectRequests.List(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	view := &sharedQueueView{
+		store:    a.sharedQueues,
+		names:    make(map[string]struct{}),
+		projects: make(map[string]projectaccess.Access, len(visible)),
+	}
+	if a.config != nil && a.config.Queues.Enabled {
+		for _, q := range a.config.Queues.Config {
+			view.names[q.Name] = struct{}{}
+		}
+	}
+	for _, access := range visible {
+		view.projects[queuedProjectID(access.Project)] = access
+	}
+	return view, nil
+}
+
+// queuedProjectID returns the ID that a queued item records for p: none for
+// the default project.
+func queuedProjectID(p project.Project) string {
+	if strings.EqualFold(p.Name, project.DefaultName) {
+		return ""
+	}
+	return p.ID
+}
+
+// shares reports whether the queue called name is a shared one.
+func (v *sharedQueueView) shares(name string) bool {
+	if v == nil {
+		return false
+	}
+	_, ok := v.names[name]
+	return ok
+}
+
+// sortedNames returns the names of the shared queues, sorted.
+func (v *sharedQueueView) sortedNames() []string {
+	if v == nil {
+		return nil
+	}
+	names := make([]string, 0, len(v.names))
+	for name := range v.names {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// visible reports whether the caller can see the project whose queued item
+// records projectID.
+func (v *sharedQueueView) visible(projectID string) bool {
+	_, ok := v.projects[projectID]
+	return ok
+}
+
+// collectSharedRunning adds to each shared queue in queueMap, or to
+// onlyQueue alone when set, the runs of the projects the caller can see
+// that hold its slots, and counts those of the others.
+func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, queueMap map[string]*queueInfo, onlyQueue string, scan queueScan, reads *scanBudget) error {
+	for _, name := range view.sortedNames() {
+		q, ok := queueMap[name]
+		if !ok || (onlyQueue != "" && name != onlyQueue) {
+			continue
+		}
+		runs, err := view.store.ListAdmitted(ctx, name)
+		if err != nil {
+			return err
+		}
+		for _, run := range runs {
+			access, ok := view.projects[run.ProjectID]
+			if !ok {
+				q.hiddenRunning++
+				continue
+			}
+			if reads.exhausted() {
+				q.runningCapped = true
+				continue
+			}
+			reads.consume()
+			summary, ok := a.sharedRunningSummary(ctx, access, run.DAGRun)
+			if ok && scan.accepts(summary) {
+				q.running = append(q.running, summary)
+			}
+		}
+	}
+	return nil
+}
+
+// sharedRunningSummary returns the summary of a run of the project access
+// names that holds a slot of a shared queue, and false once it does not.
+func (a *API) sharedRunningSummary(ctx context.Context, access projectaccess.Access, ref ir.DAGRunRef) (api.DAGRunSummary, bool) {
+	target, ok := a.projectAPIs(access.Project)
+	if !ok {
+		return api.DAGRunSummary{}, false
+	}
+	attempt, err := target.dagRunRepository.FindAttempt(ctx, ref)
+	if err != nil {
+		return api.DAGRunSummary{}, false
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return api.DAGRunSummary{}, false
+	}
+	summary, ok := slotHolderSummary(status)
+	if ok {
+		summary.Project = new(access.Project.Name)
+	}
+	return summary, ok
+}
+
+// queuedReader reads the waiting runs of one queue.
+type queuedReader interface {
+	// list returns up to limit items from cursor on.
+	list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error)
+	// summary returns the summary of ref, the run that item queues.
+	summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error)
+	// batch is the most items one list call should return.
+	batch() int
+}
+
+// queuedReaderFor returns the reader of the queue called name: a shared
+// queue's runs of the projects the caller can see, or the runs of the
+// project of the API.
+func (a *API) queuedReaderFor(view *sharedQueueView, name string) queuedReader {
+	if view.shares(name) {
+		return &sharedQueued{a: a, view: view, name: name}
+	}
+	return ownQueued{a: a, name: name}
+}
+
+// ownQueued reads a queue of the project of the API.
+type ownQueued struct {
+	a    *API
+	name string
+}
+
+func (o ownQueued) list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
+	return o.a.queueStore.ListCursor(ctx, o.name, cursor, limit)
+}
+
+func (o ownQueued) summary(ctx context.Context, _ queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error) {
+	return o.a.fetchDAGRunSummary(ctx, ref)
+}
+
+func (ownQueued) batch() int { return queueCursorScanBatch }
+
+// sharedQueued reads a shared queue's waiting runs of the projects the
+// caller can see.
+type sharedQueued struct {
+	a    *API
+	view *sharedQueueView
+	name string
+	// hidden is how many runs of the other projects wait, as the last list
+	// counted them, and listed reports that one did.
+	hidden int
+	listed bool
+}
+
+func (s *sharedQueued) list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
+	page, hidden, err := s.view.store.ListShared(ctx, s.name, cursor, limit, s.view.visible)
+	if err != nil {
+		return page, err
+	}
+	s.hidden, s.listed = hidden, true
+	return page, nil
+}
+
+func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error) {
+	var projectID string
+	if p, ok := item.(queue.ProjectItem); ok {
+		projectID = p.ProjectID()
+	}
+	access, ok := s.view.projects[projectID]
+	if !ok {
+		return api.DAGRunSummary{}, projectNotFound(projectID)
+	}
+	target, ok := s.a.projectAPIs(access.Project)
+	if !ok {
+		return api.DAGRunSummary{}, projectUnserved(access.Project, access.Project.Name)
+	}
+	summary, err := target.fetchDAGRunSummary(withProjectScope(ctx, access), ref)
+	if err != nil {
+		return summary, err
+	}
+	summary.Project = new(access.Project.Name)
+	return summary, nil
+}
+
+// batch reads as many items as a request scans in one call: a call reads
+// only the items it returns, but each lists the runs that hold the queue's
+// slots, and walks the queue's index.
+func (*sharedQueued) batch() int { return queueItemsScanCap }
+
+// hiddenCount returns how many runs of the projects the caller cannot see
+// wait in the whole queue.
+func (s *sharedQueued) hiddenCount(ctx context.Context) (int, error) {
+	if !s.listed {
+		if _, err := s.list(ctx, "", 0); err != nil {
+			return 0, err
+		}
+	}
+	return s.hidden, nil
+}
+
+// countQueued counts the waiting runs of the queue called name, and, for a
+// shared queue, those of the projects the caller cannot see.
+func (a *API) countQueued(ctx context.Context, view *sharedQueueView, name string, budget *scanBudget, scan queueScan) (visibleQueued, error) {
+	reader := a.queuedReaderFor(view, name)
+	queued, err := a.countVisibleQueuedItems(ctx, reader, budget, scan)
+	if err != nil {
+		return queued, err
+	}
+	if shared, ok := reader.(*sharedQueued); ok {
+		queued.hidden, err = shared.hiddenCount(ctx)
+	}
+	return queued, err
+}
