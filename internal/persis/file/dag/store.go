@@ -493,7 +493,7 @@ func (store *Store) refreshBaseConfigState() string {
 		return store.baseConfigState
 	}
 	state := describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir) +
-		describeBaseConfigFallbackState(store.baseConfigFallback)
+		describeBaseConfigFallbackState(store.baseConfigPath, store.baseConfigFallback)
 	if state != store.baseConfigState {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
@@ -604,8 +604,12 @@ func describeBaseConfigStateSet(basePath, workspaceDir string) string {
 }
 
 // describeBaseConfigFallbackState describes the base config files that
-// apply while the base config file does not exist, or is empty without any.
-func describeBaseConfigFallbackState(files []string) string {
+// apply while the file at basePath does not exist. It is empty while that
+// file exists, since the files do not apply then, and without any files.
+func describeBaseConfigFallbackState(basePath string, files []string) string {
+	if len(files) == 0 || describeBaseConfigState(basePath) != "missing" {
+		return ""
+	}
 	var state strings.Builder
 	for _, file := range files {
 		state.WriteString("|fallback=" + describeBaseConfigState(file))

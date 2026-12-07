@@ -1349,7 +1349,8 @@ func TestEntryReaderRefreshLoadsOnlyChangedDAGs(t *testing.T) {
 // TestEntryReaderRefreshLoadsAllOnBaseConfigChange verifies a base config
 // change loads every DAG again, since each one merges it. A fallback base
 // config, which applies while the base config file is missing, counts too,
-// although the reader does not watch it.
+// although the reader does not watch it, and stops counting once that file
+// exists.
 func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 	for _, scope := range []string{"global", "workspace", "fallback"} {
 		t.Run(scope, func(t *testing.T) {
@@ -1389,6 +1390,20 @@ func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 			}
 			assert.Equal(t, []string{"a", "b"}, store.takeLoads())
 
+			require.NoError(t, er.refreshRegistry(ctx))
+			expectNoEvent(t, events, 100*time.Millisecond)
+			assert.Empty(t, store.takeLoads())
+			if scope != "fallback" {
+				return
+			}
+
+			require.NoError(t, os.WriteFile(store.baseConfigPath, []byte("queue: own\n"), 0600))
+			require.NoError(t, er.refreshRegistry(ctx))
+			for range 2 {
+				assert.Equal(t, "own", nextEvent(t, events).DAG.ProcGroup())
+			}
+			store.takeLoads()
+			require.NoError(t, os.WriteFile(base, []byte("queue: ignored\n"), 0600))
 			require.NoError(t, er.refreshRegistry(ctx))
 			expectNoEvent(t, events, 100*time.Millisecond)
 			assert.Empty(t, store.takeLoads())

@@ -977,7 +977,7 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 // loaded DAGs depend on.
 func (er *entryReaderImpl) describeInputState() string {
 	return describeDefinitionInputState(er.baseConfigPath, er.workspaceBaseConfigDir, er.calendarsDir) +
-		describeBaseConfigFallbackState(er.baseConfigFallback)
+		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
 }
 
 // scheduleCalendarDigests identifies the calendars bound to a DAG's start
