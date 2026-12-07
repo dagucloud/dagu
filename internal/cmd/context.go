@@ -389,21 +389,6 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		return nil, err
 	}
 
-	var eventService *eventstore.Service
-	switch cmd.Name() {
-	case "server", "scheduler", "start-all":
-	default:
-		if !workerCommand {
-			eventService = newEventService(ctx, cfg, settings.Paths.EventStoreDir)
-		}
-	}
-	if eventService != nil {
-		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
-			Service:  eventSourceServiceForCommand(cmd.Name()),
-			Instance: eventSourceInstance,
-		})
-	}
-
 	// Workers run DAGs through the remote task handler and push runtime state
 	// to the coordinator, so they do not need local file-backed run stores.
 	if workerCommand {
@@ -467,6 +452,21 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	projectStores, err := openProject(ctx, cfg, serverStores, addressed, storeOptions)
 	if err != nil {
 		return nil, err
+	}
+
+	// A run records its events in the store of the project it runs in,
+	// where that project's notifications and live updates read them.
+	var eventService *eventstore.Service
+	switch cmd.Name() {
+	case "server", "scheduler", "start-all":
+	default:
+		eventService = newEventService(ctx, cfg, projectStores.Paths.EventStoreDir)
+	}
+	if eventService != nil {
+		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
+			Service:  eventSourceServiceForCommand(cmd.Name()),
+			Instance: eventSourceInstance,
+		})
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
 	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
