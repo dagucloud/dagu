@@ -161,10 +161,7 @@ func (c *GitClient) Clone(ctx context.Context) error {
 
 	repo, err := git.PlainCloneContext(ctx, c.repoPath, false, opts)
 	if err != nil {
-		if err == transport.ErrAuthenticationRequired {
-			return ErrAuthFailed
-		}
-		return &NetworkError{Operation: "clone", Cause: err}
+		return c.wrapAuthError(err, "clone")
 	}
 
 	c.repo = repo
@@ -1025,5 +1022,5 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: err}
+	return &NetworkError{Operation: operation, Cause: redactURLCredentials(err, c.cfg.Repository)}
 }

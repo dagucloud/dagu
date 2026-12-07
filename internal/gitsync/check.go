@@ -173,6 +173,61 @@ func DisplayURL(repo string) string {
 	return u.String()
 }
 
+// redactedError is an error whose message leaves out the credentials that
+// the message of the error it wraps carries.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+
+func (e *redactedError) Unwrap() error { return e.err }
+
+// redactURLCredentials returns err with the credentials that repo, the
+// repository URL, carries left out of its message: the password, or the
+// user name of an HTTP or HTTPS URL without one, which may be a token,
+// in each form a URL may spell it. When repo does not parse and may carry
+// credentials, the message only says so, since a parse error repeats
+// parts of them.
+func redactURLCredentials(err error, repo string) error {
+	if strings.HasPrefix(repo, "git@") {
+		return err
+	}
+	full := repo
+	if !strings.Contains(full, "://") {
+		full = "https://" + full
+	}
+	u, parseErr := url.Parse(full)
+	if parseErr != nil {
+		if !strings.Contains(repo, "@") {
+			return err
+		}
+		return &redactedError{msg: "the repository URL is not a valid Git URL: " + DisplayURL(repo), err: err}
+	}
+	if u.User == nil {
+		return err
+	}
+	secret, ok := u.User.Password()
+	if !ok {
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return err
+		}
+		secret = u.User.Username()
+	}
+	if secret == "" {
+		return err
+	}
+	msg := err.Error()
+	for _, form := range []string{secret, url.PathEscape(secret), url.QueryEscape(secret), url.User(secret).String()} {
+		msg = strings.ReplaceAll(msg, form, "REDACTED")
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return &redactedError{msg: msg, err: err}
+}
+
 // withoutUserinfo returns repo, a URL that does not parse, without all up
 // to its last "@": where its user information ends is not known, so all
 // that may be in it is left out.

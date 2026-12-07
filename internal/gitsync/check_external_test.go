@@ -5,6 +5,10 @@ package gitsync_test
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,5 +127,35 @@ func TestDisplayURL(t *testing.T) {
 		"oauth2:s3cret@gitlab.com:acme/dags.git":      "gitlab.com:acme/dags.git",
 	} {
 		assert.Equal(t, want, gitsync.DisplayURL(repo), repo)
+	}
+}
+
+// A failed pull reports its error, and the sync status its last error,
+// without the credentials the repository URL carries: a token as the user
+// name, which a server error repeats, or a password in a URL that does
+// not parse, which the parse error repeats.
+func TestPullErrorHidesURLCredentials(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	for _, repo := range []string{
+		strings.Replace(server.URL, "http://", "http://s3cret-token@", 1) + "/acme/dags.git",
+		"https://ci:s3/cret-token@github.com/acme/dags.git",
+	} {
+		root := t.TempDir()
+		dagsDir := filepath.Join(root, "dags")
+		svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: repo, Branch: "main"},
+			dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"))
+		_, err := svc.Pull(t.Context())
+		require.Error(t, err, repo)
+		assert.NotContains(t, err.Error(), "cret", repo)
+		assert.NotContains(t, err.Error(), "s3", repo)
+		status, err := svc.GetStatus(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, status.LastError, repo)
+		assert.NotContains(t, *status.LastError, "cret", repo)
+		assert.NotContains(t, *status.LastError, "s3", repo)
 	}
 }
