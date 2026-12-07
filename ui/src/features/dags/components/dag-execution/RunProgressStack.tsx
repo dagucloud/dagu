@@ -9,7 +9,11 @@ import { Status } from '@/api/v1/schema';
 import LoadingIndicator from '@/components/ui/loading-indicator';
 import { getNotificationRoot } from '@/components/ui/notification-root';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { ProjectScopeProvider } from '@/contexts/ProjectContext';
+import {
+  ProjectScopeProvider,
+  usePageLeaveGuard,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { RunStatusChip } from '@/features/dag-runs/components/common/RunStatusChip';
 import { Button } from '@/components/ui/button';
 import { useBoundedDAGRunDetails } from '@/features/dag-runs/hooks/useBoundedDAGRunDetails';
@@ -51,6 +55,8 @@ export function pushRunProgress(run: AddRunProgressInput): void {
 function RunProgressStack() {
   const { ts } = useI18n();
   const navigate = useNavigate();
+  const project = useRequestProject();
+  const guardLeave = usePageLeaveGuard();
   const [runs, setRuns] = React.useState<RunProgressItem[]>([]);
 
   const addRun = React.useCallback((run: AddRunProgressInput) => {
@@ -82,21 +88,26 @@ function RunProgressStack() {
   }, []);
 
   // A click on a card leaves the notification: the run page shows the run.
+  // A run of another project switches to it, so a page with a draft asks.
   const openRun = React.useCallback(
     (run: RunProgressItem) => {
-      dismissRun(run.id);
-      navigate(
-        projectLink(
-          buildDAGPageURL({
-            fileName: run.fileName ?? run.dagName,
-            remoteNode: run.remoteNode,
-            run: run.dagRunId,
-          }),
-          run.project
-        )
-      );
+      const open = () => {
+        dismissRun(run.id);
+        navigate(
+          projectLink(
+            buildDAGPageURL({
+              fileName: run.fileName ?? run.dagName,
+              remoteNode: run.remoteNode,
+              run: run.dagRunId,
+            }),
+            run.project
+          )
+        );
+      };
+      if (run.project && run.project !== project) guardLeave(open);
+      else open();
     },
-    [dismissRun, navigate]
+    [dismissRun, guardLeave, navigate, project]
   );
 
   if (runs.length === 0) return null;
