@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,6 +407,35 @@ func TestProjectParam_QueuedResume(t *testing.T) {
 		api.ApproveStepRequest{}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	after := waitProjectRun(t, server, token, "payments", "gated", gated.DagRunId, queuedRun)
 	assert.NotNil(t, after.Nodes[0].ApprovedAt, "the approval is not saved")
+}
+
+// The run change feed lists the DAGs of the project that project names, to
+// a caller with access to it. A key with no access to the default project
+// once listed the default project's DAG names and change times.
+func TestProjectParam_RunChangesNeedProjectAccess(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/dags/cleanup/start", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	changed := func(token, path string) []string {
+		var changes api.DAGRunChanges
+		server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &changes)
+		var names []string
+		for _, change := range changes.Changes {
+			names = append(names, change.FileName)
+		}
+		return names
+	}
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(token, "/api/v1/dag-run-changes"), "cleanup")
+	}, 15*time.Second, 100*time.Millisecond)
+
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	resp := projectGet(t, server, viewer.Key, "/api/v1/dag-run-changes")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "default" not found`)
+	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "cleanup")
 }
 
 // A path that takes no project refuses one, rather than answer for

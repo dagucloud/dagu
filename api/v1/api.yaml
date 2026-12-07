@@ -3355,13 +3355,15 @@ paths:
         Lists the DAG files whose root runs changed lately, as the run events
         that this server reads tell, so that a DAG list reads the activity of
         those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-        same feed, at most once a minute. A file is listed when the caller can
-        see the run, by the workspace label of the run.
+        same feed, at most once a minute. The feed is of the project that
+        `project` names. A file is listed when the caller can see the run, by
+        the workspace label of the run.
       operationId: "getDAGRunChanges"
       tags:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "A successful response"
