@@ -258,7 +258,9 @@ func TestAppEventBridgeSurvivesDroppedBurst(t *testing.T) {
 	}
 	srv.projectStreams.mu.Unlock()
 
-	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
+	// The reset wakes the default project's queues topic both as a shared
+	// queue and as a file-backed topic; the wakes may fetch apart.
+	require.Eventually(t, func() bool { return fetches.Load() >= 2 }, 5*time.Second, 10*time.Millisecond,
 		"the bridge stopped after the burst")
 }
 
