@@ -2689,8 +2689,9 @@ func (s *serviceImpl) handedOffFiles(state *State) []string {
 // path. The caller holds mu.
 func (s *serviceImpl) pendingPath(state *State) string {
 	configured := cleanRepoPath(s.cfg.Path)
-	// Only git_sync can have such a state: a project's state comes from
-	// pulls of versions that record the path.
+	// Every pull and write that records a synced item records the path,
+	// so a state without one holds no item synced elsewhere: it is
+	// git_sync's from before paths were recorded, or holds no synced item.
 	if state.Path == "" || cleanRepoPath(state.Path) == configured {
 		return ""
 	}
@@ -4013,6 +4014,11 @@ func (s *serviceImpl) newSyncedItemState(
 
 // updateSuccessStateWithCommit updates and saves the state after a successful sync.
 func (s *serviceImpl) updateSuccessStateWithCommit(state *State, commitHash string) {
+	if state.Path == "" {
+		// A write before any pull synced its items at the configured
+		// path, which a later change of path must see.
+		state.Path = cleanRepoPath(s.cfg.Path)
+	}
 	state.LastSyncAt = new(time.Now())
 	state.LastSyncCommit = commitHash
 	state.LastSyncStatus = "success"

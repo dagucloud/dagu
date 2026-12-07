@@ -1883,6 +1883,41 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
+// A publish before any pull records the path its item was synced at, so a
+// later change of path still waits for a pull of the new one.
+func TestPublishBeforePullRecordsPath(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "new/etl.yaml", content: "steps: [remote]\n"},
+	})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	withPath := func(path string) *gitsync.Config {
+		copied := *cfg
+		copied.Path = path
+		return &copied
+	}
+	// A sync of its own that has a clone and has never pulled.
+	root := t.TempDir()
+	dataDir, dagsDir := filepath.Join(root, "data"), filepath.Join(root, "dags")
+	clonePullExternalTestRepo(env.ctx, t, dataDir, cfg.Repository)
+	require.NoError(t, os.MkdirAll(dagsDir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: [local]\n"), 0600))
+	old := gitsync.NewService(withPath("old"), dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	_, err = old.GetStatus(env.ctx)
+	require.NoError(t, err)
+	_, err = old.Publish(env.ctx, "etl", "", false)
+	require.NoError(t, err)
+
+	svc := gitsync.NewService(withPath("new"), dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "new", status.PendingPath)
+	_, err = svc.Publish(env.ctx, "etl", "", false)
+	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+}
+
 // removeStatePath rewrites the sync state in dataDir, whose recorded path
 // is want, as a state written before the synced path was recorded.
 func removeStatePath(t *testing.T, dataDir, want string) {
