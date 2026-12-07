@@ -1621,6 +1621,8 @@ changes nothing, when:
   with `/` or a drive, or `..` leads out of the repository's root;
 - its path or inventory file holds `\`: folders are separated with `/`,
   so the path reads the same on every server;
+- its path or inventory file lies in a `.git` folder, in any case, where
+  a clone keeps Git's own files;
 - its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
   `git_sync` syncs for the default project from the same repository;
 - its repository is `git_sync`'s named with another host name or port,

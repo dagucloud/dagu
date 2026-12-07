@@ -23,7 +23,7 @@ import (
 // enabled conflict with nothing. project conflicts when:
 //
 //   - its path or inventory file is not inside its repository, as a pull
-//     reads them, or holds a backslash;
+//     reads them, lies in a .git folder, or holds a backslash;
 //   - its path in git_sync's repository is, holds, or lies in git_sync's
 //     wiki/ or legacy docs/ folder, so git_sync would take the other folder
 //     as the default project's wiki;
@@ -49,6 +49,11 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 		case !repoPathInside(field.value):
 			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
 				"project %s's %s %q is not inside the repository; give a path from the repository's root, with no leading / and no ..",
+				name, field.name, field.value)}
+		case slices.ContainsFunc(strings.Split(path.Clean(field.value), "/"), func(part string) bool { return strings.EqualFold(part, ".git") }):
+			// A clone keeps Git's own files there, which a sync must not write.
+			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
+				"project %s's %s %q lies in a .git folder, which holds Git's own files; give a folder of the repository",
 				name, field.name, field.value)}
 		}
 	}
