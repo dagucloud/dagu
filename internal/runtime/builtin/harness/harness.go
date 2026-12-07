@@ -496,7 +496,8 @@ func rootContainerConfigured(ctx context.Context) bool {
 }
 
 // runHostSubprocessOnce runs the agent CLI as a host subprocess (the
-// non-container path). Unchanged from the original runOnce behavior.
+// non-container path). An attempt on a model connection runs it through the
+// relay of the attempt.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	stderr := e.stderrWriter()
 	var conn *claudeConnection
