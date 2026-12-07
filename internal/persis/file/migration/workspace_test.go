@@ -217,13 +217,15 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 }
 
 // A file that does not build moves no state by a name the loader rejects,
-// as one that leads out of the run directory of its name, or by an empty
-// one, which would name every DAG's directory.
+// as one that leads out of the run directory of its name, or by one that
+// keys no directory of its own, as an empty one or .yaml, which would name
+// every DAG's directory.
 func TestRunIgnoresInvalidRawName(t *testing.T) {
 	t.Parallel()
 	for name, file := range map[string]struct{ base, data string }{
-		"PathName":  {"broken.yaml", "name: ../cleanup\n"},
-		"EmptyName": {".yaml", ""},
+		"PathName":      {"broken.yaml", "name: ../cleanup\n"},
+		"EmptyName":     {".yaml", ""},
+		"ExtensionName": {"broken.yaml", "name: .yaml\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

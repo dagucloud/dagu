@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -111,9 +112,7 @@ func planWorkspaceMoves(
 	planned := make(map[string]bool)
 	for _, dag := range dags {
 		key := planKey(dag.name)
-		// An empty name, as of a file named by its extension alone, would
-		// name every DAG's directory, so it keys no state.
-		if dag.workspace == "" || dag.name == "" || planned[key] {
+		if dag.workspace == "" || !keysOwnState(from, dag.name) || planned[key] {
 			continue
 		}
 		planned[key] = true
@@ -285,6 +284,17 @@ func ownsQueue(cfg *config.Config, dags []scannedDAG, dag scannedDAG) bool {
 	return !slices.ContainsFunc(dags, func(other scannedDAG) bool {
 		return other.name != dag.name && other.queue == dag.name
 	})
+}
+
+// keysOwnState reports whether the DAG name keys state of its own in the
+// stores on from. An empty name, or one whose run directory is the root of
+// every DAG's runs, as .yaml, keys none.
+func keysOwnState(from config.ProjectPaths, name string) bool {
+	if name == "" {
+		return false
+	}
+	dir := filepath.Clean(filedagrun.DAGDirName(from.DAGRunsDir, name))
+	return dir != "." && dir != ".."
 }
 
 // uniqueMoves drops each move of a path that an earlier move moves, as when
