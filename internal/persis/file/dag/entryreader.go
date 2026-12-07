@@ -516,6 +516,11 @@ func (er *entryReaderImpl) reloadDAGFile(ctx context.Context, fileName, eventNam
 			tag.File(eventName))
 		return
 	}
+	if snapshot.blocked {
+		// A label written into a loaded file blocks it at once.
+		er.removeDAGFile(ctx, fileName)
+		return
+	}
 	if !snapshot.exists {
 		return
 	}

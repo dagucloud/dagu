@@ -204,6 +204,37 @@ func TestHandleFSEvent_WriteUpdatesDAG(t *testing.T) {
 	}
 }
 
+// A write that leaves a loaded file blocked until its workspace label is
+// settled removes its entry at once, so it is no longer scheduled.
+func TestHandleFSEvent_WriteBlockingDAGDeletesIt(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	events := make(chan persis.DAGChangeEvent, 10)
+	er := newTestEntryReader(tmpDir, events)
+	er.dagSource.load = func(context.Context, string) (*ir.DAG, error) {
+		return nil, unsettledLoadError("blocked", "workspace=nowhere")
+	}
+	er.registry["blocked.yaml"] = &ir.DAG{Name: "blocked"}
+	writeDAGFile(t, tmpDir, "blocked.yaml", "blocked")
+
+	er.handleFSEvent(context.Background(), fsnotify.Event{
+		Name: filepath.Join(tmpDir, "blocked.yaml"),
+		Op:   fsnotify.Write,
+	})
+
+	er.lock.Lock()
+	_, ok := er.registry["blocked.yaml"]
+	er.lock.Unlock()
+	assert.False(t, ok)
+	select {
+	case event := <-events:
+		assert.Equal(t, persis.DAGChangeDeleted, event.Type)
+	case <-time.After(time.Second):
+		t.Fatal("expected persis.DAGChangeDeleted event")
+	}
+}
+
 // TestHandleFSEvent_RemoveDeletesDAG verifies remove events delete confirmed-absent DAG files.
 func TestHandleFSEvent_RemoveDeletesDAG(t *testing.T) {
 	t.Parallel()
