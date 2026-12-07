@@ -65,12 +65,12 @@ func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Targ
 	if target.Command == nil || strings.TrimSpace(target.Command.Command) == "" {
 		return errors.New("command is not configured")
 	}
-	publicURL := s.publicURL()
+	links := s.runLinks()
 	for _, event := range events {
 		if event.Status == nil && event.Connection == nil {
 			continue
 		}
-		if err := s.runNotificationCommand(ctx, target.Command.Command, event, publicURL); err != nil {
+		if err := s.runNotificationCommand(ctx, target.Command.Command, event, links); err != nil {
 			return err
 		}
 	}
@@ -81,9 +81,9 @@ func (s *Service) runNotificationCommand(
 	ctx context.Context,
 	command string,
 	event chatbridge.NotificationEvent,
-	publicURL string,
+	links runLinks,
 ) error {
-	values := notificationTemplateValues(event, publicURL)
+	values := notificationTemplateValues(event, links)
 
 	timeout := s.notificationCommandTimeout
 	if timeout <= 0 {
