@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -215,10 +216,10 @@ func (c *Context) checkDAGFile(args []string) error {
 }
 
 // refuseBlocked refuses the DAG file that target names, a path or a DAG
-// name found as the loader finds it, when migration recorded the file for
-// a workspace label it could not place in a project. Such a file does not
-// load until the label is settled, and the error names the label. It
-// refuses nothing while projects are off.
+// name found as the loader finds it, when its workspace label keeps it from
+// loading: a label migration could not place in a project, or one that
+// names a project made from a v2 workspace. The error says how to settle
+// the label. It refuses nothing while projects are off.
 func (c *Context) refuseBlocked(target string) error {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return nil
@@ -227,13 +228,11 @@ func (c *Context) refuseBlocked(target string) error {
 	if err != nil || !fileutil.FileExists(path) {
 		return nil
 	}
-	owner, err := c.serverStores.DAGOwners().Of(c, path)
-	if err != nil || owner.UnsettledLabel == "" {
+	// Any other error is left to the command's own load to report.
+	if _, err := c.projectStores.DAGRepository.GetMetadata(c, path); errors.Is(err, persis.ErrDAGBlocked) {
 		return err
 	}
-	// The lookup refuses the file with the error that names its label.
-	_, err = c.projectStores.DAGRepository.GetMetadata(c, path)
-	return err
+	return nil
 }
 
 // projectOf returns the name of the project the file at path belongs to,

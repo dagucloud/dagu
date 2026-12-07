@@ -56,6 +56,10 @@ type Owner struct {
 	// default project's file as one that loads, hidden only from a caller
 	// whose role in the default project is a Fallback grant alone.
 	hiddenLabel string
+	// migratedTo is the project, made from a v2 workspace, that the
+	// workspace label of the default project's file names. Such a file
+	// does not load.
+	migratedTo string
 }
 
 // NewOwners returns the Owners of the DAG roots in dirs. The registry names
@@ -94,15 +98,15 @@ const (
 // paths.projects_dir is a project's only while the registry holds that
 // project.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
-	owner, _, err := o.of(ctx, path, false)
+	owner, _, err := o.of(ctx, path, nil)
 	return owner, err
 }
 
 // of is Of. It also reports whether a record or a DAG root placed the file,
-// as opposed to a file outside every root. labelled reports that the caller
-// read a workspace label in the file's first document, which then is not
-// read again.
-func (o *Owners) of(ctx context.Context, path string, labelled bool) (Owner, bool, error) {
+// as opposed to a file outside every root. label is the workspace label the
+// caller read in the file's first document, which then is not read again,
+// or nil.
+func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner, bool, error) {
 	real, err := resolveExisting(path)
 	if err != nil {
 		return Owner{}, false, err
@@ -139,7 +143,7 @@ func (o *Owners) of(ctx context.Context, path string, labelled bool) (Owner, boo
 	case inner.kind == ownedByLibrary:
 		return Owner{Library: true}, true, nil
 	case inner.kind == ownedByDefault:
-		owner, err := o.unsettledOwner(ctx, real, labelled)
+		owner, err := o.defaultOwner(ctx, real, label)
 		return owner, true, err
 	default:
 		owner, err := o.projectIn(ctx, inner.dir, rel)
@@ -152,7 +156,7 @@ func (o *Owners) of(ctx context.Context, path string, labelled bool) (Owner, boo
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
 func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
-	owner, placed, err := o.of(ctx, path, false)
+	owner, placed, err := o.of(ctx, path, nil)
 	if err != nil || placed {
 		return owner, err
 	}

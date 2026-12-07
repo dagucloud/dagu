@@ -316,6 +316,18 @@ func TestProjectBlockedDAGArgument(t *testing.T) {
 		_, _, err := h.runDagu(t, commands, args...)
 		require.ErrorContains(t, err, `workspace label "workspace=nowhere"`, args)
 	}
+
+	// A label that names a project made from a v2 workspace blocks the
+	// file too, and the error names that project.
+	_, err := projectregistry.New(filepath.Join(h.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "payments", MigratedFrom: "payments"})
+	require.NoError(t, err)
+	pay := filepath.Join(h.dags, "pay.yaml")
+	require.NoError(t, os.WriteFile(pay, []byte("labels:\n  - workspace: payments\nsteps:\n  - run: echo ok\n"), 0o600))
+	for _, args := range [][]string{{"start", "pay"}, {"start", pay}} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Start()}, args...)
+		require.ErrorContains(t, err, `its workspace label names project "payments"`, args)
+	}
 }
 
 // A command that acts on a stored run, as a start from a past run or

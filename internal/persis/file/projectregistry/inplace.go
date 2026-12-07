@@ -126,8 +126,45 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 }
 
 func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
-	if _, err := rec.load(); err != nil {
+	file, ok, err := rec.unsettledFile(path)
+	if err != nil || !ok {
 		return "", false, err
+	}
+	return file.label, file.hideOnly, nil
+}
+
+func (rec *inPlaceRecords) EndUnsettled(ctx context.Context, path string) error {
+	file, ok, err := rec.unsettledFile(path)
+	if err != nil || !ok {
+		return err
+	}
+	return rec.registry.endUnsettled(ctx, file.path)
+}
+
+func (rec *inPlaceRecords) MigratedProject(_ context.Context, label string) (string, error) {
+	entries, err := rec.load()
+	if err != nil || label == "" {
+		return "", err
+	}
+	// A label that is one workspace's name and another project's names the
+	// project made from that workspace.
+	for _, e := range entries {
+		if e.MigratedFrom == label {
+			return e.Name, nil
+		}
+	}
+	for _, e := range entries {
+		if e.MigratedFrom != "" && strings.EqualFold(e.Name, label) {
+			return e.Name, nil
+		}
+	}
+	return "", nil
+}
+
+// unsettledFile returns the unsettled-label record of the file at path.
+func (rec *inPlaceRecords) unsettledFile(path string) (unsettledFile, bool, error) {
+	if _, err := rec.load(); err != nil {
+		return unsettledFile{}, false, err
 	}
 	path = filepath.Clean(path)
 	rec.mu.Lock()
@@ -141,9 +178,9 @@ func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (strin
 	// Another spelling of a recorded path is the recorded file only where
 	// the file system ignores case or Unicode form.
 	if !ok || (folded && !samePath(path, file.path)) {
-		return "", false, nil
+		return unsettledFile{}, false, nil
 	}
-	return file.label, file.hideOnly, nil
+	return file, true, nil
 }
 
 // live returns the files of the records of e that have not ended, and
