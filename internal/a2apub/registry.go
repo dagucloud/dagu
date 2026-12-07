@@ -21,10 +21,13 @@ import (
 )
 
 var (
-	// ErrNotFound means no publishing file has the agent ID.
+	// ErrNotFound means no publishing file has the agent ID: a deleted or
+	// never-published agent. A retired agent is not this error; it is a valid
+	// Entry with Retired set.
 	ErrNotFound = errors.New("a2a agent not found")
-	// ErrInvalid means the publishing file of the agent ID is invalid, so
-	// the agent is not served.
+	// ErrInvalid means a publishing file exists for the agent ID but is
+	// invalid, so the agent is not served. Callers must treat it as distinct
+	// from ErrNotFound.
 	ErrInvalid = errors.New("invalid a2a publishing file")
 )
 
