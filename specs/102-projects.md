@@ -578,6 +578,55 @@ Rules:
 - Wiki URIs are `dagu://wiki/{project}` and `dagu://wiki/{project}/{path}`.
 - Specs 020, 021, 022, and 036 define the rest of each tool and URI.
 
+#### Live Updates
+
+- The event stream `/events/stream` takes `project`, as the API does, with
+  the default project as the default. Every topic of a stream belongs to
+  its project, except the connection attention topic, which shows
+  server-wide state.
+- `/events/stream/topics` adds and removes topics in the project of the
+  session's stream. A request that names another project gets `400`.
+- A stream whose project the caller cannot see, or that does not exist,
+  refuses each project topic with code `invalid_project` and the error the
+  API would answer, such as `project "infra" not found`, in its control
+  event or the mutation's response. A project whose stores are not open
+  gets the API's `unavailable` text. The stream itself opens, since an
+  event stream client cannot read the body of a refused request.
+- A topic reads what the API reads in the stream's project, with the
+  caller's role there. A caller without access to the default project
+  reads none of its topics.
+- When a project is deleted, or its stores close, each of its topics ends
+  with a `topic_error` event whose data is
+  `{"topic": "...", "code": "invalid_project", "message": "..."}`, and the
+  stream stops sending that topic.
+- The stream does not take `library`: a request that names it refuses its
+  project topics.
+- A project's file changes and run events wake only that project's topics.
+  The server watches a project's files and reads its run events only
+  while a stream has a topic of it.
+- When the server cannot watch a project's files or read its run events,
+  each topic of the project ends with a `topic_error` event, code
+  `invalid_project`, whose message says that its live updates stopped and
+  why.
+- The run events of the time no stream had a topic of a project are never
+  read. When a stream watches the project again, its change feed starts
+  again with a `since` after every row a list read before, so the list
+  reads each row once more.
+- At each heartbeat of a stream, every 10 seconds by default, the server
+  authenticates the stream's credentials again and checks the caller's
+  access to the stream's project. The first snapshots of a stream that
+  took longer than a heartbeat to read are checked so before any is sent.
+  - When the caller lost that access, no snapshot that the check held back
+    is sent, and each project topic ends with a `topic_error` event, code
+    `invalid_project`, whose message says that access ended and how to
+    regain it: a grant from an administrator, or another account.
+    Server-wide topics stay.
+  - When the credentials no longer authenticate, such as a deleted API key
+    or an expired session, the stream closes. A client that reopens it gets
+    the server's refusal of the credentials. Credentials that come to
+    authenticate another user count as such. A stream proxied to a remote
+    node closes too.
+
 #### Webhooks
 
 - A per-DAG webhook URL is `/webhooks/{project}/{name}`. The URL selects the
