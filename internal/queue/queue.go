@@ -126,9 +126,6 @@ type SharedQueues interface {
 	// is left out. visible accepts the IDs of the projects whose runs the
 	// line lists ("" for the default project).
 	ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (SharedLine, error)
-	// ListAdmitted returns the runs that hold the named queue's slots,
-	// oldest first. It writes nothing.
-	ListAdmitted(ctx context.Context, name string) ([]AdmittedRun, error)
 }
 
 // SharedLine is the line of a shared queue as SharedQueues.ReadShared read
@@ -137,11 +134,15 @@ type SharedLine interface {
 	// Hidden returns how many runs of the projects the line does not list
 	// wait in the whole queue. It reads no item.
 	Hidden() int
+	// Admitted returns the runs that held the queue's slots when the line
+	// was read, oldest first, of every project.
+	Admitted() []AdmittedRun
 	// Page returns up to limit items of the line, in queue order from
 	// cursor on. An item that has left the queue since the line was read is
-	// left out. The page's cursor names only an item it returns, and
-	// resumes after that item's place in line even once the item has left
-	// the queue.
+	// passed over, and so is one whose project the line does not list. A
+	// page with fewer than limit items ends the line. The page's cursor
+	// names only an item it returns, and resumes after that item's place in
+	// line even once the item has left the queue.
 	Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[QueuedItemData], error)
 }
 

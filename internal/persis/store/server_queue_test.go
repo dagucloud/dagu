@@ -357,6 +357,29 @@ func TestServerQueueReadShared(t *testing.T) {
 	assert.True(t, page.HasMore, "a page of no runs tells that some wait")
 }
 
+// A page reads on in line past the runs that left the queue after its line
+// was read, to fill up.
+func TestServerQueueReadSharedFillsPastGoneRuns(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	require.NoError(t, f.seen.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen")))
+
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "a-seen"))
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen"}, runIDs(t, page.Items))
+	require.True(t, page.HasMore)
+	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "f-seen"))
+	require.NoError(t, err)
+	page, err = line.Page(ctx, page.NextCursor, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"g-seen"}, runIDs(t, page.Items))
+	assert.False(t, page.HasMore)
+}
+
 // A run that leaves the queue after its line was read is left out of the
 // line's pages, which read the line again.
 func TestServerQueueReadSharedAfterDequeue(t *testing.T) {

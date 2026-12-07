@@ -119,13 +119,6 @@ func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.A
 	return s.admitted(ctx, name, true)
 }
 
-// ListAdmitted returns the runs admitted to the named queue, oldest first,
-// as Admitted does, but writes nothing: it leaves out a record that cannot
-// be read, which Admitted removes.
-func (s *ServerQueueStore) ListAdmitted(ctx context.Context, name string) ([]queue.AdmittedRun, error) {
-	return s.admitted(ctx, name, false)
-}
-
 // admitted returns the runs admitted to the named queue, oldest first. With
 // repair, it removes each record that cannot be read; otherwise it leaves
 // such a record out.
@@ -177,13 +170,19 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 
 // ReadShared implements queue.SharedQueues. It lists the queue's admitted
 // runs and walks its index once; the line's pages read only the items they
-// return.
+// return, and those they pass over.
 func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (queue.SharedLine, error) {
-	starting, err := s.startingItems(ctx, name)
+	admitted, err := s.admitted(ctx, name, false)
 	if err != nil {
 		return nil, err
 	}
-	line := &sharedLine{store: s, name: name, visible: visible, starting: starting}
+	starting := make(map[string]struct{}, len(admitted))
+	for _, run := range admitted {
+		if run.ItemID != "" {
+			starting[run.ItemID] = struct{}{}
+		}
+	}
+	line := &sharedLine{store: s, name: name, visible: visible, admitted: admitted, starting: starting}
 	if err := line.read(ctx, false); err != nil {
 		return nil, err
 	}
@@ -196,14 +195,17 @@ type sharedLine struct {
 	store    *ServerQueueStore
 	name     string
 	visible  func(projectID string) bool
+	admitted []queue.AdmittedRun
+	// starting holds the items of the admitted runs.
 	starting map[string]struct{}
 	index    *queueReadIndex
 	// positions are the index offsets of the visible projects' waiting
 	// items, in line.
 	positions []int32
 	hidden    int
-	// rebuilt reports that the line was read again from a rebuilt index.
-	rebuilt bool
+	// refreshed reports that the line was read again, after an item it
+	// named had no record.
+	refreshed bool
 }
 
 // read reads the line from the queue's index, which rebuild builds again
@@ -236,7 +238,24 @@ func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
 	return nil
 }
 
+// refresh reads the line again once an item it names has no record: from
+// the queue's index as it is now, or, when that has not changed since, from
+// a rebuilt index, since that one names an item that is gone.
+func (l *sharedLine) refresh(ctx context.Context) error {
+	l.refreshed = true
+	stale := l.index
+	if err := l.read(ctx, false); err != nil {
+		return err
+	}
+	if l.index != stale {
+		return nil
+	}
+	return l.read(ctx, true)
+}
+
 func (l *sharedLine) Hidden() int { return l.hidden }
+
+func (l *sharedLine) Admitted() []queue.AdmittedRun { return l.admitted }
 
 func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
 	var none pagination.CursorResult[queue.QueuedItemData]
@@ -248,39 +267,50 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 	if err != nil {
 		return none, err
 	}
-	end := min(start+max(limit, 0), len(l.positions))
-	ids := make([]string, 0, end-start)
-	for _, pos := range l.positions[start:end] {
-		id, _ := l.index.itemIDAt(int(pos))
-		ids = append(ids, id)
+	result := pagination.CursorResult[queue.QueuedItemData]{Items: []queue.QueuedItemData{}}
+	if limit <= 0 {
+		// A page of no items resumes where it started.
+		if result.HasMore = start < len(l.positions); result.HasMore {
+			result.NextCursor = cursor
+		}
+		return result, nil
 	}
-	items, missing, err := l.store.queueItemsByID(ctx, l.name, ids)
-	if err != nil {
-		return none, err
-	}
-	// An item the index names without its record has left the queue, or
-	// the index is stale: the line is read once more from a rebuilt index.
-	if missing && !l.rebuilt {
-		l.rebuilt = true
-		if err := l.read(ctx, true); err != nil {
+	// An item that has left the queue since the line was read, or whose
+	// record names a project the line does not list, is passed over, and
+	// the page reads on in line to fill up.
+	last := -1
+	for next := start; len(result.Items) < limit && next < len(l.positions); {
+		end := min(next+limit-len(result.Items), len(l.positions))
+		ids := make([]string, 0, end-next)
+		for _, pos := range l.positions[next:end] {
+			id, _ := l.index.itemIDAt(int(pos))
+			ids = append(ids, id)
+		}
+		items, missing, err := l.store.queueItemsByID(ctx, l.name, ids)
+		if err != nil {
 			return none, err
 		}
-		return l.Page(ctx, cursor, limit)
+		if missing && !l.refreshed {
+			if err := l.refresh(ctx); err != nil {
+				return none, err
+			}
+			return l.Page(ctx, cursor, limit)
+		}
+		offsets := make(map[string]int, len(ids))
+		for i, id := range ids {
+			offsets[id] = next + i
+		}
+		for _, item := range items {
+			if p, ok := item.(queue.ProjectItem); ok && l.visible(p.ProjectID()) {
+				result.Items = append(result.Items, item)
+				last = offsets[item.ID()]
+			}
+		}
+		next = end
 	}
-	// The index names each item's project; an item that a stale index
-	// names wrongly is left out rather than shown to another project.
-	items = slices.DeleteFunc(items, func(item queue.QueuedItemData) bool {
-		p, ok := item.(queue.ProjectItem)
-		return !ok || !l.visible(p.ProjectID())
-	})
-	result := pagination.CursorResult[queue.QueuedItemData]{Items: items, HasMore: end < len(l.positions)}
-	switch {
-	case !result.HasMore:
-	case end > start:
-		result.NextCursor = encodeQueueCursor(l.name, end, ids[len(ids)-1])
-	default:
-		// A page of no items resumes where it started.
-		result.NextCursor = cursor
+	// The cursor names the last item the page returns.
+	if result.HasMore = len(result.Items) == limit && last+1 < len(l.positions); result.HasMore {
+		result.NextCursor = encodeQueueCursor(l.name, last+1, result.Items[len(result.Items)-1].ID())
 	}
 	return result, nil
 }
@@ -316,22 +346,6 @@ func (l *sharedLine) resume(cursor queueReadCursor) (int, error) {
 		}
 		return afterHigh || l.index.Low[pos-len(l.index.High)] > afterEntry
 	}), nil
-}
-
-// startingItems returns the IDs of the items in the named queue whose runs
-// hold one of its slots.
-func (s *ServerQueueStore) startingItems(ctx context.Context, name string) (map[string]struct{}, error) {
-	runs, err := s.ListAdmitted(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	ids := make(map[string]struct{}, len(runs))
-	for _, run := range runs {
-		if run.ItemID != "" {
-			ids[run.ItemID] = struct{}{}
-		}
-	}
-	return ids, nil
 }
 
 func admittedRecordID(name string, run queue.AdmittedRun) string {

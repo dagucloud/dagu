@@ -34,6 +34,9 @@ type sharedQueueView struct {
 	// projects holds the caller's access to each project it can see, by
 	// the ID that a queued item records for it.
 	projects map[string]projectaccess.Access
+	// lines holds each shared queue's line once read, so that one request
+	// sees one line of each queue, its slot holders included.
+	lines map[string]queue.SharedLine
 }
 
 // sharesQueues reports whether the queues defined in config.yaml hold the
@@ -60,6 +63,7 @@ func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 		store:    a.sharedQueues,
 		names:    make(map[string]struct{}),
 		projects: make(map[string]projectaccess.Access, len(visible)),
+		lines:    make(map[string]queue.SharedLine),
 	}
 	if a.config != nil && a.config.Queues.Enabled {
 		for _, q := range a.config.Queues.Config {
@@ -88,6 +92,20 @@ func (v *sharedQueueView) shares(name string) bool {
 	}
 	_, ok := v.names[name]
 	return ok
+}
+
+// line returns the line of the shared queue called name, which it reads on
+// first use.
+func (v *sharedQueueView) line(ctx context.Context, name string) (queue.SharedLine, error) {
+	if line, ok := v.lines[name]; ok {
+		return line, nil
+	}
+	line, err := v.store.ReadShared(ctx, name, v.visible)
+	if err != nil {
+		return nil, err
+	}
+	v.lines[name] = line
+	return line, nil
 }
 
 // sortedNames returns the names of the shared queues, sorted.
@@ -119,10 +137,11 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 		if !ok || (onlyQueue != "" && name != onlyQueue) {
 			continue
 		}
-		runs, err := view.store.ListAdmitted(ctx, name)
+		line, err := view.line(ctx, name)
 		if err != nil {
 			return err
 		}
+		runs := line.Admitted()
 		q.held = len(runs)
 		for _, run := range runs {
 			access, ok := view.projects[run.ProjectID]
@@ -199,29 +218,15 @@ func (o ownQueued) summary(ctx context.Context, _ queue.QueuedItemData, ref ir.D
 }
 
 // sharedQueued reads a shared queue's waiting runs of the projects the
-// caller can see. It reads the queue's line once, on first use, and pages
-// through that read.
+// caller can see, paging through the line the request read.
 type sharedQueued struct {
 	a    *API
 	view *sharedQueueView
 	name string
-	line queue.SharedLine
-}
-
-// read returns the queue's line, which it reads on first use.
-func (s *sharedQueued) read(ctx context.Context) (queue.SharedLine, error) {
-	if s.line == nil {
-		line, err := s.view.store.ReadShared(ctx, s.name, s.view.visible)
-		if err != nil {
-			return nil, err
-		}
-		s.line = line
-	}
-	return s.line, nil
 }
 
 func (s *sharedQueued) list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
-	line, err := s.read(ctx)
+	line, err := s.view.line(ctx, s.name)
 	if err != nil {
 		return pagination.CursorResult[queue.QueuedItemData]{}, err
 	}
@@ -252,7 +257,7 @@ func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, r
 // hiddenCount returns how many runs of the projects the caller cannot see
 // wait in the whole queue.
 func (s *sharedQueued) hiddenCount(ctx context.Context) (int, error) {
-	line, err := s.read(ctx)
+	line, err := s.view.line(ctx, s.name)
 	if err != nil {
 		return 0, err
 	}

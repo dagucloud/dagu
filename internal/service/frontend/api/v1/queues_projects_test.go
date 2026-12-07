@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -125,7 +126,7 @@ func TestSharedQueue_ListsVisibleProjects(t *testing.T) {
 	// it holds its slot all the same.
 	ctx := context.Background()
 	store := file.NewServerStores(server.Config).QueueStore
-	admitted, err := store.ListAdmitted(ctx, "shared")
+	admitted, err := store.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	for _, run := range admitted {
 		if run.DAGRun.ID != first {
@@ -170,6 +171,37 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 	}
 }
 
+// setupSharedQueueServer starts a server with projects on and a shared
+// queue called shared, which the DAG cleanup of the default project uses.
+// The queue paths read the shared queues through wrap's result. It returns
+// the server and an admin token.
+func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) queue.SharedQueues) (test.Server, string) {
+	t.Helper()
+	shared := &sharedQueuesProxy{}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.ProjectsEnabled = true
+			cfg.Core.SkipExamples = true
+			cfg.Queues.Enabled = true
+			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}
+		}),
+		test.WithBeforeServe(func(helper test.Helper) {
+			shared.SharedQueues = wrap(file.NewServerStores(helper.Config).QueueStore)
+		}),
+		test.WithServerOptions(frontend.WithAPIOption(localapi.WithSharedQueues(shared))),
+	)
+	token := getAdminToken(t, server)
+	writeProjectDAG(t, server, "default", "cleanup")
+	writeProjectSpec(t, server, "default", "cleanup", sharedQueueDAG)
+	return server, token
+}
+
+// sharedQueuesProxy passes on to the store that the server reads once it
+// exists.
+type sharedQueuesProxy struct {
+	queue.SharedQueues
+}
+
 // countingSharedQueues counts the lines of shared queues that requests read.
 type countingSharedQueues struct {
 	queue.SharedQueues
@@ -185,32 +217,70 @@ func (c *countingSharedQueues) ReadShared(ctx context.Context, name string, visi
 // listing of its slot holders and one walk of its index, once.
 func TestSharedQueue_ReadsLineOncePerPage(t *testing.T) {
 	t.Parallel()
-	shared := &countingSharedQueues{}
-	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
-			cfg.Core.SkipExamples = true
-			cfg.Queues.Enabled = true
-			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}
-		}),
-		test.WithBeforeServe(func(helper test.Helper) {
-			shared.SharedQueues = file.NewServerStores(helper.Config).QueueStore
-		}),
-		test.WithServerOptions(frontend.WithAPIOption(localapi.WithSharedQueues(shared))),
-	)
-	token := getAdminToken(t, server)
-	writeProjectDAG(t, server, "default", "cleanup")
-	writeProjectSpec(t, server, "default", "cleanup", sharedQueueDAG)
+	counting := &countingSharedQueues{}
+	server, token := setupSharedQueueServer(t, func(s *store.ServerQueueStore) queue.SharedQueues {
+		counting.SharedQueues = s
+		return counting
+	})
 	const queued = 4
 	for range queued {
 		enqueueProjectRun(t, server, token, "default", "cleanup")
 	}
 
 	// No run is a backfill run, so the page skips every run, one at a time.
-	shared.lines.Store(0)
+	counting.lines.Store(0)
 	page, _ := queuedPage(t, server, token, "/api/v1/queues/shared/items?limit=1&backfill=only")
 	assert.Empty(t, page.Items)
 	assert.Nil(t, page.NextCursor)
 	assert.Equal(t, 0, valueOf(page.HiddenQueuedCount))
-	assert.Equal(t, int32(1), shared.lines.Load(), "the page skipped %d runs", queued)
+	assert.Equal(t, int32(1), counting.lines.Load(), "the page skipped %d runs", queued)
+}
+
+// releasingSharedQueues frees every slot of a shared queue as soon as a
+// request has read who holds them.
+type releasingSharedQueues struct {
+	*store.ServerQueueStore
+}
+
+func (r releasingSharedQueues) ReadShared(ctx context.Context, name string, visible func(string) bool) (queue.SharedLine, error) {
+	line, err := r.ServerQueueStore.ReadShared(ctx, name, visible)
+	if err != nil {
+		return nil, err
+	}
+	return releasingLine{SharedLine: line, store: r.ServerQueueStore, name: name}, nil
+}
+
+type releasingLine struct {
+	queue.SharedLine
+	store *store.ServerQueueStore
+	name  string
+}
+
+func (l releasingLine) Admitted() []queue.AdmittedRun {
+	runs := l.SharedLine.Admitted()
+	for _, run := range runs {
+		if err := l.store.Release(context.Background(), l.name, run); err != nil {
+			panic(err)
+		}
+	}
+	return runs
+}
+
+// A response lists the runs that hold a shared queue's slots and the runs
+// that wait from one read of the slot holders, so a slot freed while the
+// response is built never shows its run both running and waiting.
+func TestSharedQueue_ReadsSlotHoldersOnce(t *testing.T) {
+	t.Parallel()
+	server, token := setupSharedQueueServer(t, func(s *store.ServerQueueStore) queue.SharedQueues {
+		return releasingSharedQueues{ServerQueueStore: s}
+	})
+	runID := enqueueProjectRun(t, server, token, "default", "cleanup")
+	admit(t, server, runID)
+
+	resp := server.Client().Get("/api/v1/queues/shared").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var shared api.GetQueue200JSONResponse
+	resp.Unmarshal(t, &shared)
+	ids, _ := summaryRuns(shared.Running)
+	assert.Equal(t, []string{runID}, ids)
+	assert.Equal(t, 0, shared.QueuedCount, "the starting run does not also wait")
 }
