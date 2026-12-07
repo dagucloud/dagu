@@ -113,6 +113,20 @@ describe('ProjectSelector', () => {
     expect(location()).toBe('/dags/etl/spec');
   });
 
+  // The sidebar shows local; the page reads the workflow on edge.
+  it('keeps the node of a workflow page', async () => {
+    renderSelector('/dags/etl?remoteNode=edge&run=r1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dags/etl?remoteNode=edge'));
+    expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
+      params: {
+        path: { fileName: 'etl' },
+        query: { remoteNode: 'edge', project: 'infra' },
+      },
+    });
+  });
+
   it('shows the workflow list when the other project lacks the workflow', async () => {
     clientGET.mockResolvedValue({ response: { status: 404 } });
     const { selectProject } = renderSelector('/dags/etl');

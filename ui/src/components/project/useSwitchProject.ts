@@ -49,15 +49,20 @@ export async function equivalentPage(
 ): Promise<string> {
   const dag = DAG_PAGE.exec(pathname);
   if (dag) {
+    // A DAG page may read another node than the one of the sidebar.
+    const pageNode = new URLSearchParams(search).get('remoteNode');
     const exists = await found(
       client.GET('/dags/{fileName}', {
         params: {
           path: { fileName: decoded(dag[1]!) },
-          query: { remoteNode, project },
+          query: { remoteNode: pageNode || remoteNode, project },
         },
       })
     );
-    return exists ? pathname : '/dags';
+    if (!exists) return '/dags';
+    return pageNode
+      ? `${pathname}?${new URLSearchParams({ remoteNode: pageNode })}`
+      : pathname;
   }
   const wiki = WIKI_PAGE.exec(pathname);
   if (wiki) {
