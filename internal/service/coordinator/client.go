@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc"
+	grpcbackoff "google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -217,6 +218,12 @@ func (s *ownerArtifactStream) CloseAndRecv() (*coordinatorv1.StreamArtifactsResp
 // Default gRPC limit is 4 MB; we increase to 16 MB to handle large status
 // payloads that include LLM session messages from workers.
 const grpcMaxMsgSize = 16 * 1024 * 1024
+
+// reconnectMaxDelay caps the wait between attempts to reconnect to a
+// coordinator, so one back from an outage is reached within it. gRPC's
+// default cap of two minutes would spend much of the outage that distributed
+// runs survive.
+const reconnectMaxDelay = 10 * time.Second
 
 const maxPinnedStateCoordinators = 1024
 
@@ -2022,6 +2029,13 @@ func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 		grpc.MaxCallRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxCallSendMsgSize(grpcMaxMsgSize),
 	))
+	reconnect := grpcbackoff.DefaultConfig
+	reconnect.MaxDelay = reconnectMaxDelay
+	opts = append(opts, grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff: reconnect,
+		// gRPC's default.
+		MinConnectTimeout: 20 * time.Second,
+	}))
 	// An invite worker's certificate takes the place of the peer token, and
 	// enrollment takes none.
 	if !config.inviteWorker() && (config.Token != "" || config.TokenFile != "") {
