@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,33 +112,75 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 
 // Get returns the entry of an agent ID. It returns ErrNotFound when no file
 // has the ID, and an error wrapping ErrInvalid when the file is not valid.
+// It resolves only the requested file's DAG; another file that names the
+// same DAG, compared by its reference without the YAML extension, makes both
+// invalid, as in Load. References that differ in spelling but name one DAG,
+// such as a path and a name, are caught by Load and validate, not here.
 func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
-	res, err := r.Load(ctx)
+	parsed, problems, err := r.scan()
 	if err != nil {
 		return Entry{}, err
 	}
-	if i := slices.IndexFunc(res.Entries, func(e Entry) bool { return e.ID == id }); i >= 0 {
-		return res.Entries[i], nil
+	if i := slices.IndexFunc(problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, problems[i])
 	}
-	if i := slices.IndexFunc(res.Problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
-		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, res.Problems[i])
+	i := slices.IndexFunc(parsed, func(pf parsedFile) bool { return pf.id == id })
+	if i < 0 {
+		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	pf := parsed[i]
+	invalid := func(err error) (Entry, error) {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, Problem{File: pf.path, ID: pf.id, Err: err})
+	}
+	ref := dagRef(pf.fields.DAG)
+	for _, other := range parsed {
+		if other.id != pf.id && dagRef(other.fields.DAG) == ref {
+			return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
+		}
+	}
+	target, err := r.resolve(ctx, pf.fields.DAG)
+	if err != nil {
+		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, err))
+	}
+	if err := checkTextParam(pf.fields.TextParam, target); err != nil {
+		return invalid(err)
+	}
+	return entryOf(pf, target), nil
+}
+
+// dagRef normalizes a DAG reference for comparison without resolving it.
+func dagRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	ref = strings.TrimSuffix(ref, ".yaml")
+	return strings.TrimSuffix(ref, ".yml")
 }
 
 // Load reads the directory and returns every file as an entry or a problem.
 // An error means the directory itself cannot be read.
 func (r *Registry) Load(ctx context.Context) (Result, error) {
+	parsed, problems, err := r.scan()
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Problems: problems}
+	r.resolveAll(ctx, parsed, &res)
+	slices.SortFunc(res.Entries, func(a, b Entry) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(res.Problems, func(a, b Problem) int { return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.File, b.File)) })
+	return res, nil
+}
+
+// scan reads the directory and parses each file, without resolving DAGs.
+func (r *Registry) scan() ([]parsedFile, []Problem, error) {
 	dirEntries, err := fileutil.ReadDir(r.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		r.prune(nil)
-		return Result{}, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return Result{}, fmt.Errorf("read publishing directory: %w", err)
+		return nil, nil, fmt.Errorf("read publishing directory: %w", err)
 	}
 
-	var res Result
+	var problems []Problem
 	var parsed []parsedFile
 	seen := map[string]struct{}{}
 	for _, de := range dirEntries {
@@ -147,23 +190,34 @@ func (r *Registry) Load(ctx context.Context) (Result, error) {
 		}
 		path := filepath.Join(r.dir, de.Name())
 		if filepath.Ext(path) != FileExtension {
-			res.Problems = append(res.Problems, Problem{File: path, ID: id, Err: fmt.Errorf("publishing files must end in %s", FileExtension)})
+			problems = append(problems, Problem{File: path, ID: id, Err: fmt.Errorf("publishing files must end in %s", FileExtension)})
 			continue
 		}
 		seen[path] = struct{}{}
 		f, err := r.read(path, id)
 		if err != nil {
-			res.Problems = append(res.Problems, Problem{File: path, ID: id, Err: err})
+			problems = append(problems, Problem{File: path, ID: id, Err: err})
 			continue
 		}
 		parsed = append(parsed, parsedFile{id: id, path: path, fields: f})
 	}
 	r.prune(seen)
+	return parsed, problems, nil
+}
 
-	r.resolveAll(ctx, parsed, &res)
-	slices.SortFunc(res.Entries, func(a, b Entry) int { return cmp.Compare(a.ID, b.ID) })
-	slices.SortFunc(res.Problems, func(a, b Problem) int { return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.File, b.File)) })
-	return res, nil
+func entryOf(pf parsedFile, target *ir.DAG) Entry {
+	f := pf.fields
+	return Entry{
+		ID:          pf.id,
+		File:        pf.path,
+		DAG:         f.DAG,
+		Name:        cmp.Or(f.Name, target.Name),
+		Description: cmp.Or(f.Description, target.Description),
+		Tags:        f.Tags,
+		TextParam:   f.TextParam,
+		Retired:     f.Retired,
+		Target:      target,
+	}
 }
 
 type parsedFile struct {
@@ -263,17 +317,7 @@ func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Resu
 			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: err})
 			continue
 		}
-		res.Entries = append(res.Entries, Entry{
-			ID:          rf.file.id,
-			File:        rf.file.path,
-			DAG:         f.DAG,
-			Name:        cmp.Or(f.Name, rf.target.Name),
-			Description: cmp.Or(f.Description, rf.target.Description),
-			Tags:        f.Tags,
-			TextParam:   f.TextParam,
-			Retired:     f.Retired,
-			Target:      rf.target,
-		})
+		res.Entries = append(res.Entries, entryOf(rf.file, rf.target))
 	}
 }
 

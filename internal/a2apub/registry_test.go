@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func fakeResolver(ctx context.Context, name string) (*ir.DAG, error) {
+func fakeResolver(_ context.Context, name string) (*ir.DAG, error) {
 	switch strings.TrimSuffix(name, ".yaml") {
 	case "incident":
 		return &ir.DAG{Name: "incident", Description: "Diagnose", Location: "/d/incident.yaml", ParamDefs: []ir.ParamDef{{Name: "PROMPT"}}}, nil
@@ -242,4 +242,68 @@ func TestSubdirectoriesAndOversizeFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries)
 	assert.Equal(t, []string{"big"}, problemIDs(res))
+}
+
+func TestGetResolvesOnlyTheRequestedFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: other\n")
+	write(t, dir, "broken.yaml", "dag: nope\n")
+	var calls []string
+	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
+		calls = append(calls, name)
+		return fakeResolver(ctx, name)
+	})
+
+	e, err := reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+	assert.Equal(t, "a", e.ID)
+	assert.Equal(t, []string{"incident"}, calls)
+
+	_, err = reg.Get(t.Context(), "broken")
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Equal(t, []string{"incident", "nope"}, calls)
+}
+
+func TestGetReportsDuplicatePublication(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: incident.yaml\nretired: true\n")
+	write(t, dir, "c.yaml", "dag: other\n")
+	calls := 0
+	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
+		calls++
+		return fakeResolver(ctx, name)
+	})
+
+	for _, id := range []string{"a", "b"} {
+		_, err := reg.Get(t.Context(), id)
+		require.ErrorIs(t, err, ErrInvalid, id)
+		assert.Contains(t, err.Error(), "more than one file")
+	}
+	assert.Zero(t, calls)
+	_, err := reg.Get(t.Context(), "c")
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}
+
+func TestSymlinkTargetEditRefreshesCache(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "store"), 0o750))
+	target := write(t, filepath.Join(dir, "store"), "real.yaml", "dag: incident\n")
+	if err := os.Symlink(target, filepath.Join(dir, "link.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	reg := New(dir, fakeResolver)
+	entries, err := reg.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.False(t, entries[0].Retired)
+
+	require.NoError(t, os.WriteFile(target, []byte("dag: incident\nretired: true\n"), 0o600))
+	old := time.Now().Add(-30 * time.Minute)
+	require.NoError(t, os.Chtimes(target, old, old))
+	entries, err = reg.List(t.Context())
+	require.NoError(t, err)
+	assert.True(t, entries[0].Retired)
 }
