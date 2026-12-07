@@ -450,8 +450,9 @@ token to a server it has not identified through the OS.
   browser.
 - **Session change:** the server keeps a generation counter for the
   desktop user and rejects requests from an older generation with a
-  distinct `401`; the window then shows "Dagu restarted. Reload to
-  continue." and keeps the page.
+  distinct `401`; the window then reloads the page, or, while the page
+  holds unsaved edits, shows "Dagu restarted. Reload to continue." and
+  keeps it.
 - **Policy:** pages may call only the adapter's commands; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links

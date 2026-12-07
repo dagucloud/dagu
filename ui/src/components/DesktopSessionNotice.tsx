@@ -3,8 +3,9 @@
 
 /**
  * App-wide notice shown once the server refuses a request of the
- * generation that a desktop session pinned (Spec 110). The page keeps what
- * it shows until the user reloads it.
+ * generation that a desktop session pinned (Spec 110). The page reloads by
+ * itself unless that would lose unsaved edits; then it keeps what it shows
+ * until the user reloads it.
  *
  * @module components
  */

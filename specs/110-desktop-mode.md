@@ -924,8 +924,11 @@ A page that the Dagu Desktop window loads is in a desktop session.
   selection. Password changes and remote nodes are available in the
   browser.
 - On `401` with code `auth.desktop_session_changed`, the page shows
-  `Dagu restarted. Reload to continue.` with a Reload action, and keeps
-  what it shows until the user reloads.
+  `Dagu restarted. Reload to continue.` with a Reload action, and reloads
+  itself once, unless it holds unsaved edits; then it keeps what it shows
+  until the user reloads. A page whose server-sent event stream fails
+  sends `GET <api>/auth/me` with its pinned value, so an idle page learns
+  of a restart without waiting for its next request.
 - Server-sent events and the terminal go through the transport that the
   app gives the page, not `EventSource` or `WebSocket`.
 - Outside a desktop session, the web UI behaves as before this spec.

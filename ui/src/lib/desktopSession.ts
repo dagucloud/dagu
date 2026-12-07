@@ -10,6 +10,7 @@
  * @module lib/desktopSession
  */
 import { ErrorCode } from '@/api/v1/schema';
+import { hasUnsavedEdits } from './unsavedEdits';
 
 /** The part of EventSource that the page uses. */
 export type EventSourceLike = Pick<
@@ -52,10 +53,13 @@ declare global {
 }
 
 const GENERATION_HEADER = 'Dagu-Desktop-Generation';
-const START_TIMEOUT_MS = 10_000;
+const ME_TIMEOUT_MS = 10_000;
 
+/** The API URL of the session, once it starts. */
+let sessionAPIURL: string | null = null;
 let pinnedGeneration: string | null = null;
 let sessionChanged = false;
+let checkingGeneration = false;
 const sessionChangeListeners = new Set<() => void>();
 
 /** Returns the bridge of a desktop session, or undefined outside one. */
@@ -94,15 +98,46 @@ export function pinDesktopGeneration(response: Response): void {
  * the response arrives or the request fails.
  */
 export async function startDesktopSession(apiURL: string): Promise<void> {
+  sessionAPIURL = apiURL;
   try {
-    pinDesktopGeneration(
-      await fetch(`${apiURL}/auth/me`, {
-        signal: AbortSignal.timeout(START_TIMEOUT_MS),
-      })
-    );
+    pinDesktopGeneration(await fetchMe(apiURL, {}));
   } catch {
     // The page loads the user again, and pins the generation then.
   }
+}
+
+/** Sends `GET <api>/auth/me` with headers. */
+function fetchMe(
+  apiURL: string,
+  headers: Record<string, string>
+): Promise<Response> {
+  return fetch(`${apiURL}/auth/me`, {
+    headers,
+    signal: AbortSignal.timeout(ME_TIMEOUT_MS),
+  });
+}
+
+/**
+ * Asks the server whether the pinned generation still holds; an event
+ * stream of the page calls it when it fails. A stream refused for an older
+ * generation fails like a lost one, so an idle page learns of a restart
+ * here rather than at its next request.
+ */
+function checkGeneration(): void {
+  if (
+    checkingGeneration ||
+    sessionChanged ||
+    sessionAPIURL === null ||
+    pinnedGeneration === null
+  ) {
+    return;
+  }
+  checkingGeneration = true;
+  fetchMe(sessionAPIURL, desktopSessionHeaders())
+    .then(noteDesktopResponse, () => undefined)
+    .finally(() => {
+      checkingGeneration = false;
+    });
 }
 
 /** Returns the headers that every API request of a desktop session carries. */
@@ -114,7 +149,8 @@ export function desktopSessionHeaders(): Record<string, string> {
 
 /**
  * Marks the session changed when response refuses a request of an older
- * generation. It has no effect outside a desktop session.
+ * generation, and then reloads the page unless it holds unsaved edits. It
+ * has no effect outside a desktop session.
  */
 export function noteDesktopResponse(response: Response): void {
   if (
@@ -146,6 +182,11 @@ function markSessionChanged(): void {
   for (const listener of sessionChangeListeners) {
     listener();
   }
+  // The page comes back by itself, unless a reload would lose edits; the
+  // user then reloads once they kept what they need.
+  if (!hasUnsavedEdits()) {
+    window.location.reload();
+  }
 }
 
 /** Reports whether the server refused a request of the pinned generation. */
@@ -165,7 +206,12 @@ export function addDesktopSessionChangeListener(
 export function openEventSource(url: URL): EventSourceLike {
   const bridge = desktopBridge();
   if (bridge) {
-    return bridge.openEventSource(url.toString(), desktopSessionHeaders());
+    const source = bridge.openEventSource(
+      url.toString(),
+      desktopSessionHeaders()
+    );
+    source.addEventListener('error', checkGeneration);
+    return source;
   }
   return new EventSource(url.toString());
 }

@@ -8,6 +8,7 @@ import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { workspaceNameForSelection } from '@/lib/workspace';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -36,6 +37,7 @@ function BaseConfigPage(): React.ReactNode {
   );
   const [globalDirty, setGlobalDirty] = React.useState(false);
   const [workspaceDirty, setWorkspaceDirty] = React.useState(false);
+  useHoldUnsavedEdits(globalDirty || workspaceDirty);
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
