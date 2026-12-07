@@ -318,8 +318,9 @@ func TestProjectBlockedDAGArgument(t *testing.T) {
 	}
 }
 
-// A start from a past run runs the definition saved with that run, so a
-// blocked file does not stop it.
+// A command that acts on a stored run, as a start from a past run or
+// status, reaches the runs of a blocked file by its name or its path, of
+// which it reads only the DAG name.
 func TestProjectBlockedDAGReplay(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
@@ -328,7 +329,11 @@ func TestProjectBlockedDAGReplay(t *testing.T) {
 	require.NoError(t, err)
 	h.block(t, path)
 
-	_, _, err = h.runDagu(t, []*cobra.Command{Start()}, "start", "--from-run-id=saved", "typo")
+	for _, target := range []string{"typo", path} {
+		_, _, err = h.runDagu(t, []*cobra.Command{Start()}, "start", "--from-run-id=saved", target)
+		require.NoError(t, err, target)
+	}
+	_, _, err = h.runDagu(t, []*cobra.Command{Status()}, "status", path)
 	require.NoError(t, err)
 }
 
