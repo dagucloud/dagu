@@ -121,18 +121,28 @@ type AdmittedRun struct {
 // shares while projects are on, for a caller who may see the runs of only
 // some projects.
 type SharedQueues interface {
-	// ListShared returns up to limit items, in queue order from cursor on,
-	// of the runs that wait in the named queue and belong to a project that
-	// visible accepts by ID ("" for the default project). A run that holds
-	// one of the queue's slots is starting and is left out. It also returns
-	// how many runs of the other projects wait in the whole queue, which it
-	// counts without reading their items. The page's cursor names only an
-	// item it returns, and resumes after that item's place in line even
-	// once the item has left the queue.
-	ListShared(ctx context.Context, name, cursor string, limit int, visible func(projectID string) bool) (pagination.CursorResult[QueuedItemData], int, error)
+	// ReadShared reads the line of runs that wait in the named queue, as it
+	// stands now. A run that holds one of the queue's slots is starting and
+	// is left out. visible accepts the IDs of the projects whose runs the
+	// line lists ("" for the default project).
+	ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (SharedLine, error)
 	// ListAdmitted returns the runs that hold the named queue's slots,
 	// oldest first. It writes nothing.
 	ListAdmitted(ctx context.Context, name string) ([]AdmittedRun, error)
+}
+
+// SharedLine is the line of a shared queue as SharedQueues.ReadShared read
+// it.
+type SharedLine interface {
+	// Hidden returns how many runs of the projects the line does not list
+	// wait in the whole queue. It reads no item.
+	Hidden() int
+	// Page returns up to limit items of the line, in queue order from
+	// cursor on. An item that has left the queue since the line was read is
+	// left out. The page's cursor names only an item it returns, and
+	// resumes after that item's place in line even once the item has left
+	// the queue.
+	Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[QueuedItemData], error)
 }
 
 // RetryAdmissionIdentity binds a queue item to one persisted checkpoint and

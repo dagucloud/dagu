@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,4 +146,49 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 			require.NoError(t, err)
 		}
 	}
+}
+
+// countingSharedQueues counts the lines of shared queues that requests read.
+type countingSharedQueues struct {
+	queue.SharedQueues
+	lines atomic.Int32
+}
+
+func (c *countingSharedQueues) ReadShared(ctx context.Context, name string, visible func(string) bool) (queue.SharedLine, error) {
+	c.lines.Add(1)
+	return c.SharedQueues.ReadShared(ctx, name, visible)
+}
+
+// A page that skips many runs of a shared queue reads the queue's line, one
+// listing of its slot holders and one walk of its index, once.
+func TestSharedQueue_ReadsLineOncePerPage(t *testing.T) {
+	t.Parallel()
+	shared := &countingSharedQueues{}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.ProjectsEnabled = true
+			cfg.Core.SkipExamples = true
+			cfg.Queues.Enabled = true
+			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}
+		}),
+		test.WithBeforeServe(func(helper test.Helper) {
+			shared.SharedQueues = file.NewServerStores(helper.Config).QueueStore
+		}),
+		test.WithServerOptions(frontend.WithAPIOption(localapi.WithSharedQueues(shared))),
+	)
+	token := getAdminToken(t, server)
+	writeProjectDAG(t, server, "default", "cleanup")
+	writeProjectSpec(t, server, "default", "cleanup", sharedQueueDAG)
+	const queued = 4
+	for range queued {
+		enqueueProjectRun(t, server, token, "default", "cleanup")
+	}
+
+	// No run is a backfill run, so the page skips every run, one at a time.
+	shared.lines.Store(0)
+	page, _ := queuedPage(t, server, token, "/api/v1/queues/shared/items?limit=1&backfill=only")
+	assert.Empty(t, page.Items)
+	assert.Nil(t, page.NextCursor)
+	assert.Equal(t, 0, valueOf(page.HiddenQueuedCount))
+	assert.Equal(t, int32(1), shared.lines.Load(), "the page skipped %d runs", queued)
 }

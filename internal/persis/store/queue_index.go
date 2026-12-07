@@ -211,57 +211,6 @@ func (idx *queueReadIndex) resolveStart(cursor queueReadCursor) (int, error) {
 	return 0, pagination.ErrInvalidCursor
 }
 
-// resumeAt is resolveStart, except that once the item the cursor names has
-// left the queue, it resumes at the place that item held in line, which its
-// ID gives: its priority, then when it was queued.
-func (idx *queueReadIndex) resumeAt(cursor queueReadCursor) (int, error) {
-	start, err := idx.resolveStart(cursor)
-	if err == nil || !queueItemIDPattern.MatchString(cursor.AfterItemID) {
-		return start, err
-	}
-	entry := queueIndexEntryName(cursor.AfterItemID)
-	if queuePriorityFromItemID(cursor.AfterItemID) == queue.QueuePriorityHigh {
-		return sort.SearchStrings(idx.High, entry), nil
-	}
-	return len(idx.High) + sort.SearchStrings(idx.Low, entry), nil
-}
-
-// sharedIndexPage is a page of a queue that every project shares, as its
-// index alone gives it.
-type sharedIndexPage struct {
-	// ids are the items picked, and last is the offset of the last one.
-	ids  []string
-	last int
-	// more reports that more items to pick follow the page.
-	more bool
-	// hidden counts the items of the other projects in the whole queue.
-	hidden int
-}
-
-// sharedPage picks, from offset start on, up to limit items that visible
-// accepts by their project, and counts the items of the other projects in
-// the whole queue. Items in skip are passed over and not counted.
-func (idx *queueReadIndex) sharedPage(start, limit int, visible func(string) bool, skip map[string]struct{}) sharedIndexPage {
-	var page sharedIndexPage
-	for pos := range idx.total() {
-		id, _ := idx.itemIDAt(pos)
-		if _, ok := skip[id]; ok {
-			continue
-		}
-		switch {
-		case !visible(idx.projectAt(pos)):
-			page.hidden++
-		case pos < start:
-		case len(page.ids) >= limit:
-			page.more = true
-		default:
-			page.ids = append(page.ids, id)
-			page.last = pos
-		}
-	}
-	return page
-}
-
 func (idx *queueReadIndex) slice(start, limit int) []string {
 	if start < 0 {
 		start = 0

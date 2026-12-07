@@ -308,43 +308,66 @@ func runIDs(t *testing.T, items []queue.QueuedItemData) []string {
 	return ids
 }
 
-// A caller who sees some projects pages through a shared queue's waiting
-// runs of those projects in line, and every page counts the same waiting
-// runs of the other projects, without reading their items. The admitted
-// run is starting, so it neither waits nor counts. A page resumes in line
-// after its last run even once that run has left the queue.
-func TestServerQueueListShared(t *testing.T) {
+// A caller who sees some projects reads a shared queue's line and pages
+// through its waiting runs of those projects in line. The line counts the
+// waiting runs of the other projects without reading their items, and a
+// page reads only the items it returns. The admitted run is starting, so it
+// neither waits nor counts. A page resumes in line after its last run even
+// once that run has left the queue.
+func TestServerQueueReadShared(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
 
-	page, hidden, err := f.server.ListShared(ctx, "shared", "", 2, seenOnly)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, 2, line.Hidden(), "c-default and e-other wait in other projects")
+	readByLine := f.col.reset()
+	page, err := line.Page(ctx, "", 2)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a-seen", "d-seen"}, runIDs(t, page.Items))
-	assert.Equal(t, 2, hidden, "c-default and e-other wait in other projects")
 	require.True(t, page.HasMore)
-	for _, id := range f.col.reset() {
+	readByPage := f.col.reset()
+	assert.Len(t, readByPage, 2, "a page reads only the items it returns")
+	for _, id := range append(readByLine, readByPage...) {
 		assert.NotContains(t, id, "-other", "read an item of a project the caller cannot see")
 		assert.NotContains(t, id, "-default", "read an item of a project the caller cannot see")
 	}
 
 	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "d-seen"))
 	require.NoError(t, err)
-	page, hidden, err = f.server.ListShared(ctx, "shared", page.NextCursor, 2, seenOnly)
+	line, err = f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	page, err = line.Page(ctx, page.NextCursor, 2)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"f-seen"}, runIDs(t, page.Items), "the page resumes after the run that left")
-	assert.Equal(t, 2, hidden, "every page counts the whole queue")
+	assert.Equal(t, 2, line.Hidden(), "every line counts the whole queue")
 	assert.False(t, page.HasMore)
 
-	page, hidden, err = f.server.ListShared(ctx, "shared", "", 0, seenOnly)
+	page, err = line.Page(ctx, "", 0)
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
 	assert.True(t, page.HasMore, "a page of no runs tells that some wait")
-	assert.Equal(t, 2, hidden)
+}
+
+// A run that leaves the queue after its line was read is left out of the
+// line's pages, which read the line again.
+func TestServerQueueReadSharedAfterDequeue(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "a-seen"))
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
+	assert.False(t, page.HasMore)
 }
 
 // An index that an older process wrote names no item's project, so the
-// next page reads it again from the items, once.
-func TestServerQueueListSharedRebuildsOlderIndex(t *testing.T) {
+// next read builds it again from the items, once.
+func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
 	data, err := persis.Encode(map[string]any{"version": 1, "revision": 1, "high": []string{}})
@@ -352,8 +375,10 @@ func TestServerQueueListSharedRebuildsOlderIndex(t *testing.T) {
 	now := time.Now()
 	require.NoError(t, f.col.Put(ctx, &persis.Record{ID: "shared/.queue-index", Data: data, CreatedAt: now, UpdatedAt: now}))
 
-	page, hidden, err := f.server.ListShared(ctx, "shared", "", 10, seenOnly)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen"}, runIDs(t, page.Items))
-	assert.Equal(t, 2, hidden)
+	assert.Equal(t, 2, line.Hidden())
 }

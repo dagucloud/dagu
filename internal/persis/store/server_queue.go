@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -174,63 +175,147 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 	return runs, nil
 }
 
-// ListShared implements queue.SharedQueues. It reads the records of the
-// items it returns, and knows every other item from the queue's index.
-func (s *ServerQueueStore) ListShared(
-	ctx context.Context,
-	name, cursor string,
-	limit int,
-	visible func(projectID string) bool,
-) (pagination.CursorResult[queue.QueuedItemData], int, error) {
-	var none pagination.CursorResult[queue.QueuedItemData]
-	decoded, err := decodeQueueCursor(name, cursor)
-	if err != nil {
-		return none, 0, err
-	}
+// ReadShared implements queue.SharedQueues. It lists the queue's admitted
+// runs and walks its index once; the line's pages read only the items they
+// return.
+func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (queue.SharedLine, error) {
 	starting, err := s.startingItems(ctx, name)
 	if err != nil {
-		return none, 0, err
+		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	idx, err := s.loadOrRebuildQueueIndexLocked(ctx, name)
+	line := &sharedLine{store: s, name: name, visible: visible, starting: starting}
+	if err := line.read(ctx, false); err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+// sharedLine is a shared queue's line as ReadShared found it. It holds the
+// index it read, which no change alters: a change decodes a new index.
+type sharedLine struct {
+	store    *ServerQueueStore
+	name     string
+	visible  func(projectID string) bool
+	starting map[string]struct{}
+	index    *queueReadIndex
+	// positions are the index offsets of the visible projects' waiting
+	// items, in line.
+	positions []int32
+	hidden    int
+	// rebuilt reports that the line was read again from a rebuilt index.
+	rebuilt bool
+}
+
+// read reads the line from the queue's index, which rebuild builds again
+// from the queue's items first.
+func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
+	l.store.mu.Lock()
+	defer l.store.mu.Unlock()
+	var idx *queueReadIndex
+	var err error
+	if rebuild {
+		idx, err = l.store.rebuildQueueIndexLocked(ctx, l.name)
+	} else {
+		idx, err = l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
+	}
 	if err != nil {
-		return none, 0, err
+		return err
 	}
-	for attempt := range 2 {
-		start, err := idx.resumeAt(decoded)
-		if err != nil {
-			return none, 0, err
-		}
-		page := idx.sharedPage(start, limit, visible, starting)
-		items, missing, err := s.queueItemsByID(ctx, name, page.ids)
-		if err != nil {
-			return none, 0, err
-		}
-		if missing && attempt == 0 {
-			if idx, err = s.rebuildQueueIndexLocked(ctx, name); err != nil {
-				return none, 0, err
-			}
+	l.index, l.positions, l.hidden = idx, nil, 0
+	for pos := range idx.total() {
+		id, _ := idx.itemIDAt(pos)
+		if _, ok := l.starting[id]; ok {
 			continue
 		}
-		// The index names each item's project; an item that a stale index
-		// names wrongly is left out rather than shown to another project.
-		items = slices.DeleteFunc(items, func(item queue.QueuedItemData) bool {
-			p, ok := item.(queue.ProjectItem)
-			return !ok || !visible(p.ProjectID())
-		})
-		result := pagination.CursorResult[queue.QueuedItemData]{Items: items, HasMore: page.more}
-		switch {
-		case !page.more:
-		case len(page.ids) > 0:
-			result.NextCursor = encodeQueueCursor(name, page.last+1, page.ids[len(page.ids)-1])
-		default:
-			// A page of no items resumes where it started.
-			result.NextCursor = cursor
+		if !l.visible(idx.projectAt(pos)) {
+			l.hidden++
+			continue
 		}
-		return result, page.hidden, nil
+		l.positions = append(l.positions, int32(pos))
 	}
-	return none, 0, nil
+	return nil
+}
+
+func (l *sharedLine) Hidden() int { return l.hidden }
+
+func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
+	var none pagination.CursorResult[queue.QueuedItemData]
+	decoded, err := decodeQueueCursor(l.name, cursor)
+	if err != nil {
+		return none, err
+	}
+	start, err := l.resume(decoded)
+	if err != nil {
+		return none, err
+	}
+	end := min(start+max(limit, 0), len(l.positions))
+	ids := make([]string, 0, end-start)
+	for _, pos := range l.positions[start:end] {
+		id, _ := l.index.itemIDAt(int(pos))
+		ids = append(ids, id)
+	}
+	items, missing, err := l.store.queueItemsByID(ctx, l.name, ids)
+	if err != nil {
+		return none, err
+	}
+	// An item the index names without its record has left the queue, or
+	// the index is stale: the line is read once more from a rebuilt index.
+	if missing && !l.rebuilt {
+		l.rebuilt = true
+		if err := l.read(ctx, true); err != nil {
+			return none, err
+		}
+		return l.Page(ctx, cursor, limit)
+	}
+	// The index names each item's project; an item that a stale index
+	// names wrongly is left out rather than shown to another project.
+	items = slices.DeleteFunc(items, func(item queue.QueuedItemData) bool {
+		p, ok := item.(queue.ProjectItem)
+		return !ok || !l.visible(p.ProjectID())
+	})
+	result := pagination.CursorResult[queue.QueuedItemData]{Items: items, HasMore: end < len(l.positions)}
+	switch {
+	case !result.HasMore:
+	case end > start:
+		result.NextCursor = encodeQueueCursor(l.name, end, ids[len(ids)-1])
+	default:
+		// A page of no items resumes where it started.
+		result.NextCursor = cursor
+	}
+	return result, nil
+}
+
+// resume returns the first of the line's positions after the item the
+// cursor names. Once that item has left the queue, the place it held in
+// line, which its ID gives, tells where to resume. The cursor's offset is
+// where the line it came from resumed, which is checked first.
+func (l *sharedLine) resume(cursor queueReadCursor) (int, error) {
+	if cursor.Offset < 0 {
+		return 0, pagination.ErrInvalidCursor
+	}
+	if cursor.AfterItemID == "" {
+		if cursor.Offset != 0 {
+			return 0, pagination.ErrInvalidCursor
+		}
+		return 0, nil
+	}
+	if !queueItemIDPattern.MatchString(cursor.AfterItemID) {
+		return 0, pagination.ErrInvalidCursor
+	}
+	if n := cursor.Offset; n > 0 && n <= len(l.positions) {
+		if id, _ := l.index.itemIDAt(int(l.positions[n-1])); id == cursor.AfterItemID {
+			return n, nil
+		}
+	}
+	afterHigh := queuePriorityFromItemID(cursor.AfterItemID) == queue.QueuePriorityHigh
+	afterEntry := queueIndexEntryName(cursor.AfterItemID)
+	return sort.Search(len(l.positions), func(i int) bool {
+		pos := int(l.positions[i])
+		if pos < len(l.index.High) {
+			return afterHigh && l.index.High[pos] > afterEntry
+		}
+		return afterHigh || l.index.Low[pos-len(l.index.High)] > afterEntry
+	}), nil
 }
 
 // startingItems returns the IDs of the items in the named queue whose runs
@@ -661,7 +746,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 }
 
 // QueueList lists the project's own queues with an item. It leaves out the
-// shared queues, whose runs of every project ListShared reads, and reads
+// shared queues, whose runs of every project ReadShared reads, and reads
 // none of their items.
 func (v *projectQueues) QueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)

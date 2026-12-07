@@ -171,8 +171,6 @@ type queuedReader interface {
 	list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error)
 	// summary returns the summary of ref, the run that item queues.
 	summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error)
-	// batch is the most items one list call should return.
-	batch() int
 }
 
 // queuedReaderFor returns the reader of the queue called name: a shared
@@ -199,27 +197,34 @@ func (o ownQueued) summary(ctx context.Context, _ queue.QueuedItemData, ref ir.D
 	return o.a.fetchDAGRunSummary(ctx, ref)
 }
 
-func (ownQueued) batch() int { return queueCursorScanBatch }
-
 // sharedQueued reads a shared queue's waiting runs of the projects the
-// caller can see.
+// caller can see. It reads the queue's line once, on first use, and pages
+// through that read.
 type sharedQueued struct {
 	a    *API
 	view *sharedQueueView
 	name string
-	// hidden is how many runs of the other projects wait, as the last list
-	// counted them, and listed reports that one did.
-	hidden int
-	listed bool
+	line queue.SharedLine
+}
+
+// read returns the queue's line, which it reads on first use.
+func (s *sharedQueued) read(ctx context.Context) (queue.SharedLine, error) {
+	if s.line == nil {
+		line, err := s.view.store.ReadShared(ctx, s.name, s.view.visible)
+		if err != nil {
+			return nil, err
+		}
+		s.line = line
+	}
+	return s.line, nil
 }
 
 func (s *sharedQueued) list(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
-	page, hidden, err := s.view.store.ListShared(ctx, s.name, cursor, limit, s.view.visible)
+	line, err := s.read(ctx)
 	if err != nil {
-		return page, err
+		return pagination.CursorResult[queue.QueuedItemData]{}, err
 	}
-	s.hidden, s.listed = hidden, true
-	return page, nil
+	return line.Page(ctx, cursor, limit)
 }
 
 func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error) {
@@ -243,20 +248,14 @@ func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, r
 	return summary, nil
 }
 
-// batch reads as many items as a request scans in one call: a call reads
-// only the items it returns, but each lists the runs that hold the queue's
-// slots, and walks the queue's index.
-func (*sharedQueued) batch() int { return queueItemsScanCap }
-
 // hiddenCount returns how many runs of the projects the caller cannot see
 // wait in the whole queue.
 func (s *sharedQueued) hiddenCount(ctx context.Context) (int, error) {
-	if !s.listed {
-		if _, err := s.list(ctx, "", 0); err != nil {
-			return 0, err
-		}
+	line, err := s.read(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return s.hidden, nil
+	return line.Hidden(), nil
 }
 
 // countQueued counts the waiting runs of the queue called name, and, for a

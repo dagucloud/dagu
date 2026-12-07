@@ -525,7 +525,7 @@ func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, read
 	}
 	scanned := 0
 	for len(items) < limit && scanned < scanCap {
-		batchSize := min(max(limit-len(items), 1), reader.batch(), scanCap-scanned)
+		batchSize := min(max(limit-len(items), 1), queueCursorScanBatch, scanCap-scanned)
 		page, err := reader.list(ctx, currentCursor, batchSize)
 		if err != nil {
 			return nil, "", err
@@ -628,7 +628,7 @@ func (a *API) countVisibleQueuedItems(ctx context.Context, reader queuedReader, 
 	cursor := ""
 	for {
 		// Load only the entries this queue and the request may still scan.
-		limit := budget.limit(min(reader.batch(), scan.perQueue-scanned))
+		limit := budget.limit(min(queueCursorScanBatch, scan.perQueue-scanned))
 		page, err := reader.list(ctx, cursor, limit)
 		if err != nil {
 			return visibleQueued{}, err
