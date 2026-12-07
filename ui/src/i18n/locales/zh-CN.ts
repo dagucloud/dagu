@@ -2716,7 +2716,7 @@ export const baseChinese = {
   'Disconnect this server': '断开此服务器',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     '此服务器将无法使用付费功能，其在 Dagu Console 中的名额将释放给其他服务器。现有 API 密钥仍然有效。',
-  'Could not start connecting to Dagu Console.': '无法开始连接 Dagu Console。',
+  'Could not start connecting to Dagu Cloud.': '无法开始连接 Dagu Cloud。',
   'Could not cancel the request. Try again.': '无法取消请求，请重试。',
   'Expires in {time}': '{time} 后过期',
   'Waiting for approval': '等待批准',
@@ -2772,13 +2772,15 @@ export const baseChinese = {
   'Get an email when a workflow fails or this server stops reporting. Free for one server.':
     '工作流失败或此服务器停止报告时发送邮件通知。一台服务器免费。',
   'Remote MCP through Dagu Cloud': '通过 Dagu Cloud 的远程 MCP',
+  'Remote MCP': '远程 MCP',
+  'Remote MCP role': '远程 MCP 角色',
+  'Off: MCP calls are refused': '关闭：拒绝 MCP 调用',
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP 客户端通过 OAuth 连接 Dagu Cloud。Dagu Cloud 经由此服务器发起的出站连接中转调用，因此无需公网 IP 或开放端口。',
-  'Start the 14-day free trial': '开始 14 天免费试用',
-  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    '远程 MCP 需要此试用。无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
-  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    '无需绑定银行卡。包括远程 MCP、SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '远程 MCP 需要此试用。为期 14 天，无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '为期 14 天，无需绑定银行卡。包括远程 MCP、SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   'Dagu version, OS, uptime, and service status':
     'Dagu 版本、操作系统、运行时长和服务状态',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2812,15 +2814,15 @@ export const baseChinese = {
   'Run history paused until {time}': '运行历史已暂停记录，直到 {time}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    '此服务器的许可证、Dagu Console 连接、监控和远程访问。',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    '此服务器的许可证、Dagu Cloud 连接、监控和远程 MCP。',
   'Connected to {workspace}.': '已连接到 {workspace}。',
-  'Connected to Dagu Console.': '已连接到 Dagu Console。',
+  'Connected to Dagu Cloud.': '已连接到 Dagu Cloud。',
   'License activated.': '许可证已激活。',
   Disconnected: '已断开连接',
   'Not connected': '未连接',
   'Copy license ID': '复制许可证 ID',
-  'Could not connect to Dagu Console': '无法连接到 Dagu Console',
+  'Could not connect to Dagu Cloud': '无法连接到 Dagu Cloud',
   'Danger zone': '危险操作',
   'Use a license key': '使用许可证密钥',
   'Use a different license key': '使用其他许可证密钥',
@@ -3012,8 +3014,8 @@ export const baseChinese = {
     '用 YAML 定义步骤，每个步骤运行一条命令。',
   'A schedule runs a workflow while no one is watching.':
     '计划会在无人值守时运行工作流。',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    '在工作流失败或此服务器停止时通过 Dagu Console 收到邮件，或将失败发送到通知频道。',
+  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
+    '在工作流失败或此服务器停止报告时通过 Dagu Console 收到邮件，或将失败发送到通知频道。',
   'Send failures to Slack, email, or a webhook.':
     '将失败发送到 Slack、邮件或 Webhook。',
   'Open the retry example': '打开重试示例',
@@ -3024,32 +3026,22 @@ export const baseChinese = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
   'Open Connections': '打开连接',
-  'Connect an AI app': '连接 AI 应用',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    '让 Claude、ChatGPT 或编码智能体通过 MCP 在此运行和编辑工作流。',
-  'Use from Claude or ChatGPT': '在 Claude 或 ChatGPT 中使用',
-  'Set up a coding agent': '设置编码智能体',
-  'Could not change remote access.': '无法更改远程访问。',
-  'Remote access': '远程访问',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    '通过 Dagu Cloud MCP 端点提供此服务器的 MCP 工具。服务器主动连接 Dagu Cloud，不开放入站端口。',
-  'MCP calls are refused.': 'MCP 调用会被拒绝。',
-  'MCP calls read DAGs, runs, and logs.': 'MCP 调用可读取 DAG、运行和日志。',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP 调用可读取 DAG、运行和日志，并可启动、重试和停止运行。',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP 调用还可更改 DAG 定义，因此可以在此机器上运行任意命令。',
-  'Remote access status unavailable': '远程访问状态不可用',
+  'Connect an MCP client': '连接 MCP 客户端',
+  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
+    '让 Claude Code 或 ChatGPT 等 MCP 客户端在此运行和编辑工作流。',
+  'Local MCP with an API key': '使用 API 密钥的本地 MCP',
+  'Could not change remote MCP.': '无法更改远程 MCP。',
+  'Remote MCP status unavailable': '无法获取远程 MCP 状态',
   Access: '访问',
   Approvals: '审批',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”访问权限。',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”角色。',
   On: '开启',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 和 cloud.remote_approvals 设置了这些选项。请在配置中更改并重启 Dagu。',
   Connected: '已连接',
   'Connecting…': '正在连接…',
-  'Agent activity': '智能体活动',
+  'Recent MCP calls': '最近的 MCP 调用',
   'No calls from Dagu Cloud yet.': '尚无来自 Dagu Cloud 的调用。',
   'MCP URL': 'MCP URL',
   'Copy MCP URL': '复制 MCP URL',
@@ -3073,22 +3065,22 @@ export const baseChinese = {
     '试用期内包含此功能，截至 {date}。选择套餐以继续使用 MCP 客户端。',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     '在 Claude、ChatGPT 和其他 MCP 客户端中使用此服务器',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    '已包含在您的试用中。开启远程访问，然后将 MCP URL 添加到您的客户端。',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    '已包含在您的套餐中。开启远程访问，然后将 MCP URL 添加到您的客户端。',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    '需要付费套餐或试用。14 天试用免费，无需银行卡。',
-  'Turn on remote access, then add the MCP URL to your client.':
-    '开启远程访问，然后将 MCP URL 添加到您的客户端。',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    '已包含在您的试用中。开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    '已包含在您的计划中。开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    '需要付费计划或试用。14 天免费试用无需绑定银行卡。',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    '开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
   'MCP calls need a paid plan or a trial': 'MCP 调用需要付费套餐或试用',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    '在此服务器的工作区拥有付费套餐或试用之前，Dagu Cloud 会拒绝对它的调用。14 天试用免费，无需银行卡。',
-  'Choose remote access': '选择远程访问',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    '在工作区拥有付费计划或试用之前，Dagu Cloud 会拒绝对此服务器的调用。14 天免费试用无需绑定银行卡。',
+  'Choose the remote MCP role': '选择远程 MCP 角色',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud 用户在此服务器上获得的最高角色。Dagu Cloud 可以授予更低的角色，但绝不会更高。',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程访问会断开连接并终止正在进行的调用。',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程 MCP 会断开连接并终止正在进行的调用。',
   'Workspaces are removed in v3.0': '工作区将在 v3.0 中移除',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     '这些工作区设置将不再生效，仅限于部分工作区的用户和 API 密钥将变为查看者。',

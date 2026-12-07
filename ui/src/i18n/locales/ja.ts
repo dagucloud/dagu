@@ -2820,8 +2820,8 @@ export const baseJapanese = {
   'Disconnect this server': 'このサーバーの接続を解除',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'このサーバーでは有料機能が使えなくなり、Dagu Console の枠は他のサーバー用に空きます。既存の API キーは引き続き有効です。',
-  'Could not start connecting to Dagu Console.':
-    'Dagu Console への接続を開始できませんでした。',
+  'Could not start connecting to Dagu Cloud.':
+    'Dagu Cloud への接続を開始できませんでした。',
   'Could not cancel the request. Try again.':
     'リクエストを取り消せませんでした。もう一度お試しください。',
   'Expires in {time}': '残り {time}',
@@ -2880,13 +2880,15 @@ export const baseJapanese = {
   'Get an email when a workflow fails or this server stops reporting. Free for one server.':
     'ワークフローが失敗したときや、このサーバーからの報告が途絶えたときにメールで通知します。1 台まで無料です。',
   'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
+  'Remote MCP': 'リモート MCP',
+  'Remote MCP role': 'リモート MCP のロール',
+  'Off: MCP calls are refused': 'オフ: MCP 呼び出しを拒否',
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
-  'Start the 14-day free trial': '14 日間の無料トライアルを開始',
-  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    'リモート MCP に必要です。カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
-  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    'カード登録不要。リモート MCP、SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視を含みます。',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'リモート MCP に必要です。14 日間、カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 日間、カード登録不要。リモート MCP、SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視を含みます。',
   'Dagu version, OS, uptime, and service status':
     'Dagu のバージョン、OS、稼働時間、サービスの状態',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2922,15 +2924,15 @@ export const baseJapanese = {
   'Run history paused until {time}': '実行履歴の保存は {time} まで停止中です',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'このサーバーのライセンス、Dagu Console との接続、監視、リモートアクセス。',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'このサーバーのライセンス、Dagu Cloud との接続、監視、リモート MCP。',
   'Connected to {workspace}.': '{workspace} に接続しました。',
-  'Connected to Dagu Console.': 'Dagu Console に接続しました。',
+  'Connected to Dagu Cloud.': 'Dagu Cloud に接続しました。',
   'License activated.': 'ライセンスを有効化しました。',
   Disconnected: '接続を解除しました',
   'Not connected': '未接続',
   'Copy license ID': 'ライセンス ID をコピー',
-  'Could not connect to Dagu Console': 'Dagu Console に接続できませんでした',
+  'Could not connect to Dagu Cloud': 'Dagu Cloud に接続できませんでした',
   'Danger zone': '危険な操作',
   'Use a license key': 'ライセンスキーを使用',
   'Use a different license key': '別のライセンスキーを使用',
@@ -3130,8 +3132,8 @@ export const baseJapanese = {
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
   'A schedule runs a workflow while no one is watching.':
     'スケジュールを設定すると、誰も見ていなくてもワークフローが実行されます。',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'ワークフローが失敗したときやこのサーバーが停止したときに Dagu Console からメールを受け取るか、失敗を通知チャネルに送信します。',
+  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
+    'ワークフローが失敗したときやこのサーバーからの報告が途絶えたときに Dagu Console からメールを受け取るか、失敗を通知チャネルに送信します。',
   'Send failures to Slack, email, or a webhook.':
     '失敗を Slack、メール、Webhook に送信します。',
   'Open the retry example': '再試行の例を開く',
@@ -3142,33 +3144,22 @@ export const baseJapanese = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
-  'Connect an AI app': 'AI アプリを接続',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Claude、ChatGPT、コーディングエージェントが MCP 経由でここのワークフローを実行・編集できるようにします。',
-  'Use from Claude or ChatGPT': 'Claude や ChatGPT から使う',
-  'Set up a coding agent': 'コーディングエージェントを設定',
-  'Could not change remote access.': 'リモートアクセスを変更できませんでした。',
-  'Remote access': 'リモートアクセス',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'このサーバーの MCP ツールを Dagu Cloud の MCP エンドポイント経由で提供します。サーバーから Dagu Cloud へ接続するため、受信ポートは開きません。',
-  'MCP calls are refused.': 'MCP 呼び出しは拒否されます。',
-  'MCP calls read DAGs, runs, and logs.':
-    'MCP 呼び出しは DAG、実行、ログを読み取れます。',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP 呼び出しは DAG、実行、ログを読み取り、実行の開始、再試行、停止ができます。',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP 呼び出しは DAG 定義も変更できるため、このマシンで任意のコマンドを実行できます。',
-  'Remote access status unavailable': 'リモートアクセスの状態を取得できません',
+  'Connect an MCP client': 'MCP クライアントを接続する',
+  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
+    'Claude Code や ChatGPT などの MCP クライアントから、ここでワークフローを実行・編集できるようにします。',
+  'Local MCP with an API key': 'API キーでローカル MCP',
+  'Could not change remote MCP.': 'リモート MCP を変更できませんでした。',
+  'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',
   Access: 'アクセス',
   Approvals: '承認',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のアクセスが必要です。',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のロールが必要です。',
   On: 'オン',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'サーバー設定の cloud.remote_access と cloud.remote_approvals がこれらを指定しています。設定を変更して Dagu を再起動してください。',
   Connected: '接続済み',
   'Connecting…': '接続中…',
-  'Agent activity': 'エージェントのアクティビティ',
+  'Recent MCP calls': '最近の MCP 呼び出し',
   'No calls from Dagu Cloud yet.':
     'Dagu Cloud からの呼び出しはまだありません。',
   'MCP URL': 'MCP URL',
@@ -3193,23 +3184,23 @@ export const baseJapanese = {
     'トライアルに {date} まで含まれています。MCP クライアントを使い続けるにはプランを選んでください。',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Claude、ChatGPT などの MCP クライアントからこのサーバーを使う',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'トライアルに含まれています。リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'プランに含まれています。リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    '有料プランまたはトライアルが必要です。14 日間のトライアルは無料で、カードは不要です。',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'トライアルに含まれています。リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'プランに含まれています。リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    '有料プランまたはトライアルが必要です。14 日間の無料トライアルはカード登録不要です。',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
   'MCP calls need a paid plan or a trial':
     'MCP の呼び出しには有料プランまたはトライアルが必要です',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'ワークスペースに有料プランかトライアルがあるまで、Dagu Cloud はこのサーバーへの呼び出しを拒否します。14 日間のトライアルは無料で、カードは不要です。',
-  'Choose remote access': 'リモートアクセスを選択',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'ワークスペースに有料プランかトライアルが付くまで、Dagu Cloud はこのサーバーへの呼び出しを拒否します。14 日間の無料トライアルはカード登録不要です。',
+  'Choose the remote MCP role': 'リモート MCP のロールを選択',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモートアクセスをオフにすると接続が閉じ、実行中の呼び出しは終了します。',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
   'Workspaces are removed in v3.0': 'ワークスペースは v3.0 で削除されます',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',

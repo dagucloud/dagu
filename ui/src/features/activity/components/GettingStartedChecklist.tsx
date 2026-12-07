@@ -19,7 +19,7 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   schedule: 'Put a workflow on a schedule',
   alert: 'Get alerted when something fails',
   account: 'Connect an account',
-  ai: 'Connect an AI app',
+  ai: 'Connect an MCP client',
 };
 
 function stepDetail(step: GettingStartedStep): string {
@@ -34,12 +34,12 @@ function stepDetail(step: GettingStartedStep): string {
       return 'A schedule runs a workflow while no one is watching.';
     case 'alert':
       return step.canConnect
-        ? 'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.'
+        ? 'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.'
         : 'Send failures to Slack, email, or a webhook.';
     case 'account':
       return 'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.';
     case 'ai':
-      return 'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.';
+      return 'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.';
   }
 }
 
@@ -70,7 +70,9 @@ function StepActions({ step }: { step: GettingStartedStep }) {
         <>
           {step.canConnect && (
             <Button asChild variant="outline">
-              <Link to="/settings#monitoring">{ts('Connect for free')}</Link>
+              <Link to="/settings#monitoring">
+                {ts('Connect to Dagu Cloud')}
+              </Link>
             </Button>
           )}
           {step.canAddChannel && (
@@ -96,13 +98,13 @@ function StepActions({ step }: { step: GettingStartedStep }) {
           {step.canUseCloud && (
             <Button asChild variant="outline">
               <Link to="/settings#remote-access">
-                {ts('Use from Claude or ChatGPT')}
+                {ts('Remote MCP through Dagu Cloud')}
               </Link>
             </Button>
           )}
           {step.canCreateKey && (
             <Button asChild variant="outline">
-              <Link to="/api-keys">{ts('Set up a coding agent')}</Link>
+              <Link to="/api-keys">{ts('Local MCP with an API key')}</Link>
             </Button>
           )}
         </>

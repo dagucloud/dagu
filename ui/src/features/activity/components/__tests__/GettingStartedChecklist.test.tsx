@@ -82,17 +82,17 @@ describe('GettingStartedChecklist', () => {
     );
     const alert = within(stepItem('Get alerted when something fails'));
     expect(
-      alert.getByRole('link', { name: 'Connect for free' })
+      alert.getByRole('link', { name: 'Connect to Dagu Cloud' })
     ).toHaveAttribute('href', '/settings#monitoring');
     expect(
       alert.getByRole('link', { name: 'Add a notification channel' })
     ).toHaveAttribute('href', '/notification-channels');
-    const ai = within(stepItem('Connect an AI app'));
+    const ai = within(stepItem('Connect an MCP client'));
     expect(
-      ai.getByRole('link', { name: 'Use from Claude or ChatGPT' })
+      ai.getByRole('link', { name: 'Remote MCP through Dagu Cloud' })
     ).toHaveAttribute('href', '/settings#remote-access');
     expect(
-      ai.getByRole('link', { name: 'Set up a coding agent' })
+      ai.getByRole('link', { name: 'Local MCP with an API key' })
     ).toHaveAttribute('href', '/api-keys');
   });
 
@@ -122,7 +122,7 @@ describe('GettingStartedChecklist', () => {
     ]);
 
     expect(
-      screen.queryByRole('link', { name: 'Connect for free' })
+      screen.queryByRole('link', { name: 'Connect to Dagu Cloud' })
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: 'Add a notification channel' })

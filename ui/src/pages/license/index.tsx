@@ -140,7 +140,7 @@ export default function LicenseSection({
           next && hasLicense(next)
             ? next.workspace
               ? ts('Connected to {workspace}.', { workspace: next.workspace })
-              : ts('Connected to Dagu Console.')
+              : ts('Connected to Dagu Cloud.')
             : ts('License status updated.'),
       });
       if (!next?.serverId) return;
@@ -311,7 +311,7 @@ export default function LicenseSection({
             </h2>
             <p className="text-sm text-muted-foreground">
               {ts(
-                'License, Dagu Console connection, monitoring, and remote access for this server.'
+                'License, Dagu Cloud connection, monitoring, and remote MCP for this server.'
               )}
             </p>
           </div>

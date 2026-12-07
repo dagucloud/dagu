@@ -728,9 +728,7 @@ describe('LicensePage', () => {
 
       approved = true;
       await passTime(2000);
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Team plan');
       expect(row('Status')).toHaveTextContent('Active');
     });
@@ -767,7 +765,7 @@ describe('LicensePage', () => {
       );
       expect(
         within(offer()).getByRole('checkbox', {
-          name: 'Start the 14-day free trial',
+          name: 'Start free trial',
         })
       ).toBeChecked();
       expect(
@@ -817,6 +815,9 @@ describe('LicensePage', () => {
           name: 'Remote MCP through Dagu Cloud',
         })
       ).not.toBeInTheDocument();
+      expect(
+        within(offer()).getByRole('checkbox', { name: 'Start free trial' })
+      ).toBeDisabled();
     });
 
     // After approval, the server checks in with Dagu Console and can report.
@@ -936,7 +937,7 @@ describe('LicensePage', () => {
 
       expect(
         within(offer()).getByRole('checkbox', {
-          name: 'Start the 14-day free trial',
+          name: 'Start free trial',
         })
       ).toBeChecked();
       await userEvent.click(connectButton());
@@ -958,7 +959,7 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: 'Start the 14-day free trial',
+          name: 'Start free trial',
         })
       );
       await userEvent.click(
@@ -977,7 +978,7 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
       const trial = within(offer()).getByRole('checkbox', {
-        name: 'Start the 14-day free trial',
+        name: 'Start free trial',
       });
       const mcp = within(offer()).getByRole('checkbox', {
         name: 'Remote MCP through Dagu Cloud',
@@ -1017,7 +1018,7 @@ describe('LicensePage', () => {
       ).toBeChecked();
       expect(
         within(offer()).getByRole('checkbox', {
-          name: 'Start the 14-day free trial',
+          name: 'Start free trial',
         })
       ).toBeChecked();
       expect(
@@ -1070,9 +1071,7 @@ describe('LicensePage', () => {
         body: { report: 'health' },
       });
       await passTime(2000);
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(
         await within(await findMonitoringCard()).findByText('Health only')
       ).toBeVisible();
@@ -1134,9 +1133,7 @@ describe('LicensePage', () => {
       await approve();
       await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(await screen.findByText('Set in configuration')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -1195,7 +1192,7 @@ describe('LicensePage', () => {
 
       await userEvent.click(connectButton());
       const callout = await screen.findByRole('alert');
-      expect(callout).toHaveTextContent('Could not connect to Dagu Console');
+      expect(callout).toHaveTextContent('Could not connect to Dagu Cloud');
       expect(
         screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
@@ -1242,7 +1239,7 @@ describe('LicensePage', () => {
       await passTime(2000);
       const callout = await screen.findByRole('alert');
       expect(callout).toHaveTextContent(
-        'Could not connect to Dagu Console' + 'The request expired.'
+        'Could not connect to Dagu Cloud' + 'The request expired.'
       );
       expect(
         within(callout).getByRole('button', { name: 'Try again' })
@@ -1700,20 +1697,20 @@ describe('LicensePage', () => {
     }
 
     function findRemoteAccessCard() {
-      return screen.findByRole('region', { name: 'Remote access' });
+      return screen.findByRole('region', { name: 'Remote MCP' });
     }
 
     it('turns remote access on with the chosen role', async () => {
       const { put } = serveRemoteAccess(remoteOff);
       const card = await findRemoteAccessCard();
-      await within(card).findByText('Off');
+      await within(card).findByText('Off: MCP calls are refused');
       expect(within(card).queryByText('Connection')).not.toBeInTheDocument();
 
       await userEvent.click(
         within(card).getByRole('button', { name: 'Turn on' })
       );
       const dialog = await screen.findByRole('dialog', {
-        name: 'Choose remote access',
+        name: 'Choose the remote MCP role',
       });
       expect(
         within(dialog).getByRole('radio', {
@@ -1731,7 +1728,9 @@ describe('LicensePage', () => {
         params: { query: { remoteNode: 'local' } },
         body: { level: 'operator' },
       });
-      expect(await within(card).findByText('Operator')).toBeVisible();
+      expect(
+        await within(card).findByText('Operator: also run DAGs')
+      ).toBeVisible();
       expect(within(card).getByText('Connecting…')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -1962,7 +1961,7 @@ describe('LicensePage', () => {
         connected: true,
       });
       const card = await findRemoteAccessCard();
-      await within(card).findByText('Viewer');
+      await within(card).findByText('Viewer: read DAGs, runs, and logs');
       expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull();
       expect(within(card).queryByRole('switch')).toBeNull();
       expect(card).toHaveTextContent(
@@ -2055,7 +2054,7 @@ describe('LicensePage', () => {
       );
       expect(
         screen.getByRole('checkbox', {
-          name: 'Start the 14-day free trial',
+          name: 'Start free trial',
         })
       ).toBeChecked();
       expect(

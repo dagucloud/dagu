@@ -19,7 +19,7 @@ import type { LicenseMonitoring } from '@/hooks/useLicenseMonitoring';
 import type { LicenseRemoteAccess } from '@/hooks/useLicenseRemoteAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { monitoringLevelLabels, remoteAccessLevelLabels } from '@/lib/license';
+import { monitoringLevelLabels, remoteMCPRoleLabels } from '@/lib/license';
 import { LicenseCallout } from './LicenseAlerts';
 import {
   DEFAULT_REMOTE_ACCESS_LEVEL,
@@ -155,7 +155,7 @@ export function ConnectSection({
     return (
       <LicenseCallout
         tone="error"
-        title={ts('Could not connect to Dagu Console')}
+        title={ts('Could not connect to Dagu Cloud')}
         action={
           <Button
             size="sm"
@@ -210,10 +210,8 @@ export function ConnectSection({
         {accessConfigured ? (
           <div className="space-y-1">
             <p className="flex flex-wrap gap-x-2 text-sm">
-              <span className="text-muted-foreground">
-                {ts('Remote access')}
-              </span>
-              <span>{ts(remoteAccessLevelLabels[accessConfigured])}</span>
+              <span className="text-muted-foreground">{ts('Remote MCP')}</span>
+              <span>{ts(remoteMCPRoleLabels[accessConfigured])}</span>
             </p>
             <p className="text-xs text-muted-foreground">
               {ts(
@@ -246,11 +244,11 @@ export function ConnectSection({
           checked={startsTrial}
           disabled={disabled || starting || trialRequired}
           onChange={setTrial}
-          label={ts('Start the 14-day free trial')}
+          label={ts('Start free trial')}
           note={ts(
             trialRequired
-              ? 'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
-              : 'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+              ? 'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+              : '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
           )}
         />
         <div className="flex justify-end">

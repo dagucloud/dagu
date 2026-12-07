@@ -93,10 +93,10 @@ test('guides a fresh install through its first steps', async ({
     checklist.getByRole('link', { name: 'Open the retry example' })
   ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
   await expect(
-    checklist.getByRole('link', { name: 'Connect for free' })
+    checklist.getByRole('link', { name: 'Connect to Dagu Cloud' })
   ).toHaveAttribute('href', '/settings#monitoring');
   await expect(
-    checklist.getByRole('link', { name: 'Use from Claude or ChatGPT' })
+    checklist.getByRole('link', { name: 'Remote MCP through Dagu Cloud' })
   ).toHaveAttribute('href', '/settings#remote-access');
   await page.screenshot({
     path: testInfo.outputPath('getting-started-desktop.png'),

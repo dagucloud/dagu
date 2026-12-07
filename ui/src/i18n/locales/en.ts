@@ -2790,8 +2790,8 @@ export const baseEnglish = {
   'Disconnect this server': 'Disconnect this server',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.',
-  'Could not start connecting to Dagu Console.':
-    'Could not start connecting to Dagu Console.',
+  'Could not start connecting to Dagu Cloud.':
+    'Could not start connecting to Dagu Cloud.',
   'Could not cancel the request. Try again.':
     'Could not cancel the request. Try again.',
   'Expires in {time}': 'Expires in {time}',
@@ -2850,13 +2850,15 @@ export const baseEnglish = {
   'Get an email when a workflow fails or this server stops reporting. Free for one server.':
     'Get an email when a workflow fails or this server stops reporting. Free for one server.',
   'Remote MCP through Dagu Cloud': 'Remote MCP through Dagu Cloud',
+  'Remote MCP': 'Remote MCP',
+  'Remote MCP role': 'Remote MCP role',
+  'Off: MCP calls are refused': 'Off: MCP calls are refused',
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
-  'Start the 14-day free trial': 'Start the 14-day free trial',
-  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
-  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
-    'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   'Dagu version, OS, uptime, and service status':
     'Dagu version, OS, uptime, and service status',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2892,15 +2894,15 @@ export const baseEnglish = {
   'Run history paused until {time}': 'Run history paused until {time}',
   '{level}, last report {time}': '{level}, last report {time}',
   Server: 'Server',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'License, Dagu Console connection, monitoring, and remote access for this server.',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'License, Dagu Cloud connection, monitoring, and remote MCP for this server.',
   'Connected to {workspace}.': 'Connected to {workspace}.',
-  'Connected to Dagu Console.': 'Connected to Dagu Console.',
+  'Connected to Dagu Cloud.': 'Connected to Dagu Cloud.',
   'License activated.': 'License activated.',
   Disconnected: 'Disconnected',
   'Not connected': 'Not connected',
   'Copy license ID': 'Copy license ID',
-  'Could not connect to Dagu Console': 'Could not connect to Dagu Console',
+  'Could not connect to Dagu Cloud': 'Could not connect to Dagu Cloud',
   'Danger zone': 'Danger zone',
   'Use a license key': 'Use a license key',
   'Use a different license key': 'Use a different license key',
@@ -3097,8 +3099,8 @@ export const baseEnglish = {
     'Define steps in YAML. Each step runs a command.',
   'A schedule runs a workflow while no one is watching.':
     'A schedule runs a workflow while no one is watching.',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.',
+  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
+    'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.',
   'Send failures to Slack, email, or a webhook.':
     'Send failures to Slack, email, or a webhook.',
   'Open the retry example': 'Open the retry example',
@@ -3109,33 +3111,22 @@ export const baseEnglish = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
   'Open Connections': 'Open Connections',
-  'Connect an AI app': 'Connect an AI app',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.',
-  'Use from Claude or ChatGPT': 'Use from Claude or ChatGPT',
-  'Set up a coding agent': 'Set up a coding agent',
-  'Could not change remote access.': 'Could not change remote access.',
-  'Remote access': 'Remote access',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.',
-  'MCP calls are refused.': 'MCP calls are refused.',
-  'MCP calls read DAGs, runs, and logs.':
-    'MCP calls read DAGs, runs, and logs.',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP calls also change DAG definitions, so they can run any command on this machine.',
-  'Remote access status unavailable': 'Remote access status unavailable',
+  'Connect an MCP client': 'Connect an MCP client',
+  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
+    'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.',
+  'Local MCP with an API key': 'Local MCP with an API key',
+  'Could not change remote MCP.': 'Could not change remote MCP.',
+  'Remote MCP status unavailable': 'Remote MCP status unavailable',
   Access: 'Access',
   Approvals: 'Approvals',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'Let MCP calls complete human tasks. Needs Operator or Developer access.',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'Let MCP calls complete human tasks. Needs the Operator or Developer role.',
   On: 'On',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.',
   Connected: 'Connected',
   'Connecting…': 'Connecting…',
-  'Agent activity': 'Agent activity',
+  'Recent MCP calls': 'Recent MCP calls',
   'No calls from Dagu Cloud yet.': 'No calls from Dagu Cloud yet.',
   'MCP URL': 'MCP URL',
   'Copy MCP URL': 'Copy MCP URL',
@@ -3159,23 +3150,23 @@ export const baseEnglish = {
     'Included in your trial until {date}. Choose a plan to keep MCP clients working.',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Use this server from Claude, ChatGPT, and other MCP clients',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'Included in your trial. Turn on remote access, then add the MCP URL to your client.',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'Included in your plan. Turn on remote access, then add the MCP URL to your client.',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'Turn on remote access, then add the MCP URL to your client.',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    'Needs a paid plan or a trial. No card needed for the 14-day free trial.',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'Turn on remote MCP, then add the MCP URL to your client.',
   'MCP calls need a paid plan or a trial':
     'MCP calls need a paid plan or a trial',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.',
-  'Choose remote access': 'Choose remote access',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.',
+  'Choose the remote MCP role': 'Choose the remote MCP role',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.',
   'Workspaces are removed in v3.0': 'Workspaces are removed in v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.',
