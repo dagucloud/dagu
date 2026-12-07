@@ -2926,8 +2926,8 @@ export const baseFrench = {
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
   'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
-  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
-    'Recevez un e-mail quand un workflow échoue ou que ce serveur cesse de rendre compte. Gratuit pour un serveur.',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'Recevez un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit pour un serveur.',
   'Remote MCP through Dagu Cloud': 'MCP distant via Dagu Cloud',
   'Remote MCP': 'MCP distant',
   'Remote MCP role': 'Rôle du MCP distant',
@@ -3174,27 +3174,18 @@ export const baseFrench = {
     'Recevoir un e-mail si ce serveur s’arrête',
   'Alerts from this server stop if the server goes down.':
     'Si ce serveur tombe en panne, ses alertes cessent aussi.',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console vous envoie un e-mail quand un workflow échoue ou que ce serveur cesse d’envoyer ses rapports. Gratuit pour un serveur.',
+  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
+    'Dagu Console vous envoie un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit pour un serveur.',
   'Set up for free': 'Configurer gratuitement',
   'Getting started': 'Prise en main',
   'Run a workflow': 'Lancer un workflow',
   'Create your own workflow': 'Créer votre propre workflow',
   'Put a workflow on a schedule': 'Planifier un workflow',
   'Get alerted when something fails': 'Être alerté en cas d’échec',
-  'The retry example fails once, then succeeds on its retry.':
-    'L’exemple de nouvelles tentatives échoue une fois, puis réussit à la tentative suivante.',
   'Start a workflow from the Workflows page.':
     'Lancez un workflow depuis la page Workflows.',
   'Define steps in YAML. Each step runs a command.':
     'Définissez des étapes en YAML. Chaque étape exécute une commande.',
-  'A schedule runs a workflow while no one is watching.':
-    'Une planification exécute un workflow sans que personne n’ait à le surveiller.',
-  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
-    'Recevez un e-mail de Dagu Console quand un workflow échoue ou que ce serveur cesse de rendre compte, ou envoyez les échecs vers un canal de notification.',
-  'Send failures to Slack, email, or a webhook.':
-    'Envoyez les échecs vers Slack, par e-mail ou vers un webhook.',
-  'Open the retry example': 'Ouvrir l’exemple de nouvelles tentatives',
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
   'Add a notification channel': 'Ajouter un canal de notification',
@@ -3203,8 +3194,19 @@ export const baseFrench = {
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
   'Open Connections': 'Ouvrir les connexions',
   'Connect an MCP client': 'Connecter un client MCP',
-  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
-    'Laissez des clients MCP comme Claude Code ou ChatGPT exécuter et modifier les workflows ici.',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
+  'Open the sample': 'Ouvrir l’exemple',
+  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
+    'Ajoutez une planification cron, comme schedule: "0 9 * * *", et le planificateur lance le workflow à l’heure.',
+  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
+    'Dagu Cloud : vous envoie un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit pour un serveur.',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
+    'Canal de notification : ce serveur envoie les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
+  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
+    'MCP local : les clients qui atteignent ce serveur, comme Claude Code, se connectent avec une clé d’API. Gratuit.',
+  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
+    'MCP distant : des clients n’importe où, comme ChatGPT, se connectent via Dagu Cloud sans port ouvert. Nécessite une offre payante ou un essai.',
   'Local MCP with an API key': 'MCP local avec une clé d’API',
   'Could not change remote MCP.': 'Impossible de modifier le MCP distant.',
   'Remote MCP status unavailable': 'État du MCP distant indisponible',

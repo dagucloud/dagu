@@ -74,7 +74,7 @@ export function MonitoringOffer({ className }: { className?: string }) {
             <p className="text-sm text-muted-foreground">
               {ts('Alerts from this server stop if the server goes down.')}{' '}
               {ts(
-                'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.'
+                'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.'
               )}
             </p>
           </div>

@@ -2769,8 +2769,8 @@ export const baseChinese = {
   'Run status': '运行状态',
   'Error messages': '错误消息',
   'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
-  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
-    '工作流失败或此服务器停止报告时发送邮件通知。一台服务器免费。',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    '工作流失败或此服务器宕机时发送邮件通知。一台服务器免费。',
   'Remote MCP through Dagu Cloud': '通过 Dagu Cloud 的远程 MCP',
   'Remote MCP': '远程 MCP',
   'Remote MCP role': '远程 MCP 角色',
@@ -2999,26 +2999,17 @@ export const baseChinese = {
   'Get an email if this server stops': '在此服务器停止时收到邮件',
   'Alerts from this server stop if the server goes down.':
     '此服务器宕机后，它发出的告警也会停止。',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console 会在工作流失败或此服务器停止上报时向您发送邮件。一台服务器免费。',
+  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
+    '工作流失败或此服务器宕机时，Dagu Console 会发送邮件通知。一台服务器免费。',
   'Set up for free': '免费设置',
   'Getting started': '快速入门',
   'Run a workflow': '运行一个工作流',
   'Create your own workflow': '创建您自己的工作流',
   'Put a workflow on a schedule': '为工作流设置计划',
   'Get alerted when something fails': '在出现失败时收到告警',
-  'The retry example fails once, then succeeds on its retry.':
-    '重试示例会先失败一次，然后在重试时成功。',
   'Start a workflow from the Workflows page.': '从工作流页面启动一个工作流。',
   'Define steps in YAML. Each step runs a command.':
     '用 YAML 定义步骤，每个步骤运行一条命令。',
-  'A schedule runs a workflow while no one is watching.':
-    '计划会在无人值守时运行工作流。',
-  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
-    '在工作流失败或此服务器停止报告时通过 Dagu Console 收到邮件，或将失败发送到通知频道。',
-  'Send failures to Slack, email, or a webhook.':
-    '将失败发送到 Slack、邮件或 Webhook。',
-  'Open the retry example': '打开重试示例',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
   'Add a notification channel': '添加通知频道',
@@ -3027,8 +3018,19 @@ export const baseChinese = {
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
   'Open Connections': '打开连接',
   'Connect an MCP client': '连接 MCP 客户端',
-  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
-    '让 Claude Code 或 ChatGPT 等 MCP 客户端在此运行和编辑工作流。',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    '内置示例模拟一个不稳定的 API 调用：第一次失败，自动重试后成功。',
+  'Open the sample': '打开示例',
+  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
+    '添加 cron 计划，例如 schedule: "0 9 * * *"，调度器会按时启动工作流。',
+  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
+    'Dagu Cloud：工作流失败或此服务器宕机时发送邮件通知。一台服务器免费。',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
+    '通知渠道：此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
+  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
+    '本地 MCP：能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。免费。',
+  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
+    '远程 MCP：任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 连接，无需开放端口。需要付费计划或试用。',
   'Local MCP with an API key': '使用 API 密钥的本地 MCP',
   'Could not change remote MCP.': '无法更改远程 MCP。',
   'Remote MCP status unavailable': '无法获取远程 MCP 状态',

@@ -22,24 +22,54 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   ai: 'Connect an MCP client',
 };
 
-function stepDetail(step: GettingStartedStep): string {
+/**
+ * What a step is for. A step with several actions has one line per action
+ * offered, in the order of its buttons, saying what that action gives.
+ */
+function stepDetails(step: GettingStartedStep): string[] {
   switch (step.id) {
     case 'run':
-      return step.exampleFile
-        ? 'The retry example fails once, then succeeds on its retry.'
-        : 'Start a workflow from the Workflows page.';
+      return [
+        step.exampleFile
+          ? 'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.'
+          : 'Start a workflow from the Workflows page.',
+      ];
     case 'create':
-      return 'Define steps in YAML. Each step runs a command.';
+      return ['Define steps in YAML. Each step runs a command.'];
     case 'schedule':
-      return 'A schedule runs a workflow while no one is watching.';
+      return [
+        'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.',
+      ];
     case 'alert':
-      return step.canConnect
-        ? 'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.'
-        : 'Send failures to Slack, email, or a webhook.';
+      return [
+        ...(step.canConnect
+          ? [
+              'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.',
+            ]
+          : []),
+        ...(step.canAddChannel
+          ? [
+              'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.',
+            ]
+          : []),
+      ];
     case 'account':
-      return 'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.';
+      return [
+        'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
+      ];
     case 'ai':
-      return 'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.';
+      return [
+        ...(step.canCreateKey
+          ? [
+              'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.',
+            ]
+          : []),
+        ...(step.canUseCloud
+          ? [
+              'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.',
+            ]
+          : []),
+      ];
   }
 }
 
@@ -50,7 +80,7 @@ function StepActions({ step }: { step: GettingStartedStep }) {
       return (
         <Button asChild variant="outline">
           <Link to={step.exampleFile ? `/dags/${step.exampleFile}` : '/dags'}>
-            {ts(step.exampleFile ? 'Open the retry example' : 'Open Workflows')}
+            {ts(step.exampleFile ? 'Open the sample' : 'Open Workflows')}
           </Link>
         </Button>
       );
@@ -95,16 +125,16 @@ function StepActions({ step }: { step: GettingStartedStep }) {
     case 'ai':
       return (
         <>
+          {step.canCreateKey && (
+            <Button asChild variant="outline">
+              <Link to="/api-keys">{ts('Local MCP with an API key')}</Link>
+            </Button>
+          )}
           {step.canUseCloud && (
             <Button asChild variant="outline">
               <Link to="/settings#remote-access">
                 {ts('Remote MCP through Dagu Cloud')}
               </Link>
-            </Button>
-          )}
-          {step.canCreateKey && (
-            <Button asChild variant="outline">
-              <Link to="/api-keys">{ts('Local MCP with an API key')}</Link>
             </Button>
           )}
         </>
@@ -179,11 +209,12 @@ export function GettingStartedChecklist({
                     <span className="sr-only"> ({ts('Done')})</span>
                   )}
                 </p>
-                {!step.done && (
-                  <p className="text-xs text-muted-foreground">
-                    {ts(stepDetail(step))}
-                  </p>
-                )}
+                {!step.done &&
+                  stepDetails(step).map((line) => (
+                    <p key={line} className="text-xs text-muted-foreground">
+                      {ts(line)}
+                    </p>
+                  ))}
               </div>
               {!step.done && (
                 <div className="flex flex-wrap items-center gap-2">

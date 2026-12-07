@@ -2877,8 +2877,8 @@ export const baseJapanese = {
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
-  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーからの報告が途絶えたときにメールで通知します。1 台まで無料です。',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
   'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
@@ -3116,27 +3116,18 @@ export const baseJapanese = {
   'Get an email if this server stops': 'このサーバーが停止したらメールで通知',
   'Alerts from this server stop if the server goes down.':
     'サーバーが停止すると、このサーバーからのアラートも止まります。',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーからの報告が途絶えたときに Dagu Console からメールが届きます。1 台のサーバーまで無料です。',
+  'Dagu Console emails you when a workflow fails or this server goes down. Free for one server.':
+    'ワークフローが失敗したときや、このサーバーが停止したときに Dagu Console がメールで通知します。1 台まで無料です。',
   'Set up for free': '無料で設定',
   'Getting started': 'はじめに',
   'Run a workflow': 'ワークフローを実行する',
   'Create your own workflow': '独自のワークフローを作成する',
   'Put a workflow on a schedule': 'ワークフローをスケジュール実行する',
   'Get alerted when something fails': '失敗したときにアラートを受け取る',
-  'The retry example fails once, then succeeds on its retry.':
-    '再試行の例は一度失敗し、再試行で成功します。',
   'Start a workflow from the Workflows page.':
     'ワークフローページからワークフローを開始します。',
   'Define steps in YAML. Each step runs a command.':
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
-  'A schedule runs a workflow while no one is watching.':
-    'スケジュールを設定すると、誰も見ていなくてもワークフローが実行されます。',
-  'Get an email from Dagu Console when a workflow fails or this server stops reporting, or send failures to a notification channel.':
-    'ワークフローが失敗したときやこのサーバーからの報告が途絶えたときに Dagu Console からメールを受け取るか、失敗を通知チャネルに送信します。',
-  'Send failures to Slack, email, or a webhook.':
-    '失敗を Slack、メール、Webhook に送信します。',
-  'Open the retry example': '再試行の例を開く',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
   'Add a notification channel': '通知チャネルを追加',
@@ -3145,8 +3136,19 @@ export const baseJapanese = {
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
   'Connect an MCP client': 'MCP クライアントを接続する',
-  'Let MCP clients such as Claude Code or ChatGPT run and edit workflows here.':
-    'Claude Code や ChatGPT などの MCP クライアントから、ここでワークフローを実行・編集できるようにします。',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
+  'Open the sample': 'サンプルを開く',
+  'Add a cron schedule, such as schedule: "0 9 * * *", and the scheduler starts the workflow on time.':
+    'schedule: "0 9 * * *" のような cron スケジュールを追加すると、スケジューラーが時刻どおりにワークフローを開始します。',
+  'Dagu Cloud: emails you when a workflow fails or this server goes down. Free for one server.':
+    'Dagu Cloud: ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
+  'Notification channel: this server sends failures to Slack, Teams, Telegram, email, or a webhook.':
+    '通知チャネル: このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
+  'Local MCP: clients that can reach this server, such as Claude Code, connect with an API key. Free.':
+    'ローカル MCP: Claude Code など、このサーバーに届くクライアントが API キーで接続します。無料です。',
+  'Remote MCP: clients anywhere, such as ChatGPT, connect through Dagu Cloud with no open port. Needs a paid plan or a trial.':
+    'リモート MCP: ChatGPT などどこにあるクライアントも、ポートを開けずに Dagu Cloud 経由で接続します。有料プランまたはトライアルが必要です。',
   'Local MCP with an API key': 'API キーでローカル MCP',
   'Could not change remote MCP.': 'リモート MCP を変更できませんでした。',
   'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',

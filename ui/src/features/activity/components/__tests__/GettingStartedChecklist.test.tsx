@@ -64,7 +64,7 @@ describe('GettingStartedChecklist', () => {
     expect(within(checklist).getAllByRole('listitem')).toHaveLength(5);
     expect(
       within(stepItem('Run a workflow')).getByRole('link', {
-        name: 'Open the retry example',
+        name: 'Open the sample',
       })
     ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
     expect(
@@ -80,7 +80,15 @@ describe('GettingStartedChecklist', () => {
       'href',
       'https://docs.dagu.sh/writing-workflows/scheduling'
     );
-    const alert = within(stepItem('Get alerted when something fails'));
+    const alertItem = stepItem('Get alerted when something fails');
+    // Each action says what it gives, so the two are told apart.
+    expect(alertItem).toHaveTextContent(
+      'Dagu Cloud: emails you when a workflow fails or this server goes down.'
+    );
+    expect(alertItem).toHaveTextContent(
+      'Notification channel: this server sends failures to Slack'
+    );
+    const alert = within(alertItem);
     expect(
       alert.getByRole('link', { name: 'Connect to Dagu Cloud' })
     ).toHaveAttribute('href', '/settings#monitoring');
@@ -96,7 +104,7 @@ describe('GettingStartedChecklist', () => {
     ).toHaveAttribute('href', '/api-keys');
   });
 
-  it('points at the Workflows page without the retry example', () => {
+  it('points at the Workflows page without the sample', () => {
     renderChecklist([{ id: 'run', done: false }]);
 
     expect(
@@ -127,6 +135,9 @@ describe('GettingStartedChecklist', () => {
     expect(
       screen.getByRole('link', { name: 'Add a notification channel' })
     ).toBeVisible();
+    expect(stepItem('Get alerted when something fails')).not.toHaveTextContent(
+      'Dagu Cloud:'
+    );
   });
 
   it('dismisses', () => {

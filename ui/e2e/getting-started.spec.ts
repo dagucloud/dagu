@@ -90,7 +90,7 @@ test('guides a fresh install through its first steps', async ({
   const checklist = page.getByRole('region', { name: 'Getting started' });
   await expect(checklist).toContainText('0 of 5 done');
   await expect(
-    checklist.getByRole('link', { name: 'Open the retry example' })
+    checklist.getByRole('link', { name: 'Open the sample' })
   ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
   await expect(
     checklist.getByRole('link', { name: 'Connect to Dagu Cloud' })
