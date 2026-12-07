@@ -500,13 +500,14 @@ func TestRelayClose(t *testing.T) {
 }
 
 // A request whose client went away stays open until the gateway is done
-// with it, so Close returns only after the gateway's work for the request.
+// with it, so Close returns only after the gateway's work for the request,
+// and the attempt keeps the reason of the provider's answer.
 func TestRelayCloseJoins(t *testing.T) {
 	t.Parallel()
 	release, writeFailed := make(chan struct{}), make(chan struct{})
 	gateway := &fakeDoer{handler: func(ctx context.Context, req aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
 		_, _ = io.ReadAll(req.Body)
-		_ = sink.Head(ctx, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}})
+		_ = sink.Head(ctx, http.StatusUnauthorized, http.Header{"Content-Type": {"application/json"}})
 		chunk := bytes.Repeat([]byte("x"), 64<<10)
 		// The writes outlive the call's context, as the bookkeeping of a
 		// rejected key does.
@@ -514,12 +515,18 @@ func TestRelayCloseJoins(t *testing.T) {
 		}
 		close(writeFailed)
 		<-release
-		return "", aigateway.Fail(aigateway.ReasonCanceled, "gone")
+		return aigateway.ReasonKeyRejected, nil
 	}}
 	relay := startRelay(t, context.Background(), gateway, nil)
+	// Registered after startRelay, so it runs before the relay's Close on
+	// every exit of the test.
+	var releaseOnce sync.Once
+	releaseGateway := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGateway)
+
 	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
 		"\r\nContent-Length: 2\r\n\r\n{}")
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	_ = conn.Close()
 	select {
 	case <-writeFailed:
@@ -537,12 +544,13 @@ func TestRelayCloseJoins(t *testing.T) {
 		t.Fatal("Close returned while the gateway still worked on a request")
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	releaseGateway()
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return after the request ended")
 	}
+	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonKeyRejected})
 }
 
 // The relay ends with the context of its attempt.

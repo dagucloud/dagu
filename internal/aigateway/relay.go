@@ -145,7 +145,7 @@ func (r *Relay) Close() error {
 // then passes it to the gateway and streams the answer back.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !r.enter() {
-		r.refuse(w, req, Fail(ReasonRelayUnauthorized, "the attempt of the relay ended"))
+		r.refuse(w, Fail(ReasonRelayUnauthorized, "the attempt of the relay ended"))
 		return
 	}
 	defer r.open.Done()
@@ -153,7 +153,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// refusal never becomes the reason of the attempt.
 	if failure := r.check(req); failure != nil {
 		writeRefusalLine(r.stepLog, req.Method, req.URL.Path, failure)
-		r.refuse(w, req, failure)
+		r.refuse(w, failure)
 		return
 	}
 
@@ -166,36 +166,38 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	header.Del("Authorization")
 	out := req.Clone(req.Context())
 	out.Header = header
+	// The server closes the request body after the answer, so no unread
+	// byte of it is read before a refusal goes out.
+	out.Body = io.NopCloser(req.Body)
 	transport := r.newTransport()
 	resp, err := transport.RoundTrip(out)
 	if err != nil {
 		// The client went away or the attempt ended before any answer.
 		panic(http.ErrAbortHandler)
 	}
-	defer func() {
-		// Closing the body ends the call. A read after it returns once the
-		// gateway is done with the request, so the request stays open, and
-		// Close waits, until then.
-		_ = resp.Body.Close()
-		_, _ = io.Copy(io.Discard, resp.Body)
-	}()
-	if failure := transport.Failure(); failure != nil {
+	refused := transport.Failure()
+	if refused != nil {
 		// A refusal before the call: the attempt has its reason before the
-		// client sees the answer, and no more of the body is read.
-		r.setFailure(failure)
-		dropBody(w, req)
+		// client sees the answer, and the connection closes after it.
+		r.setFailure(refused)
+		w.Header().Set("Connection", "close")
 	}
 	maps.Copy(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	if err := copyAnswer(rc, w, resp.Body); err != nil {
-		if errors.Is(err, errClientWrite) {
-			return
-		}
-		r.setFailure(transport.Failure())
+	err = copyAnswer(rc, w, resp.Body)
+	if refused != nil {
+		endRead(w)
+	}
+	// Closing the body ends the call. A read after it returns once the
+	// gateway is done with the request, so the request stays open, and Close
+	// waits, until then, and the reason that the gateway recorded is final.
+	_ = resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	r.setFailure(transport.Failure())
+	if err != nil && !errors.Is(err, errClientWrite) {
 		// The answer is cut: the client sees a broken connection, not an end.
 		panic(http.ErrAbortHandler)
 	}
-	r.setFailure(transport.Failure())
 }
 
 // enter counts a request as open, unless the relay is closed.
@@ -260,25 +262,25 @@ func (r *Relay) authorized(req *http.Request) bool {
 }
 
 // refuse answers a refusal of the relay in the error format of its protocol.
-func (r *Relay) refuse(w http.ResponseWriter, req *http.Request, failure *Failure) {
-	dropBody(w, req)
+func (r *Relay) refuse(w http.ResponseWriter, failure *Failure) {
 	status, header, body := refusal(r.protocol, failure)
 	maps.Copy(w.Header(), header)
+	w.Header().Set("Connection", "close")
 	w.WriteHeader(status)
 	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON that errorBody builds, and its content type is application/json
+	endRead(w)
 }
 
-// dropBody stops the read of the request body before a refusal, and closes
-// the connection after it. Otherwise the server reads the rest of the body
-// before it answers or reuses the connection, with no time limit, so a client
-// that announced a body and sent none would hold the connection and never get
-// the answer.
-func dropBody(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Connection", "close")
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
-	if req.Body != nil {
-		_ = req.Body.Close()
-	}
+// endRead flushes the refusal, then ends the read of its request. The
+// server closes the request body once the handler returns, and would read
+// the rest of a body that the client announced, with no time limit, so a
+// client that sent none would hold the connection. With the read deadline
+// passed, that close reads nothing more from the client, and the
+// connection closes after the answer.
+func endRead(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.Flush()
+	_ = rc.SetReadDeadline(time.Now())
 }
 
 // errClientWrite marks a write to the client that failed.
