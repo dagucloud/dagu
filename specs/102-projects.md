@@ -1163,7 +1163,9 @@ Rules:
 - A project's pull keeps a local file of any kind that the project's sync
   never tracked, such as a DAG written before the sync was turned on or a
   file left from another path or branch. When the remote has other
-  content at its path, the file becomes a conflict.
+  content at its path, the file becomes a conflict. A local DAG whose
+  extension, `.yaml` or `.yml`, differs from the remote's counts as at
+  its path: it takes the remote's extension rather than stand beside it.
 - A project's auto sync fetches its repository once per interval.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync

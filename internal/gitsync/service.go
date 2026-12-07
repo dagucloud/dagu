@@ -482,6 +482,12 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 
 	state, _ := s.stateManager.GetState()
 	s.ensureSyncItemFileExtensions(state)
+	// A pull that keeps untracked files records them first, as a status
+	// read does, so one under the other DAG extension than the remote's is
+	// seen as the same item.
+	if s.untrackedAsConflicts {
+		_ = s.scanLocalItems(state)
+	}
 
 	// Reconcile: detect missing/reappeared files before processing
 	s.reconcile(state)

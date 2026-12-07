@@ -664,8 +664,9 @@ func TestPullKeepsUntrackedLocalDAG(t *testing.T) {
 
 // With WithUntrackedAsConflicts, a pull keeps a local DAG or Wiki page that
 // the sync never tracked when the remote has other content at its path:
-// the item becomes a conflict. A status read first records such files as
-// untracked, which changes nothing.
+// the item becomes a conflict. A local DAG under the other extension takes
+// the remote's, rather than stand shadowed beside it. A status read first
+// records such files as untracked, which changes nothing.
 func TestPullUntrackedAsConflicts(t *testing.T) {
 	t.Parallel()
 
@@ -678,6 +679,7 @@ func TestPullUntrackedAsConflicts(t *testing.T) {
 			remoteRepo := initPullExternalTestRepo(t, remotePath)
 			commitPullExternalTestFile(t, remoteRepo, remotePath, "etl.yaml", "steps: [remote]\n", "add workflow")
 			commitPullExternalTestFile(t, remoteRepo, remotePath, "wiki/runbook.md", "# Remote\n", "add page")
+			commitPullExternalTestFile(t, remoteRepo, remotePath, "report.yaml", "steps: [remote]\n", "add report")
 			dataDir := filepath.Join(root, "data")
 			clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
 			dagsDir := filepath.Join(root, "dags")
@@ -689,6 +691,7 @@ func TestPullUntrackedAsConflicts(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0750))
 				require.NoError(t, os.WriteFile(file, []byte(content), 0600))
 			}
+			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "report.yml"), []byte("steps: [local]\n"), 0600))
 			svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"},
 				dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir, gitsync.WithUntrackedAsConflicts())
 			if statusFirst {
@@ -698,10 +701,12 @@ func TestPullUntrackedAsConflicts(t *testing.T) {
 
 			result, err := svc.Pull(ctx)
 			require.NoError(t, err)
-			assert.ElementsMatch(t, []string{"etl", "wiki/runbook"}, result.Conflicts)
+			assert.ElementsMatch(t, []string{"etl", "report", "wiki/runbook"}, result.Conflicts)
 			for file, content := range local {
 				assert.Equal(t, content, readPullExternalTestFile(t, file))
 			}
+			assert.Equal(t, "steps: [local]\n", readPullExternalTestFile(t, filepath.Join(dagsDir, "report.yaml")))
+			assert.NoFileExists(t, filepath.Join(dagsDir, "report.yml"))
 		})
 	}
 }
