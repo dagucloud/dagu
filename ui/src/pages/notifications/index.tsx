@@ -520,7 +520,10 @@ function NotificationHeader({
         aria-label="Notifications"
         className="inline-flex items-center border-b border-border"
       >
-        {(['rules', 'channels'] as const).map((tab) => {
+        {(canChangeChannels
+          ? (['rules', 'channels'] as const)
+          : (['rules'] as const)
+        ).map((tab) => {
           const Icon = tab === 'rules' ? Bell : Mail;
           return (
             <Link

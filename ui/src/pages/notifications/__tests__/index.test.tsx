@@ -1174,6 +1174,9 @@ describe('NotificationRulesPage', () => {
       screen.queryByRole('link', { name: 'Manage channels' })
     ).not.toBeInTheDocument();
     expect(
+      screen.queryByRole('link', { name: 'Channels' })
+    ).not.toBeInTheDocument();
+    expect(
       screen.queryByRole('button', { name: 'Test channel' })
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add rule' }));
