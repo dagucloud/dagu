@@ -43,7 +43,8 @@ type inPlaceRecords struct {
 	loaded  bool
 	// unsettled indexes the unsettled-label records of the entries last
 	// read by clean path, and unsettledFolded by that path in lower case,
-	// a record that does not load winning over a hidden one.
+	// a record that does not load winning over a hidden one. A match by
+	// lower case counts only for the same file.
 	unsettled       map[string]unsettledFile
 	unsettledFolded map[string]unsettledFile
 }
@@ -121,13 +122,15 @@ func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (strin
 	path = filepath.Clean(path)
 	rec.mu.Lock()
 	file, ok := rec.unsettled[path]
-	// Where file systems ignore case by default, another spelling of a
-	// recorded path may name the same file.
-	if !ok && ignoresCase() {
+	folded := false
+	if !ok {
 		file, ok = rec.unsettledFolded[strings.ToLower(path)]
+		folded = ok
 	}
 	rec.mu.Unlock()
-	if !ok {
+	// Another spelling of a recorded path is the recorded file only where
+	// the file system ignores case.
+	if !ok || (folded && !samePath(path, file.path)) {
 		return "", false, nil
 	}
 	return file.label, file.hideOnly, nil

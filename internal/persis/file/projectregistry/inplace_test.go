@@ -120,8 +120,8 @@ func TestUnsettledRecords(t *testing.T) {
 	require.Empty(t, label, "a later record replaces the earlier one")
 
 	// Paths that differ only in case keep their own records, as on a file
-	// system that tells them apart. Another spelling of either, where file
-	// systems ignore case, finds the record that does not load.
+	// system that tells them apart. Another spelling of either finds the
+	// record that does not load only where it names the same file.
 	upper, lower := filepath.Join(root, "dags", "Case.yaml"), filepath.Join(root, "dags", "case.yaml")
 	require.NoError(t, reg.RecordUnsettled(ctx,
 		map[string]string{upper: "workspace=blocked"}, map[string]string{lower: "workspace=hidden"}))
@@ -133,12 +133,29 @@ func TestUnsettledRecords(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "workspace=hidden", label)
 	require.True(t, hideOnly)
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		label, hideOnly, err = records.UnsettledLabel(ctx, filepath.Join(root, "dags", "CASE.yaml"))
-		require.NoError(t, err)
+	other := filepath.Join(root, "dags", "CASE.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(upper), 0o750))
+	require.NoError(t, os.WriteFile(upper, nil, 0o600))
+	require.NoError(t, os.WriteFile(other, nil, 0o600))
+	label, hideOnly, err = records.UnsettledLabel(ctx, other)
+	require.NoError(t, err)
+	if sameFile(t, upper, other) {
 		require.Equal(t, "workspace=blocked", label)
 		require.False(t, hideOnly)
+	} else {
+		require.Empty(t, label, "a file made later under another spelling has no record")
 	}
+}
+
+// sameFile reports whether a and b name one existing file, as where the
+// file system ignores case.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	ai, err := os.Stat(a)
+	require.NoError(t, err)
+	bi, err := os.Stat(b)
+	require.NoError(t, err)
+	return os.SameFile(ai, bi)
 }
 
 func TestRegisterMigrated(t *testing.T) {
