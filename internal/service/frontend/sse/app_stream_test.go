@@ -67,12 +67,38 @@ func TestSharedQueueEvent(t *testing.T) {
 		select {
 		case event := <-events:
 			assert.Equal(t, AppEventTypeSharedQueue, event.Type)
-			assert.Equal(t, "shared", event.QueueName)
 		case <-ctx.Done():
 			t.Fatalf("writing %s in a shared queue did not refresh the queues", name)
 		}
 		unsubscribe()
 		cancel()
+	}
+}
+
+// Changes of several shared queues in one window merge into one event,
+// since each wake reads every shared queue.
+func TestSharedQueueEventsMerge(t *testing.T) {
+	t.Parallel()
+	service, err := NewAppStreamService(AppStreamConfig{})
+	require.NoError(t, err)
+	t.Cleanup(service.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events, unsubscribe := service.Subscribe(ctx)
+	defer unsubscribe()
+
+	service.handleSharedQueueEvent("", filepath.Join("nightly", "item_a.json"), fsnotify.Create)
+	service.handleSharedQueueEvent("", filepath.Join("shared", "admitted_b.json"), fsnotify.Create)
+	select {
+	case event := <-events:
+		assert.Equal(t, AppEventTypeSharedQueue, event.Type)
+	case <-ctx.Done():
+		t.Fatal("the shared queue changes raised no event")
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("the changes raised a second event: %+v", event)
+	case <-time.After(3 * appStreamDebounceInterval):
 	}
 }
 

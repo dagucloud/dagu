@@ -1107,12 +1107,10 @@ func (s *AppStreamService) handleQueueEvent(_, relPath string, op fsnotify.Op) {
 }
 
 func (s *AppStreamService) handleSharedQueueEvent(_, relPath string, op fsnotify.Op) {
-	if queueName, ok := queueOfFile(relPath); ok {
-		s.coalescer.Enqueue(AppEvent{
-			Type:      AppEventTypeSharedQueue,
-			QueueName: queueName,
-			Reason:    fileEventReason(op),
-		})
+	// The event names no queue: each wake reads every shared queue, so the
+	// changes of all of them in one window merge into one wake.
+	if _, ok := queueOfFile(relPath); ok {
+		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: fileEventReason(op)})
 	}
 }
 

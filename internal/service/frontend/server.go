@@ -1913,14 +1913,20 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 // bridgeAppEvents wakes, until ctx ends, the topics that the file changes
 // of the default project's directories reach: the default project's, and
 // those of the watched projects that a migration made from a v2 workspace,
-// whose files may stay there. subscribe subscribes to the changes; after a
-// burst that drops the subscription, every file-backed topic reads again.
+// whose files may stay there. A change of the queues every project shares
+// reaches the queue topics of every project. subscribe subscribes to the
+// changes; after a burst that drops the subscription, every file-backed
+// topic reads again.
 func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
 	events, unsubscribe := subscribe(ctx)
 	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
 		if event.Type == sse.AppEventTypeSharedQueue {
 			srv.wakeSharedQueueTopics()
 			return
+		}
+		if event.Type == sse.AppEventTypeReset && srv.projectStreams != nil {
+			// The changes a reset stands for may include the shared queues'.
+			srv.wakeSharedQueueTopics()
 		}
 		srv.wakeMultiplexedTopicsForAppEvent("", event)
 		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
