@@ -96,8 +96,9 @@ func Stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
-// RemoveInRoot deletes a confined file, retrying transient Windows sharing
-// violations without giving up the root's path confinement.
+// RemoveInRoot removes name inside root. It refuses a name that leaves
+// root, also through a symbolic link, and retries transient Windows sharing
+// violations.
 func RemoveInRoot(root *os.Root, name string) error {
 	return retryWindowsFileOp(func() error { return root.Remove(name) })
 }
