@@ -693,6 +693,28 @@ type projectWiki struct {
 	project project.Project
 }
 
+// dirOf returns the directory that holds the pages of p, a registered
+// project other than the default one, as storeOf finds it. It makes no
+// directory.
+func (w *projectWikis) dirOf(ctx context.Context, p project.Project) (string, error) {
+	if _, err := w.migratedRoots(ctx); err != nil {
+		return "", err
+	}
+	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(paths.DAGsDir, projectWikiDirName)
+	if p.MigratedFrom == "" {
+		return dir, nil
+	}
+	exists, err := dirExists(dir)
+	if err != nil || exists {
+		return dir, err
+	}
+	return filepath.Join(w.cfg.Paths.WikiDir, filepath.FromSlash(w.inPlaceRoot(p.MigratedFrom))), nil
+}
+
 // projectStore returns the wiki of p, a registered project.
 func (w *projectWikis) projectStore(p project.Project) wiki.PageStore {
 	return projectWiki{wikis: w, project: p}

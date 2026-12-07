@@ -1,0 +1,285 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package frontend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
+)
+
+// While projects are on, each stream serves one project, as each REST
+// request does:
+//
+//	stream ?project=infra ──▶ resolveStreamProject: the caller's access,
+//	                          the project's API, scope = project ID
+//	topics ──▶ each fetch resolves the project again and reads on its API
+//	           with the caller's role there (streamFetch)
+//	first topic of a scope ──▶ projectStreams.watch: the project's file
+//	                           and run-event wakes, until its last topic
+//
+// The default project's topics have the empty scope, which the server's own
+// file and run-event wakes serve.
+
+// streamProjectKey holds the name of the project a stream serves, as the
+// stream named it.
+type streamProjectKey struct{}
+
+// inStreamProject returns the API of the project of the stream of ctx and
+// ctx carrying the caller's access to it. The access is read for each call,
+// so a fetch never reads with a role the caller has lost. Only project
+// topics read with it: the access to one project must not decide what a
+// server-wide topic shows. While projects are off, it returns the API and
+// ctx unchanged.
+func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
+	name, _ := ctx.Value(streamProjectKey{}).(string)
+	target, scoped, err := srv.apiV1.InProject(ctx, name, false)
+	if err != nil {
+		return nil, ctx, apiErrorText(err)
+	}
+	return target, scoped, nil
+}
+
+// streamFetch returns a fetcher that reads with the API of the stream's
+// project.
+func (srv *Server) streamFetch(fetch func(*apiv1.API, context.Context, string) (any, error)) sse.FetchFunc {
+	return func(ctx context.Context, identifier string) (any, error) {
+		target, scoped, err := srv.inStreamProject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return fetch(target, scoped, identifier)
+	}
+}
+
+// streamValidate returns a validator that checks with the API of the
+// stream's project.
+func (srv *Server) streamValidate(validate func(*apiv1.API, context.Context, string) error) sse.TopicValidator {
+	return func(ctx context.Context, identifier string) error {
+		target, scoped, err := srv.inStreamProject(ctx)
+		if err != nil {
+			return err
+		}
+		return validate(target, scoped, identifier)
+	}
+}
+
+// apiErrorText returns err with the message the API answers it with.
+func apiErrorText(err error) error {
+	if apiErr, ok := errors.AsType[*apiv1.Error](err); ok && apiErr.Message != "" {
+		return errors.New(apiErr.Message)
+	}
+	return err
+}
+
+// resolveStreamProject resolves the project that the parameters of a stream
+// name for the caller of ctx, as the API resolves the project of a request:
+// without project, the default project.
+func (srv *Server) resolveStreamProject(ctx context.Context, query url.Values) (string, context.Context, error) {
+	names := query["project"]
+	if len(names) > 1 {
+		return "", ctx, fmt.Errorf("the project parameter is given %d times: give it once", len(names))
+	}
+	if _, ok := query["library"]; ok {
+		return "", ctx, errors.New("the event stream does not take the library parameter: live updates of library DAGs are not served; remove library")
+	}
+	name := ""
+	if len(names) == 1 {
+		name = names[0]
+	}
+	target, _, err := srv.apiV1.InProject(ctx, name, false)
+	if err != nil {
+		return "", ctx, apiErrorText(err)
+	}
+	scope := ""
+	if target != srv.apiV1 {
+		p, ok := srv.projectAPIs.projectOf(target)
+		if !ok {
+			return "", ctx, fmt.Errorf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
+		}
+		scope = p.ID
+	}
+	return scope, context.WithValue(ctx, streamProjectKey{}, name), nil
+}
+
+// projectStreams runs the file and run-event wakes of each project other
+// than the default one while a stream serves topics of it.
+type projectStreams struct {
+	srv    *Server
+	stores *persisfile.ProjectStoreCache
+	// wikiDir returns the directory of a project's wiki pages, or is nil
+	// when the server serves no wiki.
+	wikiDir func(context.Context, project.Project) (string, error)
+
+	mu      sync.Mutex
+	watches map[string]*projectWatch
+}
+
+// projectWatch is the watch of one project's wakes.
+type projectWatch struct {
+	project project.Project
+	end     func(error)
+}
+
+func newProjectStreams(srv *Server, stores *persisfile.ProjectStoreCache, wikiDir func(context.Context, project.Project) (string, error)) *projectStreams {
+	return &projectStreams{
+		srv:     srv,
+		stores:  stores,
+		wikiDir: wikiDir,
+		watches: make(map[string]*projectWatch),
+	}
+}
+
+// watch starts the wakes of the project with the ID id, the scope of its
+// topics, and returns what stops them. end closes the project's topics.
+func (p *projectStreams) watch(id string, end func(error)) func() {
+	proj, ok := p.project(id)
+	stores, open := p.stores.Get(id)
+	if !ok || !open {
+		// end must not run before watch returns.
+		go end(p.closedError(id, proj, ok))
+		return nil
+	}
+	watch := &projectWatch{project: proj, end: end}
+	p.mu.Lock()
+	p.watches[id] = watch
+	p.mu.Unlock()
+
+	srv := p.srv
+	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
+	var wg sync.WaitGroup
+	if stream := p.openAppStream(ctx, proj, stores); stream != nil {
+		events, unsubscribe := stream.Subscribe(ctx)
+		wg.Go(func() {
+			defer stream.Shutdown()
+			defer unsubscribe()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case event, ok := <-events:
+					if !ok {
+						return
+					}
+					srv.wakeMultiplexedTopicsForAppEvent(id, event)
+				}
+			}
+		})
+	}
+	if srv.eventService != nil {
+		p.startRunEventWakes(ctx, proj, stores)
+	}
+	return func() {
+		cancel()
+		wg.Wait()
+		p.mu.Lock()
+		if p.watches[id] == watch {
+			delete(p.watches, id)
+		}
+		p.mu.Unlock()
+	}
+}
+
+// openAppStream opens the stream of the file changes of proj, or returns nil
+// when the server watches no files.
+func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) *sse.AppStreamService {
+	if p.srv.appStream == nil {
+		return nil
+	}
+	paths := p.srv.config.Paths
+	paths.DAGsDir = stores.Paths.DAGsDir
+	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.WikiDir = ""
+	if p.wikiDir != nil {
+		dir, err := p.wikiDir(ctx, proj)
+		if err != nil {
+			logger.Warn(ctx, "Failed to find a project's wiki directory for live updates", tag.Name(proj.Name), tag.Error(err))
+		}
+		paths.WikiDir = dir
+	}
+	stream, err := p.srv.appStream.ForProject(sse.AppStreamConfig{Paths: paths, Project: stores.Paths})
+	if err != nil {
+		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(proj.Name), tag.Error(err))
+		return nil
+	}
+	return stream
+}
+
+// startRunEventWakes wakes the topics of proj that its run events reach
+// until ctx ends.
+func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) {
+	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
+		return
+	}
+	var changed sse.DAGRunsChanged
+	if api, ok := p.srv.projectAPIs.get(proj); ok {
+		changed = api.DAGRunsChanged
+	}
+	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
+		stores.DAGRepository.SavedServiceDAGNames, changed, nil, slog.Default(), time.Second)
+}
+
+// changed ends the topics of each watched project whose stores the cache no
+// longer holds: the project was deleted, or its stores closed.
+func (p *projectStreams) changed(projects []project.Project) {
+	p.mu.Lock()
+	var ended []*projectWatch
+	for id, watch := range p.watches {
+		if _, open := p.stores.Get(id); !open {
+			ended = append(ended, watch)
+		}
+	}
+	p.mu.Unlock()
+	for _, watch := range ended {
+		current, registered := findProject(projects, watch.project.ID)
+		if registered {
+			watch.project = current
+		}
+		watch.end(p.closedError(watch.project.ID, watch.project, registered))
+	}
+}
+
+// closedError is the error that closes the topics of a project whose stores
+// are not open, in the words the API answers a request with.
+func (p *projectStreams) closedError(id string, proj project.Project, registered bool) error {
+	name := proj.Name
+	if name == "" {
+		name = id
+	}
+	if !registered || proj.Deleting {
+		return fmt.Errorf("project %q not found", name)
+	}
+	return fmt.Errorf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
+}
+
+// project returns the registered project with the ID id.
+func (p *projectStreams) project(id string) (project.Project, bool) {
+	projects, _ := p.stores.Projects()
+	return findProject(projects, id)
+}
+
+func findProject(projects []project.Project, id string) (project.Project, bool) {
+	for _, proj := range projects {
+		if strings.EqualFold(proj.ID, id) {
+			return proj, true
+		}
+	}
+	return project.Project{}, false
+}

@@ -153,6 +153,20 @@ func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores, 
 	return kept.api, true
 }
 
+// projectOf returns the project whose API, not its library API, is api.
+// It reports false for the default project's API and for an API it does
+// not keep.
+func (p *projectAPIs) projectOf(api *apiv1.API) (project.Project, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, kept := range p.apis {
+		if !key.library && kept.api == api {
+			return kept.project, true
+		}
+	}
+	return project.Project{}, false
+}
+
 func isDefaultProject(p project.Project) bool {
 	return strings.EqualFold(p.Name, project.DefaultName)
 }

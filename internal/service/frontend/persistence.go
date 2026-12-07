@@ -93,6 +93,10 @@ type Stores struct {
 	// ProjectWiki returns the wiki of a registered project other than the
 	// default one. It is nil while projects are off.
 	ProjectWiki func(project.Project) wiki.PageStore
+	// ProjectWikiDir returns the directory that holds the wiki pages of a
+	// registered project other than the default one. It is nil while
+	// projects are off.
+	ProjectWikiDir func(context.Context, project.Project) (string, error)
 	// BoundUser is the desktop user of the desktop service under builtin
 	// authentication. It is nil otherwise.
 	BoundUser *authservice.BoundUser
