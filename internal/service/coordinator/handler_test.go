@@ -4540,6 +4540,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			Status:         ir.Queued,
 			TriggerSubject: subject,
 			RetryDisabled:  true,
+			A2AContextID:   "ctx-1",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
 		})
@@ -4561,6 +4562,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.Equal(t, ir.Failed, persisted.Status)
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
+		assert.Equal(t, "ctx-1", persisted.A2AContextID)
 		assert.Equal(t, []string{"web01"}, persisted.TargetNodes, "a report from a worker without node lists")
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
 	})
