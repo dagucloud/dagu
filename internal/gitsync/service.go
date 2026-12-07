@@ -74,8 +74,9 @@ type Service interface {
 	UpdateConfig(ctx context.Context, cfg *Config) error
 
 	// Release hands paths, relative to the repository's root, to another
-	// sync. It refuses with an *UnpublishedEditsError when an item under
-	// them has local edits not yet published. Otherwise it runs commit,
+	// sync. It refuses with ErrPathPullPending while the configured path
+	// waits for a pull, and with an *UnpublishedEditsError when an item
+	// under them has local edits not yet published. Otherwise it runs commit,
 	// after which the service leaves the paths out, then removes the local
 	// files of the items under them that it synced, stops tracking those
 	// items, and returns their IDs. Files it never synced stay. When commit
@@ -2561,6 +2562,11 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	// Until a pull of the configured path finishes, the items lie under
+	// the path pulled last, so their paths in the repository are not known.
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 	s.ensureSyncItemFileExtensions(state)

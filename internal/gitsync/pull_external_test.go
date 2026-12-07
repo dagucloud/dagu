@@ -1867,6 +1867,13 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	assert.EqualError(t, err, `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
 	require.ErrorIs(t, svc.Delete(env.ctx, "kept", "", false), gitsync.ErrPathPullPending)
 	require.ErrorIs(t, svc.Move(env.ctx, "kept", "moved", "", false), gitsync.ErrPathPullPending)
+	// The item still lies under "old", so "new" cannot be handed over.
+	_, err = svc.Release(env.ctx, []string{"new"}, func() error {
+		t.Error("commit ran while the path waits for a pull")
+		return nil
+	})
+	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "kept.yaml"))
 
 	require.NoError(t, svc.Start(env.ctx))
 	t.Cleanup(func() { _ = svc.Stop() })

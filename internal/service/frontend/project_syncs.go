@@ -675,18 +675,25 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes them", err))
 			err = nil
 		}
+		// The paths are the project's path and, when it lies elsewhere, its
+		// inventory file.
+		quoted := make([]string, len(handoff))
+		for i, handed := range handoff {
+			quoted[i] = strconv.Quote(handed)
+		}
 		if unpublished, ok := errors.AsType[*gitsync.UnpublishedEditsError](err); ok {
-			// The paths are the project's path and, when it lies elsewhere,
-			// its inventory file.
-			quoted := make([]string, len(handoff))
-			for i, handed := range handoff {
-				quoted[i] = strconv.Quote(handed)
-			}
 			err = &apiv1.Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeConflict,
 				Message: fmt.Sprintf("the default project has unpublished edits to files under %s that git_sync syncs: %s; publish or discard them, then save",
 					strings.Join(quoted, " and "), strings.Join(unpublished.Items, ", ")),
+			}
+		} else if errors.Is(err, gitsync.ErrPathPullPending) {
+			err = &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeConflict,
+				Message: fmt.Sprintf("the default project's git sync cannot hand %s over to project %s yet: %v",
+					strings.Join(quoted, " and "), proj.Name, err),
 			}
 		}
 	} else {

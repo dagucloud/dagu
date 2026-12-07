@@ -1092,7 +1092,9 @@ Rules:
   stopped during the handoff removes the copies when it runs again.
 - Such a save is refused with `409`, and changes nothing, while a copy
   under the path has edits not yet published. The error names each file
-  and says to publish or discard the edits, then save.
+  and says to publish or discard the edits, then save. It is also refused
+  with `409` while a change of `git_sync`'s own path waits for a pull,
+  since which copies lie under the path is not known until then.
 - A copy that cannot be removed does not undo the save. The response
   answers `200` with a warning that names the file and says to delete it
   or retry. The server logs it, and `git_sync`'s sync status reports it as
