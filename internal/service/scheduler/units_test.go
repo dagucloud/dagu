@@ -968,3 +968,79 @@ func TestUnitBeforeFlushUsesSupervisorLease(t *testing.T) {
 	unit.planner.Stop(ctx)
 	require.Equal(t, savesBefore, store.saveCount(), "unit Stop must skip watermark flush when supervisor lock is lost")
 }
+
+func TestUnitStartAbortsOnSupervisorLockLossDuringInit(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	cfg := &config.Config{
+		ProjectsEnabled: true,
+		Core:            config.Core{Location: time.UTC},
+		Paths: config.PathsConfig{
+			DataDir:            filepath.Join(tmpDir, "data"),
+			DAGsDir:            filepath.Join(tmpDir, "dags"),
+			ProjectsDir:        filepath.Join(tmpDir, "projects"),
+			DAGRunsDir:         filepath.Join(tmpDir, "data", "dag-runs"),
+			ArtifactDir:        filepath.Join(tmpDir, "data", "artifacts"),
+			QueueDir:           filepath.Join(tmpDir, "data", "queue"),
+			ProcDir:            filepath.Join(tmpDir, "data", "proc"),
+			ServiceRegistryDir: filepath.Join(tmpDir, "data", "service-registry"),
+			LogDir:             filepath.Join(tmpDir, "logs"),
+		},
+		Scheduler: config.Scheduler{
+			LockStaleThreshold: 30 * time.Second,
+			LockRetryInterval:  50 * time.Millisecond,
+		},
+		DefaultExecMode: config.ExecutionModeLocal,
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
+
+	// Beat 1 confirms the supervisor lock during startLockLease; beat 2 simulates
+	// losing ownership during unit.planner.Init.
+	lock := &switchableLock{
+		scriptedLock: scriptedLock{
+			heartbeat: func(beat int32) error {
+				if beat >= 2 {
+					return dirlock.ErrLockNotHeld
+				}
+				return nil
+			},
+		},
+	}
+	lease, err := startLockLease(ctx, lock, cfg.Scheduler.LockStaleThreshold)
+	require.NoError(t, err)
+
+	process := &Scheduler{
+		quit:        make(chan any),
+		clock:       time.Now,
+		dagExecutor: &DAGExecutor{},
+		dirLock:     lock,
+		lease:       lease,
+	}
+	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+	baseConfig, workspaceDir := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader:         filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository, false, baseConfig, workspaceDir),
+		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:       stores.DAGRepository,
+		DAGRunRepository:    stores.DAGRunRepository,
+		QueueStore:          stores.QueueStore,
+		ProcRepository:      stores.ProcRepository,
+		DAGRunLeaseStore:    server.DAGRunLeaseStore,
+		DispatchTaskStore:   server.DispatchTaskStore,
+		SchedulerStateStore: store,
+	}, false)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	err = unit.startAsUnit(ctx, &wg)
+	wg.Wait()
+	require.ErrorIs(t, err, ErrLockLost)
+	require.False(t, unit.planner.started.Load(), "unit must abort before starting its planner when supervisor lock is lost")
+	require.Zero(t, store.saveCount(), "unit Init must skip watermark flush after supervisor lock loss")
+}

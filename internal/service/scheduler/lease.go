@@ -80,6 +80,13 @@ func (s *Scheduler) lockLostError() error {
 	return nil
 }
 
+func (s *Scheduler) leaseLostError() error {
+	if s.lockOwnerLost != nil {
+		return s.lockOwnerLost()
+	}
+	return s.lockLostError()
+}
+
 // lockLease keeps the scheduler lock renewed and tracks how long the instance
 // may keep acting as active.
 //
@@ -186,7 +193,15 @@ func newLockLease(lock dirlock.DirLock, staleThreshold time.Duration, renewed ti
 
 func (l *lockLease) renewedAt(start time.Time) {
 	expiry := start.Add(l.budget)
-	l.expiry.Store(&expiry)
+	for {
+		cur := l.expiry.Load()
+		if cur != nil && !expiry.After(*cur) {
+			return
+		}
+		if l.expiry.CompareAndSwap(cur, &expiry) {
+			return
+		}
+	}
 }
 
 // renewNow runs one lock renewal bounded by the lease budget (and ctx deadline)
@@ -253,6 +268,10 @@ func (l *lockLease) run(ctx context.Context, done <-chan any) error {
 		case <-ctx.Done():
 			return nil
 		case <-deadline.C:
+			if rem := time.Until(*l.expiry.Load()); rem > 0 {
+				deadline.Reset(rem)
+				continue
+			}
 			return fmt.Errorf("scheduler lock was not renewed within %s", l.budget)
 		case <-ticker.C:
 			if inFlight {

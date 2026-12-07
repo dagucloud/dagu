@@ -105,6 +105,7 @@ type Scheduler struct {
 	config              *config.Config
 	lease               *lockLease // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
+	lockOwnerLost       func() error
 	fenceExit           func(error)
 	fenceExitAfter      time.Duration
 	drainTimeout        time.Duration // Wait for started runs before stopping them
@@ -1038,7 +1039,7 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
-	if lost := s.lockLostError(); lost != nil {
+	if lost := s.leaseLostError(); lost != nil {
 		return lost
 	}
 
@@ -1473,10 +1474,16 @@ func (s *Scheduler) renewLeaseBeforeFlush(ctx context.Context) bool {
 			return false
 		}
 		if errors.Is(err, context.DeadlineExceeded) || lease.expired() || s.lockLostError() != nil {
+			s.lockHeld.Store(false)
 			logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held", tag.Error(err))
 			return false
 		}
 		logger.Warn(ctx, "Failed to renew scheduler lock before planner flush", tag.Error(err))
+	}
+	if lease.expired() || s.lockLostError() != nil {
+		s.lockHeld.Store(false)
+		logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held")
+		return false
 	}
 	return true
 }

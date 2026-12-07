@@ -70,6 +70,9 @@ type entryReaderImpl struct {
 	stopStart context.CancelFunc
 	// running counts the Init or Start in progress, which Stop waits for.
 	running sync.WaitGroup
+	// residualCloseDone closes once Stop finishes closing a leftover Init watcher,
+	// so concurrent Stop calls wait without holding lock during Close. Guarded by lock.
+	residualCloseDone chan struct{}
 	// rewatch makes the next refresh add every watch again, after the
 	// watcher dropped events.
 	rewatch bool
@@ -351,6 +354,7 @@ func (er *entryReaderImpl) closeInitWatcher() {
 	er.lock.Lock()
 	watcher := er.watcher
 	er.watcher = nil
+	clear(er.watchedDirs)
 	er.lock.Unlock()
 	if watcher != nil {
 		_ = watcher.Close()
@@ -717,13 +721,21 @@ func (er *entryReaderImpl) Stop() {
 	er.running.Wait()
 	er.lock.Lock()
 	var residualWatcher filenotify.FileWatcher
+	var residualDone chan struct{}
 	if er.watcher != nil && er.stopStart == nil && er.stopInit == nil {
 		residualWatcher = er.watcher
 		er.watcher = nil
+		residualDone = make(chan struct{})
+		er.residualCloseDone = residualDone
+	} else {
+		residualDone = er.residualCloseDone
 	}
 	er.lock.Unlock()
 	if residualWatcher != nil {
+		defer close(residualDone)
 		_ = residualWatcher.Close()
+	} else if residualDone != nil {
+		<-residualDone
 	}
 }
 

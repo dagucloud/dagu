@@ -478,6 +478,26 @@ func (l *switchableLock) Lock(context.Context) error      { return l.lockErr }
 func (l *switchableLock) IsHeldByMe() bool                { return true }
 func (l *switchableLock) ForceUnlock(context.Context) error { return nil }
 
+// mutexSwitchableLock models dirlock.DirLock implementations that guard
+// Heartbeat and Unlock with an internal mutex, so calling Unlock while
+// Heartbeat is stalled reproduces a real shutdown deadlock.
+type mutexSwitchableLock struct {
+	switchableLock
+	mu sync.Mutex
+}
+
+func (l *mutexSwitchableLock) Heartbeat(ctx context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.switchableLock.Heartbeat(ctx)
+}
+
+func (l *mutexSwitchableLock) Unlock() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.switchableLock.Unlock()
+}
+
 func (m *mockStateStore) saveCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -643,16 +663,19 @@ func TestFlushSkippedWhenHeartbeatHangs(t *testing.T) {
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 
-		sc.dirLock = &switchableLock{
-			scriptedLock: scriptedLock{
-				heartbeat: func(int32) error {
-					if hang.Load() {
-						<-release
-					}
-					return nil
+		lock := &mutexSwitchableLock{
+			switchableLock: switchableLock{
+				scriptedLock: scriptedLock{
+					heartbeat: func(int32) error {
+						if hang.Load() {
+							<-release
+						}
+						return nil
+					},
 				},
 			},
 		}
+		sc.dirLock = lock
 
 		errCh := startSchedulerForTest(t, sc, context.Background())
 		sc.planner.Advance(time.Now().Truncate(time.Minute))
@@ -682,6 +705,7 @@ func TestFlushSkippedWhenHeartbeatHangs(t *testing.T) {
 			require.FailNow(t, "Start did not return after Stop")
 		}
 		require.Equal(t, savesBefore, store.saveCount(), "Stop must skip flush when lease renewal times out")
+		require.Zero(t, lock.unlocks.Load(), "Stop must skip Unlock while Heartbeat may hold lock mutex")
 	})
 
 	t.Run("SelfFence", func(t *testing.T) {
@@ -705,16 +729,19 @@ func TestFlushSkippedWhenHeartbeatHangs(t *testing.T) {
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 
-		sc.dirLock = &switchableLock{
-			scriptedLock: scriptedLock{
-				heartbeat: func(int32) error {
-					if hang.Load() {
-						<-release
-					}
-					return nil
+		lock := &mutexSwitchableLock{
+			switchableLock: switchableLock{
+				scriptedLock: scriptedLock{
+					heartbeat: func(int32) error {
+						if hang.Load() {
+							<-release
+						}
+						return nil
+					},
 				},
 			},
 		}
+		sc.dirLock = lock
 
 		errCh := startSchedulerForTest(t, sc, context.Background())
 		sc.planner.Advance(time.Now().Truncate(time.Minute))
@@ -739,6 +766,7 @@ func TestFlushSkippedWhenHeartbeatHangs(t *testing.T) {
 			require.FailNow(t, "Start did not return after selfFence")
 		}
 		require.Equal(t, savesBefore, store.saveCount(), "selfFence must skip watermark flush during Stop")
+		require.Zero(t, lock.unlocks.Load(), "selfFence must leave lock untouched during shutdown")
 	})
 }
 
@@ -791,4 +819,86 @@ func TestLeaseRenewNowHangsReturnsDeadlineExceeded(t *testing.T) {
 	err := lease.renewNow(context.Background())
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(started), time.Second, "renewNow must bound hung Heartbeat by lease budget")
+}
+
+// lockLease.run must observe expiry extensions from synchronous renewNow calls so
+// transient background heartbeat failures do not trigger a false deadline fence.
+func TestLeaseDeadlineObservesRenewNow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var allowNext atomic.Bool
+		lock := &scriptedLock{
+			heartbeat: func(int32) error {
+				if allowNext.CompareAndSwap(true, false) {
+					return nil
+				}
+				return errors.New("transient io error")
+			},
+		}
+		lease := newLockLease(lock, testLeaseStale, time.Now())
+		result, stop := runLease(t, lease)
+		defer stop()
+
+		// Advance past two failed scheduled beats, then extend the shared lease
+		// via renewNow before the initial budget (1.5s) expires.
+		<-time.After(1100 * time.Millisecond)
+		allowNext.Store(true)
+		require.NoError(t, lease.renewNow(context.Background()))
+
+		// Advance past the original 1.5s deadline; run should observe the
+		// renewed expiry (~2.6s) and keep holding the lease.
+		select {
+		case err := <-result:
+			t.Fatalf("lease ended at stale deadline despite renewNow: %v", err)
+		case <-time.After(600 * time.Millisecond):
+		}
+		require.False(t, lease.expired())
+
+		// Let the renewed deadline lapse with failing heartbeats; run should now fence.
+		select {
+		case err := <-result:
+			require.ErrorContains(t, err, "scheduler lock was not renewed")
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("lease did not expire after renewed deadline elapsed")
+		}
+	})
+}
+
+func TestRenewLeaseBeforeFlushSkipsWhenLockLostAfterNilHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	fixture := newHASchedulerFixture(t)
+	sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+		EntryReader:         &staticEntryReader{},
+		DAGRunManager:       fixture.dagRunMgr,
+		DAGRepository:       fixture.dagRepository,
+		DAGRunRepository:    fixture.dagRunRepository,
+		QueueStore:          fixture.queueStore,
+		ProcRepository:      fixture.procRepository,
+		SchedulerStateStore: &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))},
+	}, TestHooks{})
+	require.NoError(t, err)
+
+	lock := &switchableLock{
+		scriptedLock: scriptedLock{
+			heartbeat: func(beat int32) error {
+				if beat >= 2 {
+					lost := ErrLockLost
+					sc.lockLost.Store(&lost)
+				}
+				return nil
+			},
+		},
+	}
+	sc.dirLock = lock
+	lease, err := startLockLease(context.Background(), lock, testLeaseStale)
+	require.NoError(t, err)
+	sc.lock.Lock()
+	sc.lease = lease
+	sc.lock.Unlock()
+	sc.lockHeld.Store(true)
+
+	require.False(t, sc.renewLeaseBeforeFlush(context.Background()))
+	require.False(t, sc.lockHeld.Load(), "recorded lock loss must clear lockHeld even when Heartbeat returned nil")
 }
