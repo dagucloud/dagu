@@ -38,6 +38,7 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectRole } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
@@ -68,14 +69,18 @@ export function useNavigationSections(): {
   const config = useConfig();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
+  const projectRole = useProjectRole();
+  // While projects are on, these pages work on the selected project.
+  const projectScopedRole =
+    projectRole !== undefined ? projectRole : (user?.role ?? null);
   const canWrite =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canManageNotifications =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canAccessSystemStatus = useCanAccessSystemStatus();
   const canAccessGitSync = useCanAccessGitSync();
   const canManageWebhooks = useCanManageWebhooks();
