@@ -612,6 +612,10 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			reason: aigateway.ReasonConnectionForbidden, runID: true,
 		},
 		// The connection has resolved, so the line names its project.
+		"connection that is not a model connection": {
+			change: func(c *relayCall) { c.step, c.connection = "oauth", "work" },
+			reason: aigateway.ReasonConnectionUnknown, runID: true, project: true,
+		},
 		"protocol mismatch": {
 			change: func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
 			reason: aigateway.ReasonProtocolMismatch, runID: true, project: true,

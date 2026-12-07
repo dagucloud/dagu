@@ -152,6 +152,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	case err != nil:
 		return nil, refuse(aigateway.ReasonConnectionUnavailable, "connection %q cannot be read", connName)
 	case !conn.Provider.HoldsModelKey():
+		project = conn.Workspace
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
 	}
 	project = conn.Workspace
@@ -271,12 +272,22 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		return h.refuseRelay(stream, aigateway.Fail(aigateway.ReasonConnectionUnavailable, "the coordinator has no model gateway"))
 	}
 
-	ctx := stream.Context()
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
 	id := relayIdentity{
 		workerID: open.GetWorkerId(), attemptKey: open.GetAttemptKey(), attemptID: open.GetAttemptId(),
 		claimToken: open.GetClaimToken(), dagName: open.GetDagName(), stepName: open.GetStepName(),
 	}
+	// The stream is kept before its lease is read, so a check of another
+	// stream that refuses the attempt meanwhile ends this one too.
+	var leaseLost atomic.Bool
+	end := &relayEnd{lost: &leaseLost, cancel: cancel}
+	defer h.relayStreams.add(id.attemptKey, end)()
+
 	auth, err := h.authorizeRelay(ctx, id, open.GetConnection(), open.GetProtocol())
+	if leaseLost.Load() {
+		err = status.Errorf(codes.PermissionDenied, "%s: the lease of the attempt ended", relayDenied)
+	}
 	if err != nil {
 		// Each refusal has an audit line. A refusal of the checks 1 to 3 has
 		// no run ID: they did not give one.
@@ -290,8 +301,6 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	s := &relayStream{stream: stream}
 	limits := h.modelGateway.Limits()
 	if err := s.send(ctx, &coordinatorv1.RelayServerMessage{Kind: &coordinatorv1.RelayServerMessage_Accepted{
@@ -306,9 +315,6 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 
 	// The lease is checked again while the stream is open. A lease that ends
 	// cancels the call to the provider, on each stream of the attempt.
-	var leaseLost atomic.Bool
-	end := &relayEnd{lost: &leaseLost, cancel: cancel}
-	defer h.relayStreams.add(id.attemptKey, end)()
 	go h.watchRelayLease(ctx, id, auth, end)
 
 	body := newRelayBody(ctx, cancel)
@@ -482,9 +488,14 @@ func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *r
 			return
 		case <-ticker.C:
 			stepOnly, err := h.recheckRelay(ctx, id, auth)
-			if err == nil || ctx.Err() != nil {
+			if err == nil {
 				failures = 0
 				continue
+			}
+			// A stream that ends during its check still reports a denial of
+			// the attempt, which the other streams have not read yet.
+			if ctx.Err() != nil && (stepOnly || status.Code(err) != codes.PermissionDenied) {
+				return
 			}
 			if transientRelayCheck(err) {
 				if failures++; failures < relayTransientChecks {
