@@ -186,7 +186,7 @@ All methods keep the data folder.
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
 | Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why. |
+| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
 | Update fails or has a bad signature | The tray says so; a bad update is discarded. |
