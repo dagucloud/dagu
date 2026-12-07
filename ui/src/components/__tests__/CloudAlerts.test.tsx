@@ -80,7 +80,7 @@ describe('CloudAlerts', () => {
 
     const row = screen.getByRole('region', { name: heading });
     expect(row).toHaveTextContent('Off');
-    expect(row).toHaveTextContent('this server goes down');
+    expect(row).toHaveTextContent('Watches this server from outside');
     expect(
       screen.getByRole('link', { name: 'Connect to Dagu Cloud' })
     ).toHaveAttribute('href', '/settings#monitoring');
@@ -131,13 +131,13 @@ describe('CloudAlerts', () => {
   });
 
   // Workflow failures reach Dagu Cloud only with run status; a server that
-  // reports nothing gets no alert at all. The free plan alerts by email only.
+  // reports nothing gets no alert at all. The free plan alerts by email.
   it.each([
     [
       LicenseMonitoringLevel.errors,
       'On',
-      'Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial',
-      'Open Dagu Console',
+      "Emails the workspace's owners and admins",
+      'Manage alerts',
       'https://console.example.com/notifications',
     ],
     [
@@ -181,8 +181,9 @@ describe('CloudAlerts', () => {
     expect(screen.getByRole('region', { name: heading })).toHaveTextContent(
       'the emails and channels set in Dagu Console, such as Slack'
     );
-    expect(
-      screen.getByRole('link', { name: 'Open Dagu Console' })
-    ).toHaveAttribute('href', 'https://console.example.com/notifications');
+    expect(screen.getByRole('link', { name: 'Manage alerts' })).toHaveAttribute(
+      'href',
+      'https://console.example.com/notifications'
+    );
   });
 });

@@ -184,7 +184,7 @@ export function ConnectSection({
           </h2>
           <p className="text-sm text-muted-foreground">
             {ts(
-              'Get an email when a workflow fails or this server goes down. Free for one server.'
+              'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.'
             )}
           </p>
         </div>

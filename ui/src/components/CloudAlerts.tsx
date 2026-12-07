@@ -13,12 +13,10 @@ import { useIsAdmin } from '@/contexts/AuthContext';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useLicenseMonitoring } from '@/hooks/useLicenseMonitoring';
 import { useI18n } from '@/i18n/I18nProvider';
-import { consoleBaseURL, hasActiveLicense } from '@/lib/license';
+import { consoleAlertsURL, hasActiveLicense } from '@/lib/license';
 import { cn } from '@/lib/utils';
 
 const SETTINGS_PATH = '/settings#monitoring';
-/** Where Dagu Console sets alert emails, channels, and rules. */
-const CONSOLE_NOTIFICATIONS_PATH = '/notifications';
 
 /** What the row says, and where its action leads. */
 type View = {
@@ -52,7 +50,7 @@ export function CloudAlerts({ className }: { className?: string }) {
     view = {
       on: false,
       detail:
-        'Alerts you when a workflow fails or this server goes down. Email is free for one server. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.',
+        'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
       action: { label: 'Connect to Dagu Cloud', to: SETTINGS_PATH },
     };
   } else if (connected && monitoring) {
@@ -78,11 +76,8 @@ export function CloudAlerts({ className }: { className?: string }) {
           on: true,
           detail: hasActiveLicense(license)
             ? 'Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when a workflow fails or this server goes down.'
-            : "Emails the workspace's owners and admins when a workflow fails or this server goes down. Slack, Teams, PagerDuty, and webhooks need a paid plan or a trial.",
-          action: {
-            label: 'Open Dagu Console',
-            href: consoleBaseURL(license) + CONSOLE_NOTIFICATIONS_PATH,
-          },
+            : "Emails the workspace's owners and admins when a workflow fails or this server goes down.",
+          action: { label: 'Manage alerts', href: consoleAlertsURL(license) },
         };
     }
   }

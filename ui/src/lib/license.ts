@@ -231,6 +231,11 @@ export function consoleBaseURL(license: LicenseStatus): string {
   }
 }
 
+/** Dagu Console's page that sets where the workspace's alerts go. */
+export function consoleAlertsURL(license: LicenseStatus): string {
+  return `${consoleBaseURL(license)}/notifications`;
+}
+
 export function licenseLink(
   action: 'plans' | 'manage',
   content: string

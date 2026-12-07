@@ -26,6 +26,7 @@ import {
 } from '@/api/v1/schema';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
+  consoleAlertsURL,
   consoleBaseURL,
   hasActiveLicense,
   hasLicense,
@@ -411,6 +412,8 @@ export default function LicenseSection({
             onRetry={() => void monitoring.refresh()}
             onChoose={() => setChoosingLevel(true)}
             onTurnOff={() => monitoring.setLevel(LicenseMonitoringLevel.off)}
+            alertsURL={consoleAlertsURL(license)}
+            alertChannels={hasActiveLicense(license)}
           />
         )}
         {online && <AuditSection monitoring={monitoring.monitoring} />}

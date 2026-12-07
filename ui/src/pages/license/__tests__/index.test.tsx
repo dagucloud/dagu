@@ -1361,6 +1361,13 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(within(card).getByText('Last report')).toBeVisible();
       expect(within(card).getByText(/ago/)).toBeVisible();
+      // A paid plan alerts channels too, which Dagu Console sets.
+      expect(
+        within(card).getByText('Email, Slack, Teams, PagerDuty, and webhooks')
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', { name: 'Manage alerts' })
+      ).toHaveAttribute('href', 'https://console.dagu.sh/notifications');
       expect(
         within(card).getByRole('button', { name: 'Change' })
       ).toBeVisible();
