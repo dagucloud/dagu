@@ -193,6 +193,20 @@ describe('ProjectSelector', () => {
     expect(location()).toBe('/dags');
   });
 
+  // A wiki link may end in .md; the page is named without it.
+  it('keeps a wiki page that the other project has', async () => {
+    const { selectProject } = renderSelector('/wiki/ops/deploy.md');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(clientGET).toHaveBeenCalledWith('/wiki/page', {
+      params: {
+        query: { remoteNode: 'local', project: 'infra', path: 'ops/deploy' },
+      },
+    });
+    expect(location()).toBe('/wiki/ops/deploy.md');
+  });
+
   it('shows the run list instead of a run of the project shown before', async () => {
     renderSelector('/dag-runs/etl/r1');
     await choose('Infrastructure Team');

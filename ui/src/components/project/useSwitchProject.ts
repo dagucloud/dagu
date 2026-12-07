@@ -7,6 +7,7 @@ import { usePageLeaveGuard, useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import { PROJECT_PARAM } from '@/lib/project';
+import { normalizeWikiPagePathFromURL } from '@/pages/wiki/lib/wiki-page-url';
 
 type Client = ReturnType<typeof useClient>;
 
@@ -68,7 +69,13 @@ export async function equivalentPage(
   if (wiki) {
     const exists = await found(
       client.GET('/wiki/page', {
-        params: { query: { remoteNode, project, path: decoded(wiki[1]!) } },
+        params: {
+          query: {
+            remoteNode,
+            project,
+            path: normalizeWikiPagePathFromURL(decoded(wiki[1]!)),
+          },
+        },
       })
     );
     return exists ? pathname : '/wiki';
