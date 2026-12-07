@@ -856,6 +856,11 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		s.cleanupFailedStartup(state)
 	}()
 	defer func() {
+		// The cancel ends the lock's renewal, so the entry reader of a failed
+		// startup stops first, as in Stop.
+		if cleanupOnFailure && state.entryReaderInitialized {
+			s.entryReader.Stop()
+		}
 		s.clearStartupCancel()
 		cancel()
 	}()
@@ -1494,6 +1499,10 @@ func (s *Scheduler) Stop(ctx context.Context) {
 		// The supervisor hands runs to the units, so it stops before them.
 		s.serverQueues.stop(ctx)
 		s.units.stop()
+		// The entry reader's Stop waits for its file I/O under way, so it too
+		// stops while the lock is still renewed: a standby must not take over
+		// while the old reader still writes.
+		s.entryReader.Stop()
 
 		var wg sync.WaitGroup
 		wg.Add(3)
@@ -1526,11 +1535,6 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			defer wg.Done()
 			s.stopCron(ctx)
 		}(ctx)
-
-		// Stop the producer (entryReader) synchronously BEFORE the consumer (planner).
-		// This ensures er.quit is closed before drainEvents exits, so any in-flight
-		// sendEvent unblocks via the select on er.quit.
-		s.entryReader.Stop()
 
 		if zd != nil {
 			zd.Stop(ctx)

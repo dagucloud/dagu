@@ -424,6 +424,69 @@ func TestStopDuringReaderInitSavesNoState(t *testing.T) {
 	require.Nil(t, store.lastSaved(), "a stopped scheduler saved watermark state")
 }
 
+// The entry reader's Stop waits for the file I/O under way. The scheduler
+// renews its lock meanwhile, so a standby does not take over while the old
+// reader may still write.
+func TestStopRenewsLockWhileReaderStops(t *testing.T) {
+	t.Parallel()
+
+	const stale = time.Second
+	fixture := newHASchedulerFixture(t)
+	fixture.cfg.Scheduler.LockStaleThreshold = stale
+	ctx := context.Background()
+	reader := &heldStopReader{stopping: make(chan struct{}), release: make(chan struct{})}
+	sc1, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+		EntryReader:      reader,
+		DAGRunManager:    fixture.dagRunMgr,
+		DAGRepository:    fixture.dagRepository,
+		DAGRunRepository: fixture.dagRunRepository,
+		QueueStore:       fixture.queueStore,
+		ProcRepository:   fixture.procRepository,
+	}, TestHooks{})
+	require.NoError(t, err)
+	sc1.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+	errCh1 := startSchedulerForTest(t, sc1, ctx)
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		sc1.Stop(ctx)
+	}()
+	select {
+	case <-reader.stopping:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Stop did not stop the entry reader")
+	}
+
+	sc2 := newHASchedulerForTest(t, fixture, TestHooks{})
+	errCh2 := make(chan error, 1)
+	go func() { errCh2 <- sc2.Start(ctx) }()
+	require.Never(t, sc2.IsRunning, 2*stale, 50*time.Millisecond, "a standby took the lock while the entry reader stopped")
+
+	close(reader.release)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Stop did not return once the entry reader stopped")
+	}
+	waitSchedulerStopForTest(t, errCh1, "leader scheduler")
+	require.Eventually(t, sc2.IsRunning, 5*time.Second, 10*time.Millisecond, "the standby did not take the released lock")
+	sc2.Stop(ctx)
+	waitSchedulerStopForTest(t, errCh2, "standby scheduler")
+}
+
+// heldStopReader holds Stop until release closes.
+type heldStopReader struct {
+	staticEntryReader
+	stopping chan struct{}
+	release  chan struct{}
+}
+
+func (r *heldStopReader) Stop() {
+	close(r.stopping)
+	<-r.release
+}
+
 // heldInitReader holds Init until release closes and has no entries.
 type heldInitReader struct {
 	staticEntryReader
