@@ -344,3 +344,41 @@ func TestRecheckEndsStream(t *testing.T) {
 		}
 	}
 }
+
+// A watch that is slow to start, as on a slow event store, holds up only
+// the topics of its own project: a stream of another project still opens.
+func TestSlowWatchHoldsUpOnlyItsProject(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	watch := func(scope string, _ func(error)) func() {
+		if scope == "id-a" {
+			close(started)
+			<-release
+		}
+		return func() {}
+	}
+	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watch})
+	server := newProjectServer(t, mux)
+	// The server closes only once the held stream's watch returns.
+	t.Cleanup(func() { close(release) })
+
+	go func() {
+		query := url.Values{"project": {"a"}, "topic": {"dag:etl"}}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
+		if err != nil {
+			return
+		}
+		if response, err := server.Client().Do(req); err == nil {
+			_ = response.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the watch of project a did not start")
+	}
+
+	control, _ := openProjectStream(t, server, url.Values{"project": {"b"}, "topic": {"dag:etl"}})
+	assert.Equal(t, []string{"dag:etl"}, control.Subscribed)
+}

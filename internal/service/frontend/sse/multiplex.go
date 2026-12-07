@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -196,9 +197,9 @@ type Multiplexer struct {
 	// scopeTopics counts the topics of each scope other than the default
 	// one. It is guarded by mu.
 	scopeTopics map[string]int
-	// scopeMu serializes starting and stopping the watch of each scope.
-	scopeMu    sync.Mutex
-	scopeStops map[string]func()
+	// scopeMu guards scopeWatches.
+	scopeMu      sync.Mutex
+	scopeWatches map[string]*scopeWatch
 
 	recheckStream func(ctx context.Context) error
 }
@@ -247,7 +248,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		serviceWakes:        newWakeLimiter(serviceWakeWindow),
 		watchScope:          cfg.WatchScope,
 		scopeTopics:         make(map[string]int),
-		scopeStops:          make(map[string]func()),
+		scopeWatches:        make(map[string]*scopeWatch),
 		recheckStream:       cfg.RecheckStream,
 	}
 }
@@ -877,40 +878,71 @@ func (m *Multiplexer) dropTopicLocked(topic *multiplexTopic) {
 	}
 }
 
+// scopeWatch is the watch of one scope's wakes.
+type scopeWatch struct {
+	// mu serializes starting and stopping the watch, which may read the
+	// scope's stores, so a slow scope holds up only its own topics.
+	mu       sync.Mutex
+	watching bool
+	stop     func()
+}
+
 // syncScope starts the watch of scope while it has topics, and stops it once
 // it has none. Each change of the count of a scope's topics is followed by a
-// call, and the calls are serialized and read the count as it is then, so
-// the last call leaves the watch as the count requires.
+// call, and the calls for a scope are serialized and read the count as it is
+// then, so the last call leaves the watch as the count requires.
 func (m *Multiplexer) syncScope(scope string) {
 	if scope == "" || m.watchScope == nil {
 		return
 	}
-	m.scopeMu.Lock()
-	defer m.scopeMu.Unlock()
+	w := m.scopeWatchOf(scope)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	m.mu.RLock()
 	active := m.scopeTopics[scope] > 0 && m.ctx.Err() == nil
 	m.mu.RUnlock()
-	stop, watching := m.scopeStops[scope]
 	switch {
-	case active && !watching:
-		m.scopeStops[scope] = m.watchScope(scope, func(err error) { m.endScope(scope, err) })
-	case !active && watching:
-		delete(m.scopeStops, scope)
-		if stop != nil {
-			stop()
-		}
+	case active && !w.watching:
+		w.stop, w.watching = m.watchScope(scope, func(err error) { m.endScope(scope, err) }), true
+	case !active && w.watching:
+		w.stopWatch()
+	}
+}
+
+// scopeWatchOf returns the watch of scope. The entry of a scope stays once
+// made, so that every call for the scope takes the same lock; there is one
+// for each project ever watched.
+func (m *Multiplexer) scopeWatchOf(scope string) *scopeWatch {
+	m.scopeMu.Lock()
+	defer m.scopeMu.Unlock()
+	w, ok := m.scopeWatches[scope]
+	if !ok {
+		w = &scopeWatch{}
+		m.scopeWatches[scope] = w
+	}
+	return w
+}
+
+// stopWatch stops the watch. The caller holds mu.
+func (w *scopeWatch) stopWatch() {
+	stop := w.stop
+	w.stop, w.watching = nil, false
+	if stop != nil {
+		stop()
 	}
 }
 
 // stopScopes stops the watch of every scope.
 func (m *Multiplexer) stopScopes() {
 	m.scopeMu.Lock()
-	defer m.scopeMu.Unlock()
-	for scope, stop := range m.scopeStops {
-		delete(m.scopeStops, scope)
-		if stop != nil {
-			stop()
+	watches := slices.Collect(maps.Values(m.scopeWatches))
+	m.scopeMu.Unlock()
+	for _, w := range watches {
+		w.mu.Lock()
+		if w.watching {
+			w.stopWatch()
 		}
+		w.mu.Unlock()
 	}
 }
 
