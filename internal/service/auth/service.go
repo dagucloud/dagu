@@ -318,6 +318,9 @@ type CreateUserInput struct {
 	Password        string
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
+	// ProjectGrants give roles in single projects. With them, workspace
+	// access limited to no workspace leaves the user no server-wide role.
+	ProjectGrants []auth.ProjectGrant
 }
 
 // CreateUser creates a new user.
@@ -329,7 +332,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateWorkspaceAccess(input.Role, input.WorkspaceAccess, nil); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -340,6 +343,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 
 	user := auth.NewUser(input.Username, string(passwordHash), input.Role)
 	user.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+	user.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.store.Create(ctx, user); err != nil {
 		return nil, err
 	}
@@ -365,8 +369,10 @@ type UpdateUserInput struct {
 	Username        *string
 	Role            *auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	Password        *string
-	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]auth.ProjectGrant
+	Password      *string
+	IsDisabled    *bool
 }
 
 // UpdateUser updates an existing user.
@@ -401,8 +407,15 @@ func (s *Service) UpdateUser(ctx context.Context, id string, input UpdateUserInp
 		effectiveWorkspaceAccess = patch.WorkspaceAccess
 	}
 
-	if input.Role != nil || input.WorkspaceAccess != nil {
-		if err := auth.ValidateWorkspaceAccess(effectiveRole, effectiveWorkspaceAccess, nil); err != nil {
+	effectiveProjectGrants := user.ProjectGrants
+	if input.ProjectGrants != nil {
+		grants := slices.Clone(*input.ProjectGrants)
+		patch.ProjectGrants = &grants
+		effectiveProjectGrants = grants
+	}
+
+	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil {
+		if err := auth.ValidateAccess(effectiveRole, effectiveWorkspaceAccess, effectiveProjectGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -540,7 +553,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := validateAPIKeyAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -700,7 +713,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		return nil, err
 	}
 
-	if err := validateAPIKeyAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -872,23 +885,6 @@ func (s *Service) validateAPIKeyOwner(ctx context.Context, key *auth.APIKey) err
 		return ErrInvalidAPIKey
 	}
 	return nil
-}
-
-// validateAPIKeyAccess checks a key's role, workspace access, and project
-// grants. A key with project grants may have workspace access limited to no
-// workspace, which leaves it no server-wide role.
-func validateAPIKeyAccess(role auth.Role, workspaceAccess *auth.WorkspaceAccess, projectGrants []auth.ProjectGrant) error {
-	if err := auth.ValidateProjectGrants(projectGrants, nil); err != nil {
-		return err
-	}
-	access := auth.NormalizeWorkspaceAccess(workspaceAccess)
-	if len(projectGrants) > 0 && !access.All && len(access.Grants) == 0 {
-		if role != auth.RoleViewer {
-			return fmt.Errorf("%w: scoped workspace access requires global role viewer", auth.ErrInvalidWorkspaceAccess)
-		}
-		return nil
-	}
-	return auth.ValidateWorkspaceAccess(role, workspaceAccess, nil)
 }
 
 func validateAPIKeySurfaces(surfaces []auth.APIKeySurface) error {

@@ -152,17 +152,23 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 // can see. Grants are left out while projects are off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
-	if !m.projectsOn || len(key.ProjectGrants) == 0 {
-		return apiKey
+	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
+	return apiKey
+}
+
+// namedGrants names the project of each of grants that the caller can see.
+// It returns nil while projects are off or when there are no grants.
+func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.ProjectGrants {
+	if m == nil || !m.projectsOn || len(projectGrants) == 0 {
+		return nil
 	}
-	grants := make(api.ProjectGrants, 0, len(key.ProjectGrants))
-	for _, grant := range key.ProjectGrants {
+	grants := make(api.ProjectGrants, 0, len(projectGrants))
+	for _, grant := range projectGrants {
 		if access, ok := m.projects[grant.ProjectID]; ok {
 			grants = append(grants, api.ProjectGrant{Project: access.Project.Name, Role: api.UserRole(grant.Role)})
 		}
 	}
-	apiKey.ProjectGrants = &grants
-	return apiKey
+	return &grants
 }
 
 // parseAPIKeyWorkspaceAccess parses the workspace access of a key. A key
