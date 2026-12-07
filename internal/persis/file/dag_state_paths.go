@@ -48,7 +48,8 @@ type DAGStateKeys struct {
 	// named for one of them as well is left where it is.
 	Others []string
 	// SharedRuns reports that the DAG's run directories hold another DAG's
-	// runs too, so they stay where they are.
+	// runs too. Its runs, and their logs, artifacts, and queue items, are
+	// then left out, for DAGRunPaths to place run by run.
 	SharedRuns bool
 }
 
@@ -78,20 +79,18 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStateP
 			{&roots.runs, filedagrun.DAGDirName(roots.runs.From, name)},
 			{&roots.ephemeral, filedagrun.DAGDirName(roots.ephemeral.From, name)},
 			{&roots.work, filedagrun.DAGDirName(roots.work.From, name)},
+			{&roots.logs, fileutil.SafeKey(name)},
+			{&roots.artifacts, fileutil.SafeKey(name)},
 		}
 	}
-	entries = append(entries,
-		rootEntry{&roots.logs, fileutil.SafeKey(name)},
-		rootEntry{&roots.artifacts, fileutil.SafeKey(name)},
-		rootEntry{&roots.slots, hex.EncodeToString([]byte(name))},
-	)
-	if keys.OwnQueue {
+	entries = append(entries, rootEntry{&roots.slots, hex.EncodeToString([]byte(name))})
+	if keys.OwnQueue && !keys.SharedRuns {
 		entries = append(entries, rootEntry{&roots.queue, escapeSegment(name, true)})
 	}
 	// Released versions named a DAG's directory of logs, and of artifacts
 	// before artifacts were kept by date, with SafeName, which other names
 	// can share.
-	if legacy, own := fileutil.LegacySafeName(name, keys.Others); own && legacy != fileutil.SafeKey(name) {
+	if legacy, own := fileutil.LegacySafeName(name, keys.Others); own && legacy != fileutil.SafeKey(name) && !keys.SharedRuns {
 		entries = append(entries, rootEntry{&roots.logs, legacy}, rootEntry{&roots.artifacts, legacy})
 	}
 	// The DAG state of the dag and root_dag scopes is kept by DAG name.
@@ -109,6 +108,9 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStateP
 		if err := appendExisting(&paths, entry.root.From, entry.root.To, entry.rel); err != nil {
 			return nil, err
 		}
+	}
+	if keys.SharedRuns {
+		return paths, nil
 	}
 	artifacts, err := datedArtifactPaths(from.ArtifactDir, to.ArtifactDir, name)
 	if err != nil {

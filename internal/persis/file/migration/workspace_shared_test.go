@@ -86,8 +86,9 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 // A workspace DAG takes only the runs labelled with its workspace from a
 // run directory it shares with a default DAG: one whose name the run store
 // keeps with its own, as report.yaml with report, or one whose file does
-// not build. The rest of the state of a name of its own, as report.yaml,
-// moves with it; that of a name the default DAG has too stays.
+// not build. Each run takes its logs and queue item along. The rest of the
+// state of a name of its own, as report.yaml, moves with it; that of a name
+// the default DAG has too stays.
 func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 	t.Parallel()
 	for name, files := range map[string]struct{ defaultDAG, billingName, stateTo string }{
@@ -101,8 +102,10 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 			in.writeFile(t, "dags/billing-report.yaml", "name: "+files.billingName+
 				"\nlabels:\n  - workspace: billing\nsteps:\n  - run: echo billing\n")
 			runs := filepath.Join(in.root, "data", "dag-runs")
-			billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
+			billingRun := in.writeRun(t, runs, files.billingName, "run_b", []string{"workspace=billing"}, 1)
 			defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+			item := filepath.Join("queue", files.billingName, "item_low_20260102_000000_000000000Z_run_b.json")
+			writeFile(t, filepath.Join(in.root, "data", item))
 			key := hex.EncodeToString([]byte(files.billingName))
 			nameState := []string{
 				"slot-index/" + key + "/2026-01-02.jsonl",
@@ -121,6 +124,8 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 			assert.DirExists(t, runDir("billing", billingRun))
 			assert.DirExists(t, runDir("default", defaultRun))
 			assert.NoDirExists(t, runDir("billing", defaultRun))
+			assert.FileExists(t, filepath.Join(state, "billing", "logs", files.billingName, billingRun+"-1", "run.log"))
+			assert.FileExists(t, filepath.Join(state, "billing", "state", item))
 			for _, rel := range nameState {
 				assert.FileExists(t, filepath.Join(state, files.stateTo, "state", rel))
 			}
@@ -250,7 +255,7 @@ func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, lab
 	root := filedagrun.NewDataRoot(runs, name)
 	run, err := root.CreateDAGRun(at, runID)
 	require.NoError(t, err)
-	matches, err := filepath.Glob(filepath.Join(runs, name, "dag-runs", "2026", "01", "02", filedagrun.DAGRunDirPrefix+"*_"+runID))
+	matches, err := filepath.Glob(filepath.Join(runs, filedagrun.DAGDirName(runs, name), "dag-runs", "2026", "01", "02", filedagrun.DAGRunDirPrefix+"*_"+runID))
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 	runDir := filepath.Base(matches[0])
