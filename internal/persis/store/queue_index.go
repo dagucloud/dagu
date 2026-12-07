@@ -374,6 +374,10 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 		return cached, nil
 	}
 
+	// The version is read before the record, so a write by another process
+	// in between leaves the index cached under the older version, which
+	// the next read finds stale.
+	version, versioned, versionErr := s.queueIndexRecordVersion(ctx, name)
 	rec, err := s.col.Get(ctx, queueIndexRecordID(name))
 	if errors.Is(err, persis.ErrNotFound) {
 		return s.rebuildQueueIndexLocked(ctx, name)
@@ -386,7 +390,11 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 	if !ok {
 		return s.rebuildQueueIndexLocked(ctx, name)
 	}
-	s.cacheQueueIndexLocked(ctx, name, loaded)
+	if versioned && versionErr == nil {
+		s.indices[name] = &queueReadIndexCache{index: loaded, recordVersion: version}
+	} else {
+		delete(s.indices, name)
+	}
 	return loaded, nil
 }
 

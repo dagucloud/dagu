@@ -543,6 +543,32 @@ func TestServerQueueReadSharedPagesPastSlotHolder(t *testing.T) {
 	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
 }
 
+// An index that another process writes while this one reads it is read
+// again on the next read, never kept as the one written.
+func TestServerQueueReadSharedRereadsIndexWrittenDuringRead(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	// A store of its own on the same records stands in for another process.
+	writer := store.NewServerQueueStore(f.col.Collection).
+		ForProject("seen", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
+	require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "g-seen")))
+	var written atomic.Bool
+	f.col.afterGet = func(rec *persis.Record) {
+		if strings.HasSuffix(rec.ID, ".queue-index") && written.CompareAndSwap(false, true) {
+			require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "h-seen")))
+		}
+	}
+
+	_, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	require.True(t, written.Load())
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen", "g-seen", "h-seen"}, runIDs(t, page.Items))
+}
+
 // An index that an older process wrote names no item's project, so the
 // next read builds it again from the items, once.
 func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
