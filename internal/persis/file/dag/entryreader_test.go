@@ -1824,19 +1824,20 @@ func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
 				Store:   NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)),
 				loading: make(chan struct{}, 1),
 			}
-			watcher := newAddHoldingWatcher()
+			held := filepath.Join(dir, tc.held)
+			watcher := newHoldingWatcher(func(op, name string) bool { return op == "add" && name == held })
 			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
 				WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 			require.NoError(t, er.Init(t.Context()))
+			watcher.armed.Store(true)
 			require.NoError(t, os.Remove(filepath.Join(dir, "gone")))
 			writeDAGFile(t, dir, "extract.yaml", "extract")
-			watcher.holdPath = filepath.Join(er.targetDir, tc.held)
 			go er.Start(t.Context())
 
 			// After an overflow, the refresh adds every watch again.
 			watcher.errors <- fsnotify.ErrEventOverflow
 			select {
-			case <-watcher.adding:
+			case <-watcher.holding:
 			case <-time.After(5 * time.Second):
 				t.Fatal("the refresh did not reach the held watch")
 			}
@@ -1849,43 +1850,66 @@ func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
 	}
 }
 
-// addHoldingWatcher holds the Add of holdPath until release closes, and
-// counts the Adds and Removes that begin after it.
-type addHoldingWatcher struct {
+// A reader that Stop cancels while it removes the watches below a removed
+// directory removes no other watch.
+func TestEntryReaderStopEndsWatchRemovals(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "x", "y"), 0o750))
+	watcher := newHoldingWatcher(func(op, _ string) bool { return op == "remove" })
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)), true, "", "",
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	watcher.armed.Store(true)
+	go er.Start(t.Context())
+
+	// The watches of x and x/y lie below the removed x.
+	watcher.events <- fsnotify.Event{Name: filepath.Join(er.targetDir, "x"), Op: fsnotify.Remove}
+	select {
+	case <-watcher.holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader removed no watch")
+	}
+	// The Remove ends only once Stop has begun.
+	go func() { <-er.quit; close(watcher.release) }()
+	er.Stop()
+	assert.Zero(t, watcher.after.Load(), "a watch was changed after Stop")
+}
+
+// holdingWatcher holds the first Add or Remove that holds reports, by
+// "add" or "remove" and the path, until release closes. It counts the Adds
+// and Removes that begin after that call returns. It holds nothing until
+// armed is set.
+type holdingWatcher struct {
 	silentWatcher
-	holdPath string
-	adding   chan struct{}
+	holds    func(op, name string) bool
+	armed    atomic.Bool
+	held     atomic.Bool
+	holding  chan struct{}
 	release  chan struct{}
 	released atomic.Bool
 	after    atomic.Int32
 }
 
-func newAddHoldingWatcher() *addHoldingWatcher {
-	return &addHoldingWatcher{
+func newHoldingWatcher(holds func(op, name string) bool) *holdingWatcher {
+	return &holdingWatcher{
 		silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
-		adding:        make(chan struct{}, 1),
+		holds:         holds,
+		holding:       make(chan struct{}, 1),
 		release:       make(chan struct{}),
 	}
 }
 
-func (w *addHoldingWatcher) Add(name string) error {
+func (w *holdingWatcher) Add(name string) error    { return w.call("add", name) }
+func (w *holdingWatcher) Remove(name string) error { return w.call("remove", name) }
+
+func (w *holdingWatcher) call(op, name string) error {
 	if w.released.Load() {
 		w.after.Add(1)
 	}
-	if name == w.holdPath {
-		select {
-		case w.adding <- struct{}{}:
-		default:
-		}
+	if w.armed.Load() && w.holds(op, name) && w.held.CompareAndSwap(false, true) {
+		w.holding <- struct{}{}
 		<-w.release
 		w.released.Store(true)
-	}
-	return nil
-}
-
-func (w *addHoldingWatcher) Remove(string) error {
-	if w.released.Load() {
-		w.after.Add(1)
 	}
 	return nil
 }

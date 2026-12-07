@@ -409,10 +409,17 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				// Native watches disappear with their directory, even if its name is reused.
 				for dir := range er.watchedDirs {
 					if pathWithin(dir, event.Name) {
+						if ctx.Err() != nil {
+							return
+						}
 						_ = er.watcher.Remove(dir)
 						delete(er.watchedDirs, dir)
 					}
 				}
+			}
+			// A stopped reader reads nothing more.
+			if ctx.Err() != nil {
+				return
 			}
 			// A symlink target or its link directory can change without an event
 			// named after the configured base file.
@@ -468,6 +475,9 @@ func needsRecursiveRefresh(event fsnotify.Event) bool {
 
 // handleFSEvent processes a filesystem event and emits a persis.DAGChangeEvent.
 func (er *entryReaderImpl) handleFSEvent(ctx context.Context, event fsnotify.Event) {
+	if ctx.Err() != nil {
+		return
+	}
 	fileName := filepath.Base(event.Name)
 
 	if event.Op&(fsnotify.Create|fsnotify.Write) != 0 {
