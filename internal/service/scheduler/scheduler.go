@@ -1019,16 +1019,18 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 		return err
 	}
 	state.entryReaderInitialized = true
-	// Stop can release the lock while Init runs, and Init does not always
-	// end when ctx does. A stopped startup initializes no planner, whose
-	// state would overwrite what the next lock holder saved.
+	// Stop can release the lock while Init runs or Entries waits for the
+	// reader's lock, and neither ends when ctx does. A stopped startup
+	// initializes no planner, whose state would overwrite what the next lock
+	// holder saved.
+	entries := s.entryReader.Entries()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	// planner.Init is best-effort: if watermark loading fails, Init falls back
 	// to an empty state internally, so catch-up windows replay from scratch.
-	if err := s.planner.Init(ctx, s.entryReader.Entries()); err != nil {
+	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
 
