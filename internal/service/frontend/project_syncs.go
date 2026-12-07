@@ -284,7 +284,7 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		p.settings[id] = settings
 		running := &projectSync{stores: stores, cancel: func() {}}
 		p.running[id] = running
-		p.applyLocked(proj, running, settings, err)
+		p.applyLocked(proj, running, settings, err, false)
 		p.mu.Unlock()
 		p.saves.Unlock()
 	}
@@ -344,10 +344,10 @@ func (p *projectSyncs) read(stores *persisfile.ProjectStores) (*gitsync.Config, 
 var errUndecryptable = errors.New("its credentials cannot be decrypted with this server's key; an admin sets them again in the project's git sync settings")
 
 // applyLocked starts the sync of proj with settings, which read failed to
-// decrypt when readErr is set, unless they are off or cannot run. The
-// caller holds mu, and ops of running unless running is not in running
-// yet.
-func (p *projectSyncs) applyLocked(proj project.Project, running *projectSync, settings *gitsync.Config, readErr error) {
+// decrypt when readErr is set, unless they are off or cannot run, and with
+// a pull at once when pull is set. The caller holds mu, and ops of running
+// unless running is not in running yet.
+func (p *projectSyncs) applyLocked(proj project.Project, running *projectSync, settings *gitsync.Config, readErr error, pull bool) {
 	delete(p.blocked, proj.ID)
 	if settings == nil || !settings.Enabled {
 		return
@@ -375,12 +375,12 @@ func (p *projectSyncs) applyLocked(proj project.Project, running *projectSync, s
 		running.err = errUndecryptable
 		return
 	}
-	p.startLocked(proj, running, settings)
+	p.startLocked(proj, running, settings, pull)
 }
 
-// startLocked starts the sync of proj in the background. The caller holds
-// mu.
-func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config) {
+// startLocked starts the sync of proj in the background, with a pull at
+// once when pull is set. The caller holds mu.
+func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config, pull bool) {
 	// A missing DAG directory, such as one on a volume not mounted, is
 	// not made again by a pull.
 	if _, err := os.Stat(running.stores.Paths.DAGsDir); err != nil {
@@ -406,6 +406,11 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 	running.cancel = cancel
 	svc := running.svc
 	running.start.Go(func() {
+		// Start pulls itself when the settings say so. The pull records
+		// its outcome in the status.
+		if pull && !settings.AutoSync.OnStartup {
+			_, _ = svc.Pull(ctx)
+		}
 		if err := svc.Start(ctx); err != nil {
 			logger.Error(ctx, "Failed to start the git sync of a project",
 				slog.String("project", proj.Name), tag.Error(err))
@@ -635,7 +640,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 			setAside = err == nil
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			p.restart(proj, running, previous, undecryptable)
+			p.restart(proj, running, previous, undecryptable, false)
 			return nil, nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
 				proj.Name, err)
 		}
@@ -708,7 +713,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 					slog.String("project", proj.Name), tag.Error(renameErr))
 			}
 		}
-		p.restart(proj, running, previous, undecryptable)
+		p.restart(proj, running, previous, undecryptable, false)
 		return nil, nil, err
 	}
 	if setAside {
@@ -724,7 +729,8 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		// now claim. Reading its settings waits for that operation to end.
 		_, _ = p.gitSyncService.GetConfig(ctx)
 	}
-	p.restart(proj, running, settings, false)
+	// The project brings back at once the DAGs that git_sync handed over.
+	p.restart(proj, running, settings, false, released)
 	if p.onSave != nil {
 		p.onSave(proj)
 	}
@@ -770,9 +776,9 @@ func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, er
 }
 
 // restart starts the sync of proj again with settings, whose credentials
-// did not decrypt when undecryptable is set. The caller holds ops of
-// running, whose service has stopped.
-func (p *projectSyncs) restart(proj project.Project, running *projectSync, settings *gitsync.Config, undecryptable bool) {
+// did not decrypt when undecryptable is set, and with a pull at once when
+// pull is set. The caller holds ops of running, whose service has stopped.
+func (p *projectSyncs) restart(proj project.Project, running *projectSync, settings *gitsync.Config, undecryptable, pull bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	running.svc, running.err, running.cancel = nil, nil, func() {}
@@ -783,7 +789,7 @@ func (p *projectSyncs) restart(proj project.Project, running *projectSync, setti
 	if undecryptable {
 		readErr = errUndecryptable
 	}
-	p.applyLocked(proj, running, settings, readErr)
+	p.applyLocked(proj, running, settings, readErr, pull)
 }
 
 // updateGitSync changes git_sync's settings to settings through svc, its

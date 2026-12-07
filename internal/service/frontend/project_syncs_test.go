@@ -321,8 +321,8 @@ func TestProjectSyncsUpdateStored(t *testing.T) {
 }
 
 // A project that takes over a path git_sync syncs takes its files: git_sync
-// removes its copies there before the project's first pull and keeps the
-// files it never synced. A save that would lose an unpublished edit is
+// removes its copies there before the project's first pull, which follows
+// at once, and keeps the files it never synced. A save that would lose an unpublished edit is
 // refused and names the file. A copy that cannot be removed leaves the save
 // done with a warning, and git_sync's status names it until a later pass
 // removes it. The project's pull keeps a local DAG it never tracked as a
@@ -419,10 +419,16 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	}
 	assert.FileExists(t, copyOf("ops/local.yaml"), "a file git_sync never synced stays")
 
-	result, err := svc.Pull(t.Context())
+	// The project pulls at once, though its settings do not pull on start.
+	require.Eventually(t, func() bool {
+		status, err := svc.GetStatus(t.Context())
+		return err == nil && status.LastSyncAt != nil
+	}, 10*time.Second, 20*time.Millisecond)
+	status, err := svc.GetStatus(t.Context())
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(opsPaths.DAGsDir, "etl.yaml"))
-	assert.Equal(t, []string{"mine"}, result.Conflicts)
+	require.Contains(t, status.Items, "mine")
+	assert.Equal(t, gitsync.StatusConflict, status.Items["mine"].Status)
 	mine, err := os.ReadFile(filepath.Join(opsPaths.DAGsDir, "mine.yaml")) // #nosec G304 -- the test's own file.
 	require.NoError(t, err)
 	assert.Equal(t, "steps: [mine]\n", string(mine))
@@ -431,7 +437,7 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	_, err = global.Pull(t.Context())
 	require.NoError(t, err)
 	assert.FileExists(t, copyOf("main.yaml"))
-	status, err := global.GetStatus(t.Context())
+	status, err = global.GetStatus(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, status.LastError)
 	assert.Contains(t, *status.LastError, "ops/held/audit.yaml; delete them, or retry")
