@@ -1981,6 +1981,46 @@ func TestReleaseSurvivesStop(t *testing.T) {
 	assert.FileExists(t, filepath.Join(env.dagsDir, "main.yaml"))
 }
 
+// An edit that lands during a handoff, after its check for edits, is kept:
+// the file stays, and the handoff's error and the status name it until it
+// is deleted.
+func TestReleaseKeepsLateEdit(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "main.yaml", content: "steps: []\n"},
+		{path: "ops/etl.yaml", content: "steps: []\n"},
+	})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	handedOver := false
+	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) {
+			if handedOver {
+				return []string{"ops"}, nil
+			}
+			return nil, nil
+		}))
+	copied := filepath.Join(env.dagsDir, "ops", "etl.yaml")
+
+	removed, err := svc.Release(env.ctx, []string{"ops"}, func() error {
+		handedOver = true
+		return os.WriteFile(copied, []byte("steps: [late]\n"), 0600)
+	})
+	require.EqualError(t, err, "ops/etl.yaml (edited since its last sync)")
+	assert.Empty(t, removed)
+	assert.FileExists(t, copied)
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "could not be removed: ops/etl.yaml; delete them")
+
+	require.NoError(t, os.Remove(copied))
+	status, err = svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+}
+
 // removeStatePath rewrites the sync state in dataDir, whose recorded path
 // is want, as a state written before the synced path was recorded.
 func removeStatePath(t *testing.T, dataDir, want string) {

@@ -677,7 +677,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		if err != nil && committed {
 			logger.Warn(ctx, "Failed to remove files of the default project whose path a project's git sync took over",
 				slog.String("project", proj.Name), tag.Error(err))
-			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes them", err))
+			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes those not edited", err))
 			err = nil
 		}
 		// The paths are the project's path and, when it lies elsewhere, its

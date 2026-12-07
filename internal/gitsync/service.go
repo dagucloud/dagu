@@ -79,9 +79,11 @@ type Service interface {
 	// under them has local edits not yet published. Otherwise it runs commit,
 	// after which the service leaves the paths out, then removes the local
 	// files of the items under them that it synced, stops tracking those
-	// items, and returns their IDs. Files it never synced stay. When commit
-	// returns an error, nothing changes. No other operation of the service
-	// runs meanwhile.
+	// items, and returns their IDs. Files it never synced stay. A file it
+	// cannot remove, or one edited meanwhile, stays too: the returned error
+	// names it, and the status does until a later pass removes it or it is
+	// deleted. When commit returns an error, nothing changes. No other
+	// operation of the service runs meanwhile.
 	Release(ctx context.Context, paths []string, commit func() error) ([]string, error)
 
 	// TestConnection tests the connection to the remote repository.
@@ -2280,7 +2282,7 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
 		message := "these files, whose path another sync took over, could not be removed: " +
-			strings.Join(files, ", ") + "; delete them, or retry: the next pull removes them"
+			strings.Join(files, ", ") + "; delete them, or retry: the next pull removes those not edited"
 		if status.LastError != nil {
 			message = *status.LastError + "; " + message
 		}
@@ -2624,9 +2626,10 @@ func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() e
 
 // removeHandedOff removes the local files of the items marked handed off
 // that owned reports another sync owns, and stops tracking each once its
-// file is gone. An item edited since its last sync stays a local file that
-// the service no longer tracks. It returns the IDs whose files it removed,
-// and an error naming each file it could not remove. The caller holds mu.
+// file is gone. An item edited since its last sync keeps its file and its
+// mark, so the status names it until the file is deleted. It returns the
+// IDs whose files it removed, and an error naming each file it could not
+// remove and why. The caller holds mu.
 func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool) ([]string, error) {
 	var removed, failed []string
 	for itemID, itemState := range state.Items {
@@ -2636,7 +2639,7 @@ func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool
 		}
 		clean, err := s.localItemMatchesBase(itemID, itemState)
 		if err == nil && !clean {
-			delete(state.Items, itemID)
+			failed = append(failed, file+" (edited since its last sync)")
 			continue
 		}
 		if err == nil {

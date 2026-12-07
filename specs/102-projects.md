@@ -1099,7 +1099,9 @@ Rules:
 - A copy that cannot be removed does not undo the save. The response
   answers `200` with a warning that names the file and says to delete it
   or retry. The server logs it, and `git_sync`'s sync status reports it as
-  an error until a later `git_sync` pass removes it.
+  an error until a later `git_sync` pass removes it. A copy edited while
+  the save runs is never removed: it is named the same way until it is
+  deleted.
 - A project's pull keeps a local file of any kind that the project's sync
   never tracked, such as a DAG written before the sync was turned on or a
   file left from another path or branch. When the remote has other

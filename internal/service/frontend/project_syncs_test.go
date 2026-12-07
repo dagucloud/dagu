@@ -412,7 +412,7 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"the settings are saved, but these files that git_sync synced to the default project could not be removed: " +
-		"ops/held/audit.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"}, warnings)
+		"ops/held/audit.yaml (permission denied); delete them, or retry: the next git_sync pull removes those not edited"}, warnings)
 	assert.Equal(t, []string{"ops/etl", "ops/mine", "ops/report"}, released)
 	for _, file := range []string{"ops/etl.yaml", "ops/report.yaml", "ops/mine.yaml"} {
 		assert.NoFileExists(t, copyOf(file))
