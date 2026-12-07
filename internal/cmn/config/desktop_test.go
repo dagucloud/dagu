@@ -213,14 +213,7 @@ func TestLoad_DesktopStoreKey(t *testing.T) {
 func TestLoad_DesktopService(t *testing.T) {
 	home := isolateHome(t)
 	flagHome := filepath.Join(home, "flag-home")
-	previous := desktopSettings
-	desktopSettings = func(service bool) (*desktop.Settings, error) {
-		if !service {
-			return nil, nil
-		}
-		return &desktop.Settings{StoreKeys: map[string]string{filepath.Join(flagHome, "data"): "fingerprint"}}, nil
-	}
-	t.Cleanup(func() { desktopSettings = previous })
+	useServiceSettings(t, &desktop.Settings{StoreKeys: map[string]string{filepath.Join(flagHome, "data"): "fingerprint"}})
 
 	cfg, _, _ := loadDesktop(t, viper.New(), WithAppHomeDir(flagHome), WithDesktopService())
 	require.NotNil(t, cfg.Desktop)
@@ -229,6 +222,34 @@ func TestLoad_DesktopService(t *testing.T) {
 
 	cfg, _, _ = loadDesktop(t, viper.New(), WithAppHomeDir(flagHome))
 	assert.Nil(t, cfg.Desktop)
+}
+
+// TestLoad_DesktopServiceProfile shows the desktop service of a binary
+// without the marker using the recorded profile over the config file at the
+// default location, which another process of that binary reads.
+func TestLoad_DesktopServiceProfile(t *testing.T) {
+	home := isolateHome(t)
+	defaultConfig := writeConfig(t, filepath.Join(home, ".config", AppSlug, "config.yaml"), "")
+	profileDir := filepath.Join(home, "profile")
+	configFile := writeConfig(t, filepath.Join(profileDir, "config.yaml"), "")
+	useServiceSettings(t, &desktop.Settings{
+		File: "/desktop/settings.json",
+		Profile: &desktop.Profile{
+			ConfigFile: configFile,
+			Paths: map[string]string{
+				"paths.data_dir": filepath.Join(profileDir, "data"),
+				"paths.dags_dir": filepath.Join(profileDir, "dags"),
+			},
+		},
+	})
+
+	cfg, _, _ := loadDesktop(t, viper.New(), WithDesktopService())
+	assert.Equal(t, configFile, cfg.Paths.ConfigFileUsed)
+	assert.Equal(t, filepath.Join(profileDir, "data"), cfg.Paths.DataDir)
+	assert.Equal(t, filepath.Join(profileDir, "dags"), cfg.Paths.DAGsDir)
+
+	cfg, _, _ = loadDesktop(t, viper.New())
+	assert.Equal(t, defaultConfig, cfg.Paths.ConfigFileUsed)
 }
 
 func TestLoad_DesktopSettingsError(t *testing.T) {
@@ -277,6 +298,20 @@ func useDesktopSettings(t *testing.T, settings *desktop.Settings, err error) {
 	t.Helper()
 	previous := desktopSettings
 	desktopSettings = func(bool) (*desktop.Settings, error) { return settings, err }
+	t.Cleanup(func() { desktopSettings = previous })
+}
+
+// useServiceSettings makes Load read settings as the Dagu Desktop settings
+// in the desktop service only, as on a binary without the marker.
+func useServiceSettings(t *testing.T, settings *desktop.Settings) {
+	t.Helper()
+	previous := desktopSettings
+	desktopSettings = func(service bool) (*desktop.Settings, error) {
+		if !service {
+			return nil, nil
+		}
+		return settings, nil
+	}
 	t.Cleanup(func() { desktopSettings = previous })
 }
 
