@@ -69,7 +69,8 @@ func cliValues(t *testing.T, dagu *harness.Runner) map[string]string {
 }
 
 // A harness.run step of claude on a model connection, its own or the DAG's
-// llm.connection on an untrusted step, runs in a local run: the CLI talks to
+// llm.connection on an untrusted step, also through a provider reference,
+// runs in a local run: the CLI talks to
 // the relay of its attempt with the relay secret, in an empty config
 // directory, the provider gets the key, the answer reaches the step with the
 // key masked, and neither the key nor the relay secret is in the logs or the
@@ -79,6 +80,9 @@ func TestLocalClaude(t *testing.T) {
 	for _, tc := range []struct{ file, config string }{
 		{file: "claude.yaml"},
 		{file: "claude_untrusted.yaml", config: "untrusted_off_config.yaml"},
+		// The DAG declares no connection: the step finds the one it
+		// inherits once the reference resolves.
+		{file: "claude_reference.yaml", config: "untrusted_off_config.yaml"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
