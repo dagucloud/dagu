@@ -500,7 +500,9 @@ func (p *projectStreams) changed(projects []project.Project) {
 			// the watch knew.
 			proj = watch.project
 		}
-		watch.end(p.closedError(id, proj, registered))
+		// The store cache tells of changes under its own lock, and ending
+		// the topics waits for their fetches, so they end apart from it.
+		go watch.end(p.closedError(id, proj, registered))
 	}
 }
 

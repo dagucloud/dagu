@@ -1867,21 +1867,22 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
-	authentication := []func(http.Handler) http.Handler{
+	admission := []func(http.Handler) http.Handler{
 		auth.QueryTokenMiddleware(),
 		auth.ClientIPMiddleware(),
 		auth.Middleware(authOpts),
 		srv.injectDefaultStreamUserMiddleware(),
+		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
 		if srv.projectStreams != nil {
-			// A stream authenticates its caller again at each heartbeat,
-			// and a project topic as it fetches, so a revoked credential
-			// closes the stream and a revoked grant ends its topics.
-			r.Use(streamCallerMiddleware(authentication...))
+			// A stream admits its caller again at each heartbeat, and a
+			// project topic as it fetches, so a revoked credential or
+			// remote-node access closes the stream and a revoked grant
+			// ends its topics.
+			r.Use(streamCallerMiddleware(admission...))
 		}
-		r.Use(authentication...)
-		r.Use(srv.apiV1.RemoteNodeStreamAuthorization)
+		r.Use(admission...)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)

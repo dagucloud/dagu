@@ -12,6 +12,8 @@ import (
 	"time"
 
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -119,4 +121,68 @@ func openStreamCaller(t *testing.T, user func() *authmodel.User) (*streamCaller,
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/events/stream", nil))
 	require.NotNil(t, caller)
 	return caller, opened
+}
+
+// A stream admits its caller again with every middleware that admitted it,
+// so a caller that loses an authorization the stream needs, such as access
+// to remote nodes, no longer reads.
+func TestStreamCallerAuthorizesAgain(t *testing.T) {
+	t.Parallel()
+	var denied atomic.Bool
+	authenticate := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authmodel.WithUser(r.Context(), &authmodel.User{ID: "u1"})))
+		})
+	}
+	authorize := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if denied.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	var caller *streamCaller
+	handler := streamCallerMiddleware(authenticate, authorize)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		caller, _ = r.Context().Value(streamCallerKey{}).(*streamCaller)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/events/stream", nil))
+	require.NotNil(t, caller)
+
+	_, err := caller.fresh(t.Context())
+	require.NoError(t, err)
+	denied.Store(true)
+	_, err = caller.fresh(t.Context())
+	assert.ErrorIs(t, err, errStreamCallerGone)
+}
+
+// The store cache tells of a closed project under its own lock, and ending
+// the project's topics waits for their fetches, so a stalled fetch must not
+// hold up the cache.
+func TestClosedProjectEndsTopicsApart(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	ended := make(chan error, 1)
+	streams := newProjectStreams(nil, &persisfile.ProjectStoreCache{}, nil)
+	streams.watches["id-infra"] = &projectWatch{
+		project: project.Project{ID: "id-infra", Name: "infra"},
+		end: func(err error) {
+			<-release
+			ended <- err
+		},
+	}
+
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		streams.changed(nil)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the change waited for the topics to end")
+	}
+	close(release)
+	assert.EqualError(t, <-ended, `project "infra" not found`)
 }
