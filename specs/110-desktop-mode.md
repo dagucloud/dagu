@@ -818,7 +818,9 @@ executable's content.
 ### Install Ownership
 
 A file named `install-owner` in the folder of the executable names who
-installed it. Its content, without surrounding white space, is one of:
+installed it. For an executable in `Contents/MacOS` of a macOS app bundle,
+which holds only code, the file is in `Contents/Resources` of the bundle.
+Its content, without surrounding white space, is one of:
 
 | Value | Installed by | Instruction |
 | --- | --- | --- |
