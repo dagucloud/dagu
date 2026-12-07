@@ -96,6 +96,12 @@ func Stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
+// RemoveInRoot deletes a confined file, retrying transient Windows sharing
+// violations without giving up the root's path confinement.
+func RemoveInRoot(root *os.Root, name string) error {
+	return retryWindowsFileOp(func() error { return root.Remove(name) })
+}
+
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {

@@ -2747,7 +2747,7 @@ func (s *serviceImpl) removeItemFileRetrying(itemID string, itemState *SyncItemS
 	if err := rejectUnsafeRootPath(root, relPath, filePath, "remove", true); err != nil {
 		return err
 	}
-	if err := fileutil.Remove(filePath); err != nil {
+	if err := fileutil.RemoveInRoot(root, relPath); err != nil {
 		return err
 	}
 	removeEmptyRootParents(root, relPath)
