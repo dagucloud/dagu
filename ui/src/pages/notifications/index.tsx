@@ -432,6 +432,7 @@ export default function NotificationsPage(): ReactElement {
       <Title>
         <I18nText text={'Notifications'} />
       </Title>
+      <CloudAlerts />
 
       {sections.map((section) => (
         <NotificationHomeSectionLinks key={section.title} section={section} />
