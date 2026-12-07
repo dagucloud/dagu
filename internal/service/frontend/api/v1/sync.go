@@ -88,14 +88,14 @@ func (a *API) requireSyncWrite(ctx context.Context) error {
 	return a.requireSyncRead(ctx)
 }
 
-// requireSyncPull allows pulls as requireSyncWrite does, except that in a
-// project a request addresses, read-only mode does not refuse them: a pull
-// is how the project's files change in that mode.
+// requireSyncPull allows pulls as requireSyncWrite does, except that
+// read-only mode does not refuse them: a pull is how the DAGs change in
+// that mode.
 func (a *API) requireSyncPull(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
-		return a.requireWorkspaceWrite(ctx, "")
+	if err := a.requireWorkspaceWrite(ctx, ""); err != nil {
+		return err
 	}
-	return a.requireSyncWrite(ctx)
+	return a.requireSyncRead(ctx)
 }
 
 // internalError creates an internal server error from an error, or returns
