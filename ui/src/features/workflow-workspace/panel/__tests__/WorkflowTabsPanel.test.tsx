@@ -47,6 +47,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   useCanExecuteForWorkspace: () => true,
   useCanManageCommandChannels: () => true,
   useCommandChannelsEnabled: () => true,
+  useCanChangeNotificationChannels: () => true,
 }));
 
 // The control of the default profile is tested with its own file: here a
