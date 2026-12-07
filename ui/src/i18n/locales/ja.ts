@@ -2873,18 +2873,28 @@ export const baseJapanese = {
   "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
     'Dagu Console の「サーバー」ページにこのサーバーの状態が表示されます。実行状況も報告すると、ワークフローが失敗したときにワークスペースのオーナーと管理者にメールが届きます。',
   'What to report': '報告する内容',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Dagu のバージョン、OS、アーキテクチャ、プロセスの開始時刻、サービス数（スケジューラーロックを保持しているスケジューラーと、登録済みのコーディネーター）、スケジューラーが最後に動作した時刻と一時停止中かどうか、リモートアクセスで Dagu Cloud からの呼び出しにどこまで許可しているか、そして有料プランまたはトライアル中は、マシンの CPU・メモリ・ロードアベレージと、データディレクトリのあるディスクの使用量を送信します。',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'ヘルスの項目に加えて、終了したトップレベルの DAG 実行ごとの状態を、失敗したステップ名（最大 50 件）と起動方法とともに送信し、キュー待ち・実行中・待機中の実行の一覧も送信します。各実行は DAG 名、実行 ID、試行 ID、状態、起動方法、キュー投入・開始・終了時刻として送信され、最大 200 件のステップもそれぞれ名前、状態、開始・終了時刻、リトライ回数として送信されます。スケジュールされた各 DAG の次回実行時刻と、直近の予定実行が開始されたかどうか、さらに実行を抱える各キューの名前、待ち中と実行中の件数、同時に実行できる数、次の実行がキューに入った時刻、ワーカー待ちで開始できない場合はその理由も送信します。パラメーター、ログ、出力は送信しません。',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'すべての報告には、ライセンスのチェックインと同じく、このサーバーを識別・認証する情報（プロトコルバージョン、ライセンス ID、サーバー ID、ハートビートのシークレット）と、送信時に選択されている報告内容も含まれます。実行状況を報告する場合は、報告の位置を示すカーソルと、イベントが失われたときはその開始時刻も含まれます。報告をオフにすると、このサーバーを識別・認証する情報と、選択された「オフ」だけを含む最後の報告を 1 回送信し、Dagu Console で監視がオフと表示されるようにします。',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    '送信しないもの: ログ全体、出力、パラメータ、環境変数、ステップのコマンド、DAG の YAML、スケジュールの式、ワークフローのシークレットの値。',
   Health: 'ヘルス',
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu のバージョン、OS、稼働時間、サービスの状態',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU、メモリ、ディスクの使用量（有料プランまたはトライアル）',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG 名とステップ名、実行 ID、ステータス、トリガー、時刻',
+  'Queues, next scheduled runs, and workers':
+    'キュー、次回の予定実行、ワーカー',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    '失敗したステップのエラーメッセージ（各 2 KB まで、シークレットはマスク）',
+  'Never sent': '送信しないもの',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'ログ、出力、パラメータ、環境変数、コマンド、DAG の YAML、シークレットの値',
+  'Let AI apps use this server': 'AI アプリからこのサーバーを使えるようにする',
+  'Viewer: read DAGs, runs, and logs': '閲覧者: DAG、実行、ログを読み取る',
+  'Operator: also run DAGs': 'オペレーター: DAG の実行も可能',
+  'Developer: also edit DAGs and run any command':
+    '開発者: DAG の編集と任意のコマンド実行も可能',
   'What is sent?': '送信される内容',
   'Monitor this server from Dagu Console. Free for one server.':
     'Dagu Console でこのサーバーを監視します。1 台のサーバーまで無料です。',
@@ -2892,8 +2902,6 @@ export const baseJapanese = {
     'ワークスペースのオーナーと管理者にアラートのメールが届きます。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    '「ヘルスと実行状況」の内容に加えて、失敗した実行ごとの失敗理由を送信します。失敗したステップとハンドラー（最大 5 件）のエラーメッセージ、または実行自体のエラーメッセージで、それぞれ末尾から最大 2 KB です。ステップのエラーの末尾には stderr の最後の数行が含まれることがあり、ワークフローのシークレットの値はマスクされます。',
   'Not now': '今はしない',
   '{plan} plan': '{plan} プラン',
   'License error': 'ライセンスエラー',
@@ -2946,7 +2954,6 @@ export const baseJapanese = {
   Free: '無料',
   'Included in Team and Pro': 'Team と Pro で利用可能',
   'Connect to Dagu Cloud': 'Dagu Cloud に接続',
-  'Use this server from MCP clients': 'MCP クライアントからこのサーバーを使う',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'サーバー設定の cloud.remote_access がこれを指定しています。設定を変更して Dagu を再起動してください。',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
@@ -3197,15 +3204,8 @@ export const baseJapanese = {
   'Choose remote access': 'リモートアクセスを選択',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
-  'Read DAGs, runs, and logs.': 'DAG、実行、ログを読み取ります。',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    '既存の DAG の実行の開始、キュー投入、再試行、停止もでき、その DAG が受け取る任意のパラメーターを渡せます。',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'DAG 定義の変更とインライン仕様の実行もできます。DAG のステップはコマンドを実行するため、このマシンで任意のコマンドを実行できることになります。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
     '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモートアクセスをオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    '開発者を選ぶと、ここに届く Dagu Cloud のユーザーが、Dagu を実行しているユーザーとしてこのマシンで任意のコマンドを実行できます。このマシンのシェルを渡してよい場合にだけ選んでください。',
   'Workspaces are removed in v3.0': 'ワークスペースは v3.0 で削除されます',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',

@@ -762,7 +762,7 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Let AI apps use this server',
         })
       );
       expect(
@@ -771,10 +771,12 @@ describe('LicensePage', () => {
         })
       ).toBeChecked();
       expect(
-        within(offer()).getByRole('radio', { name: 'Developer' })
+        within(offer()).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
       ).toBeChecked();
       await userEvent.click(
-        within(offer()).getByRole('radio', { name: 'Operator' })
+        within(offer()).getByRole('radio', { name: 'Operator: also run DAGs' })
       );
       await userEvent.click(
         within(offer()).getByRole('button', { name: 'Connect and start trial' })
@@ -812,7 +814,7 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(
         within(offer()).queryByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Let AI apps use this server',
         })
       ).not.toBeInTheDocument();
     });
@@ -978,7 +980,7 @@ describe('LicensePage', () => {
       expect(scroll.mock.contexts).toContain(offer());
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Let AI apps use this server',
         })
       ).toBeChecked();
       expect(
@@ -1004,7 +1006,7 @@ describe('LicensePage', () => {
         within(offer()).getByText('Dagu sends no telemetry.')
       ).toBeVisible();
       expect(offer()).toHaveTextContent(
-        'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
       expect(
         within(offer()).getByRole('radio', {
@@ -1396,21 +1398,20 @@ describe('LicensePage', () => {
         within(dialog)
           .getAllByRole('term')
           .map((term) => term.textContent);
-      expect(sections()).toEqual(['Health', 'Run status', 'Error messages']);
+      expect(sections()).toEqual([
+        'Health',
+        'Run status',
+        'Error messages',
+        'Never sent',
+      ]);
       expect(
-        within(dialog).getByText(/^Sends the Dagu version, OS, architecture/)
+        within(dialog).getByText('Dagu version, OS, uptime, and service status')
       ).toBeVisible();
       await userEvent.click(runs);
-      expect(sections()).toEqual(['Health', 'Run status']);
+      expect(sections()).toEqual(['Health', 'Run status', 'Never sent']);
 
       expect(dialog).toHaveTextContent(
-        'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
-      );
-      expect(dialog).toHaveTextContent(
-        'the protocol version, license ID, server ID, and heartbeat secret'
-      );
-      expect(dialog).toHaveTextContent(
-        'Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off'
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
 
       await userEvent.click(health);
@@ -1683,13 +1684,13 @@ describe('LicensePage', () => {
         name: 'Choose remote access',
       });
       expect(
-        within(dialog).getByRole('radio', { name: 'Developer' })
+        within(dialog).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
       ).toBeChecked();
-      const operator = within(dialog).getByRole('radio', { name: 'Operator' });
-      expect(operator).toHaveAccessibleDescription(
-        'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.'
+      await userEvent.click(
+        within(dialog).getByRole('radio', { name: 'Operator: also run DAGs' })
       );
-      await userEvent.click(operator);
       await userEvent.click(
         within(dialog).getByRole('button', { name: 'Turn on' })
       );
@@ -1701,24 +1702,6 @@ describe('LicensePage', () => {
       expect(await within(card).findByText('Operator')).toBeVisible();
       expect(within(card).getByText('Connecting…')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-
-    it('warns that developer runs any command on the machine', async () => {
-      serveRemoteAccess(remoteOff);
-      const card = await findRemoteAccessCard();
-      await userEvent.click(
-        await within(card).findByRole('button', { name: 'Turn on' })
-      );
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Choose remote access',
-      });
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(
-        'run any command on this machine, as the user Dagu runs as'
-      );
-      await userEvent.click(
-        within(dialog).getByRole('radio', { name: 'Viewer' })
-      );
-      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('lets human tasks be turned on and shows the connection', async () => {

@@ -2874,18 +2874,28 @@ export const baseGerman = {
   "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
     'Dagu Console zeigt den Zustand dieses Servers auf der Seite Server. Mit Laufstatus schickt sie bei einem gescheiterten Ablauf auch Besitzern und Admins des Arbeitsbereichs eine E-Mail.',
   'What to report': 'Was gemeldet wird',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Sendet Dagu-Version, Betriebssystem, Architektur, Startzeit des Prozesses, Anzahl der Dienste (Scheduler mit Scheduler-Sperre und angemeldete Coordinators), den letzten Takt des Schedulers und ob er pausiert ist, wie weit der Fernzugriff Aufrufe aus der Dagu Cloud zulässt und – mit Bezahltarif oder Testphase – CPU- und Speicherauslastung, Systemlast und Füllstand der Platte mit dem Datenverzeichnis.',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'Sendet die Zustandsfelder und dazu den Status jedes beendeten obersten Laufs mit den Namen fehlgeschlagener Schritte (bis zu 50) und dem Auslöser sowie die Liste wartender und laufender Läufe. Jeder Lauf wird gesendet als DAG-Name, Lauf-ID, Versuchs-ID, Status, Auslöser sowie Einreihe-, Start- und Endzeit, mit bis zu 200 seiner Schritte, jeweils mit Name, Status, Start- und Endzeit und Anzahl der Wiederholungen. Außerdem der nächste Lauf jedes geplanten DAG und ob sein letzter geplanter Lauf gestartet ist, sowie jede Warteschlange mit Läufen: Name, Anzahl wartender und laufender Läufe, wie viele gleichzeitig laufen dürfen, wann der nächste eingereiht wurde und warum er nicht startet, wenn er auf einen Worker wartet. Keine Parameter, Protokolle oder Ausgaben.',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Jede Meldung enthält auch, was diesen Server ausweist und anmeldet, wie bei der Lizenzprüfung: Protokollversion, Lizenz-ID, Server-ID, Heartbeat-Geheimnis und die gewählte Stufe. Mit Laufstatus enthält sie außerdem die Position des Melders und, falls Ereignisse verloren gingen, den Zeitpunkt des Verlusts. Beim Abschalten geht eine letzte Meldung nur mit Ausweis, Anmeldung und der Wahl Aus raus, damit die Dagu Console die Überwachung als aus zeigt.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Nie gesendet: vollständige Protokolle, Ausgaben, Parameter, Umgebung, Schrittbefehle, DAG-YAML, Zeitplan-Ausdrücke und die Werte von Ablauf-Geheimnissen.',
   Health: 'Zustand',
   'Run status': 'Laufstatus',
   'Error messages': 'Fehlermeldungen',
   'Dagu sends no telemetry.': 'Dagu sendet keine Telemetrie.',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu-Version, Betriebssystem, Laufzeit und Dienststatus',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU-, Speicher- und Festplattennutzung, mit bezahltem Plan oder Testphase',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG- und Schrittnamen, Lauf-IDs, Status, Auslöser und Zeiten',
+  'Queues, next scheduled runs, and workers':
+    'Warteschlangen, nächste geplante Läufe und Worker',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Fehlermeldungen fehlgeschlagener Schritte, je bis zu 2 KB, Secrets maskiert',
+  'Never sent': 'Nie gesendet',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Logs, Ausgaben, Parameter, Umgebung, Befehle, DAG-YAML und Secret-Werte',
+  'Let AI apps use this server': 'KI-Apps diesen Server nutzen lassen',
+  'Viewer: read DAGs, runs, and logs': 'Betrachter: DAGs, Läufe und Logs lesen',
+  'Operator: also run DAGs': 'Operator: auch DAGs ausführen',
+  'Developer: also edit DAGs and run any command':
+    'Entwickler: auch DAGs bearbeiten und beliebige Befehle ausführen',
   'What is sent?': 'Was wird gesendet?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Überwache diesen Server in Dagu Console. Kostenlos für einen Server.',
@@ -2893,8 +2903,6 @@ export const baseGerman = {
     'Dagu Console schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Health, run status, and error messages':
     'Zustand, Laufstatus und Fehlermeldungen',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    'Sendet alles von Zustand und Laufstatus und dazu, warum jeder gescheiterte Lauf scheiterte: die Fehlermeldungen von bis zu 5 fehlgeschlagenen Schritten und Handlern oder die des Laufs selbst, jeweils die letzten 2 KB. Der Fehler eines Schritts kann mit den letzten stderr-Zeilen enden, die Werte von Ablauf-Geheimnissen sind dabei maskiert.',
   'Not now': 'Nicht jetzt',
   '{plan} plan': 'Tarif {plan}',
   'License error': 'Lizenzfehler',
@@ -2948,7 +2956,6 @@ export const baseGerman = {
   Free: 'Kostenlos',
   'Included in Team and Pro': 'In Team und Pro enthalten',
   'Connect to Dagu Cloud': 'Mit Dagu Cloud verbinden',
-  'Use this server from MCP clients': 'Diesen Server aus MCP-Clients nutzen',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'Das setzt cloud.remote_access in der Serverkonfiguration. Dort ändern und Dagu neu starten.',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
@@ -3203,15 +3210,8 @@ export const baseGerman = {
   'Choose remote access': 'Fernzugriff wählen',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Die höchste Rolle, die ein Dagu-Cloud-Benutzer auf diesem Server bekommt. Dagu Cloud kann weniger gewähren, nie mehr.',
-  'Read DAGs, runs, and logs.': 'DAGs, Läufe und Protokolle lesen.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Auch Läufe vorhandener DAGs starten, einreihen, wiederholen und stoppen, mit allen Parametern, die diese DAGs annehmen.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Auch DAG-Definitionen ändern und Inline-Definitionen ausführen. DAG-Schritte führen Befehle aus – damit läuft also jeder Befehl auf diesem Rechner.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
     'Aufrufe erreichen nie Terminal, Benutzer, API-Schlüssel, Lizenz oder diese Einstellungen. Jeder trägt eine kurzlebige Bestätigung, die Dagu Cloud nur für diesen Aufruf signiert. Fernzugriff ausschalten schließt die Verbindung und beendet laufende Aufrufe.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Entwickler erlaubt den erreichten Dagu-Cloud-Benutzern, jeden Befehl auf diesem Rechner auszuführen, als der Benutzer, unter dem Dagu läuft. Nur wählen, wo du ihnen hier auch eine Shell geben würdest.',
   'Workspaces are removed in v3.0': 'Arbeitsbereiche entfallen in v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'Diese Einstellungen des Arbeitsbereichs gelten dann nicht mehr; auf Arbeitsbereiche beschränkte Benutzer und API-Schlüssel werden zu Betrachtern.',

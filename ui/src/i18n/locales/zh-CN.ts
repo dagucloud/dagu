@@ -2765,26 +2765,33 @@ export const baseChinese = {
   "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
     'Dagu Console 会在“服务器”页面显示此服务器的健康状态。同时报告运行状态时，工作流失败会通过电子邮件通知工作区的所有者和管理员。',
   'What to report': '要报告的内容',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    '发送 Dagu 版本、操作系统、架构、进程启动时间、服务数量（持有调度器锁的调度器和已注册的协调器）、调度器最近一次运转的时间和是否已暂停、远程访问允许来自 Dagu Cloud 的调用做到什么程度，以及在付费方案或试用期间，这台机器的 CPU、内存和负载平均值，和数据目录所在磁盘的使用情况。',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    '发送健康状态字段，以及每个结束的顶层 DAG 运行的状态，附带其失败步骤名称（最多 50 个）和触发方式，还会发送排队中、运行中或等待中的运行列表。每个运行以 DAG 名称、运行 ID、尝试 ID、状态、触发方式，以及排队、开始和结束时间的形式发送，并附带最多 200 个步骤，每个步骤包括名称、状态、开始和结束时间以及重试次数。还会发送每个已计划 DAG 的下次运行时间，以及其最近一次计划运行是否已启动；以及每个有运行的队列：其名称、等待中和运行中的运行数量、可同时运行的数量、下一个运行的排队时间，以及它因等待工作节点而无法启动时的原因。不发送参数、日志或输出。',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    '每次报告还会像许可证签到一样，携带识别和验证此服务器的信息：协议版本、许可证 ID、服务器 ID 和心跳密钥，以及发送时所选的报告内容。报告运行状态时，还会携带报告器的游标；如有事件丢失，还会携带事件开始丢失的时间。关闭报告时，会再发送最后一次报告，仅携带识别和验证此服务器的信息以及所选的“关闭”，以便 Dagu Console 显示监控已关闭。',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    '从不发送：完整日志、输出、参数、环境变量、步骤命令、DAG YAML、计划表达式以及工作流密钥的值。',
   Health: '健康状态',
   'Run status': '运行状态',
   'Error messages': '错误消息',
   'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu 版本、操作系统、运行时长和服务状态',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU、内存和磁盘使用量（付费计划或试用）',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG 和步骤名称、运行 ID、状态、触发方式和时间',
+  'Queues, next scheduled runs, and workers': '队列、下次计划运行和工作节点',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    '失败步骤的错误消息，每条最多 2 KB，密钥已遮蔽',
+  'Never sent': '从不发送',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    '日志、输出、参数、环境变量、命令、DAG YAML 和密钥值',
+  'Let AI apps use this server': '允许 AI 应用使用此服务器',
+  'Viewer: read DAGs, runs, and logs': '查看者：读取 DAG、运行和日志',
+  'Operator: also run DAGs': '操作员：还可运行 DAG',
+  'Developer: also edit DAGs and run any command':
+    '开发者：还可编辑 DAG 并运行任意命令',
   'What is sent?': '会发送什么？',
   'Monitor this server from Dagu Console. Free for one server.':
     '在 Dagu Console 中监控此服务器。一台服务器免费。',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    '发送“健康状态和运行状态”的全部内容，并附带每个失败运行的失败原因：最多 5 个失败步骤和处理程序的错误消息，或运行本身的错误消息，每条从末尾起最多 2 KB。步骤的错误消息末尾可能包含其 stderr 的最后几行，其中工作流密钥的值会被遮蔽。',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
   'License error': '许可证错误',
@@ -2837,7 +2844,6 @@ export const baseChinese = {
   Free: '免费',
   'Included in Team and Pro': '包含在 Team 和 Pro 中',
   'Connect to Dagu Cloud': '连接到 Dagu Cloud',
-  'Use this server from MCP clients': '从 MCP 客户端使用此服务器',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 设置了此项。请在配置中更改并重启 Dagu。',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
@@ -3077,15 +3083,8 @@ export const baseChinese = {
   'Choose remote access': '选择远程访问',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud 用户在此服务器上获得的最高角色。Dagu Cloud 可以授予更低的角色，但绝不会更高。',
-  'Read DAGs, runs, and logs.': '读取 DAG、运行记录和日志。',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    '还可以启动、排队、重试和停止现有 DAG 的运行，并传入这些 DAG 接受的任意参数。',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    '还可以更改 DAG 定义并运行内联规范。DAG 步骤会运行命令，因此这意味着可以在此机器上运行任意命令。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
     '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程访问会断开连接并终止正在进行的调用。',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    '开发者角色允许可访问此服务器的 Dagu Cloud 用户以运行 Dagu 的用户身份在此机器上运行任意命令。仅在你愿意给予他们此机器的 shell 时才选择它。',
   'Workspaces are removed in v3.0': '工作区将在 v3.0 中移除',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     '这些工作区设置将不再生效，仅限于部分工作区的用户和 API 密钥将变为查看者。',

@@ -2922,18 +2922,30 @@ export const baseFrench = {
   "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
     'Dagu Console affiche l’état de santé de ce serveur sur sa page Serveurs. Avec le statut des exécutions, un e-mail est aussi envoyé aux propriétaires et aux administrateurs de l’espace de travail quand un workflow échoue.',
   'What to report': 'Données à transmettre',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Envoie la version de Dagu, le système d’exploitation, l’architecture, l’heure de démarrage du processus, le nombre de services (planificateurs détenant le verrou du planificateur et coordinateurs enregistrés), le dernier cycle du planificateur et s’il est en pause, le niveau auquel l’accès distant laisse passer les appels de Dagu Cloud et, avec une offre payante ou un essai, l’utilisation du processeur et de la mémoire de la machine, la charge moyenne du système et le taux de remplissage du disque qui contient le répertoire de données.',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'Envoie les champs d’état de santé, ainsi que le statut de chaque exécution de premier niveau qui se termine, avec les noms de ses étapes en échec (50 au maximum) et son mode de déclenchement, et la liste des exécutions en file d’attente, en cours ou en attente. Chaque exécution est envoyée sous la forme de son nom de DAG, de son ID d’exécution, de son ID de tentative, de son statut, de son déclencheur et de ses heures de mise en file d’attente, de démarrage et de fin, avec 200 de ses étapes au maximum, chacune avec son nom, son statut, ses heures de début et de fin et son nombre de nouvelles tentatives. Sont aussi envoyées la prochaine exécution de chaque DAG planifié et l’indication que sa dernière exécution planifiée a démarré ou non, ainsi que chaque file d’attente qui contient des exécutions\u00a0: son nom, le nombre d’exécutions en attente et en cours, le nombre d’exécutions simultanées autorisées, l’heure de mise en file d’attente de la prochaine exécution et, quand elle attend un worker, la raison pour laquelle elle ne peut pas démarrer. Aucun paramètre, journal ni sortie.',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Chaque rapport contient aussi ce qui identifie et authentifie ce serveur, comme lors de la vérification de sa licence\u00a0: la version du protocole, l’ID de licence, l’ID du serveur et le secret de heartbeat, ainsi que le choix sous lequel il a été envoyé. Avec le statut des exécutions, il contient aussi le curseur de l’émetteur et, si des événements ont été perdus, l’heure à partir de laquelle ils l’ont été. Désactiver les rapports envoie un dernier rapport qui ne contient que ce qui identifie et authentifie ce serveur et le choix «\u00a0Désactivé\u00a0», pour que Dagu Console affiche la supervision comme désactivée.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Jamais envoyés\u00a0: journaux complets, sorties, paramètres, environnement, commandes des étapes, YAML des DAG, expressions de planification et valeurs des secrets des workflows.',
   Health: 'État de santé',
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
   'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
+  'Dagu version, OS, uptime, and service status':
+    'Version de Dagu, OS, durée de fonctionnement et état des services',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'Utilisation du CPU, de la mémoire et du disque, avec une offre payante ou un essai',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'Noms des DAG et des étapes, ID d’exécution, statut, déclencheurs et heures',
+  'Queues, next scheduled runs, and workers':
+    'Files d’attente, prochaines exécutions planifiées et workers',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Messages d’erreur des étapes en échec, jusqu’à 2 Ko chacun, secrets masqués',
+  'Never sent': 'Jamais envoyé',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Journaux, sorties, paramètres, environnement, commandes, YAML des DAG et valeurs des secrets',
+  'Let AI apps use this server':
+    'Permettre aux applications d’IA d’utiliser ce serveur',
+  'Viewer: read DAGs, runs, and logs':
+    'Lecteur : lire les DAG, les exécutions et les journaux',
+  'Operator: also run DAGs': 'Opérateur : exécuter aussi les DAG',
+  'Developer: also edit DAGs and run any command':
+    'Développeur : modifier aussi les DAG et exécuter n’importe quelle commande',
   'What is sent?': 'Qu’est-ce qui est envoyé\u00a0?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Supervisez ce serveur depuis Dagu Console. Gratuit pour un serveur.',
@@ -2941,8 +2953,6 @@ export const baseFrench = {
     'Dagu Console envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    'Envoie tout ce qu’envoie «\u00a0État de santé et statut des exécutions\u00a0», ainsi que, pour chaque exécution en échec, la cause de l’échec\u00a0: les messages d’erreur de 5 étapes et gestionnaires en échec au maximum, ou celui de l’exécution elle-même, chacun limité à ses 2 derniers Ko. L’erreur d’une étape peut se terminer par les dernières lignes de son stderr, où les valeurs des secrets des workflows sont masquées.',
   'Not now': 'Pas maintenant',
   '{plan} plan': 'Offre\u00a0: {plan}',
   'License error': 'Erreur de licence',
@@ -2998,8 +3008,6 @@ export const baseFrench = {
   Free: 'Gratuit',
   'Included in Team and Pro': 'Inclus dans Team et Pro',
   'Connect to Dagu Cloud': 'Connecter ce serveur à Dagu Cloud',
-  'Use this server from MCP clients':
-    'Utiliser ce serveur depuis des clients MCP',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'Ce réglage est défini par cloud.remote_access dans la configuration du serveur. Modifiez-le à cet endroit, puis redémarrez Dagu.',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
@@ -3255,15 +3263,8 @@ export const baseFrench = {
   'Choose remote access': 'Choisir l’accès distant',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Rôle le plus élevé qu’un utilisateur de Dagu Cloud obtient sur ce serveur. Dagu Cloud peut accorder moins, jamais plus.',
-  'Read DAGs, runs, and logs.': 'Lire les DAG, les exécutions et les journaux.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Également démarrer, mettre en file d’attente, réessayer et arrêter les exécutions des DAG existants, avec tous les paramètres que ces DAG acceptent.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Également modifier les définitions des DAG et exécuter des spécifications fournies directement dans l’appel. Les étapes des DAG exécutent des commandes\u00a0: ce niveau permet donc d’exécuter n’importe quelle commande sur cette machine.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
     'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver l’accès distant ferme la connexion et met fin aux appels en cours.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Le rôle Développeur permet aux utilisateurs de Dagu Cloud concernés d’exécuter n’importe quelle commande sur cette machine, avec les droits de l’utilisateur sous lequel Dagu s’exécute. Ne le choisissez que dans le cas où vous leur donneriez aussi un accès shell à cette machine.',
   'Workspaces are removed in v3.0':
     'Les espaces de travail sont supprimés dans la v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':

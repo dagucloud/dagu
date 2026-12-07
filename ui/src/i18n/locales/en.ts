@@ -2843,18 +2843,28 @@ export const baseEnglish = {
   "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
     "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.",
   'What to report': 'What to report',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.",
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.",
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.',
   Health: 'Health',
   'Run status': 'Run status',
   'Error messages': 'Error messages',
   'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu version, OS, uptime, and service status',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU, memory, and disk use, on a paid plan or trial',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG and step names, run IDs, status, triggers, and times',
+  'Queues, next scheduled runs, and workers':
+    'Queues, next scheduled runs, and workers',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Error messages of failed steps, up to 2 KB each, with secrets masked',
+  'Never sent': 'Never sent',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values',
+  'Let AI apps use this server': 'Let AI apps use this server',
+  'Viewer: read DAGs, runs, and logs': 'Viewer: read DAGs, runs, and logs',
+  'Operator: also run DAGs': 'Operator: also run DAGs',
+  'Developer: also edit DAGs and run any command':
+    'Developer: also edit DAGs and run any command',
   'What is sent?': 'What is sent?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Monitor this server from Dagu Console. Free for one server.',
@@ -2862,8 +2872,6 @@ export const baseEnglish = {
     "Dagu Console emails alerts to the workspace's owners and admins.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.",
   'Not now': 'Not now',
   '{plan} plan': '{plan} plan',
   'License error': 'License error',
@@ -2916,7 +2924,6 @@ export const baseEnglish = {
   Free: 'Free',
   'Included in Team and Pro': 'Included in Team and Pro',
   'Connect to Dagu Cloud': 'Connect to Dagu Cloud',
-  'Use this server from MCP clients': 'Use this server from MCP clients',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.',
   'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
@@ -3164,15 +3171,8 @@ export const baseEnglish = {
   'Choose remote access': 'Choose remote access',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
-  'Read DAGs, runs, and logs.': 'Read DAGs, runs, and logs.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
     'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.',
   'Workspaces are removed in v3.0': 'Workspaces are removed in v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.',

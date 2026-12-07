@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { LicenseMonitoringLevel } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
@@ -23,41 +23,58 @@ export type ReportingLevel =
   | LicenseMonitoringLevel.errors;
 
 /**
- * The levels from least to most sent. Each one adds to the level before it
- * the `fields` it lists, worded as RFC 002 lists them.
+ * The levels from least to most sent, each with what it adds to the level
+ * before it, summarized from RFC 002.
  */
-const choices: { level: ReportingLevel; heading: string; fields: string }[] = [
-  {
-    level: LicenseMonitoringLevel.health,
-    heading: 'Health',
-    fields:
-      "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.",
-  },
-  {
-    level: LicenseMonitoringLevel.runs,
-    heading: 'Run status',
-    fields:
-      "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.",
-  },
-  {
-    level: LicenseMonitoringLevel.errors,
-    heading: 'Error messages',
-    fields:
-      "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.",
-  },
-];
+const choices: { level: ReportingLevel; heading: string; fields: string[] }[] =
+  [
+    {
+      level: LicenseMonitoringLevel.health,
+      heading: 'Health',
+      fields: [
+        'Dagu version, OS, uptime, and service status',
+        'CPU, memory, and disk use, on a paid plan or trial',
+      ],
+    },
+    {
+      level: LicenseMonitoringLevel.runs,
+      heading: 'Run status',
+      fields: [
+        'DAG and step names, run IDs, status, triggers, and times',
+        'Queues, next scheduled runs, and workers',
+      ],
+    },
+    {
+      level: LicenseMonitoringLevel.errors,
+      heading: 'Error messages',
+      fields: [
+        'Error messages of failed steps, up to 2 KB each, with secrets masked',
+      ],
+    },
+  ];
 
 /** What no report sends, at any level. */
 const neverSent =
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.';
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values';
 
-/** What every report carries besides the fields of its level. */
-const identification =
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.';
+function Fields({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="col-span-2 grid grid-cols-subgrid">
+      <dt className="font-medium text-foreground">{heading}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 /**
- * Lets an administrator pick a level. What the selected level sends field by
- * field, and what no level sends, open on request.
+ * Lets an administrator pick a level. What the selected level sends, and what
+ * no level sends, open on request.
  */
 export function ReportingChoices({
   selected,
@@ -101,20 +118,18 @@ export function ReportingChoices({
         <summary className="w-fit cursor-pointer font-medium hover:text-foreground">
           {ts('What is sent?')}
         </summary>
-        <div className="mt-1.5 space-y-2 rounded-md border bg-muted/40 p-3">
-          <dl className="space-y-2">
-            {sent.map((choice) => (
-              <div key={choice.level} className="space-y-0.5">
-                <dt className="font-medium text-foreground">
-                  {ts(choice.heading)}
-                </dt>
-                <dd>{ts(choice.fields)}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>{ts(neverSent)}</p>
-          <p>{ts(identification)}</p>
-        </div>
+        <dl className="mt-1.5 grid max-w-xl grid-cols-[max-content_1fr] gap-x-4 gap-y-2 rounded-md border bg-muted/40 p-3">
+          {sent.map((choice) => (
+            <Fields key={choice.level} heading={ts(choice.heading)}>
+              {choice.fields.map((field) => (
+                <span key={field} className="block">
+                  {ts(field)}
+                </span>
+              ))}
+            </Fields>
+          ))}
+          <Fields heading={ts('Never sent')}>{ts(neverSent)}</Fields>
+        </dl>
       </details>
     </div>
   );
@@ -122,7 +137,7 @@ export function ReportingChoices({
 
 /**
  * Asks an administrator what this server reports to Dagu Console. It lists
- * exactly what each choice sends, and what is never sent, before anything is.
+ * what each choice sends, and what is never sent, before anything is.
  */
 export function MonitoringDialog({
   open,

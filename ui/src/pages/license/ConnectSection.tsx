@@ -191,14 +191,14 @@ export function ConnectSection({
                   if (checked === true) setTrial(true);
                 }}
               />
-              {ts('Use this server from MCP clients')}
+              {ts('Let AI apps use this server')}
             </label>
             {mcp && (
               <RemoteAccessChoices
                 selected={mcpLevel}
                 onSelect={setMCPLevel}
                 disabled={disabled || starting}
-                className="sm:grid sm:grid-cols-3 sm:gap-2 sm:space-y-0"
+                className="ml-4"
               />
             )}
           </div>
