@@ -263,10 +263,18 @@ func TestCheckDAGFile(t *testing.T) {
 	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "cleanup.yaml")}), "only a DAG argument is checked")
 }
 
-// blockedDAG writes the default project's DAG file name.yaml and records it
-// as migration records a file whose workspace label it could not place,
-// which does not load until the label is settled.
+// blockedDAG writes the default project's DAG file name.yaml, labelled with
+// a workspace that does not exist, and blocks it.
 func (h projectsHome) blockedDAG(t *testing.T, name string) string {
+	t.Helper()
+	path := h.labelledDAG(t, name)
+	h.block(t, path)
+	return path
+}
+
+// labelledDAG writes the default project's DAG file name.yaml, labelled
+// with a workspace that does not exist, once the install has migrated.
+func (h projectsHome) labelledDAG(t *testing.T, name string) string {
 	t.Helper()
 	// The first command migrates the install, which would record the file
 	// on its own.
@@ -274,11 +282,18 @@ func (h projectsHome) blockedDAG(t *testing.T, name string) string {
 	require.NoError(t, err)
 	path := filepath.Join(h.dags, name+".yaml")
 	require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: nowhere\nsteps:\n  - run: echo ok\n"), 0o600))
+	return path
+}
+
+// block records the DAG file at path as migration records a file whose
+// workspace label it could not place, which does not load until the label
+// is settled.
+func (h projectsHome) block(t *testing.T, path string) {
+	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)
 	require.NoError(t, err)
 	registry := projectregistry.New(filepath.Join(h.home, "data"))
 	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{resolved: "workspace=nowhere"}, nil))
-	return path
 }
 
 // A command that loads the DAG its argument names, to run, plan, or stop
@@ -297,6 +312,20 @@ func TestProjectBlockedDAGArgument(t *testing.T) {
 		_, _, err := h.runDagu(t, commands, args...)
 		require.ErrorContains(t, err, `workspace label "workspace=nowhere"`, args)
 	}
+}
+
+// A start from a past run runs the definition saved with that run, so a
+// blocked file does not stop it.
+func TestProjectBlockedDAGReplay(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.labelledDAG(t, "typo")
+	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=saved", "typo")
+	require.NoError(t, err)
+	h.block(t, path)
+
+	_, _, err = h.runDagu(t, []*cobra.Command{Start()}, "start", "--from-run-id=saved", "typo")
+	require.NoError(t, err)
 }
 
 // A command that loads each DAG file it selects reports a blocked file as

@@ -207,10 +207,11 @@ func (c *Context) checkDAGFile(args []string) error {
 		return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
 			args[0], owner, c.project.Name, owner)
 	}
-	if loadsDAGFile(name) {
-		return c.refuseBlocked(path)
+	// A start from a past run runs the definition saved with that run.
+	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
+		return nil
 	}
-	return nil
+	return c.refuseBlocked(path)
 }
 
 // refuseBlocked refuses the DAG file that target names, a path or a DAG
