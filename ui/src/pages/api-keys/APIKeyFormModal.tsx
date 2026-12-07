@@ -174,7 +174,7 @@ export function APIKeyFormModal({
         ? `${config.apiURL}/api-keys/${apiKey.id}?remoteNode=${remoteNode}`
         : `${config.apiURL}/api-keys?remoteNode=${remoteNode}`;
       const access = projects.enabled
-        ? projectAccessPayload(projectAccess, apiKey?.workspaceAccess)
+        ? projectAccessPayload(projectAccess, apiKey)
         : {
             role: workspaceAccess.all ? role : UserRole.viewer,
             workspaceAccess,

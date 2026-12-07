@@ -464,7 +464,9 @@ describe('UsersPage', () => {
   });
 
   // The editor shows no workspaces, so an edit keeps the grants saved there.
-  it('keeps the workspace grants of a user it edits', async () => {
+  // Project grants it did not change are left out, so a revocation made
+  // since the form opened stays.
+  it('keeps the access of a user it edits', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
@@ -503,14 +505,71 @@ describe('UsersPage', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(JSON.parse(request.body as string)).toMatchObject({
+    const body = JSON.parse(request.body as string);
+    expect(body).toMatchObject({
       role: UserRole.viewer,
       workspaceAccess: {
         all: false,
         grants: [{ workspace: 'payments', role: UserRole.operator }],
       },
-      projectGrants: [{ project: 'payments', role: UserRole.operator }],
     });
+    expect(body).not.toHaveProperty('projectGrants');
+  });
+
+  // A role set by SSO stays, but local access may still drop it server-wide.
+  it('lets an SSO role apply to granted projects only', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider value={appBarValue}>
+          <ProjectContext.Provider
+            value={{
+              enabled: true,
+              projects: [],
+              loaded: true,
+              error: null,
+              project: 'payments',
+              selectProject: () => undefined,
+              refresh: () => undefined,
+            }}
+          >
+            <UserFormModal
+              open
+              user={makeUser({
+                workspaceAccess: { all: true, grants: [] },
+                projectGrants: [
+                  { project: 'payments', role: UserRole.operator },
+                ],
+              })}
+              managedRoleProviders={[UserAuthProvider.oidc]}
+              managedWorkspaceAccessProviders={[]}
+              onClose={() => undefined}
+              onSuccess={() => undefined}
+            />
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    await user.click(
+      screen.getByRole('combobox', { name: 'Server-wide role' })
+    );
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent)
+    ).toEqual(['None, project roles only', 'Viewer']);
+    await user.click(
+      screen.getByRole('option', { name: 'None, project roles only' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = JSON.parse(request.body as string);
+    expect(body).not.toHaveProperty('role');
+    expect(body.workspaceAccess).toEqual({ all: false, grants: [] });
   });
 
   it('renders proxy authorization as read-only when managed', () => {

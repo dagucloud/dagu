@@ -60,33 +60,48 @@ export function projectAccessOf(
   };
 }
 
+function sameGrants(a: ProjectGrant[], b: ProjectGrant[]): boolean {
+  return JSON.stringify(sortGrants(a)) === JSON.stringify(sortGrants(b));
+}
+
 /**
- * The fields of a create or update request that carry access. The workspace
- * grants of saved, which the editor does not show, are kept while access
- * has no server-wide role.
+ * The fields of a create or update request that carry access, given the
+ * access saved before for an update. The saved workspace grants, which the
+ * editor does not show, are kept while access has no server-wide role.
+ * Unchanged project grants are left out, so an edit made in the meantime
+ * stays.
  */
 export function projectAccessPayload(
   access: ProjectAccess,
-  saved?: WorkspaceAccess
+  saved?: {
+    workspaceAccess?: WorkspaceAccess;
+    projectGrants?: ProjectGrant[];
+  }
 ): {
   role: UserRole;
   workspaceAccess: WorkspaceAccess;
-  projectGrants: ProjectGrant[];
+  projectGrants?: ProjectGrant[];
 } {
+  const projectGrants =
+    saved && sameGrants(access.grants, saved.projectGrants ?? [])
+      ? undefined
+      : access.grants;
   if (access.role !== null) {
     return {
       role: access.role,
       workspaceAccess: { all: true, grants: [] },
-      projectGrants: access.grants,
+      projectGrants,
     };
   }
+  const workspaceAccess = saved?.workspaceAccess;
   return {
     role: UserRole.viewer,
     workspaceAccess: {
       all: false,
-      grants: saved && !saved.all ? saved.grants : [],
+      grants:
+        workspaceAccess && !workspaceAccess.all ? workspaceAccess.grants : [],
     },
-    projectGrants: access.grants,
+    projectGrants,
   };
 }
 
@@ -103,12 +118,15 @@ export function ProjectAccessEditor({
   value,
   onChange,
   projects,
+  managedRole,
   roleDisabled = false,
   grantsDisabled = false,
 }: {
   value: ProjectAccess;
   onChange: (next: ProjectAccess) => void;
   projects: Project[];
+  /** A role the identity provider sets: offered alone, or none server-wide. */
+  managedRole?: UserRole;
   roleDisabled?: boolean;
   grantsDisabled?: boolean;
 }) {
@@ -156,7 +174,9 @@ export function ProjectAccessEditor({
             <SelectItem value={NO_ROLE}>
               {t('common.noServerWideRole')}
             </SelectItem>
-            {SERVER_ROLES.map((role) => (
+            {SERVER_ROLES.filter(
+              (role) => !managedRole || role.value === managedRole
+            ).map((role) => (
               <SelectItem key={role.value} value={role.value}>
                 <I18nText text={role.label} />
               </SelectItem>

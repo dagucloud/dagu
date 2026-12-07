@@ -179,7 +179,7 @@ export function UserFormModal({
         appBarContext.selectedRemoteNode || 'local'
       );
       const access = projects.enabled
-        ? projectAccessPayload(projectAccess, user?.workspaceAccess)
+        ? projectAccessPayload(projectAccess, user)
         : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
       const payload = {
         username,
@@ -282,7 +282,8 @@ export function UserFormModal({
               value={projectAccess}
               onChange={setProjectAccess}
               projects={projects.projects}
-              roleDisabled={roleManaged}
+              managedRole={roleManaged ? user.role : undefined}
+              roleDisabled={roleManaged && workspaceAccessManaged}
               grantsDisabled={workspaceAccessManaged}
             />
           ) : (
