@@ -396,7 +396,8 @@ func (a *API) serviceDAGRunCheck(ctx context.Context, query activityQuery) func(
 }
 
 // projectServiceDAGs returns the service DAGs of the project called name, or
-// none when the project cannot be read.
+// none when the project cannot be read or has saved no DAG listing: building
+// one would read every DAG file of another project for one activity read.
 func (a *API) projectServiceDAGs(ctx context.Context, name string) map[string]struct{} {
 	access, err := a.projectAccessFor(ctx, name)
 	if err != nil {
@@ -406,7 +407,7 @@ func (a *API) projectServiceDAGs(ctx context.Context, name string) map[string]st
 	if !ok {
 		return nil
 	}
-	names := target.excludedDAGNames(ctx, true)
+	names, _ := target.dagRepository.SavedServiceDAGNames()
 	dags := make(map[string]struct{}, len(names))
 	for _, dag := range names {
 		dags[dag] = struct{}{}
