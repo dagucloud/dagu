@@ -5,12 +5,14 @@ import { ExternalLink } from 'lucide-react';
 import { Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ForeachBodyStepLog from '@/features/dags/components/dag-execution/ForeachBodyStepLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useI18n } from '@/i18n/I18nProvider';
+import { projectLink } from '@/lib/project';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { withCarry } from '../popout/PopoutBar';
@@ -86,12 +88,13 @@ export function LogPageLink({ to }: { to: string }) {
   const { ts } = useI18n();
   const { basePath } = useConfig();
   const [url] = useWorkspaceUrl();
+  const project = useRequestProject();
   // A server at the root has the base path '/': the link starts with the path.
   const prefix = basePath === '/' ? '' : (basePath ?? '');
   return (
     <Button asChild size="icon-sm" variant="outline">
       <a
-        href={`${prefix}${withCarry(to, url.carry)}`}
+        href={`${prefix}${projectLink(withCarry(to, url.carry), project)}`}
         target="_blank"
         rel="noopener noreferrer"
         title={ts('Open in new tab')}
