@@ -2775,6 +2775,8 @@ export const baseChinese = {
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP 客户端通过 OAuth 连接 Dagu Cloud。Dagu Cloud 经由此服务器发起的出站连接中转调用，因此无需公网 IP 或开放端口。',
   'Start the 14-day free trial': '开始 14 天免费试用',
+  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '远程 MCP 需要此试用。无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     '无需绑定银行卡。包括远程 MCP、SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   'Dagu version, OS, uptime, and service status':
@@ -2851,8 +2853,6 @@ export const baseChinese = {
   'Connect to Dagu Cloud': '连接到 Dagu Cloud',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 设置了此项。请在配置中更改并重启 Dagu。',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    '远程访问需要付费套餐或试用。否则 Dagu Cloud 会拒绝 MCP 调用。',
   'Connect for free': '免费连接',
   'Connect and start trial': '连接并开始试用',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':

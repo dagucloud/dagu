@@ -2853,6 +2853,8 @@ export const baseEnglish = {
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
   'Start the 14-day free trial': 'Start the 14-day free trial',
+  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   'Dagu version, OS, uptime, and service status':
@@ -2931,8 +2933,6 @@ export const baseEnglish = {
   'Connect to Dagu Cloud': 'Connect to Dagu Cloud',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.',
   'Connect for free': 'Connect for free',
   'Connect and start trial': 'Connect and start trial',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':

@@ -968,6 +968,38 @@ describe('LicensePage', () => {
       expect(tab.location.href).toBe(pending.connectUrl);
     });
 
+    // Dagu Cloud refuses remote MCP without a plan or a trial, so remote MCP
+    // overrides a declined trial until it is unchosen.
+    it('keeps the trial while remote MCP is chosen', async () => {
+      useClientMock.mockReturnValue({
+        POST: vi.fn(),
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community());
+      const trial = within(offer()).getByRole('checkbox', {
+        name: 'Start the 14-day free trial',
+      });
+      const mcp = within(offer()).getByRole('checkbox', {
+        name: 'Remote MCP through Dagu Cloud',
+      });
+
+      await userEvent.click(trial);
+      await userEvent.click(mcp);
+      expect(trial).toBeChecked();
+      expect(trial).toBeDisabled();
+      expect(trial).toHaveAccessibleDescription(/^Required for remote MCP\./);
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect and start trial' })
+      ).toBeVisible();
+
+      await userEvent.click(mcp);
+      expect(trial).not.toBeChecked();
+      expect(trial).toBeEnabled();
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect for free' })
+      ).toBeVisible();
+    });
+
     // A link asking for remote access before the server connects lands on
     // this offer with MCP clients and the trial they need chosen.
     it('chooses MCP clients and the trial from a link to #remote-access', () => {

@@ -2883,6 +2883,8 @@ export const baseJapanese = {
   'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
     'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
   'Start the 14-day free trial': '14 日間の無料トライアルを開始',
+  'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'リモート MCP に必要です。カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
   'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'カード登録不要。リモート MCP、SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視を含みます。',
   'Dagu version, OS, uptime, and service status':
@@ -2961,8 +2963,6 @@ export const baseJapanese = {
   'Connect to Dagu Cloud': 'Dagu Cloud に接続',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'サーバー設定の cloud.remote_access がこれを指定しています。設定を変更して Dagu を再起動してください。',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'リモートアクセスには有料プランまたはトライアルが必要です。ないと Dagu Cloud は MCP 呼び出しを拒否します。',
   'Connect for free': '無料で接続',
   'Connect and start trial': '接続してトライアルを開始',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':

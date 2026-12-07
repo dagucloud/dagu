@@ -6,6 +6,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import {
   LicenseConnectStatusState,
   LicenseMonitoringLevel,
+  LicenseRemoteAccessLevel,
 } from '@/api/v1/schema';
 import {
   ReportingChoices,
@@ -84,7 +85,8 @@ function CheckboxOption({
  * for free, reporting from the moment it connects at the level chosen here,
  * or at the level the configuration sets, optionally to let MCP clients use
  * it through Dagu Cloud at a chosen level, which needs a plan or a trial, and
- * to start the trial of paid features in the same approval unless declined.
+ * to start the trial of paid features in the same approval: always with
+ * remote MCP, and otherwise unless declined.
  */
 export function ConnectSection({
   connect,
@@ -126,9 +128,7 @@ export function ConnectSection({
     DEFAULT_REMOTE_ACCESS_LEVEL
   );
   useEffect(() => {
-    if (!mcpRequested) return;
-    setMCP(true);
-    setTrial(true);
+    if (mcpRequested) setMCP(true);
   }, [mcpRequested]);
   // A level an administrator chose before, as on a server that connected
   // earlier, stays chosen.
@@ -144,6 +144,12 @@ export function ConnectSection({
   const accessConfigured = remoteAccess?.levelConfigured
     ? remoteAccess.level
     : undefined;
+  // Dagu Cloud refuses remote MCP without a plan or a trial, so choosing it
+  // starts the trial.
+  const trialRequired = accessConfigured
+    ? accessConfigured !== LicenseRemoteAccessLevel.off
+    : mcp;
+  const startsTrial = trial || trialRequired;
 
   if (failure)
     return (
@@ -220,10 +226,7 @@ export function ConnectSection({
             <CheckboxOption
               checked={mcp}
               disabled={disabled || starting}
-              onChange={(checked) => {
-                setMCP(checked);
-                if (checked) setTrial(true);
-              }}
+              onChange={setMCP}
               label={ts('Remote MCP through Dagu Cloud')}
               note={ts(
                 'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
@@ -240,21 +243,16 @@ export function ConnectSection({
           </div>
         )}
         <CheckboxOption
-          checked={trial}
-          disabled={disabled || starting}
+          checked={startsTrial}
+          disabled={disabled || starting || trialRequired}
           onChange={setTrial}
           label={ts('Start the 14-day free trial')}
           note={ts(
-            'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+            trialRequired
+              ? 'Required for remote MCP. No card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+              : 'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
           )}
         />
-        {mcp && !trial && (
-          <p className="text-xs text-warning">
-            {ts(
-              'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.'
-            )}
-          </p>
-        )}
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -263,7 +261,7 @@ export function ConnectSection({
             onClick={() =>
               void start(
                 configured ? undefined : report,
-                trial,
+                startsTrial,
                 mcp && !accessConfigured ? mcpLevel : undefined
               )
             }
@@ -273,7 +271,7 @@ export function ConnectSection({
             ) : (
               <ExternalLink className="h-3.5 w-3.5" />
             )}
-            {ts(trial ? 'Connect and start trial' : 'Connect for free')}
+            {ts(startsTrial ? 'Connect and start trial' : 'Connect for free')}
           </Button>
         </div>
       </section>
