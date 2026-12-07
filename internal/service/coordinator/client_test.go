@@ -2460,6 +2460,45 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 
 	_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
 	require.ErrorContains(t, err, "failed to read status: storage unavailable")
+	assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+}
+
+// A lookup that no coordinator answers reports the coordinator unavailable,
+// so a caller can tell an unknown status from one the coordinator refused.
+func TestClientGetDAGRunStatusReportsUnreachableCoordinator(t *testing.T) {
+	t.Parallel()
+
+	notServing := health.NewServer()
+	notServing.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
+	server, addr := startMockServerWithHealth(t, &mockCoordinatorService{}, notServing)
+	t.Cleanup(server.Stop)
+	host, port := parseHostPort(addr)
+
+	tests := []struct {
+		name    string
+		members []serviceregistry.HostInfo
+	}{
+		{
+			name:    "refused connection",
+			members: []serviceregistry.HostInfo{{Host: "127.0.0.1", Port: 1, Status: serviceregistry.ServiceStatusActive}},
+		},
+		{
+			name:    "not serving",
+			members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+		},
+		{
+			name: "no coordinator registered",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig())
+			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+			require.ErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+		})
+	}
 }
 
 func TestClientMetrics(t *testing.T) {
