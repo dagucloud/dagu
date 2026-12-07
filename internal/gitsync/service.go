@@ -430,6 +430,10 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Refresh hashes to detect local modifications before checking for conflicts
 	s.refreshLocalHashes(state, time.Now())
 
+	// An item synced from the path the configuration named before may
+	// differ from the item of that ID in this path at the same commit.
+	samePath := cleanRepoPath(state.Path) == cleanRepoPath(s.cfg.Path)
+
 	repoFileSet := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		repoFileSet[item.id] = struct{}{}
@@ -481,7 +485,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		// and refreshLocalHashes above found no local drift, so neither side
 		// needs to be read. This keeps pulls from re-reading every file
 		// (binary attachments in particular) on each auto-sync cycle.
-		if itemState != nil && itemState.Status == StatusSynced && itemState.BaseCommit == pullResult.CurrentCommit {
+		if samePath && itemState != nil && itemState.Status == StatusSynced && itemState.BaseCommit == pullResult.CurrentCommit {
 			continue
 		}
 		localExtension := item.extension
@@ -630,6 +634,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
 	_ = s.scanLocalItems(state)
+	state.Path = s.cfg.Path
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts}, nil

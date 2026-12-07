@@ -149,6 +149,9 @@ type State struct {
 	// Branch is the branch being synced.
 	Branch string `json:"branch"`
 
+	// Path is the path in the repository that the last pull synced.
+	Path string `json:"path,omitempty"`
+
 	// LastSyncAt is the timestamp of the last successful sync.
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 

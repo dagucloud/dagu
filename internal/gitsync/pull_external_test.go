@@ -5,6 +5,7 @@ package gitsync_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1677,4 +1678,96 @@ func assertPullExternalHeadFileMissing(t *testing.T, repo *git.Repository, fileP
 	require.NoError(t, err)
 	_, err = tree.File(filePath)
 	require.Error(t, err)
+}
+
+// After the configured path changes, a pull at the same commit takes each
+// unedited item from the new path, keeps a local edit the new path does not
+// change, removes an unedited item only the old path has, and marks an
+// edited one a conflict, as a remote delete does.
+func TestPullAfterPathChange(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	for _, file := range []struct{ path, content string }{
+		{"old/etl.yaml", "steps: [old]\n"},
+		{"new/etl.yaml", "steps: [new]\n"},
+		{"old/kept.yaml", "steps: [kept]\n"},
+		{"new/kept.yaml", "steps: [kept]\n"},
+		{"old/legacy.yaml", "steps: [legacy]\n"},
+		{"old/notes.yaml", "steps: [notes]\n"},
+	} {
+		commitPullExternalTestFile(t, remoteRepo, remotePath, file.path, file.content, "add "+file.path)
+	}
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	service := func(path string) gitsync.Service {
+		return gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main", Path: path},
+			dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	}
+	_, err := service("old").Pull(ctx)
+	require.NoError(t, err)
+	local := func(name string) string { return filepath.Join(dagsDir, name+".yaml") }
+	require.NoError(t, os.WriteFile(local("kept"), []byte("steps: [edited]\n"), 0600))
+	require.NoError(t, os.WriteFile(local("notes"), []byte("steps: [edited]\n"), 0600))
+
+	svc := service("new")
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "steps: [new]\n", readPullExternalTestFile(t, local("etl")))
+	assert.Equal(t, "steps: [edited]\n", readPullExternalTestFile(t, local("kept")))
+	assert.NoFileExists(t, local("legacy"))
+	assert.Equal(t, "steps: [edited]\n", readPullExternalTestFile(t, local("notes")))
+	assert.Equal(t, []string{"notes"}, result.Conflicts)
+	assert.Contains(t, result.Deleted, "legacy")
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["etl"].Status)
+	assert.Equal(t, gitsync.StatusModified, status.Items["kept"].Status)
+}
+
+// A state file written before it recorded the synced path makes the next
+// pull compare every item once. That pull neither overwrites a local edit
+// nor marks an unedited item a conflict.
+func TestPullWithStateWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "dags/edited.yaml", "steps: [remote]\n", "add edited")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "dags/unchanged.yaml", "steps: [remote]\n", "add unchanged")
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main", Path: "dags"},
+		dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+
+	statePath := filepath.Join(dataDir, "gitsync", "state.json")
+	data, err := os.ReadFile(statePath)
+	require.NoError(t, err)
+	var state map[string]any
+	require.NoError(t, json.Unmarshal(data, &state))
+	require.Equal(t, "dags", state["path"])
+	delete(state, "path")
+	data, err = json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(statePath, data, 0600))
+	edited := filepath.Join(dagsDir, "edited.yaml")
+	require.NoError(t, os.WriteFile(edited, []byte("steps: [local]\n"), 0600))
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Conflicts)
+	assert.Equal(t, "steps: [local]\n", readPullExternalTestFile(t, edited))
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusModified, status.Items["edited"].Status)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["unchanged"].Status)
 }
