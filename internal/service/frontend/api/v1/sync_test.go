@@ -31,7 +31,9 @@ type mockSyncService struct {
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
 }
 
-func (m *mockSyncService) Pull(_ context.Context) (*gitsync.SyncResult, error) { return nil, nil }
+func (m *mockSyncService) Pull(_ context.Context) (*gitsync.SyncResult, error) {
+	return &gitsync.SyncResult{Success: true}, nil
+}
 
 func (m *mockSyncService) Publish(ctx context.Context, itemID string, _ string, _ bool) (*gitsync.SyncResult, error) {
 	if m.publishFn != nil {
@@ -180,6 +182,25 @@ func TestSyncAuthorizationPolicy(t *testing.T) {
 			assertSyncPermission(t, a.requireAdmin(ctx), test.admin, test.unauthErr)
 		})
 	}
+}
+
+// Read-only mode refuses publishing but not a pull, which is how the DAGs
+// change in that mode. A pull still needs a role that may edit DAGs.
+func TestSyncPullInReadOnlyMode(t *testing.T) {
+	t.Parallel()
+
+	a := newSyncAPIForTest(&mockSyncService{})
+	a.authService = syncAuthService{}
+	a.dagWritesDisabled = true
+	developer := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleDeveloper, WorkspaceAccess: auth.AllWorkspaceAccess()})
+	operator := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleOperator, WorkspaceAccess: auth.AllWorkspaceAccess()})
+
+	_, err := a.SyncPull(developer, apigen.SyncPullRequestObject{})
+	require.NoError(t, err)
+	_, err = a.SyncPull(operator, apigen.SyncPullRequestObject{})
+	require.ErrorIs(t, err, errInsufficientPermissions)
+	_, err = a.SyncPublishAll(developer, apigen.SyncPublishAllRequestObject{})
+	require.ErrorIs(t, err, errDAGWritesDisabled)
 }
 
 func assertSyncPermission(t *testing.T, err error, allowed bool, unauthErr error) {
