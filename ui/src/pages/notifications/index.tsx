@@ -60,6 +60,7 @@ import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import {
@@ -1187,6 +1188,16 @@ function NotificationRulesContent() {
       setWorkspaceRoutes(routeSetDraftFromAPI(workspaceRoutesData));
     }
   }, [canConfigureWorkspaceRoutes, workspaceRoutesData]);
+
+  // Each scope keeps its draft while the other is shown.
+  useHoldUnsavedEdits(
+    !sameRouteSet(globalRoutes, routeSetDraftFromAPI(globalRoutesData)) ||
+      (canConfigureWorkspaceRoutes &&
+        !sameRouteSet(
+          workspaceRoutes,
+          routeSetDraftFromAPI(workspaceRoutesData)
+        ))
+  );
 
   if (loadError && !isLoading) {
     return <StatusCard error={loadError} notice={null} />;

@@ -3,6 +3,7 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 import { StepYamlSection } from '../sections/StepYaml';
 import { httpStep, modelHttpJq, schemaSample } from './fixtures';
 import { completionProviders, findFieldEditor } from './monacoMock';
@@ -116,6 +117,19 @@ describe('StepYamlSection', () => {
     expect((editor as HTMLTextAreaElement).value.startsWith('id: fetch')).toBe(
       true
     );
+  });
+
+  // A desktop session does not reload by itself while the text is not
+  // applied.
+  it('holds a text that is not applied until it is reset', async () => {
+    const { type } = await setup();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    type('name: other');
+    expect(hasUnsavedEdits()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(hasUnsavedEdits()).toBe(false);
   });
 
   it('is read-only without buttons', async () => {

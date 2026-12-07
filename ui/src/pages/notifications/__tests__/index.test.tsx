@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { NotificationEventType } from '@/api/v1/schema';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 
 vi.hoisted(() => {
   vi.stubGlobal('getConfig', () => ({
@@ -1311,6 +1312,19 @@ describe('NotificationRulesPage', () => {
     expect(screen.getByRole('checkbox', { name: 'Rejected' })).toBeChecked();
     expect(screen.getByText('All changes saved')).toBeVisible();
     expect(mocks.client.PUT).not.toHaveBeenCalled();
+  });
+
+  // A desktop session does not reload by itself while a rule edit is unsaved.
+  it('holds an unsaved rule edit until it is cancelled', async () => {
+    const user = userEvent.setup();
+    renderRulesPage();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    expect(hasUnsavedEdits()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(hasUnsavedEdits()).toBe(false);
   });
 
   it('deletes a rule through its menu and can undo the deletion', async () => {
