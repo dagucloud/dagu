@@ -106,6 +106,13 @@ func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 	require.NoError(t, registry.RecordUnsettled(ctx, nil, map[string]string{resolved(gone): "workspace=nowhere"}))
 	assert.NoError(t, defaultProject.CheckStart(ctx, gone))
 	assert.NoError(t, defaultProject.CheckStart(ctx, typo), "a later record replaces the earlier one")
+
+	// A label that names a project made from a v2 workspace is refused too.
+	_, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "payments", MigratedFrom: "payments"})
+	require.NoError(t, err)
+	pay := filepath.Join(cfg.Paths.DAGsDir, "pay.yaml")
+	require.NoError(t, os.WriteFile(pay, []byte("labels:\n  - workspace: payments\n"+libraryTestDAG), 0o600))
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, pay), `its workspace label names project "payments"`)
 }
 
 // A file symlink out of the DAG directory loads as before while projects

@@ -646,8 +646,9 @@ Rules:
   under that name while that DAG exists, and otherwise the default
   project's DAG of that name.
 - Neither URL reaches a library DAG: a request for one gets `404`.
-- The API paths that list webhooks or create and change a DAG's webhook
-  take `project` and address that project's webhooks.
+- The API paths that list webhooks, create and change a DAG's webhook, and
+  manage its public URL take `project` and address that project's
+  webhooks.
 - A project's webhooks, public ones included, belong to that project. Each
   is the webhook of one DAG name in that project, so two projects may each
   have a webhook for a DAG of the same name, each with its own token.
@@ -663,6 +664,11 @@ Rules:
   their deliveries wait at Dagu Cloud. Until it has read the webhooks of every
   registered project that is not missing, the scheduler leaves the
   relay's set as it was.
+- The plan's limit on public URLs counts those of every project, since the
+  one relay connection holds them all. A new public URL past the limit is
+  refused, whichever project asks for it. The count leaves out a project
+  whose webhooks cannot be read, as one missing for now; when its URLs
+  still take their place, the relay leaves out the newest.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.

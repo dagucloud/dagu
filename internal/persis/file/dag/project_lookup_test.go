@@ -35,6 +35,9 @@ type projectLayout struct {
 type inPlaceFixture struct {
 	files     map[string][]string
 	unsettled map[string]unsettledFixture
+	// migrated maps a workspace label value to the project made from a v2
+	// workspace that it names.
+	migrated map[string]string
 }
 
 type unsettledFixture struct {
@@ -49,6 +52,19 @@ func (f *inPlaceFixture) UnsettledLabel(_ context.Context, path string) (string,
 		}
 	}
 	return "", false, nil
+}
+
+func (f *inPlaceFixture) EndUnsettled(_ context.Context, path string) error {
+	for file := range f.unsettled {
+		if resolved, err := resolveExisting(file); err == nil && resolved == path {
+			delete(f.unsettled, file)
+		}
+	}
+	return nil
+}
+
+func (f *inPlaceFixture) MigratedProject(_ context.Context, label string) (string, error) {
+	return f.migrated[label], nil
 }
 
 func (f *inPlaceFixture) InPlaceOwner(_ context.Context, path string) (string, error) {
@@ -287,8 +303,9 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 // A default-project file that migration recorded for an unsettled
 // workspace label does not load on an install that had workspaces. On one
 // that had none it loads, and a caller whose only role in the default
-// project is the fallback grant neither lists nor finds it. Once its label
-// is removed, the file loads for everyone.
+// project is the fallback grant neither lists nor finds it. Once a read
+// finds its label removed, the record ends, and the file loads for
+// everyone even when the label is added back.
 func TestProjectLookupUnsettledFiles(t *testing.T) {
 	t.Parallel()
 
@@ -392,6 +409,62 @@ func TestProjectLookupUnsettledFiles(t *testing.T) {
 		_, err := store.Get(fallbackOnly, target)
 		assert.NoError(t, err, target)
 	}
+
+	for _, path := range []string{typo, gone} {
+		require.NoError(t, os.WriteFile(path, []byte(labelled), 0o600))
+	}
+	names, issues = listed(fallbackOnly)
+	assert.ElementsMatch(t, []string{"gone", "plain", "typo"}, names)
+	assert.Empty(t, issues)
+	for _, target := range []string{"gone", "typo"} {
+		_, err := store.Get(fallbackOnly, target)
+		assert.NoError(t, err, target)
+	}
+}
+
+// A default-project file whose workspace label names a project made from a
+// v2 workspace, by the project's name or by the workspace's, does not load
+// for anyone, and the error names the project and how to fix it. The same
+// label on a file that runs in place as that project's is its own.
+func TestProjectLookupMigratedLabel(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	l.inPlace.migrated = map[string]string{"forecast": "weather", "weather": "weather"}
+	byWorkspace := filepath.Join(l.dags, "by-workspace.yaml")
+	byName := filepath.Join(l.dags, "by-name.yaml")
+	inPlace := filepath.Join(l.dags, "in-place.yaml")
+	for path, label := range map[string]string{byWorkspace: "forecast", byName: "weather", inPlace: "forecast"} {
+		require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: "+label+"\n"+projectDAG), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(l.dags, "other.yaml"),
+		[]byte("labels:\n  - workspace: nowhere\n"+projectDAG), 0o600))
+	l.inPlace.files = map[string][]string{"weather": {inPlace}}
+	store := l.store(project.DefaultName)
+
+	for _, target := range []string{"by-workspace", "by-name", byName} {
+		_, err := store.GetMetadata(t.Context(), target)
+		require.ErrorIs(t, err, persis.ErrDAGBlocked, target)
+		assert.ErrorContains(t, err, `its workspace label names project "weather"; move the file to `+
+			filepath.Join(l.projects, "weather")+string(filepath.Separator)+
+			" or remove the workspace label from its first document", target)
+	}
+	catalog, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+	var names []string
+	for _, item := range catalog.Items {
+		names = append(names, item.ID)
+	}
+	assert.NotContains(t, names, "by-workspace")
+	assert.NotContains(t, names, "by-name")
+	assert.Contains(t, names, "other")
+	assert.Len(t, catalog.Issues, 2)
+	_, err = l.store("weather").Get(t.Context(), inPlace)
+	assert.NoError(t, err)
+
+	writeDAG(t, byWorkspace)
+	_, err = store.GetMetadata(t.Context(), "by-workspace")
+	assert.NoError(t, err, "removing the label fixes it")
 }
 
 func TestOwnersOf(t *testing.T) {

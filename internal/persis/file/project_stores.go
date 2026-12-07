@@ -396,12 +396,12 @@ func (s *ProjectStores) CheckStart(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if owner.UnsettledLabel != "" {
-		// The lookup refuses the file with the error that names its label.
-		_, err := s.DAGRepository.GetMetadata(ctx, path)
-		return err
-	}
 	if !owner.Library {
+		// The lookup refuses a blocked file with the error that says how
+		// to settle its label; any other error is the start's to report.
+		if _, err := s.DAGRepository.GetMetadata(ctx, path); errors.Is(err, persis.ErrDAGBlocked) {
+			return err
+		}
 		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))

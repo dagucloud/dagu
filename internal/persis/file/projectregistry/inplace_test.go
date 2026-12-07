@@ -145,6 +145,42 @@ func TestUnsettledRecords(t *testing.T) {
 	} else {
 		require.Empty(t, label, "a file made later under another spelling has no record")
 	}
+
+	// A record that ends is gone for every reader; the others stay.
+	require.NoError(t, reg.RecordUnsettled(ctx,
+		map[string]string{typo: "workspace=nowhere"}, map[string]string{gone: "workspace=gone"}))
+	require.NoError(t, records.EndUnsettled(ctx, typo))
+	require.NoError(t, records.EndUnsettled(ctx, upper), "a file without a record is left as it is")
+	reread := projectregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "projects"))
+	label, _, err = reread.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Empty(t, label)
+	label, _, err = reread.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=gone", label)
+}
+
+// A workspace label names a project made from a v2 workspace by the
+// project's name, in any case, or by the workspace's name. A project made
+// on v3 is named by none.
+func TestMigratedProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	_, err := reg.RegisterMigrated(ctx, project.CreateInput{Name: "weather", MigratedFrom: "forecast"})
+	require.NoError(t, err)
+	_, err = reg.Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+
+	records := reg.InPlace(filepath.Join(root, "projects"))
+	for label, want := range map[string]string{
+		"forecast": "weather", "weather": "weather", "Weather": "weather", "ops": "", "nowhere": "",
+	} {
+		got, err := records.MigratedProject(ctx, label)
+		require.NoError(t, err)
+		require.Equal(t, want, got, label)
+	}
 }
 
 // A name may be written composed or decomposed, as macOS lists it. Where
