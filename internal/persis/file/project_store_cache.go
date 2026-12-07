@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
@@ -289,13 +290,16 @@ func (c *ProjectStoreCache) StoredGitSync(ctx context.Context) (map[string]*gits
 		if err != nil {
 			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
 		}
+		// The directory holds the one file of the settings, which an
+		// admin repairs or removes.
+		dir := projectCollectionSpecs(settings.Paths)[persis.CollectionGitSync].dir
 		store, err := settings.GitSyncStore()
 		if err != nil {
-			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
+			return nil, fmt.Errorf("read the git sync settings of project %s in %s: %w", p.Name, dir, err)
 		}
 		cfg, err := store.Get(ctx)
 		if cfg == nil && err != nil {
-			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
+			return nil, fmt.Errorf("read the git sync settings of project %s in %s: %w", p.Name, dir, err)
 		}
 		if cfg != nil {
 			stored[p.Name] = cfg
