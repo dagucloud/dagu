@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -43,13 +44,19 @@ var (
 	// errNoAdapter refuses a model connection on a CLI whose adapter this
 	// version does not implement yet.
 	errNoAdapter = errors.New("this version of Dagu has no adapter for the CLI yet, so it cannot use a model connection")
+	// errAdapterOnWorker refuses a model connection on a worker, which runs
+	// no adapter yet. Only a provider reference that resolves on the worker
+	// gets here: the DAG of any other such step needs a consumer that no
+	// worker reports.
+	errAdapterOnWorker = errors.New("this version of Dagu runs the adapter of the CLI only in a local run, not on a worker")
 )
 
 // checkModelConnections returns the model connections that the attempts of
 // step use. It fails the step before any CLI starts when an attempt has an
 // option that conflicts with its connection, runs in a container, has a CLI
-// with no adapter yet, or when the run has no model gateway, so that no
-// attempt runs with the CLI's own sign-in or another credential. The step's
+// with no adapter yet, or runs on a worker, or when the run has no model
+// gateway, so that no attempt runs with the CLI's own sign-in or another
+// credential. The step's
 // provider has resolved, so the checks of an attempt whose provider was a
 // reference run here.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
@@ -78,19 +85,26 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 			return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, use.Name, use.Provider, errNoAdapter)
 		}
 	}
-	if rCtx, ok := runtime.LookupDAGContext(ctx); !ok || rCtx.ModelGateway == nil || rCtx.Connections == nil {
+	rCtx, ok := runtime.LookupDAGContext(ctx)
+	if ok && dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
+		return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, uses[0].Name, uses[0].Provider, errAdapterOnWorker)
+	}
+	if !ok || rCtx.ModelGateway == nil || rCtx.Connections == nil {
 		return nil, fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
 	}
 	return uses, nil
 }
 
 // useClaudeConnection sets the options of an attempt of claude on the
-// model connection of use: connection is no flag, an inherited llm.model is
-// the model, and only the settings of the empty config directory load.
+// model connection of use: connection is no flag, the model ID of use, its
+// own or an inherited llm.model, passes as written, and only the settings
+// of the empty config directory load.
 func useClaudeConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
 	cfg.connection = use.Name
 	delete(cfg.flags, ir.HarnessConnectionKey)
-	if _, ok := cfg.flags["model"]; !ok && use.Model != "" {
+	if use.Model != "" {
+		// The flags hold scalars as their YAML types, so a model ID such as
+		// "false" would otherwise be a bool and pass no flag.
 		cfg.flags["model"] = use.Model
 	}
 	cfg.flags[claudeSettingSourcesFlag] = "user"
@@ -150,21 +164,24 @@ func (c *claudeConnection) environ(env []string) []string {
 }
 
 // failed returns err of the attempt with the connection and the reason that
-// the gateway gave the attempt's latest request.
+// the gateway gave the attempt's latest request. The CLI has exited, so the
+// relay closes first, which settles the reason of each open request.
 func (c *claudeConnection) failed(err error) error {
+	_ = c.relay.Close()
 	if reason := c.relay.Failure(); reason != nil {
 		return fmt.Errorf("connection %q: %w: %w", c.name, reason, err)
 	}
 	return fmt.Errorf("connection %q: %w", c.name, err)
 }
 
-// close stops the relay and removes the config directory.
+// close stops the relay and removes the config directory. A directory
+// that stays is named in the step log.
 func (c *claudeConnection) close(ctx context.Context) {
 	if err := c.relay.Close(); err != nil {
 		logger.Warn(ctx, "Model relay did not close", tag.Error(err))
 	}
 	if err := c.removeDir(); err != nil {
-		logger.Warn(ctx, "Config directory of the CLI was not removed", tag.Error(err))
+		_, _ = fmt.Fprintf(c.stepLog, "harness: the config directory %s of the CLI was not removed: %v\n", c.configDir, err)
 	}
 }
 

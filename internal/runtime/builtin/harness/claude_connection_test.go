@@ -111,6 +111,15 @@ func (g localGateway) Transport(step string, conn *connection.Connection, protoc
 // directory of the user. allowedModels bounds the connection.
 func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) *claudeRun {
 	t.Helper()
+	run, err := setUpClaude(t, config, allowedModels)
+	require.NoError(t, err)
+	return run
+}
+
+// setUpClaude is newClaudeRun in a run with opts, and returns the error of
+// the step's set-up.
+func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, opts ...runtime.ContextOption) (*claudeRun, error) {
+	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
@@ -139,7 +148,7 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
 	}
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
 			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
@@ -148,11 +157,13 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
-	)
+	}, opts...)...)
 	run.ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 
 	run.exec, err = newHarness(run.ctx, step)
-	require.NoError(t, err)
+	if err != nil {
+		return nil, err
+	}
 	run.exec.SetStdout(&run.stdout)
 	run.exec.SetStderr(&run.stderr)
 	run.exec.(executor.SecretMaskerAware).SetSecretMasker(func(values ...string) {
@@ -160,7 +171,7 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 		defer run.maskMu.Unlock()
 		run.masked = append(run.masked, values...)
 	})
-	return run
+	return run, nil
 }
 
 // start runs the step in ctx, a context of the run, until the CLI waits,
@@ -286,6 +297,25 @@ func TestClaudeConnectionCancel(t *testing.T) {
 	require.ErrorIs(t, <-done, context.Canceled)
 	assert.True(t, dialFails(env["ANTHROPIC_BASE_URL"]), "the relay ends with the step")
 	assert.NoDirExists(t, env["CLAUDE_CONFIG_DIR"])
+}
+
+// A model ID passes as written, also one that YAML would read as another
+// type, so the CLI never falls back to its default model.
+func TestClaudeConnectionModelID(t *testing.T) {
+	t.Parallel()
+	run := newClaudeRun(t, map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "false"})
+	_, done := run.start(t, run.ctx)
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
+}
+
+// A step on a worker, where a provider reference resolved to claude, fails
+// at set-up: no worker runs the adapter yet (Spec 094 "Version Check").
+func TestClaudeConnectionOnWorker(t *testing.T) {
+	t.Parallel()
+	_, err := setUpClaude(t, map[string]any{"provider": "claude", "connection": "anthropic-main"}, nil, runtime.WithWorkerID("worker-1"))
+	require.ErrorContains(t, err, `step "review": connection "anthropic-main": claude: this version of Dagu runs the adapter of the CLI only in a local run`)
 }
 
 // The environment of the deployment can carry a model route of the egress proxy
