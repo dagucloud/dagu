@@ -57,6 +57,7 @@ import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useRequestProject } from '@/contexts/ProjectContext';
+import { hiddenRuns, usedSlots } from '@/features/queues/lib/hiddenRuns';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { LoadErrorState, NotFoundState } from '@/components/PageStates';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
@@ -114,7 +115,7 @@ function queueRefreshToken(
 }
 
 function QueueDetailsPage() {
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
   const pageProject = useRequestProject();
   const canDequeue = useConfig().permissions.runDags;
   const { name } = useParams();
@@ -279,8 +280,10 @@ function QueueDetailsPage() {
   const totalBatchCount = activeBatch?.snapshot.length ?? 0;
   const isDialogLocked = phase === 'running' || progress.isRefreshing;
   const isProcessing = phase === 'running' || phase === 'complete';
+  const slots = queue ? usedSlots(queue) : 0;
+  const hidden = queue ? hiddenRuns(queue) : 0;
   const utilization = queue?.maxConcurrency
-    ? Math.round(((queue.runningCount || 0) / queue.maxConcurrency) * 100)
+    ? Math.round((slots / queue.maxConcurrency) * 100)
     : null;
 
   const renderResultDetails = (result: QueueBatchResult): React.JSX.Element => {
@@ -399,7 +402,7 @@ function QueueDetailsPage() {
           {queue?.maxConcurrency && !dag && (
             <div className="flex items-baseline gap-1">
               <span className="text-lg font-light tabular-nums text-foreground">
-                {queue.runningCount || 0}/{queue.maxConcurrency}
+                {slots}/{queue.maxConcurrency}
               </span>
               <span className="text-xs">
                 <I18nText text={'capacity'} />
@@ -415,6 +418,11 @@ function QueueDetailsPage() {
                 <I18nText text={'util'} />
               </span>
             </div>
+          )}
+          {hidden > 0 && (
+            <span className="text-xs">
+              {t('common.runsInOtherProjects', { count: hidden })}
+            </span>
           )}
           {isValidating && queue && (
             <span className="text-xs text-muted-foreground">

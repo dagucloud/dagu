@@ -39,7 +39,16 @@ const worker: components['schemas']['ServiceDAG'] = {
 
 vi.mock('@/hooks/api', () => ({
   useQuery: () => ({
-    data: { queues: [queue('batch')] },
+    data: {
+      queues: [queue('batch')],
+      summary: {
+        totalQueues: 1,
+        totalRunning: 0,
+        totalQueued: 0,
+        totalCapacity: 1,
+        utilizationPercentage: 0,
+      },
+    },
     error: null,
     isLoading: false,
     mutate: vi.fn(),

@@ -65,6 +65,7 @@ export const messages = {
     'common.noProjectRoles': 'No role in a single project.',
     'common.needRole':
       'Choose a server-wide role or a role in at least one project.',
+    'common.runsInOtherProjects': 'Runs in other projects: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -259,6 +260,7 @@ export const messages = {
     'common.projectRoles': '项目角色',
     'common.noProjectRoles': '没有单个项目中的角色。',
     'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
+    'common.runsInOtherProjects': '其他项目中的运行：{count}',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -449,6 +451,7 @@ export const messages = {
     'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
     'common.needRole':
       'サーバー全体のロールか、少なくとも1つのプロジェクトでのロールを選んでください。',
+    'common.runsInOtherProjects': 'ほかのプロジェクトの実行: {count}',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -646,6 +649,7 @@ export const messages = {
     'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
     'common.needRole':
       'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Projekt.',
+    'common.runsInOtherProjects': 'Läufe in anderen Projekten: {count}',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -848,6 +852,8 @@ export const messages = {
     'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
     'common.needRole':
       'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un projet.',
+    'common.runsInOtherProjects':
+      'Exécutions dans d’autres projets\u00a0: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',
