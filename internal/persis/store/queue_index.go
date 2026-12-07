@@ -28,8 +28,9 @@ type queueReadIndex struct {
 	// LowProjects give the project of each entry of High and Low, in
 	// order, so a reader tells one project's items from another's without
 	// reading them: 0 for the default project, n for Projects[n-1], and
-	// unknownProject for an item that could not be read when the index
-	// was built. Projects may name a project that has no item left.
+	// unknownProject for an item that could not be read or decoded when
+	// the index was built. Projects may name a project that has no item
+	// left.
 	Projects     []string `json:"projects,omitempty"`
 	HighProjects []int    `json:"highProjects,omitempty"`
 	LowProjects  []int    `json:"lowProjects,omitempty"`
@@ -402,8 +403,8 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 			idx.append(priority, itemID, "")
 			continue
 		}
-		// An item that cannot be read now stays in line, its project left
-		// for a reader to learn.
+		// An item that cannot be read or decoded now stays in line, its
+		// project left for a reader to learn.
 		switch project, known, gone := s.itemProject(ctx, id); {
 		case gone:
 		case known:
@@ -417,22 +418,20 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 }
 
 // itemProject returns the ID of the project whose run the record queues,
-// whether that is known, and whether the record is gone. A corrupt record
-// names no project, so it counts as the default project's; one that cannot
-// be read now leaves its project unknown.
+// whether that is known, and whether the record is gone. A record that
+// cannot be read or decoded leaves its project unknown: its run may be any
+// project's.
 func (s *QueueStore) itemProject(ctx context.Context, recordID string) (project string, known, gone bool) {
 	rec, err := s.col.Get(ctx, recordID)
-	switch {
-	case errors.Is(err, persis.ErrNotFound):
+	if errors.Is(err, persis.ErrNotFound) {
 		return "", false, true
-	case errors.Is(err, persis.ErrCorrupt):
-		return "", true, false
-	case err != nil:
+	}
+	if err != nil {
 		return "", false, false
 	}
 	item, err := queueItemFromRecord(rec)
-	if err != nil {
-		return "", true, false
+	if err != nil || item.dataErr != nil {
+		return "", false, false
 	}
 	return item.project, true, false
 }

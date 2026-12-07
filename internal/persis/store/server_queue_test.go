@@ -437,6 +437,27 @@ func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	assert.Equal(t, 2, line.Hidden())
 }
 
+// A corrupt item may queue the run of any project, so a rebuilt index
+// names no project for it: it is counted, unnamed, and no page lists it.
+func TestServerQueueReadSharedCountsCorruptItem(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	items, err := f.server.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Equal(t, "e-other", runIDs(t, items[4:5])[0])
+	now := time.Now()
+	require.NoError(t, f.col.Put(ctx, &persis.Record{ID: "shared/" + items[4].ID(), Data: []byte(`{"dagRun":5}`), CreatedAt: now, UpdatedAt: now}))
+	writeOlderIndex(t, f)
+
+	defaultOnly := func(project string) bool { return project == "" }
+	line, err := f.server.ReadShared(ctx, "shared", defaultOnly)
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c-default"}, runIDs(t, page.Items))
+	assert.Equal(t, 4, line.Hidden(), "the seen runs and the corrupt item")
+}
+
 // writeOlderIndex writes the index of the queue shared as an older process
 // writes it, naming no item's project.
 func writeOlderIndex(t *testing.T, f sharedQueueFixture) {
