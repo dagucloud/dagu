@@ -5,6 +5,7 @@ import React from 'react';
 import { components, DAGRunConditionStatus, Status } from '@/api/v1/schema';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import {
   humanizeIdentifier,
   runtimeConditionLabel,
@@ -99,6 +100,7 @@ function QueueRunsTable({
   const { ts } = useI18n();
   const config = useConfig();
   const isShown = usePeekShown();
+  const pageProject = useRequestProject();
 
   const formatDateTime = React.useCallback(
     (datetime: string | undefined): string => {
@@ -155,7 +157,7 @@ function QueueRunsTable({
             const selected = selectable && Boolean(isSelected?.(dagRun));
             // The run pages read the page's project only, so a run of
             // another project does not open, and its row says why.
-            const project = otherProject(dagRun);
+            const project = otherProject(dagRun, pageProject);
             const shown =
               !project && isShown({ dag: dagRun.name, run: dagRun.dagRunId });
             const queuedConditionSummary =

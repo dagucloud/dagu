@@ -52,6 +52,12 @@ export const messages = {
     'common.deleteWorkspace': 'Delete Workspace',
     'common.deleteWorkspaceConfirm':
       'Are you sure you want to delete this workspace? This action cannot be undone.',
+    'common.project': 'Project',
+    'common.projectsFailed': 'Projects failed to load: {message}',
+    'common.noProjects':
+      'You have no role in any project. Ask an administrator for one.',
+    'common.projectNotFound':
+      'Project "{project}" does not exist, or you have no role in it.',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -236,6 +242,10 @@ export const messages = {
     'common.newWorkspace': '新建工作区',
     'common.deleteWorkspace': '删除工作区',
     'common.deleteWorkspaceConfirm': '确定要删除此工作区吗？此操作无法撤销。',
+    'common.project': '项目',
+    'common.projectsFailed': '项目加载失败：{message}',
+    'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
+    'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -413,6 +423,12 @@ export const messages = {
     'common.deleteWorkspace': 'ワークスペースを削除',
     'common.deleteWorkspaceConfirm':
       'このワークスペースを削除しますか？この操作は取り消せません。',
+    'common.project': 'プロジェクト',
+    'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
+    'common.noProjects':
+      'どのプロジェクトにもロールがありません。管理者に依頼してください。',
+    'common.projectNotFound':
+      'プロジェクト「{project}」は存在しないか、そこでのロールがありません。',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -597,6 +613,12 @@ export const messages = {
     'common.deleteWorkspace': 'Arbeitsbereich löschen',
     'common.deleteWorkspaceConfirm':
       'Diesen Arbeitsbereich wirklich löschen? Das lässt sich nicht rückgängig machen.',
+    'common.project': 'Projekt',
+    'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
+    'common.noProjects':
+      'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
+    'common.projectNotFound':
+      'Das Projekt „{project}“ existiert nicht, oder Sie haben darin keine Rolle.',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -785,6 +807,13 @@ export const messages = {
     'common.deleteWorkspace': 'Supprimer l’espace de travail',
     'common.deleteWorkspaceConfirm':
       'Voulez-vous vraiment supprimer cet espace de travail\u00a0? Cette action est irréversible.',
+    'common.project': 'Projet',
+    'common.projectsFailed':
+      'Impossible de charger les projets\u00a0: {message}',
+    'common.noProjects':
+      'Vous n’avez de rôle dans aucun projet. Demandez-en un à un administrateur.',
+    'common.projectNotFound':
+      'Le projet «\u00a0{project}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',

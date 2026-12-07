@@ -5,15 +5,18 @@ import { waitFor } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@/api/v1/schema';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
   AuthProvider,
   TOKEN_KEY,
   useAuth,
   useCanExecute,
   useCanExecuteForWorkspace,
+  useCanManageWebhooks,
+  useCanTestNodes,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
+import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
 
 function renderExecuteChecks(runDags: boolean) {
   const config = {
@@ -71,6 +74,72 @@ describe('execute permission hooks', () => {
       expect(result.current.canExecuteForWorkspace).toBe(expected);
     }
   );
+});
+
+// Nodes and webhooks are kept per project, so the server checks the role in
+// the project, which a grant may raise above the server-wide one.
+describe('project-scoped permission hooks', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('read the role in the selected project', async () => {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            user: { id: 'user-1', username: 'v', role: UserRole.viewer },
+          }),
+          { status: 200 }
+        )
+      )
+    );
+    const config = {
+      apiURL: '/api/v1',
+      authMode: 'builtin',
+      setupRequired: false,
+      permissions: { writeDags: true, runDags: true },
+    } as unknown as Config;
+    const projects: ProjectContextValue = {
+      enabled: true,
+      projects: [
+        {
+          name: 'ops',
+          displayName: 'ops',
+          createdAt: '2026-01-01T00:00:00Z',
+          state: ProjectState.active,
+          role: UserRole.developer,
+        },
+      ],
+      loaded: true,
+      error: null,
+      project: 'ops',
+      selectProject: vi.fn(),
+      refresh: vi.fn(),
+    };
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConfigContext.Provider value={config}>
+        <ProjectContext.Provider value={projects}>
+          <AuthProvider>{children}</AuthProvider>
+        </ProjectContext.Provider>
+      </ConfigContext.Provider>
+    );
+    const { result } = renderHook(
+      () => ({
+        user: useAuth().user,
+        webhooks: useCanManageWebhooks(),
+        nodes: useCanTestNodes(),
+      }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    expect(result.current.webhooks).toBe(true);
+    expect(result.current.nodes).toBe(true);
+  });
 });
 
 describe('AuthProvider in a desktop session', () => {

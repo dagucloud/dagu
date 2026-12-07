@@ -5,6 +5,8 @@
  */
 import { Button } from '@/components/ui/button';
 import { useCanWrite } from '@/contexts/AuthContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { projectLink } from '@/lib/project';
 import { Plus } from 'lucide-react';
 import React from 'react';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
@@ -27,6 +29,7 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
   const appBarContext = React.useContext(AppBarContext);
   const canWrite = useCanWrite();
   const client = useClient();
+  const project = useRequestProject();
   const [error, setError] = React.useState<string | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -75,7 +78,10 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
 
       // Redirect to the DAG specification page
       const basePath = window.location.pathname.split('/dags')[0] || '';
-      window.location.href = `${basePath}/dags/${name}/spec`;
+      window.location.href = `${basePath}${projectLink(
+        `/dags/${name}/spec`,
+        project
+      )}`;
     } catch {
       setError('An unexpected error occurred');
       setIsLoading(false);

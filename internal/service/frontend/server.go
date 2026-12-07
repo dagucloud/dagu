@@ -911,6 +911,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
+			ProjectsEnabled:       cfg.ProjectsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { otherProject } from '../lib/otherProject';
 
 /** Names the project of a run of a project other than the page's. */
@@ -10,7 +11,7 @@ function RunProjectLabel({
 }: {
   dagRun: Pick<components['schemas']['DAGRunSummary'], 'project'>;
 }) {
-  const project = otherProject(dagRun);
+  const project = otherProject(dagRun, useRequestProject());
   if (!project) {
     return null;
   }

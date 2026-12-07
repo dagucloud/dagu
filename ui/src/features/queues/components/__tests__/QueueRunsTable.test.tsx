@@ -10,6 +10,10 @@ import {
   Status,
   StatusLabel,
 } from '@/api/v1/schema';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import QueueRunsTable from '../QueueRunsTable';
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -275,6 +279,52 @@ describe('QueueRunsTable', () => {
     fireEvent.click(other);
     expect(onDAGRunClick).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByText('own-run').closest('tr')!);
+    expect(onDAGRunClick).toHaveBeenCalledWith(
+      expect.objectContaining({ dagRunId: 'own-run' }),
+      expect.anything()
+    );
+  });
+
+  it('opens the runs of the selected project and names the default one', () => {
+    const run = (dagRunId: string, project: string) =>
+      ({
+        dagRunId,
+        name: 'etl',
+        status: Status.Queued,
+        statusLabel: StatusLabel.queued,
+        startedAt: '-',
+        finishedAt: '-',
+        artifactsAvailable: false,
+        autoRetryCount: 0,
+        queuedAt: '2026-05-19T01:00:00Z',
+        project,
+      }) satisfies components['schemas']['DAGRunSummary'];
+    const onDAGRunClick = vi.fn();
+    const projects = {
+      enabled: true,
+      projects: [],
+      loaded: true,
+      error: null,
+      project: 'payments',
+      selectProject: () => undefined,
+      refresh: () => undefined,
+    } satisfies ProjectContextValue;
+
+    render(
+      <ProjectContext.Provider value={projects}>
+        <QueueRunsTable
+          items={[run('own-run', 'payments'), run('other-run', 'default')]}
+          onDAGRunClick={onDAGRunClick}
+          showQueuedAt
+        />
+      </ProjectContext.Provider>
+    );
+
+    expect(screen.getByText('other-run').closest('tr')).toHaveAttribute(
+      'title',
+      'This run belongs to project default'
+    );
     fireEvent.click(screen.getByText('own-run').closest('tr')!);
     expect(onDAGRunClick).toHaveBeenCalledWith(
       expect.objectContaining({ dagRunId: 'own-run' }),
