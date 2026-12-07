@@ -549,6 +549,8 @@ func TestRunnerRunCoordinatorOutage(t *testing.T) {
 			require.NoError(t, ctx.Err(), "the wait must end before the test deadline")
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
+				// The parent no longer watches the child, which may run on.
+				assert.ErrorContains(t, err, "child-1 for 200ms, so it may still be running")
 				return
 			}
 			require.NoError(t, err)

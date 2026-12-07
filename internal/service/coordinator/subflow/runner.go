@@ -51,7 +51,8 @@ const (
 	unreachablePollLimit = 16
 	// defaultUnavailableLimit is how long a wait for a child goes on while
 	// no coordinator can serve it. A worker cancels a run whose coordinator
-	// it has not reached for as long, so a longer outage loses the child.
+	// it has not reached for as long, so a longer coordinator outage loses
+	// the child anyway.
 	defaultUnavailableLimit = dagrun.DefaultStaleLeaseThreshold
 )
 
@@ -537,10 +538,12 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
 				// The child's outcome is unknown, not failed, so the wait
 				// outlasts a coordinator restart. An outage past the limit
-				// has lost the child anyway, or has a lasting cause, such
-				// as a project the coordinator never opens, so it ends the
-				// wait. Each poll that reaches no coordinator logs in the
-				// client, so the polls back off.
+				// has made the child's worker cancel it, or has a lasting
+				// cause, such as a project the coordinator never opens, so
+				// it ends the wait. A child whose worker still reaches a
+				// coordinator may run on, which the error reports. Each
+				// poll that reaches no coordinator logs in the client, so
+				// the polls back off.
 				if unavailableSince.IsZero() {
 					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
 						tag.Error(err),
@@ -548,7 +551,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					unavailableSince = polledAt
 				}
 				if time.Since(unavailableSince) >= r.unavailableLimit {
-					return nil, fmt.Errorf("no coordinator reported the child workflow status for %s: %w", r.unavailableLimit, err)
+					return nil, fmt.Errorf("no coordinator reported the status of child workflow run %s for %s, so it may still be running: %w", req.RunID, r.unavailableLimit, err)
 				}
 				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
 				poll.Reset(pollDelay)
