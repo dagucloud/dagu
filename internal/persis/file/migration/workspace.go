@@ -4,7 +4,6 @@
 package migration
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -399,13 +399,8 @@ func readRawDAG(path string) rawDAG {
 	docs, err := spec.Documents(data)
 	if err != nil {
 		// A later document that does not parse leaves the first one
-		// readable.
-		var doc map[string]any
-		data = yamlutil.ClearEmptyDocumentSeparators(yamlutil.TrimByteOrderMark(data))
-		if yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc) != nil {
-			return rawDAG{}
-		}
-		docs = []map[string]any{doc}
+		// readable on its own.
+		docs = []map[string]any{leadingDocument(data)}
 	}
 	if len(docs) == 0 {
 		return rawDAG{}
@@ -414,6 +409,25 @@ func readRawDAG(path string) rawDAG {
 	name, _ := doc["name"].(string)
 	queue, _ := doc["queue"].(string)
 	return rawDAG{label: rawWorkspaceLabel(doc), name: strings.TrimSpace(name), queue: strings.TrimSpace(queue)}
+}
+
+// documentMarker matches the marker that starts a YAML document at the
+// start of a line, which ends any block scalar before it.
+var documentMarker = regexp.MustCompile(`(?m)^---(?:[ \t\r]+|$)`)
+
+// leadingDocument returns the first document of data that holds a value,
+// decoded apart from the documents after it, or nil when it does not parse.
+func leadingDocument(data []byte) map[string]any {
+	for _, part := range documentMarker.Split(string(yamlutil.TrimByteOrderMark(data)), -1) {
+		var doc map[string]any
+		if yaml.Unmarshal([]byte(part), &doc) != nil {
+			return nil
+		}
+		if len(doc) > 0 {
+			return doc
+		}
+	}
+	return nil
 }
 
 // rawWorkspaceLabel returns the workspace label of doc, such as

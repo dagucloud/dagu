@@ -325,8 +325,9 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 
 	// A file read as YAML alone, as one that discovery leaves out or one
 	// that does not build, gives the label the loader reads: past a byte
-	// order mark or an empty leading document, beside a label the loader
-	// rejects, and with a repeated value read once.
+	// order mark or an empty leading document, before a document that does
+	// not parse, beside a label the loader rejects, and with a repeated
+	// value read once.
 	t.Run("RawRead", func(t *testing.T) {
 		t.Parallel()
 		in := newWorkspaceInstall(t)
@@ -334,6 +335,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 			"sub/bom":     "\ufefflabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
 			"sub/empty":   "---\n---\nlabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
 			"sub/invalid": "labels:\n  - workspace: gone\n  - bad key!: x\nsteps:\n  - run: echo\n",
+			"sub/later":   "labels:\n  - workspace: gone\nsteps:\n  - run: echo\n---\nname: child\nsteps: [\n",
 			"repeated": "labels:\n  - workspace: billing\n  - workspace: billing\n" +
 				"timeout_sec: abc\nsteps:\n  - run: echo\n",
 		}
@@ -343,7 +345,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
 		}
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		for _, rel := range []string{"sub/bom", "sub/empty", "sub/invalid"} {
+		for _, rel := range []string{"sub/bom", "sub/empty", "sub/later", "sub/invalid"} {
 			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
 			assert.Equal(t, "workspace=gone", label, rel)
 			assert.True(t, hidden, rel)
