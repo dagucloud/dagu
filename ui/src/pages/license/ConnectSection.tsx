@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import {
   LicenseConnectStatusState,
@@ -41,6 +41,39 @@ function Countdown({ expiresAt }: { expiresAt?: string }) {
     <span className="text-xs text-muted-foreground">
       {ts('Expires in {time}', { time })}
     </span>
+  );
+}
+
+/** A checkbox whose label is followed by a line on what it does. */
+function CheckboxOption({
+  checked,
+  disabled,
+  onChange,
+  label,
+  note,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  note: string;
+}) {
+  const noteId = useId();
+  return (
+    <div className="space-y-0.5">
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(value) => onChange(value === true)}
+          aria-describedby={noteId}
+        />
+        {label}
+      </label>
+      <p id={noteId} className="max-w-2xl pl-6 text-xs text-muted-foreground">
+        {note}
+      </p>
+    </div>
   );
 }
 
@@ -144,7 +177,9 @@ export function ConnectSection({
             {ts('Connect to Dagu Cloud')}
           </h2>
           <p className="text-sm text-muted-foreground">
-            {ts('Monitor this server from Dagu Console. Free for one server.')}
+            {ts(
+              'Get an email when a workflow fails or this server stops reporting. Free for one server.'
+            )}
           </p>
         </div>
         {configured ? (
@@ -182,17 +217,18 @@ export function ConnectSection({
           </div>
         ) : (
           <div className="space-y-2">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={mcp}
-                disabled={disabled || starting}
-                onCheckedChange={(checked) => {
-                  setMCP(checked === true);
-                  if (checked === true) setTrial(true);
-                }}
-              />
-              {ts('Let AI apps use this server')}
-            </label>
+            <CheckboxOption
+              checked={mcp}
+              disabled={disabled || starting}
+              onChange={(checked) => {
+                setMCP(checked);
+                if (checked) setTrial(true);
+              }}
+              label={ts('Remote MCP through Dagu Cloud')}
+              note={ts(
+                'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
+              )}
+            />
             {mcp && (
               <RemoteAccessChoices
                 selected={mcpLevel}
@@ -203,14 +239,15 @@ export function ConnectSection({
             )}
           </div>
         )}
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={trial}
-            disabled={disabled || starting}
-            onCheckedChange={(checked) => setTrial(checked === true)}
-          />
-          {ts('Also try paid features free for 14 days')}
-        </label>
+        <CheckboxOption
+          checked={trial}
+          disabled={disabled || starting}
+          onChange={setTrial}
+          label={ts('Start the 14-day free trial')}
+          note={ts(
+            'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+          )}
+        />
         {mcp && !trial && (
           <p className="text-xs text-warning">
             {ts(

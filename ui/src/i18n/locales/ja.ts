@@ -2877,6 +2877,14 @@ export const baseJapanese = {
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
+  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
+    'ワークフローが失敗したときや、このサーバーからの報告が途絶えたときにメールで通知します。1 台まで無料です。',
+  'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
+  'Start the 14-day free trial': '14 日間の無料トライアルを開始',
+  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'カード登録不要。リモート MCP、SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視を含みます。',
   'Dagu version, OS, uptime, and service status':
     'Dagu のバージョン、OS、稼働時間、サービスの状態',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2890,14 +2898,11 @@ export const baseJapanese = {
   'Never sent': '送信しないもの',
   'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
     'ログ、出力、パラメータ、環境変数、コマンド、DAG の YAML、シークレットの値',
-  'Let AI apps use this server': 'AI アプリからこのサーバーを使えるようにする',
   'Viewer: read DAGs, runs, and logs': '閲覧者: DAG、実行、ログを読み取る',
   'Operator: also run DAGs': 'オペレーター: DAG の実行も可能',
   'Developer: also edit DAGs and run any command':
     '開発者: DAG の編集と任意のコマンド実行も可能',
   'What is sent?': '送信される内容',
-  'Monitor this server from Dagu Console. Free for one server.':
-    'Dagu Console でこのサーバーを監視します。1 台のサーバーまで無料です。',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'ワークスペースのオーナーと管理者にアラートのメールが届きます。',
   'Health, run status, and error messages':
@@ -2960,7 +2965,6 @@ export const baseJapanese = {
     'リモートアクセスには有料プランまたはトライアルが必要です。ないと Dagu Cloud は MCP 呼び出しを拒否します。',
   'Connect for free': '無料で接続',
   'Connect and start trial': '接続してトライアルを開始',
-  'Also try paid features free for 14 days': '有料機能も 14 日間無料で試す',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
   'The Free plan supports up to 2 API keys.':

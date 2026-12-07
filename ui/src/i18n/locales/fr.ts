@@ -2926,6 +2926,14 @@ export const baseFrench = {
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
   'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
+  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
+    'Recevez un e-mail quand un workflow échoue ou que ce serveur cesse de rendre compte. Gratuit pour un serveur.',
+  'Remote MCP through Dagu Cloud': 'MCP distant via Dagu Cloud',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'Les clients MCP se connectent à Dagu Cloud avec OAuth. Dagu Cloud relaie leurs appels par une connexion sortante de ce serveur, qui n’a donc besoin ni d’IP publique ni de port ouvert.',
+  'Start the 14-day free trial': 'Démarrer l’essai gratuit de 14 jours',
+  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Sans carte bancaire. Inclut le MCP distant, le SSO, le RBAC, les journaux d’audit, le routage des incidents et la surveillance du CPU, de la mémoire et du disque.',
   'Dagu version, OS, uptime, and service status':
     'Version de Dagu, OS, durée de fonctionnement et état des services',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2939,16 +2947,12 @@ export const baseFrench = {
   'Never sent': 'Jamais envoyé',
   'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
     'Journaux, sorties, paramètres, environnement, commandes, YAML des DAG et valeurs des secrets',
-  'Let AI apps use this server':
-    'Permettre aux applications d’IA d’utiliser ce serveur',
   'Viewer: read DAGs, runs, and logs':
     'Lecteur : lire les DAG, les exécutions et les journaux',
   'Operator: also run DAGs': 'Opérateur : exécuter aussi les DAG',
   'Developer: also edit DAGs and run any command':
     'Développeur : modifier aussi les DAG et exécuter n’importe quelle commande',
   'What is sent?': 'Qu’est-ce qui est envoyé\u00a0?',
-  'Monitor this server from Dagu Console. Free for one server.':
-    'Supervisez ce serveur depuis Dagu Console. Gratuit pour un serveur.',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Health, run status, and error messages':
@@ -3014,8 +3018,6 @@ export const baseFrench = {
     'L’accès distant nécessite une offre payante ou un essai. Sans cela, Dagu Cloud refuse les appels MCP.',
   'Connect for free': 'Connecter gratuitement',
   'Connect and start trial': 'Connecter et démarrer l’essai',
-  'Also try paid features free for 14 days':
-    'Essayer aussi les fonctionnalités payantes gratuitement pendant 14 jours',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console cesse de superviser ce serveur, et sa place gratuite devient disponible pour un autre serveur.',
   'The Free plan supports up to 2 API keys.':

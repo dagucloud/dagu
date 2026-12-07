@@ -2769,6 +2769,14 @@ export const baseChinese = {
   'Run status': '运行状态',
   'Error messages': '错误消息',
   'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
+  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
+    '工作流失败或此服务器停止报告时发送邮件通知。一台服务器免费。',
+  'Remote MCP through Dagu Cloud': '通过 Dagu Cloud 的远程 MCP',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP 客户端通过 OAuth 连接 Dagu Cloud。Dagu Cloud 经由此服务器发起的出站连接中转调用，因此无需公网 IP 或开放端口。',
+  'Start the 14-day free trial': '开始 14 天免费试用',
+  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '无需绑定银行卡。包括远程 MCP、SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   'Dagu version, OS, uptime, and service status':
     'Dagu 版本、操作系统、运行时长和服务状态',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2781,14 +2789,11 @@ export const baseChinese = {
   'Never sent': '从不发送',
   'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
     '日志、输出、参数、环境变量、命令、DAG YAML 和密钥值',
-  'Let AI apps use this server': '允许 AI 应用使用此服务器',
   'Viewer: read DAGs, runs, and logs': '查看者：读取 DAG、运行和日志',
   'Operator: also run DAGs': '操作员：还可运行 DAG',
   'Developer: also edit DAGs and run any command':
     '开发者：还可编辑 DAG 并运行任意命令',
   'What is sent?': '会发送什么？',
-  'Monitor this server from Dagu Console. Free for one server.':
-    '在 Dagu Console 中监控此服务器。一台服务器免费。',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
@@ -2850,7 +2855,6 @@ export const baseChinese = {
     '远程访问需要付费套餐或试用。否则 Dagu Cloud 会拒绝 MCP 调用。',
   'Connect for free': '免费连接',
   'Connect and start trial': '连接并开始试用',
-  'Also try paid features free for 14 days': '同时免费试用付费功能 14 天',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console 将停止监控此服务器，其免费名额可供其他服务器使用。',
   'The Free plan supports up to 2 API keys.':

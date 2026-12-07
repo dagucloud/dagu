@@ -762,12 +762,12 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: 'Let AI apps use this server',
+          name: 'Remote MCP through Dagu Cloud',
         })
       );
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Also try paid features/,
+          name: 'Start the 14-day free trial',
         })
       ).toBeChecked();
       expect(
@@ -814,7 +814,7 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(
         within(offer()).queryByRole('checkbox', {
-          name: 'Let AI apps use this server',
+          name: 'Remote MCP through Dagu Cloud',
         })
       ).not.toBeInTheDocument();
     });
@@ -936,7 +936,7 @@ describe('LicensePage', () => {
 
       expect(
         within(offer()).getByRole('checkbox', {
-          name: 'Also try paid features free for 14 days',
+          name: 'Start the 14-day free trial',
         })
       ).toBeChecked();
       await userEvent.click(connectButton());
@@ -958,7 +958,7 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: 'Also try paid features free for 14 days',
+          name: 'Start the 14-day free trial',
         })
       );
       await userEvent.click(
@@ -980,12 +980,12 @@ describe('LicensePage', () => {
       expect(scroll.mock.contexts).toContain(offer());
       expect(
         within(offer()).getByRole('checkbox', {
-          name: 'Let AI apps use this server',
+          name: 'Remote MCP through Dagu Cloud',
         })
       ).toBeChecked();
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
+          name: 'Start the 14-day free trial',
         })
       ).toBeChecked();
       expect(
@@ -2023,7 +2023,7 @@ describe('LicensePage', () => {
       );
       expect(
         screen.getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
+          name: 'Start the 14-day free trial',
         })
       ).toBeChecked();
       expect(

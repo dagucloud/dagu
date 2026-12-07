@@ -2847,6 +2847,14 @@ export const baseEnglish = {
   'Run status': 'Run status',
   'Error messages': 'Error messages',
   'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
+  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
+    'Get an email when a workflow fails or this server stops reporting. Free for one server.',
+  'Remote MCP through Dagu Cloud': 'Remote MCP through Dagu Cloud',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
+  'Start the 14-day free trial': 'Start the 14-day free trial',
+  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   'Dagu version, OS, uptime, and service status':
     'Dagu version, OS, uptime, and service status',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2860,14 +2868,11 @@ export const baseEnglish = {
   'Never sent': 'Never sent',
   'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
     'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values',
-  'Let AI apps use this server': 'Let AI apps use this server',
   'Viewer: read DAGs, runs, and logs': 'Viewer: read DAGs, runs, and logs',
   'Operator: also run DAGs': 'Operator: also run DAGs',
   'Developer: also edit DAGs and run any command':
     'Developer: also edit DAGs and run any command',
   'What is sent?': 'What is sent?',
-  'Monitor this server from Dagu Console. Free for one server.':
-    'Monitor this server from Dagu Console. Free for one server.',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     "Dagu Console emails alerts to the workspace's owners and admins.",
   'Health, run status, and error messages':
@@ -2930,8 +2935,6 @@ export const baseEnglish = {
     'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.',
   'Connect for free': 'Connect for free',
   'Connect and start trial': 'Connect and start trial',
-  'Also try paid features free for 14 days':
-    'Also try paid features free for 14 days',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console stops monitoring this server, and its free slot becomes available to another server.',
   'The Free plan supports up to 2 API keys.':

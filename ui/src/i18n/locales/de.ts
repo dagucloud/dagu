@@ -2878,6 +2878,14 @@ export const baseGerman = {
   'Run status': 'Laufstatus',
   'Error messages': 'Fehlermeldungen',
   'Dagu sends no telemetry.': 'Dagu sendet keine Telemetrie.',
+  'Get an email when a workflow fails or this server stops reporting. Free for one server.':
+    'Erhalten Sie eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server keine Berichte mehr sendet. Kostenlos für einen Server.',
+  'Remote MCP through Dagu Cloud': 'Remote-MCP über Dagu Cloud',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP-Clients verbinden sich per OAuth mit Dagu Cloud. Dagu Cloud leitet ihre Aufrufe über eine ausgehende Verbindung dieses Servers weiter, daher sind weder eine öffentliche IP noch ein offener Port nötig.',
+  'Start the 14-day free trial': 'Kostenlose 14-Tage-Testphase starten',
+  'No card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Keine Karte nötig. Enthält Remote-MCP, SSO, RBAC, Audit-Logs, Incident-Routing sowie CPU-, Speicher- und Festplattenüberwachung.',
   'Dagu version, OS, uptime, and service status':
     'Dagu-Version, Betriebssystem, Laufzeit und Dienststatus',
   'CPU, memory, and disk use, on a paid plan or trial':
@@ -2891,14 +2899,11 @@ export const baseGerman = {
   'Never sent': 'Nie gesendet',
   'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
     'Logs, Ausgaben, Parameter, Umgebung, Befehle, DAG-YAML und Secret-Werte',
-  'Let AI apps use this server': 'KI-Apps diesen Server nutzen lassen',
   'Viewer: read DAGs, runs, and logs': 'Betrachter: DAGs, Läufe und Logs lesen',
   'Operator: also run DAGs': 'Operator: auch DAGs ausführen',
   'Developer: also edit DAGs and run any command':
     'Entwickler: auch DAGs bearbeiten und beliebige Befehle ausführen',
   'What is sent?': 'Was wird gesendet?',
-  'Monitor this server from Dagu Console. Free for one server.':
-    'Überwache diesen Server in Dagu Console. Kostenlos für einen Server.',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Health, run status, and error messages':
@@ -2962,8 +2967,6 @@ export const baseGerman = {
     'Fernzugriff braucht einen Bezahltarif oder eine Testphase. Ohne lehnt die Dagu Cloud MCP-Aufrufe ab.',
   'Connect for free': 'Kostenlos verbinden',
   'Connect and start trial': 'Verbinden und Testphase starten',
-  'Also try paid features free for 14 days':
-    'Auch die Bezahlfunktionen 14 Tage kostenlos testen',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console überwacht diesen Server nicht mehr, sein kostenloser Platz wird für einen anderen Server frei.',
   'The Free plan supports up to 2 API keys.':
