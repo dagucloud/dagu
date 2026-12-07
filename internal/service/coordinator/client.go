@@ -914,9 +914,10 @@ func (cli *clientImpl) memberCallContext(ctx context.Context, remainingMembers i
 	return context.WithTimeout(ctx, timeout)
 }
 
-// isCoordinatorUnreachable reports whether err shows that the coordinator
-// did not answer the call.
-func isCoordinatorUnreachable(err error) bool {
+// isCoordinatorUnavailable reports whether err shows that the coordinator
+// cannot serve the call now: it did not answer, is not serving, or answered
+// Unavailable, which asks the caller to retry.
+func isCoordinatorUnavailable(err error) bool {
 	if errors.Is(err, errCoordinatorNotServing) {
 		return true
 	}
@@ -1680,13 +1681,14 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	}
 
 	var resp *coordinatorv1.GetDAGRunStatusResponse
-	// answered keeps the error of a call that reached a coordinator, so a
-	// member tried later that does not answer cannot hide it. A coordinator
-	// answers Unavailable itself for a project whose stores are not open.
+	// answered keeps an error a coordinator answered with, so a member tried
+	// later that cannot serve the call does not hide it. A restarted
+	// coordinator answers Unavailable for a project until its stores open,
+	// so that answer is not kept.
 	var answered error
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) (err error) {
 		defer func() {
-			if err != nil {
+			if err != nil && !isCoordinatorUnavailable(err) {
 				answered = err
 			}
 		}()
@@ -1707,7 +1709,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	case err == nil:
 	case answered != nil:
 		return nil, answered
-	case isCoordinatorUnreachable(err):
+	case isCoordinatorUnavailable(err):
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
 	default:
 		return nil, err

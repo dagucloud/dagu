@@ -2463,8 +2463,8 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 	assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
 }
 
-// An error a coordinator answers with is not an unavailable coordinator,
-// even an Unavailable answer, and it stands when another coordinator, tried
+// An error a coordinator answers with, other than Unavailable, is not an
+// unavailable coordinator, and it stands when another coordinator, tried
 // before or after it, does not answer.
 func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 	t.Parallel()
@@ -2480,9 +2480,9 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 			},
 		},
 		{
-			name: "unavailable answer",
+			name: "internal error",
 			answer: func() (*coordinatorv1.GetDAGRunStatusResponse, error) {
-				return nil, status.Error(codes.Unavailable, "failed to read status: project stores are not open")
+				return nil, status.Error(codes.Internal, "failed to read status: disk error")
 			},
 		},
 	}
@@ -2511,9 +2511,11 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 	}
 }
 
-// A lookup that no coordinator answers reports the coordinator unavailable,
-// so a caller can tell an unknown status from one the coordinator refused.
-func TestClientGetDAGRunStatusReportsUnreachableCoordinator(t *testing.T) {
+// A lookup that no coordinator can serve now reports the coordinator
+// unavailable, so a caller can tell an unknown status from one the
+// coordinator refused. A restarted coordinator answers Unavailable for a
+// project until the project's stores open.
+func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 	t.Parallel()
 
 	notServing := health.NewServer()
@@ -2521,6 +2523,15 @@ func TestClientGetDAGRunStatusReportsUnreachableCoordinator(t *testing.T) {
 	server, addr := startMockServerWithHealth(t, &mockCoordinatorService{}, notServing)
 	t.Cleanup(server.Stop)
 	host, port := parseHostPort(addr)
+
+	storesNotOpen := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return nil, status.Error(codes.Unavailable, "project p1 is not registered, or its stores are not open yet")
+		},
+	}
+	opening, openingAddr := startMockServer(t, storesNotOpen)
+	t.Cleanup(opening.Stop)
+	openingHost, openingPort := parseHostPort(openingAddr)
 
 	tests := []struct {
 		name    string
@@ -2533,6 +2544,10 @@ func TestClientGetDAGRunStatusReportsUnreachableCoordinator(t *testing.T) {
 		{
 			name:    "not serving",
 			members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+		},
+		{
+			name:    "project stores not open",
+			members: []serviceregistry.HostInfo{{Host: openingHost, Port: openingPort, Status: serviceregistry.ServiceStatusActive}},
 		},
 		{
 			name: "no coordinator registered",
