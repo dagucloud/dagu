@@ -765,7 +765,7 @@ func TestDefaultInvalidationStartsInBackground(t *testing.T) {
 	returned := make(chan struct{})
 	go func() {
 		defer close(returned)
-		StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store}), mux, nil, nil, nil, nil, time.Hour)
+		StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, nil}), mux, nil, nil, nil, nil, time.Hour)
 	}()
 	select {
 	case <-returned:
@@ -774,11 +774,37 @@ func TestDefaultInvalidationStartsInBackground(t *testing.T) {
 	}
 }
 
-// slowHeadStore is an event store whose head is read only once the context
-// of the read ends.
-type slowHeadStore struct{ *fileeventstore.Store }
+// A topic that read its snapshot before the cursor of the run events started
+// reads again once it starts, since an event in between was never read.
+func TestLateCursorWakesRunTopics(t *testing.T) {
+	t.Parallel()
 
-func (slowHeadStore) NotificationHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
-	<-ctx.Done()
-	return eventstore.DAGRunCursor{}, ctx.Err()
+	const topic = "daghistory:etl"
+	mux, refreshes := countingTopics(t, TopicTypeDAGHistory, topic)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, nil, nil, time.Hour)
+	before := refreshes(topic)
+
+	close(release)
+	require.Eventually(t, func() bool { return refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
+}
+
+// slowHeadStore is an event store whose head is read once release closes,
+// or never when it is nil.
+type slowHeadStore struct {
+	*fileeventstore.Store
+	release <-chan struct{}
+}
+
+func (s slowHeadStore) NotificationHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
+	select {
+	case <-s.release:
+		return s.Store.NotificationHeadCursor(ctx)
+	case <-ctx.Done():
+		return eventstore.DAGRunCursor{}, ctx.Err()
+	}
 }

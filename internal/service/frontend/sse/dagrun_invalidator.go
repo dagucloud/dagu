@@ -95,6 +95,29 @@ type runWakes struct {
 	serviceWakes *wakeLimiter
 }
 
+// runTopicTypes are the topics that run events wake.
+var runTopicTypes = []TopicType{
+	TopicTypeDAGRun,
+	TopicTypeSubDAGRun,
+	TopicTypeBackfill,
+	TopicTypeQueues,
+	TopicTypeQueueItems,
+	TopicTypeDAGsList,
+	TopicTypeServiceDAGs,
+	TopicTypeDAG,
+	TopicTypeDAGHistory,
+	TopicTypeDAGRuns,
+	TopicTypeDAGRunActivity,
+	TopicTypeDAGRunChanges,
+}
+
+// wakeAll wakes every topic of the scope that run events wake.
+func (w runWakes) wakeAll() {
+	for _, topicType := range runTopicTypes {
+		w.mux.WakeTopicType(w.scope, topicType)
+	}
+}
+
 // defaultRunWakes wakes the topics of the default scope.
 func defaultRunWakes(mux *Multiplexer) runWakes {
 	return runWakes{mux: mux, serviceWakes: mux.serviceWakes}
@@ -193,6 +216,9 @@ func StartDAGRunEventInvalidation(
 					cursor = head
 					bootstrapped = true
 					started()
+					// A topic that read its snapshot before the cursor
+					// started may have missed an event, so each reads again.
+					wakes.wakeAll()
 				}
 			}
 
