@@ -1046,13 +1046,14 @@ func (m *Multiplexer) recheckSession(ctx context.Context, session *streamSession
 }
 
 // endSessionTopics closes the project topics of session. Each gets a topic
-// error that carries err.
+// error that carries err. It returns once the topics left session; those no
+// session holds retire after.
 func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 	session.mutationMu.Lock()
 	defer session.mutationMu.Unlock()
-	// Every topic leaves session, its queued messages unsent, before any
-	// retires: a retiring topic waits for its fetch in flight, which slow
-	// storage may hold up.
+	// A retiring topic waits for its fetch in flight, which slow storage
+	// may hold up, so the topics retire apart: neither the other topics
+	// nor the stream's next check waits for them.
 	var unused []*multiplexTopic
 	for _, key := range session.topicKeys() {
 		topic := session.topicFor(key)
@@ -1072,8 +1073,12 @@ func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 		}
 		session.enqueueTopicError(data)
 	}
-	for _, topic := range unused {
-		m.retireTopicIfUnused(topic)
+	if len(unused) > 0 {
+		go func() {
+			for _, topic := range unused {
+				m.retireTopicIfUnused(topic)
+			}
+		}()
 	}
 }
 

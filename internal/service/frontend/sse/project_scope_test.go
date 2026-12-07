@@ -384,7 +384,8 @@ func TestSlowSnapshotsAreRechecked(t *testing.T) {
 }
 
 // Lost access takes every project topic off a stream at once: a topic whose
-// fetch stalls on storage holds up none of the others.
+// fetch stalls on storage holds up neither the others nor the stream's next
+// check of its caller.
 func TestEndedTopicsLeaveTogether(t *testing.T) {
 	t.Parallel()
 	mux, _ := newProjectMux(t, StreamConfig{})
@@ -413,8 +414,12 @@ func TestEndedTopicsLeaveTogether(t *testing.T) {
 		defer close(ended)
 		mux.endSessionTopics(session, errors.New(`access to project "a" ended`))
 	}()
-	assert.Eventually(t, func() bool { return len(session.topicKeys()) == 0 }, 2*time.Second, 5*time.Millisecond,
-		"a stalled topic kept the others on the stream")
+	select {
+	case <-ended:
+		assert.Empty(t, session.topicKeys())
+	case <-time.After(2 * time.Second):
+		assert.Fail(t, "a stalled topic held up the end of the others")
+	}
 	close(release)
 	<-ended
 }
