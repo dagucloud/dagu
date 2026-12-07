@@ -404,11 +404,11 @@ func TestServerQueueReadSharedAfterDequeue(t *testing.T) {
 	assert.False(t, page.HasMore)
 }
 
-// A run released from its slot and queued again while its slot is read is
-// either holding the slot or waiting in the line read, never both.
-func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
+// startOther starts e-other in f: it takes a slot and leaves the line. It
+// returns the slot and a store that queues the runs of e-other's project.
+func startOther(t *testing.T, f sharedQueueFixture) (queue.AdmittedRun, queue.QueueStore) {
+	t.Helper()
 	ctx := context.Background()
-	f := newSharedQueueFixture(t)
 	other := f.server.ForProject("other", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
 	items, err := f.server.List(ctx, "shared")
 	require.NoError(t, err)
@@ -417,6 +417,15 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 	require.NoError(t, err)
 	_, err = other.DequeueByDAGRunID(ctx, "shared", held.DAGRun)
 	require.NoError(t, err)
+	return held, other
+}
+
+// A run released from its slot and queued again while its slot is read is
+// either holding the slot or waiting in the line read, never both.
+func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	held, other := startOther(t, f)
 
 	// The first read of a record of e-other releases and queues it again.
 	var requeued atomic.Bool
@@ -438,6 +447,28 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 	}
 	waiting := line.Hidden() - 1 // c-default waits too
 	assert.Equal(t, 1, holding+waiting, "e-other holds its slot or waits, not both")
+}
+
+// A page that reads the line again, after a run left the queue, keeps the
+// hidden count the line was read with. A slot holder released and queued
+// again since then still holds its slot in the line, so it does not also
+// count as waiting.
+func TestServerQueueReadSharedRefreshKeepsHiddenCount(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedQueueFixture(t)
+	held, other := startOther(t, f)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	require.Equal(t, 1, line.Hidden(), "c-default waits")
+
+	require.NoError(t, f.server.Release(ctx, "shared", held))
+	require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, held.DAGRun))
+	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "a-seen"))
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"d-seen", "f-seen"}, runIDs(t, page.Items))
+	assert.Equal(t, 1, line.Hidden(), "e-other holds its slot in the line")
 }
 
 // A slot record that an older binary wrote names no item, so the line

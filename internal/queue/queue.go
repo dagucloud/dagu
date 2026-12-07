@@ -132,7 +132,7 @@ type SharedQueues interface {
 // it.
 type SharedLine interface {
 	// Hidden returns how many runs of the projects the line does not list
-	// wait in the whole queue. It reads no item.
+	// waited in the whole queue when the line was read. It reads no item.
 	Hidden() int
 	// Admitted returns the runs that held the queue's slots when the line
 	// was read, oldest first, of every project.

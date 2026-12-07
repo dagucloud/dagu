@@ -194,7 +194,8 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 		}
 		line.holders[admittedRef{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
 	}
-	line.walk(ctx, idx)
+	line.index = idx
+	line.positions, line.hidden = line.walk(ctx, idx)
 	return line, nil
 }
 
@@ -218,7 +219,9 @@ type sharedLine struct {
 	// positions are the index offsets of the visible projects' waiting
 	// items, in line.
 	positions []int32
-	hidden    int
+	// hidden counts the other projects' waiting runs as first read, along
+	// with the admitted runs.
+	hidden int
 	// refreshed reports that the line was read again, after an item it
 	// named had no record.
 	refreshed bool
@@ -235,9 +238,9 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 	return l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
 }
 
-// walk reads the line from idx.
-func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) {
-	l.index, l.positions, l.hidden = idx, nil, 0
+// walk returns the index offsets of the visible projects' waiting items in
+// idx, and how many of the other projects' runs wait.
+func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int) {
 	for pos := range idx.total() {
 		id, _ := idx.itemIDAt(pos)
 		if _, ok := l.starting[id]; ok {
@@ -252,16 +255,20 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) {
 		}
 		// A run whose project cannot be learned is counted, unnamed.
 		if !known || !l.visible(project) {
-			l.hidden++
+			hidden++
 			continue
 		}
-		l.positions = append(l.positions, int32(pos))
+		positions = append(positions, int32(pos))
 	}
+	return positions, hidden
 }
 
-// refresh reads the line again once an item it names has no record: from
-// the queue's index as it is now, or, when that has not changed since, from
-// a rebuilt index, since that one names an item that is gone.
+// refresh reads the line's visible runs again once an item it names has no
+// record: from the queue's index as it is now, or, when that has not
+// changed since, from a rebuilt index, since that one names an item that is
+// gone. The hidden count stays as first read, so it never counts a run
+// released and queued again since as waiting while the admitted runs, read
+// with it, still count it as holding a slot.
 func (l *sharedLine) refresh(ctx context.Context) error {
 	l.refreshed = true
 	idx, err := l.load(ctx, false)
@@ -271,7 +278,8 @@ func (l *sharedLine) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	l.walk(ctx, idx)
+	l.index = idx
+	l.positions, _ = l.walk(ctx, idx)
 	return nil
 }
 
