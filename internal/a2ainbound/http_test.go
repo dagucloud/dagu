@@ -100,14 +100,6 @@ func (b *fakeBackend) Audit(_ context.Context, action string, _ a2apub.Entry, id
 	b.mu.Unlock()
 }
 
-func (b *fakeBackend) setStatus(s ir.Status) {
-	b.mu.Lock()
-	for _, r := range b.runs {
-		r.status = s
-	}
-	b.mu.Unlock()
-}
-
 type rig struct {
 	backend *fakeBackend
 	srv     *httptest.Server
@@ -164,7 +156,7 @@ func (g *rig) call(t *testing.T, agent, subject, method string, params any) rpcR
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	require.NoError(t, err)
 	resp := g.post(t, agent, subject, body)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var out rpcResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
@@ -275,12 +267,10 @@ func TestConcurrentDuplicatesAdmitOnce(t *testing.T) {
 	ids := make([]string, 8)
 	start := make(chan struct{})
 	for i := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			ids[i], _ = taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -343,39 +333,39 @@ func TestEndpointStatus(t *testing.T) {
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
 
 	resp := g.post(t, "missing", "", body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 
 	send := []byte(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}`)
 	g.backend.mayRun = false
 	resp = g.post(t, "incident", "", send)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	g.backend.mayRun = true
 
 	huge := bytes.Repeat([]byte("a"), MaxBodyBytes+1)
 	resp = g.post(t, "incident", "", huge)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	assert.Zero(t, g.backend.admitted)
 }
 
-func (g *rig) card(t *testing.T, agent string) (*http.Response, a2a.AgentCard) {
+func (g *rig) card(t *testing.T, agent string) (int, a2a.AgentCard) {
 	t.Helper()
 	resp, err := http.Get(g.srv.URL + "/a2a/agents/" + agent + "/.well-known/agent-card.json")
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var card a2a.AgentCard
 	if resp.StatusCode == http.StatusOK {
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&card))
 	}
-	return resp, card
+	return resp.StatusCode, card
 }
 
 func TestAgentCard(t *testing.T) {
 	g := newRig(t, 30*time.Second)
-	resp, card := g.card(t, "incident")
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	code, card := g.card(t, "incident")
+	require.Equal(t, http.StatusOK, code)
 	require.Len(t, card.SupportedInterfaces, 1)
 	assert.Equal(t, "https://dagu.example.com/base/a2a/agents/incident", card.SupportedInterfaces[0].URL)
 	assert.Equal(t, a2a.TransportProtocolJSONRPC, card.SupportedInterfaces[0].ProtocolBinding)
@@ -391,20 +381,20 @@ func TestAgentCard(t *testing.T) {
 	assert.NotEmpty(t, card.Version)
 
 	g.backend.mayRun = false
-	resp, _ = g.card(t, "incident")
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	code, _ = g.card(t, "incident")
+	assert.Equal(t, http.StatusNotFound, code)
 	g.backend.mayRun = true
 
-	resp, _ = g.card(t, "old")
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "retired")
-	resp, _ = g.card(t, "nope")
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	code, _ = g.card(t, "old")
+	assert.Equal(t, http.StatusNotFound, code, "retired")
+	code, _ = g.card(t, "nope")
+	assert.Equal(t, http.StatusNotFound, code)
 
 	require.NoError(t, os.Remove(filepath.Join(g.dir, "incident.yaml")))
-	resp, _ = g.card(t, "incident")
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "deleted file revokes the agent")
+	code, _ = g.card(t, "incident")
+	assert.Equal(t, http.StatusNotFound, code, "deleted file revokes the agent")
 	out := g.post(t, "incident", "", []byte(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`))
-	out.Body.Close()
+	_ = out.Body.Close()
 	assert.Equal(t, http.StatusNotFound, out.StatusCode)
 }
 

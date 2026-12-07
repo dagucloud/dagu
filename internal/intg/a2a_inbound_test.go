@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -157,9 +158,7 @@ func (e *a2aEnv) rpc(t *testing.T, agent, token, method string, params any) a2aR
 
 func a2aMessage(id string, data map[string]any, extra map[string]any) map[string]any {
 	msg := map[string]any{"messageId": id, "role": "ROLE_USER", "parts": []any{map[string]any{"data": data, "mediaType": "application/json"}}}
-	for k, v := range extra {
-		msg[k] = v
-	}
+	maps.Copy(msg, extra)
 	return map[string]any{"message": msg, "configuration": map[string]any{"returnImmediately": true}}
 }
 
@@ -424,9 +423,7 @@ func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			var out a2aReply
 			env.server.Client().Post("/a2a/agents/hello", map[string]any{
@@ -434,7 +431,7 @@ func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
 				"params": a2aMessage("same", map[string]any{"PROMPT": "x"}, nil),
 			}).WithBearerToken(alice.secret).Send(t).Unmarshal(t, &out)
 			ids[i] = taskFrom(t, out).ID
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

@@ -211,10 +211,9 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 		return a2ainbound.ErrNotCancelable
 	}
 	name := entry.Target.Name
-	switch run.Status.Status {
-	case ir.NotStarted, ir.Queued:
+	if run.Status.Status == ir.NotStarted || run.Status.Status == ir.Queued {
 		_, err = a.DequeueDAGRun(ctx, api.DequeueDAGRunRequestObject{Name: name, DagRunId: runID})
-	default:
+	} else {
 		_, err = a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
 	}
 	if err == nil {
