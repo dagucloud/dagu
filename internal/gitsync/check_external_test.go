@@ -150,6 +150,14 @@ func TestStatusHidesSavedURLCredentials(t *testing.T) {
 		want:      `network error during fetch: unexpected client error: GET "https://REDACTED@github.com/acme/old.git/info/refs": 500`,
 	}, {
 		repo:      "https://github.com/acme/dags.git",
+		lastError: `network error during clone: parse "https://ci:s3/cret-token@github.com/acme/old.git": invalid port ":s3" after host`,
+		want:      "the repository URL is not a valid Git URL: https://github.com/acme/old.git",
+	}, {
+		repo:      "https://github.com/acme/dags.git",
+		lastError: `network error during clone: GET https://ci:s3/cret-token@github.com/acme/old.git failed`,
+		want:      "network error during clone: GET https://REDACTED@github.com/acme/old.git failed",
+	}, {
+		repo:      "https://github.com/acme/dags.git",
 		lastError: `network error during fetch: dial "ssh://ci:s3cret@git.example.com/acme/dags.git" and "ssh://git@git.example.com/acme/dags.git"`,
 		want:      `network error during fetch: dial "ssh://REDACTED@git.example.com/acme/dags.git" and "ssh://git@git.example.com/acme/dags.git"`,
 	}} {

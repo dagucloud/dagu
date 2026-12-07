@@ -196,19 +196,29 @@ func redactURLCredentials(err error, repo string) error {
 	return &redactedError{msg: msg, err: err}
 }
 
-// urlUserinfo matches the scheme and user information of a URL in a text,
-// up to the last "@" before the host.
-var urlUserinfo = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*)://([^\s/?#"'<>]*)@`)
+// urlUserinfo matches the scheme of a URL in a text and all of the URL up
+// to its last "@", where its user information may end: in a URL that does
+// not parse, it may hold a "/".
+var urlUserinfo = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*)://([^\s"'<>]*)@`)
+
+// urlParseError matches the error of a URL holding an "@" that did not
+// parse, which may repeat parts of its user information.
+var urlParseError = regexp.MustCompile(`parse "([^"]*@[^"]*)"`)
 
 // redactCredentialText returns text without the credentials that repo, the
 // repository URL, carries: the password, or the user name of an HTTP or
 // HTTPS URL without one, which may be a token, in each form a URL may
-// spell it. When repo does not parse and may carry credentials, the text
-// only says so, since a parse error repeats parts of them. The text also
-// leaves out such credentials of any other URL in it, as a saved error
-// may name a repository URL that has since changed.
+// spell it. When repo, or a URL the text names, does not parse and may
+// carry credentials, the text only says so, since a parse error repeats
+// parts of them. The text also leaves out such credentials of any other
+// URL in it, as a saved error may name a repository URL that has since
+// changed.
 func redactCredentialText(text, repo string) string {
-	return urlUserinfo.ReplaceAllStringFunc(redactRepoCredentials(text, repo), func(match string) string {
+	text = redactRepoCredentials(text, repo)
+	if m := urlParseError.FindStringSubmatch(text); m != nil {
+		return "the repository URL is not a valid Git URL: " + DisplayURL(m[1])
+	}
+	return urlUserinfo.ReplaceAllStringFunc(text, func(match string) string {
 		parts := urlUserinfo.FindStringSubmatch(match)
 		scheme, userinfo := parts[1], parts[2]
 		if !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") && !strings.Contains(userinfo, ":") {
