@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -172,6 +173,75 @@ func TestSharedQueue_ActivitySkipsServiceDAGsOfEachProject(t *testing.T) {
 	resp.Unmarshal(t, &activity)
 	require.Len(t, activity.Queues, 1)
 	assert.Equal(t, 2, activity.Queues[0].Queued, "infra's etl runs wait; its report is a service DAG")
+}
+
+// A queue page's stream reads a shared queue with the access its caller
+// holds at each update: a change in another project updates it, and a
+// grant revoked mid-stream turns that project's runs into counts at the
+// next update (Spec 102 "Queues").
+func TestSharedQueue_StreamFollowsAccess(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Queues.Enabled = true
+		cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 2}}
+		// The stream checks its caller again at each heartbeat, well within
+		// the time a queue change takes to wake the stream's topics.
+		cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
+	})
+	writeProjectSpec(t, server, "payments", "etl", sharedQueueDAG)
+	writeProjectSpec(t, server, "infra", "etl", sharedQueueDAG)
+	running := enqueueProjectRun(t, server, token, "infra", "etl")
+	admit(t, server, running)
+	key := createAPIKey(t, server, token, newProjectAPIKeyRequest("viewer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	_, frames := openStream(t, server, key.Key, streamQuery("payments", "queues:"))
+	sharedQueueUpdate(t, frames, func(q api.Queue) bool { return len(q.Running) == 1 })
+
+	waiting := enqueueProjectRun(t, server, token, "infra", "etl")
+	shared := sharedQueueUpdate(t, frames, func(q api.Queue) bool { return q.QueuedCount == 1 })
+	assert.Equal(t, 0, valueOf(shared.HiddenQueuedCount))
+
+	paymentsOnly := api.ProjectGrants{{Project: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{ProjectGrants: &paymentsOnly}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	enqueueProjectRun(t, server, token, "payments", "etl")
+	shared = sharedQueueUpdate(t, frames, func(q api.Queue) bool {
+		return q.QueuedCount+valueOf(q.HiddenQueuedCount) == 2
+	})
+	assert.Empty(t, shared.Running)
+	assert.Equal(t, 1, valueOf(shared.HiddenRunningCount))
+	assert.Equal(t, 1, shared.QueuedCount)
+	assert.Equal(t, 1, valueOf(shared.HiddenQueuedCount))
+	raw, err := json.Marshal(shared)
+	require.NoError(t, err)
+	for _, hidden := range []string{running, waiting, "infra"} {
+		assert.NotContains(t, string(raw), hidden)
+	}
+}
+
+// sharedQueueUpdate returns the queue shared from the next update of the
+// queues topic in which match accepts it.
+func sharedQueueUpdate(t *testing.T, frames <-chan sseFrame, match func(api.Queue) bool) api.Queue {
+	t.Helper()
+	var shared api.Queue
+	nextFrame(t, frames, func(f sseFrame) bool {
+		var message struct {
+			Topic   string                        `json:"topic"`
+			Payload api.ListQueues200JSONResponse `json:"payload"`
+		}
+		if f.event != "message" || json.Unmarshal([]byte(f.data), &message) != nil || message.Topic != "queues:" {
+			return false
+		}
+		for _, q := range message.Payload.Queues {
+			if q.Name == "shared" && match(q) {
+				shared = q
+				return true
+			}
+		}
+		return false
+	})
+	return shared
 }
 
 // admit admits the queued runs with the given IDs to slots of the queue

@@ -604,6 +604,9 @@ Rules:
 - A project's file changes and run events wake only that project's topics.
   The server watches a project's files and reads its run events only
   while a stream has a topic of it.
+- A change of a queue defined in `config.yaml` wakes the queue topics of
+  every project a stream has a topic of, since each project's queue pages
+  show that queue.
 - When the server cannot watch a project's files or read its run events,
   each topic of the project ends with a `topic_error` event, code
   `invalid_project`, whose message says that its live updates stopped and
@@ -1014,6 +1017,10 @@ Rules:
   the queue. Its cursor names only a run the caller can see.
 - The utilization of the queue list counts every run that holds a slot,
   those of projects the caller cannot see included.
+- A stream's queue topic lists the runs of a queue defined in
+  `config.yaml` by the caller's access as the stream last checked it.
+  Once a grant to another project is revoked, the updates after the
+  stream's next heartbeat count that project's runs without naming them.
 - No limit caps concurrent runs across every project. A queue defined in
   `config.yaml` limits the DAGs of every project that use it, and each
   worker's `max_active_runs` limits what it runs.

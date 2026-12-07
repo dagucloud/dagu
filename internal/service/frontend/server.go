@@ -1914,10 +1914,20 @@ func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.C
 	events, unsubscribe := subscribe(ctx)
 	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
 		srv.wakeMultiplexedTopicsForAppEvent("", event)
-		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
-			for _, scope := range srv.projectStreams.inPlaceScopes() {
-				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
-			}
+		if srv.projectStreams == nil {
+			return
+		}
+		var scopes []string
+		switch {
+		case event.Type == sse.AppEventTypeSharedQueue:
+			// Every project's queue pages list the queues that every
+			// project shares.
+			scopes = srv.projectStreams.scopes()
+		case wakesInPlaceProjects(event.Type):
+			scopes = srv.projectStreams.inPlaceScopes()
+		}
+		for _, scope := range scopes {
+			srv.wakeMultiplexedTopicsForAppEvent(scope, event)
 		}
 	})
 }
@@ -1940,7 +1950,7 @@ func (srv *Server) wakeMultiplexedTopicsForAppEvent(scope string, event sse.AppE
 		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
 		mux.WakeTopicType(scope, sse.TopicTypeDAG)
 		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
-	case sse.AppEventTypeQueue:
+	case sse.AppEventTypeQueue, sse.AppEventTypeSharedQueue:
 		mux.WakeTopicType(scope, sse.TopicTypeQueues)
 		if event.QueueName != "" {
 			mux.WakeTopic(scope, sse.TopicTypeQueueItems, event.QueueName)

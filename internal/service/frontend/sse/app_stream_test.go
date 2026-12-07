@@ -50,9 +50,9 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	}
 }
 
-// A slot taken in a queue that every project shares refreshes the queues,
-// and so does the queue's index, which puts a run in line after its item
-// is written.
+// A slot taken in a queue that every project shares refreshes the queues
+// of every project, and so does the queue's index, which puts a run in line
+// after its item is written.
 func TestSharedQueueEvent(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"admitted_0a1b.json", ".queue-index.json"} {
@@ -66,7 +66,7 @@ func TestSharedQueueEvent(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(queueDir, name), []byte("{}"), 0o600))
 		select {
 		case event := <-events:
-			assert.Equal(t, AppEventTypeQueue, event.Type)
+			assert.Equal(t, AppEventTypeSharedQueue, event.Type)
 			assert.Equal(t, "shared", event.QueueName)
 		case <-ctx.Done():
 			t.Fatalf("writing %s in a shared queue did not refresh the queues", name)
@@ -74,6 +74,29 @@ func TestSharedQueueEvent(t *testing.T) {
 		unsubscribe()
 		cancel()
 	}
+}
+
+// The queues every project shares failing to be watched cost only their
+// own live updates: the other directories are still watched.
+func TestUnwatchableSharedQueuesSpareOthers(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dagsDir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
+	// A file where the directory belongs cannot be watched.
+	sharedDir := filepath.Join(root, "queues")
+	require.NoError(t, os.WriteFile(sharedDir, nil, 0o600))
+	service, err := NewAppStreamService(AppStreamConfig{
+		Paths: config.PathsConfig{
+			DAGsDir:    dagsDir,
+			BaseConfig: filepath.Join(root, "base.yaml"),
+		},
+		SharedQueueDir: sharedDir,
+	})
+	require.NoError(t, err)
+	t.Cleanup(service.Shutdown)
+
+	writeBaseConfig(t, service, filepath.Join(root, "base.yaml"))
 }
 
 // Every DAG inherits the global and its workspace base config, so a write to
