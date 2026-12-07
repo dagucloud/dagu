@@ -89,7 +89,8 @@ describe('GettingStartedChecklist', () => {
   });
 
   // Each option keeps what it does and what it costs beside its action, so
-  // the two are told apart without reading line order.
+  // the two are told apart without reading line order. Dagu Cloud's option
+  // comes first in every step.
   it.each([
     [
       'Get alerted when something fails',
@@ -114,27 +115,32 @@ describe('GettingStartedChecklist', () => {
       'Connect an MCP client',
       [
         [
-          'Local MCP',
-          'Free',
-          'with an API key',
-          'Create an API key',
-          '/api-keys',
-        ],
-        [
           'Remote MCP',
           'Paid plan or trial',
           'No open port or public IP',
           'Set up remote MCP',
           '/settings#remote-access',
         ],
+        [
+          'Local MCP',
+          'Free',
+          'with an API key',
+          'Create an API key',
+          '/api-keys',
+        ],
       ],
     ],
-  ])('offers the options of %s side by side', (title, options) => {
+  ])('offers the options of %s, Dagu Cloud first', (title, options) => {
     renderChecklist();
 
-    const panel = pick(title);
-    for (const [name, price, detail, action, href] of options) {
-      const option = within(panel).getByRole('group', { name });
+    const groups = within(pick(title)).getAllByRole('group');
+    expect(groups).toHaveLength(options.length);
+    for (const [
+      index,
+      [name, price, detail, action, href],
+    ] of options.entries()) {
+      const option = groups[index];
+      expect(option).toHaveAccessibleName(name);
       expect(option).toHaveTextContent(price);
       expect(option).toHaveTextContent(detail);
       expect(

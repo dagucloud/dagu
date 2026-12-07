@@ -32,7 +32,10 @@ type Option = {
   to: string;
 };
 
-/** The ways to finish a step that offers a choice, as the user may take them. */
+/**
+ * The ways to finish a step that offers a choice, as the user may take them.
+ * Dagu Cloud's option comes first in every step.
+ */
 function stepOptions(step: GettingStartedStep): Option[] {
   const options: (Option | false)[] =
     step.id === 'alert'
@@ -56,14 +59,6 @@ function stepOptions(step: GettingStartedStep): Option[] {
         ]
       : step.id === 'ai'
         ? [
-            step.canCreateKey && {
-              title: 'Local MCP',
-              price: 'Free',
-              detail:
-                'Clients that can reach this server, such as Claude Code, connect with an API key.',
-              action: 'Create an API key',
-              to: '/api-keys',
-            },
             step.canUseCloud && {
               title: 'Remote MCP',
               price: 'Paid plan or trial',
@@ -71,6 +66,14 @@ function stepOptions(step: GettingStartedStep): Option[] {
                 'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
               action: 'Set up remote MCP',
               to: '/settings#remote-access',
+            },
+            step.canCreateKey && {
+              title: 'Local MCP',
+              price: 'Free',
+              detail:
+                'Clients that can reach this server, such as Claude Code, connect with an API key.',
+              action: 'Create an API key',
+              to: '/api-keys',
             },
           ]
         : [];
