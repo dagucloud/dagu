@@ -18,205 +18,199 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
-// Spec 094, "The relay". The relay is a small HTTP server of the worker process.
-// It listens on 127.0.0.1, exists for one attempt of one step, and forwards each
-// request through a Client. It holds no key.
+// relaySecretBytes is the size of the secret of one attempt.
+const relaySecretBytes = 32
 
-const (
-	// relaySecretBytes is the size of the secret of one attempt.
-	relaySecretBytes = 32
-	// relayWriteTimeout bounds one write to the client. A client that reads
-	// nothing for this time loses the connection.
-	relayWriteTimeout = 5 * time.Minute
-)
-
-// RelayOptions configures the relay of one attempt.
-type RelayOptions struct {
-	// Protocol is the protocol of the endpoint, from the start check. It selects
-	// the list of allowed requests and the error format.
-	Protocol aiendpoint.Protocol
-	// Log receives the line that tells a refusal. It can be nil.
-	Log io.Writer
+// RelayTransport carries one request of a relay to the model gateway.
+type RelayTransport interface {
+	http.RoundTripper
+	// Failure returns the reason that the gateway gave the request, or nil.
+	Failure() error
 }
 
-// Relay serves the requests of one attempt. It refuses each request that does not
-// carry its secret.
+// Relay is the loopback relay of one attempt of a step whose CLI uses a model
+// connection (Spec 094 "The Relay"). It listens on 127.0.0.1, takes only
+// requests that carry its secret, and passes each one to the gateway. It holds
+// no key.
 type Relay struct {
-	opts      RelayOptions
-	secret    string
-	secretSum [sha256.Size]byte
+	protocol     connection.Protocol
+	newTransport func() RelayTransport
+	stepLog      io.Writer
+	secret       string
+	secretSum    [sha256.Size]byte
+	port         string
 
-	ctx    context.Context
 	cancel context.CancelFunc
+	server *http.Server
+	served chan struct{}
 
-	http     *http.Server
-	listener net.Listener
-	served   chan struct{}
-	port     string
+	// mu guards closed and the count of open requests, so Close waits for
+	// every request that it lets in.
+	mu       sync.Mutex
+	closed   bool
+	open     sync.WaitGroup
+	closeErr error
+	once     sync.Once
 
-	closed    atomic.Bool
-	closeOnce sync.Once
-	logMu     sync.Mutex
-
-	refusalMu sync.Mutex
-	refusal   *Failure
+	failureMu sync.Mutex
+	failure   error
 }
 
-// LastRefusal returns the last failure that the relay or the coordinator gave to
-// a request, or nil. A request that the client canceled is not a refusal. The
-// step uses it to give the reason of a failed attempt.
-func (r *Relay) LastRefusal() *Failure {
-	r.refusalMu.Lock()
-	defer r.refusalMu.Unlock()
-	return r.refusal
-}
-
-func (r *Relay) noteRefusal(failure *Failure) {
-	r.refusalMu.Lock()
-	defer r.refusalMu.Unlock()
-	r.refusal = failure
-}
-
-// StartRelay starts the relay on a random free port of 127.0.0.1. The secret is
-// 32 random bytes of the system random generator. The context is the context of
-// the step: the relay ends when it ends.
-func StartRelay(ctx context.Context, opts RelayOptions) (*Relay, error) {
+// StartRelay starts the relay of an attempt on a random free port of
+// 127.0.0.1, for protocol, with a secret of 32 random bytes. newTransport
+// gives the transport of each request. Each refused request writes one line
+// to stepLog, which must take concurrent writes. The relay ends when ctx
+// ends or Close is called.
+func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer) (*Relay, error) {
 	raw := make([]byte, relaySecretBytes)
 	if _, err := rand.Read(raw); err != nil {
-		return nil, fmt.Errorf("the AI relay cannot make its secret: %w", err)
+		return nil, fmt.Errorf("the model relay cannot make its secret: %w", err)
 	}
 	secret := base64.RawURLEncoding.EncodeToString(raw)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return nil, fmt.Errorf("the AI relay cannot listen on 127.0.0.1: %w", err)
+		return nil, fmt.Errorf("the model relay cannot listen on 127.0.0.1: %w", err)
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 
+	serveCtx, cancel := context.WithCancel(ctx)
 	r := &Relay{
-		opts:      opts,
-		secret:    secret,
-		secretSum: sha256.Sum256([]byte(secret)),
-		listener:  listener,
-		served:    make(chan struct{}),
-		port:      port,
+		protocol:     protocol,
+		newTransport: newTransport,
+		stepLog:      stepLog,
+		secret:       secret,
+		secretSum:    sha256.Sum256([]byte(secret)),
+		port:         port,
+		cancel:       cancel,
+		served:       make(chan struct{}),
 	}
-	r.ctx, r.cancel = context.WithCancel(ctx)
-	r.http = &http.Server{
+	r.server = &http.Server{
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return r.ctx },
+		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
 	go func() {
 		defer close(r.served)
-		if err := r.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Warn(r.ctx, "The AI relay stopped serving", slog.String("error", err.Error()))
+		if err := r.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn(serveCtx, "The model relay stopped serving", slog.String("error", err.Error()))
 		}
 	}()
-	// The relay ends with the context of the step.
-	go func() {
-		<-r.ctx.Done()
-		_ = r.Close()
-	}()
-	// The line names what the secret is bound to, and never the secret.
-	logger.Info(ctx, "AI relay started",
-		slog.String("address", listener.Addr().String()),
-		slog.String("dag", opts.Step.DAGName),
-		slog.String("step", opts.Step.StepName),
-	)
+	context.AfterFunc(ctx, func() { _ = r.Close() })
+	// The line names the address, never the secret.
+	logger.Info(ctx, "Model relay started", slog.String("address", listener.Addr().String()))
 	return r, nil
 }
 
-// URL returns the base URL of the relay for the client: http://127.0.0.1:<port>.
-// It holds no secret. A client of the protocol openai adds /v1.
+// URL returns the base URL of the relay, http://127.0.0.1:<port>. It holds
+// no secret.
 func (r *Relay) URL() string { return "http://127.0.0.1:" + r.port }
 
-// Secret returns the secret of the attempt. The caller gives it to the client as
-// its API key, and to a file of mode 0400. It must not enter a log or an error.
+// Secret returns the secret of the attempt, which the CLI sends as its key.
+// It must not enter a log, an error, or the arguments of a process.
 func (r *Relay) Secret() string { return r.secret }
 
-// Close stops the relay: it ends the open requests, closes the listener and the
-// open connections, and invalidates the secret. It waits until the server has
-// stopped. It can run more than once.
+// Failure returns the reason that the gateway gave the latest request that
+// carried the secret, or nil when it gave none.
+func (r *Relay) Failure() error {
+	r.failureMu.Lock()
+	defer r.failureMu.Unlock()
+	return r.failure
+}
+
+// Close stops the relay: the secret no longer opens it, the open requests
+// end, and the listener and its connections close. It returns once no
+// request is open. It can run more than once.
 func (r *Relay) Close() error {
-	var err error
-	r.closeOnce.Do(func() {
-		r.closed.Store(true)
+	r.once.Do(func() {
+		r.mu.Lock()
+		r.closed = true
+		r.mu.Unlock()
 		r.cancel()
-		if closeErr := r.http.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
-			err = closeErr
+		if err := r.server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			r.closeErr = err
 		}
 		<-r.served
+		r.open.Wait()
 	})
-	return err
+	return r.closeErr
 }
 
-// logf writes one line to the step log.
-func (r *Relay) logf(format string, args ...any) {
-	if r.opts.Log == nil {
-		return
-	}
-	r.logMu.Lock()
-	defer r.logMu.Unlock()
-	_, _ = fmt.Fprintf(r.opts.Log, "ai relay: "+format+"\n", args...)
-}
-
-// ServeHTTP implements http.Handler. It applies the checks of Spec 094, "The
-// relay" and "Allowed requests": the form of the request and the Host header, the
-// secret, then the path, the method and the query.
+// ServeHTTP checks the form, the Host header and the secret of a request,
+// then passes it to the gateway and streams the answer back.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	// A request with no secret can come from any local process. Its refusal is
-	// logged, but it does not become the reason of the attempt.
-	if failure := r.checkForm(req); failure != nil {
-		r.logRefusal(req, failure)
-		r.writeFailureFor(w, req, failure)
+	if !r.enter() {
+		r.refuse(w, req, Fail(ReasonRelayUnauthorized, "the attempt of the relay ended"))
 		return
 	}
-	if !r.authorized(req) {
-		failure := Fail(ReasonRelayUnauthorized, "the request has no valid relay secret")
-		w.Header().Set("WWW-Authenticate", `Bearer realm="dagu"`)
-		r.logRefusal(req, failure)
-		r.writeFailureFor(w, req, failure)
-		return
-	}
-	target, head, failure := r.route(req)
-	if failure != nil {
+	defer r.open.Done()
+	// A request with no secret can come from any local process, so its
+	// refusal never becomes the reason of the attempt.
+	if failure := r.check(req); failure != nil {
+		writeRefusalLine(r.stepLog, req.Method, req.URL.Path, failure)
 		r.refuse(w, req, failure)
 		return
 	}
 
 	rc := http.NewResponseController(w)
-	// The body goes up while the response can come down. By default the server
-	// reads the rest of the body before it writes a response, so a failure of a
-	// call whose client stopped sending its body would never reach the client.
+	// The answer can start while the body still arrives, so a refusal reaches
+	// a client that stopped sending its body.
 	_ = rc.EnableFullDuplex()
-	sink := &httpSink{w: w, rc: rc}
-	err := r.opts.Client.Relay(req.Context(), r.opts.Step, target, head, req.Body, sink)
-	if err == nil {
-		return
-	}
-	failure = FailureOf(err)
-	if failure.Reason == ReasonCanceled {
-		return
-	}
-	r.logf("refuse %s %s: %s", req.Method, logSafe(head.Path), failure.Reason)
-	r.noteRefusal(failure)
-	if sink.headSent {
-		// The response is cut. The client must see a broken connection, not a
-		// clean end.
+	header := req.Header.Clone()
+	header.Del("X-Api-Key")
+	header.Del("Authorization")
+	out := req.Clone(req.Context())
+	out.Header = header
+	transport := r.newTransport()
+	resp, err := transport.RoundTrip(out)
+	if err != nil {
+		// The client went away or the attempt ended before any answer.
 		panic(http.ErrAbortHandler)
 	}
-	r.writeFailureFor(w, req, failure)
+	defer func() { _ = resp.Body.Close() }()
+	if transport.Failure() != nil {
+		// A refusal before the call reads no more of the body.
+		dropBody(w, req)
+	}
+	maps.Copy(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	if err := copyAnswer(rc, w, resp.Body); err != nil {
+		if errors.Is(err, errClientWrite) {
+			return
+		}
+		r.setFailure(transport.Failure())
+		// The answer is cut: the client sees a broken connection, not an end.
+		panic(http.ErrAbortHandler)
+	}
+	r.setFailure(transport.Failure())
 }
 
-// checkForm refuses a request that is not in origin form, a CONNECT request and a
-// Host header other than 127.0.0.1:<port> or localhost:<port>.
-func (r *Relay) checkForm(req *http.Request) *Failure {
+// enter counts a request as open, unless the relay is closed.
+func (r *Relay) enter() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return false
+	}
+	r.open.Add(1)
+	return true
+}
+
+func (r *Relay) setFailure(err error) {
+	r.failureMu.Lock()
+	defer r.failureMu.Unlock()
+	r.failure = err
+}
+
+// check refuses a request in absolute form, a CONNECT, a Host header other
+// than 127.0.0.1:<port> or localhost:<port>, and a request without the
+// secret in exactly one of x-api-key and authorization: Bearer.
+func (r *Relay) check(req *http.Request) *Failure {
 	if req.Method == http.MethodConnect {
 		return Fail(ReasonHostNotAllowed, "the method CONNECT is not allowed")
 	}
@@ -225,18 +219,18 @@ func (r *Relay) checkForm(req *http.Request) *Failure {
 	}
 	switch strings.ToLower(req.Host) {
 	case "127.0.0.1:" + r.port, "localhost:" + r.port:
-		return nil
+	default:
+		return Fail(ReasonHostNotAllowed, "the Host header is not the address of the relay")
 	}
-	return Fail(ReasonHostNotAllowed, "the Host header is not the address of the relay")
+	if !r.authorized(req) {
+		return Fail(ReasonRelayUnauthorized, "the request has no valid relay secret")
+	}
+	return nil
 }
 
-// authorized reports whether the request carries the secret, in the header that
-// the client uses for its API key. The comparison takes the same time for each
-// wrong value.
+// authorized reports whether the request carries the secret. The comparison
+// takes the same time for each wrong value.
 func (r *Relay) authorized(req *http.Request) bool {
-	if r.closed.Load() {
-		return false
-	}
 	candidates := make([]string, 0, 2)
 	if value := req.Header.Values("X-Api-Key"); len(value) == 1 {
 		candidates = append(candidates, value[0])
@@ -247,40 +241,27 @@ func (r *Relay) authorized(req *http.Request) bool {
 		}
 	}
 	if len(candidates) != 1 {
-		// A request with the secret in two headers, or in none, is refused.
+		// A secret in two headers, or in none, is refused.
 		return false
 	}
 	sum := sha256.Sum256([]byte(candidates[0]))
 	return subtle.ConstantTimeCompare(sum[:], r.secretSum[:]) == 1
 }
 
+// refuse answers a refusal of the relay in the error format of its protocol.
 func (r *Relay) refuse(w http.ResponseWriter, req *http.Request, failure *Failure) {
-	r.logRefusal(req, failure)
-	r.noteRefusal(failure)
-	r.writeFailureFor(w, req, failure)
+	dropBody(w, req)
+	status, header, body := refusal(r.protocol, failure)
+	maps.Copy(w.Header(), header)
+	w.WriteHeader(status)
+	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON that errorBody builds, and its content type is application/json
 }
 
-// logRefusal writes the line of a refusal to the step log.
-func (r *Relay) logRefusal(req *http.Request, failure *Failure) {
-	r.logf("refuse %s %s: %s", req.Method, logSafe(req.URL.Path), failure.Reason)
-}
-
-// logSafe replaces each control character of a path that a client sent, so the
-// path cannot add a line to the step log.
-func logSafe(path string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return '?'
-		}
-		return r
-	}, path)
-}
-
-// dropBody stops the read of the request body before a failure answer, and
-// closes the connection after the answer. Otherwise the server reads the rest
-// of the body before it answers or reuses the connection, with no time limit,
-// so a client that announced a body and sent none would hold the connection
-// and never get the answer.
+// dropBody stops the read of the request body before a refusal, and closes
+// the connection after it. Otherwise the server reads the rest of the body
+// before it answers or reuses the connection, with no time limit, so a client
+// that announced a body and sent none would hold the connection and never get
+// the answer.
 func dropBody(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Connection", "close")
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
@@ -289,65 +270,60 @@ func dropBody(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func (r *Relay) writeFailure(w http.ResponseWriter, failure *Failure) {
-	contentType, body := ErrorBody(r.opts.Protocol, failure)
-	r.writeBody(w, failure, contentType, body)
-}
+// errClientWrite marks a write to the client that failed.
+var errClientWrite = errors.New("the client did not take the answer")
 
-func (r *Relay) writeBody(w http.ResponseWriter, failure *Failure, contentType string, body []byte) {
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "no-store")
-	// Claude Code repeats a request that gets a 401 with no such header until its time
-	// ends. The provider sets the header on its own answers, and the relay does so on its
-	// refusals that no later request can change.
-	if status := failure.Reason.Status(); status >= http.StatusBadRequest && !failure.Reason.Retryable() {
-		w.Header().Set("X-Should-Retry", "false")
-	}
-	w.WriteHeader(failure.Reason.Status())
-	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON that ErrorBody builds, and the content type is application/json
-}
-
-// httpSink writes the response of the gateway to the client, and flushes each
-// chunk at once. A write ends after relayWriteTimeout, or when the context of
-// the call ends.
-type httpSink struct {
-	w        http.ResponseWriter
-	rc       *http.ResponseController
-	headSent bool
-}
-
-func (s *httpSink) Head(ctx context.Context, status int, header http.Header) error {
-	maps.Copy(s.w.Header(), header)
-	s.w.WriteHeader(status)
-	s.headSent = true
-	return s.bounded(ctx, s.rc.Flush)
-}
-
-func (s *httpSink) Write(ctx context.Context, chunk []byte) error {
-	return s.bounded(ctx, func() error {
-		if _, err := s.w.Write(chunk); err != nil {
-			return err
+// copyAnswer writes body to the client and flushes each chunk at once. A
+// write that the client does not take within the idle timeout of Spec 094
+// fails.
+func copyAnswer(rc *http.ResponseController, w io.Writer, body io.Reader) error {
+	idle := defaultLimits().IdleTimeout
+	write := func(chunk []byte) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(idle))
+		if _, err := w.Write(chunk); err != nil {
+			return errClientWrite
 		}
-		return s.rc.Flush()
-	})
-}
-
-// bounded runs one write to the client under the write deadline, and expires
-// the deadline when ctx ends, which stops a write that the client blocks.
-func (s *httpSink) bounded(ctx context.Context, write func() error) error {
-	if err := ctx.Err(); err != nil {
+		if err := rc.Flush(); err != nil {
+			return errClientWrite
+		}
+		return nil
+	}
+	// The head goes out at once, before the first chunk of a stream.
+	if err := write(nil); err != nil {
 		return err
 	}
-	_ = s.rc.SetWriteDeadline(time.Now().Add(relayWriteTimeout))
-	expired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		defer close(expired)
-		_ = s.rc.SetWriteDeadline(time.Now())
-	})
-	err := write()
-	if !stop() {
-		// ctx ended: wait until the deadline is expired, so it cannot cut a later write.
-		<-expired
+	buf := make([]byte, chunkBytes)
+	for {
+		n, readErr := body.Read(buf)
+		if n > 0 {
+			if err := write(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
 	}
-	return err
+}
+
+// writeRefusalLine writes the step log line of a refused request. The path
+// comes from the client, so a control character in it cannot add a line.
+func writeRefusalLine(stepLog io.Writer, method, path string, failure *Failure) {
+	if stepLog == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(stepLog, "model request %s %s: %s [kind: %s]\n", method, logSafe(path), failure, failure.Reason.Kind())
+}
+
+// logSafe replaces each control character of text that a client sent.
+func logSafe(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, text)
 }
