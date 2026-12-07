@@ -56,6 +56,7 @@ import { useQuery } from '@/hooks/api';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { LoadErrorState, NotFoundState } from '@/components/PageStates';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
@@ -114,6 +115,7 @@ function queueRefreshToken(
 
 function QueueDetailsPage() {
   const { ts } = useI18n();
+  const pageProject = useRequestProject();
   const canDequeue = useConfig().permissions.runDags;
   const { name } = useParams();
   const queueName = React.useMemo(() => decodeQueueName(name), [name]);
@@ -253,7 +255,7 @@ function QueueDetailsPage() {
   useRevealShownRow();
   usePeekSequence(
     [...(queue?.running ?? []), ...queuedItems]
-      .filter((dagRun) => !otherProject(dagRun))
+      .filter((dagRun) => !otherProject(dagRun, pageProject))
       .map((dagRun) => ({
         dag: dagRun.name,
         run: dagRun.dagRunId,
