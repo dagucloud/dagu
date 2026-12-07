@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -50,6 +51,9 @@ const (
 	relayChunkBytes = 64 << 10
 	// relayMaxMessageBytes is the largest message that either side accepts.
 	relayMaxMessageBytes = 1 << 20
+	// defaultRelayOpenTimeout is how long a new stream may take to send its
+	// open message.
+	defaultRelayOpenTimeout = 10 * time.Second
 )
 
 const relayDenied = "model relay access denied"
@@ -69,6 +73,9 @@ type relayAuth struct {
 	subject  aigateway.Subject
 	conn     *connection.Connection
 	protocol connection.Protocol
+	// attempt and dag are what the open stream checks again.
+	attempt dagrun.Attempt
+	dag     *ir.DAG
 }
 
 // relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
@@ -89,7 +96,15 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	if id.stepName == "" || connName == "" {
 		return nil, status.Error(codes.InvalidArgument, "step_name and connection are required")
 	}
-	lease, attempt, err := h.verifyRelayLease(ctx, id)
+	lease, err := h.relayLease(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
+	if err != nil {
+		return nil, err
+	}
+	runStatus, err := relayAttemptStatus(ctx, attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +117,11 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 			"DAG %q is not the DAG of the attempt or a child DAG that it names as written", id.dagName)
 	}
 	if err != nil {
+		return nil, err
+	}
+	// 3, for the step: it has no final status. The check reads the DAG, which
+	// tells an action that an agent may run again.
+	if err := relayStepLive(dag, runStatus, id.stepName); err != nil {
 		return nil, err
 	}
 	// 5. The step names the connection. Its name comes from the DAG that the
@@ -130,6 +150,14 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
 	}
 
+	// The coordinator dials the provider, so a base URL that is local to its
+	// host is refused here too, whatever the worker checked before.
+	if !h.relayLocalURLs {
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, refuse(aigateway.ReasonConnectionForbidden, "%s", err.Error())
+		}
+	}
+
 	// 7. The protocol is the one that the step chose for the connection.
 	chosen, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
 	if err != nil || string(chosen) != protocol {
@@ -142,64 +170,82 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 		},
 		conn:     conn,
 		protocol: chosen,
+		attempt:  attempt,
+		dag:      dag,
 	}, nil
 }
 
-// verifyRelayLease runs the identity checks 1 to 3, as the connection token
-// call does: the caller proves the dispatch of the attempt and holds its
-// fresh lease, and neither the attempt nor the step has a final status. A
-// failure is a gRPC error; a storage error is Internal or Unavailable.
-func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, dagrun.Attempt, error) {
+// relayLease runs the identity checks 1 and 2, as the connection token call
+// does: the caller proves the dispatch of the attempt and holds its fresh
+// lease. A failure is a gRPC error; a storage error is Internal.
+func (h *Handler) relayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, error) {
 	// Such a call is refused whatever the lease holds, so it is refused
 	// before the lease is read and tells nothing about the attempt.
 	if id.claimToken == "" && h.callerCertificate(ctx) == nil {
-		return nil, nil, status.Errorf(codes.PermissionDenied,
+		return nil, status.Errorf(codes.PermissionDenied,
 			"%s: a worker on the peer token must send the attempt's claim token", relayDenied)
 	}
 	lease, err := h.heldLease(ctx, id.workerID, id.attemptKey, id.attemptID, relayDenied)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !h.dispatchedToCaller(ctx, lease, id.claimToken) {
-		return nil, nil, status.Error(codes.PermissionDenied, relayDenied)
+		return nil, status.Error(codes.PermissionDenied, relayDenied)
 	}
 	// The call names no project, so the run of a lease that names one is out
 	// of its reach (Spec 094, "Open Items").
 	if lease.Project != (dispatch.ProjectScope{}) {
-		return nil, nil, status.Errorf(codes.PermissionDenied,
+		return nil, status.Errorf(codes.PermissionDenied,
 			"%s: model connections are not supported yet on workers for runs of a project other than the default one or of library DAGs", relayDenied)
 	}
-	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
-	if err != nil {
-		return nil, nil, err
-	}
+	return lease, nil
+}
+
+// relayAttemptStatus runs the identity check 3 for the attempt: it returns
+// its status when that is not final.
+func relayAttemptStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunStatus, error) {
 	runStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		// A read can fail while a writer replaces the file: the error is
 		// transient.
-		return nil, nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", relayDenied)
+		return nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", relayDenied)
 	}
 	if runStatus == nil {
-		return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", relayDenied)
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", relayDenied)
 	}
 	if !attemptMayFetchSecret(runStatus.Status) {
-		return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
 	}
-	// The status of the attempt holds the steps of its own DAG only. A step
-	// of a child DAG that runs in the same process has its status in the
-	// child run, so only the attempt is checked for it.
-	if id.dagName == "" || id.dagName == runStatus.Name {
-		if node := statusNode(runStatus, id.stepName); node != nil && !nodeMayFetchSecret(node.Status) {
-			return nil, nil, status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, id.stepName, node.Status)
-		}
+	return runStatus, nil
+}
+
+// relayStepLive runs the identity check 3 for the step, by the rule of a
+// step secret.
+func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) error {
+	if final, ended := stepFinalStatus(dag, runStatus, stepName); ended {
+		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, stepName, final)
 	}
-	return lease, attempt, nil
+	return nil
+}
+
+// recheckRelay runs the identity checks 1 to 3 again for an open stream. It
+// reads the lease and the status of the attempt that the stream opened with,
+// and looks up no run.
+func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) error {
+	if _, err := h.relayLease(ctx, id); err != nil {
+		return err
+	}
+	runStatus, err := relayAttemptStatus(ctx, auth.attempt)
+	if err != nil {
+		return err
+	}
+	return relayStepLive(auth.dag, runStatus, id.stepName)
 }
 
 // RelayModelRequest carries one model request of a step on a worker to the
 // gateway, and its answer.
 func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) error {
-	first, err := stream.Recv()
+	first, err := h.recvRelayOpen(stream)
 	if err != nil {
 		return err
 	}
@@ -253,7 +299,7 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	// The lease is checked again while the stream is open. A lease that ends
 	// cancels the call to the provider.
 	var leaseLost atomic.Bool
-	go h.watchRelayLease(ctx, id, &leaseLost, cancel)
+	go h.watchRelayLease(ctx, id, auth, &leaseLost, cancel)
 
 	body := newRelayBody(ctx, cancel)
 	go body.receive(stream)
@@ -272,6 +318,14 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		Header:        header,
 		ContentLength: open.GetContentLength(),
 		Body:          body,
+		// A lease that ended is why the call was canceled, and the audit
+		// line says what the worker reads.
+		CancelReason: func() aigateway.Reason {
+			if leaseLost.Load() {
+				return aigateway.ReasonConnectionForbidden
+			}
+			return ""
+		},
 	}, &relaySink{stream: s})
 
 	final, cancelFinal := context.WithTimeout(context.WithoutCancel(stream.Context()), relayFinalSendTimeout)
@@ -293,6 +347,35 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		_ = s.send(final, relayErrorMessage(failure))
 	}
 	return nil
+}
+
+// recvRelayOpen reads the first message of a stream. A client that opens a
+// stream and sends nothing holds it only for the open timeout.
+func (h *Handler) recvRelayOpen(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) (*coordinatorv1.RelayClientMessage, error) {
+	timeout := h.relayOpenTimeout
+	if timeout <= 0 {
+		timeout = defaultRelayOpenTimeout
+	}
+	type received struct {
+		msg *coordinatorv1.RelayClientMessage
+		err error
+	}
+	// The read ends when the handler returns and gRPC closes the stream.
+	done := make(chan received, 1)
+	go func() {
+		msg, err := stream.Recv()
+		done <- received{msg: msg, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case got := <-done:
+		return got.msg, got.err
+	case <-timer.C:
+		return nil, status.Error(codes.DeadlineExceeded, "the stream sent no open message in time")
+	case <-stream.Context().Done():
+		return nil, status.FromContextError(stream.Context().Err()).Err()
+	}
 }
 
 // relayStatusFailure returns the failure that the worker reads from a gRPC
@@ -325,7 +408,7 @@ func relayErrorMessage(failure *aigateway.Failure) *coordinatorv1.RelayServerMes
 // cancels the call when a check denies the call, or when
 // relayTransientChecks checks in a row fail with an error of the storage, so
 // one slow read of a shared file system does not cut a long stream.
-func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, lost *atomic.Bool, cancel context.CancelFunc) {
+func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, auth *relayAuth, lost *atomic.Bool, cancel context.CancelFunc) {
 	interval := h.relayRecheckInterval
 	if interval <= 0 {
 		interval = defaultRelayRecheckInterval
@@ -338,7 +421,7 @@ func (h *Handler) watchRelayLease(ctx context.Context, id relayIdentity, lost *a
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _, err := h.verifyRelayLease(ctx, id)
+			err := h.recheckRelay(ctx, id, auth)
 			if err == nil || ctx.Err() != nil {
 				failures = 0
 				continue

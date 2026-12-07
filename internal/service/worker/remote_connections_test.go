@@ -273,8 +273,8 @@ func TestRemoteConnectionsOldCoordinator(t *testing.T) {
 	assert.EqualError(t, err, `connection "work": the coordinator must be upgraded to hand out connection tokens to workers`)
 }
 
-// A model connection's binding names its protocols, so a step chooses one,
-// and holds no origin and no key.
+// A model connection's binding names its protocols, so a step chooses one
+// by the order of its consumer.
 func TestRemoteConnectionsModelBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -285,9 +285,7 @@ func TestRemoteConnectionsModelBinding(t *testing.T) {
 	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
 	require.NoError(t, err)
 	assert.Equal(t, connection.ProtocolAnthropicMessages, protocol)
-	for _, endpoint := range conn.Model.Protocols {
-		assert.Empty(t, endpoint.Origin)
-	}
+	assert.Len(t, conn.Model.Protocols, 2)
 }
 
 // A coordinator that names no protocol of a model connection does not relay

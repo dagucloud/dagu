@@ -24,9 +24,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
@@ -67,6 +70,8 @@ type relayRun struct {
 	leases   dispatch.DAGRunLeaseStore
 	attempt  dagrun.Attempt
 	run      coordinator.WorkerAttempt
+	// addr is the address of the coordinator.
+	addr string
 }
 
 // relayOptions change the run of a test.
@@ -78,7 +83,13 @@ type relayOptions struct {
 	connectionsOff bool
 	leaseStore     func(dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore
 	recheck        time.Duration
+	openTimeout    time.Duration
 	answer         http.HandlerFunc
+	// agent makes the DAG an agent DAG, whose agent may run a step again.
+	agent bool
+	// refuseLocalURLs keeps the refusal of a base URL on the coordinator's
+	// host, where the fake provider listens.
+	refuseLocalURLs bool
 }
 
 // fakeProvider is an Anthropic provider that records the key of each request
@@ -195,6 +206,9 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
 		},
 	}
+	if opts.agent {
+		dag.Type = ir.TypeAgent
+	}
 	now := time.Now().UTC()
 	repo := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	attempt, err := repo.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
@@ -251,6 +265,12 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	if opts.recheck > 0 {
 		coordinator.SetRelayRecheckIntervalForTest(handler, opts.recheck)
 	}
+	if opts.openTimeout > 0 {
+		coordinator.SetRelayOpenTimeoutForTest(handler, opts.openTimeout)
+	}
+	if !opts.refuseLocalURLs {
+		coordinator.AllowRelayLocalURLsForTest(handler)
+	}
 
 	server, addr := startMockServer(t, handler, grpc.StreamInterceptor(certificateInterceptor(pair.Leaf)))
 	t.Cleanup(server.Stop)
@@ -260,7 +280,8 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
 	return &relayRun{
 		handler: handler, relays: client.(coordinator.ModelRelayClient), provider: provider, leases: leases, attempt: attempt,
-		run: coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()},
+		run:  coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()},
+		addr: addr,
 	}
 }
 
@@ -372,7 +393,8 @@ func (r *relayRun) worker(c relayCall) relayClient {
 	}
 }
 
-// post sends the request of c with ctx and returns the answer.
+// post sends the request of c with ctx and returns the answer, whose body
+// the caller closes.
 func (c relayClient) post(t *testing.T, ctx context.Context, call relayCall) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://model-gateway.invalid/v1/messages", strings.NewReader(call.body))
@@ -381,7 +403,6 @@ func (c relayClient) post(t *testing.T, ctx context.Context, call relayCall) *ht
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
 }
 
@@ -396,6 +417,7 @@ func TestModelRelay(t *testing.T) {
 	client := run.worker(call)
 
 	resp := client.post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 	reader := bufio.NewReader(resp.Body)
@@ -422,6 +444,7 @@ func TestModelRelayChild(t *testing.T) {
 	call := run.call()
 	call.dag = "child"
 	resp := run.worker(call).post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Len(t, run.provider.requests(), 1)
 }
@@ -516,6 +539,16 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionUnknown,
 			message: `connection "work" is not a model connection`,
 		},
+		// The agent of an agent DAG runs an action again before the worker
+		// reports the new run, so the status still holds the last one.
+		"agent runs an ended step again": {
+			opts: relayOptions{agent: true, stepStatus: ir.NodeSucceeded},
+		},
+		"base URL on the coordinator's host": {
+			opts:    relayOptions{refuseLocalURLs: true},
+			reason:  aigateway.ReasonConnectionForbidden,
+			message: "is local to the host that dials it",
+		},
 		"protocol mismatch": {
 			change:  func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
 			reason:  aigateway.ReasonProtocolMismatch,
@@ -532,6 +565,7 @@ func TestModelRelayIdentity(t *testing.T) {
 			}
 			client := run.worker(call)
 			resp := client.post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
 			if tt.reason == "" {
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				assert.Len(t, run.provider.requests(), 1)
@@ -547,6 +581,23 @@ func TestModelRelayIdentity(t *testing.T) {
 	}
 }
 
+// A stream that sends no open message ends at the open timeout.
+func TestModelRelayOpenTimeout(t *testing.T) {
+	t.Parallel()
+	run := newRelayRun(t, relayOptions{openTimeout: 50 * time.Millisecond})
+	conn, err := grpc.NewClient(run.addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream, err := coordinatorv1.NewCoordinatorServiceClient(conn).RelayModelRequest(ctx)
+	require.NoError(t, err)
+
+	_, err = stream.Recv()
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	assert.Contains(t, status.Convert(err).Message(), "sent no open message in time")
+}
+
 // A lease that ends while the answer streams cancels the call to the
 // provider, and the answer ends early with connection_forbidden.
 func TestModelRelayLeaseLost(t *testing.T) {
@@ -555,6 +606,7 @@ func TestModelRelayLeaseLost(t *testing.T) {
 	call := run.call()
 	client := run.worker(call)
 	resp := client.post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	reader := bufio.NewReader(resp.Body)
 	_, err := reader.ReadString('\n')
@@ -598,6 +650,7 @@ func TestModelRelayLeaseStorageErrors(t *testing.T) {
 				close(release)
 			}()
 			resp := client.post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			_, err := io.ReadAll(resp.Body)
 			if !tt.cut {
@@ -637,6 +690,7 @@ func TestModelRelayClientGone(t *testing.T) {
 	run := newRelayRun(t, relayOptions{answer: streamAnswer(make(chan struct{}))})
 	call := run.call()
 	resp := run.worker(call).post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	_, err := bufio.NewReader(resp.Body).ReadString('\n')
 	require.NoError(t, err)
@@ -699,6 +753,7 @@ func TestModelRelayLimits(t *testing.T) {
 			}
 			client := run.worker(call)
 			resp := client.post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
 			if tt.started {
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 				_, err := io.ReadAll(resp.Body)
@@ -725,10 +780,12 @@ func TestModelRelayStreamLimit(t *testing.T) {
 	run := newRelayRun(t, relayOptions{limits: l, answer: streamAnswer(release)})
 	call := run.call()
 	open := run.worker(call).post(t, t.Context(), call)
+	defer func() { _ = open.Body.Close() }()
 	require.Equal(t, http.StatusOK, open.StatusCode)
 
 	client := run.worker(call)
 	resp := client.post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	require.ErrorIs(t, client.transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTooManyStreams})
 	assert.Len(t, run.provider.requests(), 1)

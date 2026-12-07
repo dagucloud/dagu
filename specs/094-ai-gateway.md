@@ -355,7 +355,7 @@ message RelayCancel {}
 
 message RelayServerMessage {
   oneof kind {
-    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayAccepted accepted = 1; // The checks 1 to 7 passed. It holds the limits
     RelayResponseHead head = 2;
     RelayBody body = 3;
     RelayError error = 4;       // A refusal, or a failed call
@@ -419,6 +419,9 @@ failure ends the call.
    Otherwise: `connection_forbidden`.
 6. The connection resolves in the run's project, and has the provider
    `model`. Otherwise: `connection_unknown`.
+   No base URL of it is local to the coordinator's host, by Spec 093
+   [Binding](093-model-connections.md#binding), whatever the worker
+   checked before. Otherwise: `connection_forbidden`.
 7. The protocol is the one that the step chose for the connection, by
    Spec 093
    [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
@@ -450,8 +453,10 @@ A local run uses the same keys.
 - The coordinator reads the whole request body before it calls the
   provider, so that it can send a `content-length`. A `content_length`
   over `max_request_bytes` gives `request_too_large` before the body is
-  read, and so does a body that grows past it. A body that arrives too
-  slowly gives `upstream_timeout`.
+  read, and so does a body that grows past it or past the
+  `content_length` that it declared. A body that arrives too slowly gives
+  `upstream_timeout`.
+- A stream that sends no open message within 10 seconds ends.
 - The request headers that the relay forwards have at most
   `max_header_bytes` bytes together. A larger set gives
   `request_too_large`.
