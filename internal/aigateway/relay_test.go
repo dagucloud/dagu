@@ -150,6 +150,9 @@ func TestRelaySecret(t *testing.T) {
 		"TwoHeaders":      {"X-Api-Key": {relay.Secret()}, "Authorization": {"Bearer " + relay.Secret()}},
 		"Prefix":          {"X-Api-Key": {relay.Secret()[:20]}},
 		"ExtraCharacters": {"X-Api-Key": {relay.Secret() + "x"}},
+		"RepeatedHeader":  {"X-Api-Key": {relay.Secret()}, "Authorization": {"Bearer " + relay.Secret(), "Bearer other"}},
+		"KeyAndBasic":     {"X-Api-Key": {relay.Secret()}, "Authorization": {"Basic dXNlcjpwYXNz"}},
+		"RepeatedKey":     {"X-Api-Key": {relay.Secret(), relay.Secret()}},
 	} {
 		resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, header)
 		body, _ := io.ReadAll(resp.Body)
@@ -494,6 +497,52 @@ func TestRelayClose(t *testing.T) {
 	_, err := net.DialTimeout("tcp", strings.TrimPrefix(relay.URL(), "http://"), time.Second)
 	assert.Error(t, err, "the listener is closed")
 	require.NoError(t, relay.Close())
+}
+
+// A request whose client went away stays open until the gateway is done
+// with it, so Close returns only after the gateway's work for the request.
+func TestRelayCloseJoins(t *testing.T) {
+	t.Parallel()
+	release, writeFailed := make(chan struct{}), make(chan struct{})
+	gateway := &fakeDoer{handler: func(ctx context.Context, req aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
+		_, _ = io.ReadAll(req.Body)
+		_ = sink.Head(ctx, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}})
+		chunk := bytes.Repeat([]byte("x"), 64<<10)
+		// The writes outlive the call's context, as the bookkeeping of a
+		// rejected key does.
+		for sink.Write(context.WithoutCancel(ctx), chunk) == nil {
+		}
+		close(writeFailed)
+		<-release
+		return "", aigateway.Fail(aigateway.ReasonCanceled, "gone")
+	}}
+	relay := startRelay(t, context.Background(), gateway, nil)
+	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
+		"\r\nContent-Length: 2\r\n\r\n{}")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_ = conn.Close()
+	select {
+	case <-writeFailed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay kept writing to a client that went away")
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		_ = relay.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the gateway still worked on a request")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the request ended")
+	}
 }
 
 // The relay ends with the context of its attempt.

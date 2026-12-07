@@ -172,9 +172,17 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		// The client went away or the attempt ended before any answer.
 		panic(http.ErrAbortHandler)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if transport.Failure() != nil {
-		// A refusal before the call reads no more of the body.
+	defer func() {
+		// Closing the body ends the call. A read after it returns once the
+		// gateway is done with the request, so the request stays open, and
+		// Close waits, until then.
+		_ = resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+	}()
+	if failure := transport.Failure(); failure != nil {
+		// A refusal before the call: the attempt has its reason before the
+		// client sees the answer, and no more of the body is read.
+		r.setFailure(failure)
 		dropBody(w, req)
 	}
 	maps.Copy(w.Header(), resp.Header)
@@ -228,23 +236,26 @@ func (r *Relay) check(req *http.Request) *Failure {
 	return nil
 }
 
-// authorized reports whether the request carries the secret. The comparison
-// takes the same time for each wrong value.
+// authorized reports whether the request carries the secret as its only
+// credential: one x-api-key, or one authorization with the scheme Bearer,
+// and no other line of either header. The comparison takes the same time
+// for each wrong value.
 func (r *Relay) authorized(req *http.Request) bool {
-	candidates := make([]string, 0, 2)
-	if value := req.Header.Values("X-Api-Key"); len(value) == 1 {
-		candidates = append(candidates, value[0])
-	}
-	if value := req.Header.Values("Authorization"); len(value) == 1 {
-		if scheme, token, ok := strings.Cut(value[0], " "); ok && strings.EqualFold(scheme, "Bearer") {
-			candidates = append(candidates, strings.TrimSpace(token))
+	keys, auths := req.Header.Values("X-Api-Key"), req.Header.Values("Authorization")
+	var candidate string
+	switch {
+	case len(keys) == 1 && len(auths) == 0:
+		candidate = keys[0]
+	case len(keys) == 0 && len(auths) == 1:
+		scheme, token, ok := strings.Cut(auths[0], " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
+			return false
 		}
-	}
-	if len(candidates) != 1 {
-		// A secret in two headers, or in none, is refused.
+		candidate = strings.TrimSpace(token)
+	default:
 		return false
 	}
-	sum := sha256.Sum256([]byte(candidates[0]))
+	sum := sha256.Sum256([]byte(candidate))
 	return subtle.ConstantTimeCompare(sum[:], r.secretSum[:]) == 1
 }
 
