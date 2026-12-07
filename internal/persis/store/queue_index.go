@@ -27,8 +27,9 @@ type queueReadIndex struct {
 	// In a store that keeps every project's items, HighProjects and
 	// LowProjects give the project of each entry of High and Low, in
 	// order, so a reader tells one project's items from another's without
-	// reading them: 0 for the default project, and n for Projects[n-1].
-	// Projects may name a project that has no item left.
+	// reading them: 0 for the default project, n for Projects[n-1], and
+	// unknownProject for an item that could not be read when the index
+	// was built. Projects may name a project that has no item left.
 	Projects     []string `json:"projects,omitempty"`
 	HighProjects []int    `json:"highProjects,omitempty"`
 	LowProjects  []int    `json:"lowProjects,omitempty"`
@@ -36,6 +37,10 @@ type queueReadIndex struct {
 	// entry. A store that keeps one project's items leaves it unset.
 	ProjectsRecorded bool `json:"projectsRecorded,omitempty"`
 }
+
+// unknownProject marks an entry whose project the index does not know: a
+// reader reads it from the item.
+const unknownProject = -1
 
 type queueReadIndexCache struct {
 	index         *queueReadIndex
@@ -86,6 +91,15 @@ func (idx *queueReadIndex) touch() {
 // append adds the item of the project with the given ID, "" for the
 // default project.
 func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string) bool {
+	return idx.add(priority, itemID, project, true)
+}
+
+// appendUnattributed adds an item whose project is not known.
+func (idx *queueReadIndex) appendUnattributed(priority queue.QueuePriority, itemID string) bool {
+	return idx.add(priority, itemID, "", false)
+}
+
+func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project string, known bool) bool {
 	itemID = normalizeQueueItemID(itemID)
 	if itemID == "" || idx.findItemOffset(itemID) >= 0 {
 		return false
@@ -93,9 +107,9 @@ func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project 
 	entry := queueIndexEntryName(itemID)
 	switch priority {
 	case queue.QueuePriorityHigh:
-		idx.High, idx.HighProjects = idx.insert(idx.High, idx.HighProjects, entry, project)
+		idx.High, idx.HighProjects = idx.insert(idx.High, idx.HighProjects, entry, project, known)
 	case queue.QueuePriorityLow:
-		idx.Low, idx.LowProjects = idx.insert(idx.Low, idx.LowProjects, entry, project)
+		idx.Low, idx.LowProjects = idx.insert(idx.Low, idx.LowProjects, entry, project, known)
 	default:
 		return false
 	}
@@ -105,11 +119,15 @@ func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project 
 
 // insert adds entry to the sorted entries and, while the index records
 // projects, the entry's project at the same place in projects.
-func (idx *queueReadIndex) insert(entries []string, projects []int, entry, project string) ([]string, []int) {
+func (idx *queueReadIndex) insert(entries []string, projects []int, entry, project string, known bool) ([]string, []int) {
 	pos := sort.SearchStrings(entries, entry)
 	entries = slices.Insert(entries, pos, entry)
 	if idx.ProjectsRecorded {
-		projects = slices.Insert(projects, pos, idx.projectRef(project))
+		ref := unknownProject
+		if known {
+			ref = idx.projectRef(project)
+		}
+		projects = slices.Insert(projects, pos, ref)
 	}
 	return entries, projects
 }
@@ -128,17 +146,24 @@ func (idx *queueReadIndex) projectRef(project string) int {
 }
 
 // projectAt returns the ID of the project of the entry at offset, "" for
-// the default project.
-func (idx *queueReadIndex) projectAt(offset int) string {
+// the default project, and false when the index does not know it.
+func (idx *queueReadIndex) projectAt(offset int) (string, bool) {
 	refs := idx.HighProjects
 	if offset >= len(idx.High) {
 		offset -= len(idx.High)
 		refs = idx.LowProjects
 	}
-	if offset < 0 || offset >= len(refs) || refs[offset] <= 0 || refs[offset] > len(idx.Projects) {
-		return ""
+	if offset < 0 || offset >= len(refs) {
+		return "", true
 	}
-	return idx.Projects[refs[offset]-1]
+	switch ref := refs[offset]; {
+	case ref == unknownProject:
+		return "", false
+	case ref <= 0 || ref > len(idx.Projects):
+		return "", true
+	default:
+		return idx.Projects[ref-1], true
+	}
 }
 
 // projectsAligned reports whether HighProjects and LowProjects give the
@@ -149,7 +174,7 @@ func (idx *queueReadIndex) projectsAligned() bool {
 	}
 	for _, refs := range [][]int{idx.HighProjects, idx.LowProjects} {
 		for _, ref := range refs {
-			if ref < 0 || ref > len(idx.Projects) {
+			if ref < unknownProject || ref > len(idx.Projects) {
 				return false
 			}
 		}
@@ -372,36 +397,44 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		if !ok || itemID == "" {
 			continue
 		}
-		project := ""
-		if s.projects {
-			var gone bool
-			if project, gone = s.itemProject(ctx, id); gone {
-				continue
-			}
+		priority := queuePriorityFromItemID(itemID)
+		if !s.projects {
+			idx.append(priority, itemID, "")
+			continue
 		}
-		idx.append(queuePriorityFromItemID(itemID), itemID, project)
+		// An item that cannot be read now stays in line, its project left
+		// for a reader to learn.
+		switch project, known, gone := s.itemProject(ctx, id); {
+		case gone:
+		case known:
+			idx.append(priority, itemID, project)
+		default:
+			idx.appendUnattributed(priority, itemID)
+		}
 	}
 	idx.touch()
 	return idx, nil
 }
 
 // itemProject returns the ID of the project whose run the record queues,
-// and whether the record is gone. A record that cannot be read names no
-// project, so it counts as the default project's: the item stays in line,
-// as it does in a store that records no projects.
-func (s *QueueStore) itemProject(ctx context.Context, recordID string) (string, bool) {
+// whether that is known, and whether the record is gone. A corrupt record
+// names no project, so it counts as the default project's; one that cannot
+// be read now leaves its project unknown.
+func (s *QueueStore) itemProject(ctx context.Context, recordID string) (project string, known, gone bool) {
 	rec, err := s.col.Get(ctx, recordID)
-	if errors.Is(err, persis.ErrNotFound) {
-		return "", true
-	}
-	if err != nil {
-		return "", false
+	switch {
+	case errors.Is(err, persis.ErrNotFound):
+		return "", false, true
+	case errors.Is(err, persis.ErrCorrupt):
+		return "", true, false
+	case err != nil:
+		return "", false, false
 	}
 	item, err := queueItemFromRecord(rec)
 	if err != nil {
-		return "", false
+		return "", true, false
 	}
-	return item.project, false
+	return item.project, true, false
 }
 
 func (s *QueueStore) saveQueueIndexLocked(

@@ -229,7 +229,15 @@ func (l *sharedLine) read(ctx context.Context, rebuild bool) error {
 		if _, ok := l.starting[id]; ok {
 			continue
 		}
-		if !l.visible(idx.projectAt(pos)) {
+		project, known := idx.projectAt(pos)
+		if !known {
+			var gone bool
+			if project, known, gone = l.store.itemProject(ctx, queueRecordID(l.name, id)); gone {
+				continue
+			}
+		}
+		// A run whose project cannot be learned is counted, unnamed.
+		if !known || !l.visible(project) {
 			l.hidden++
 			continue
 		}

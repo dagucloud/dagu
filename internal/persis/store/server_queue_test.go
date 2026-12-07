@@ -412,7 +412,8 @@ func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 }
 
 // An item that cannot be read while the index is built again stays in line,
-// so the queue's other runs can still start.
+// so the queue's other runs can still start. Its project is learned once
+// it reads again.
 func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
@@ -424,6 +425,16 @@ func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	items, err := f.server.List(ctx, "shared")
 	require.NoError(t, err)
 	assert.Len(t, items, 6)
+
+	f.col.mu.Lock()
+	f.col.failing = ""
+	f.col.mu.Unlock()
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	page, err := line.Page(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen"}, runIDs(t, page.Items))
+	assert.Equal(t, 2, line.Hidden())
 }
 
 // writeOlderIndex writes the index of the queue shared as an older process
