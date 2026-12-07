@@ -24,6 +24,8 @@
   <string>13.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>A Dagu workflow wants to use AppleScript.</string>
   <key>NSHumanReadableCopyright</key>
   <string>Copyright (C) 2026 Yota Hamada</string>
 </dict>

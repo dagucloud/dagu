@@ -118,7 +118,9 @@ func (m InstallMethod) UpgradeCommand() string {
 }
 
 // DetectInstallMethod checks how dagu was installed. An install-owner marker
-// in the folder of the executable decides it before any other sign.
+// in the folder of the executable, or in Contents/Resources for an
+// executable in Contents/MacOS of a macOS app bundle, decides it before any
+// other sign.
 func DetectInstallMethod() InstallMethod {
 	execPath, err := GetExecutablePath()
 	if err != nil {
@@ -128,7 +130,7 @@ func DetectInstallMethod() InstallMethod {
 }
 
 func detectInstallMethod(execPath string) InstallMethod {
-	if method, ok := installOwner(filepath.Dir(execPath)); ok {
+	if method, ok := installOwner(installOwnerDir(execPath)); ok {
 		return method
 	}
 
@@ -157,6 +159,20 @@ func detectInstallMethod(execPath string) InstallMethod {
 	}
 
 	return InstallMethodBinary
+}
+
+// installOwnerDir returns the folder that holds the install-owner marker of
+// the executable at execPath. Contents/MacOS of a signed macOS app bundle
+// holds only code, so the marker of an executable there lies in
+// Contents/Resources.
+func installOwnerDir(execPath string) string {
+	dir := filepath.Dir(execPath)
+	contents := filepath.Dir(dir)
+	if filepath.Base(dir) == "MacOS" && filepath.Base(contents) == "Contents" &&
+		strings.HasSuffix(filepath.Dir(contents), ".app") {
+		return filepath.Join(contents, "Resources")
+	}
+	return dir
 }
 
 // installOwner returns the install method that the install-owner marker in
