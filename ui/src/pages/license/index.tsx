@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,8 +63,6 @@ export default function LicenseSection({
   const client = useClient();
   const { ts } = useI18n();
   const { hash, key: locationKey } = useLocation();
-  const [searchParams] = useSearchParams();
-  const trialRequested = searchParams.get('trial') === '1';
   const [key, setKey] = useState('');
   const [keyOpen, setKeyOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
@@ -389,7 +387,6 @@ export default function LicenseSection({
             monitoring={monitoring.monitoring}
             remoteAccess={remoteAccess.remoteAccess}
             disabled={busy}
-            trialRequested={trialRequested}
             mcpRequested={mcpRequested}
           />
         )}

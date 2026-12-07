@@ -2773,18 +2773,13 @@ export const baseChinese = {
     '每次报告还会像许可证签到一样，携带识别和验证此服务器的信息：协议版本、许可证 ID、服务器 ID 和心跳密钥，以及发送时所选的报告内容。报告运行状态时，还会携带报告器的游标；如有事件丢失，还会携带事件开始丢失的时间。关闭报告时，会再发送最后一次报告，仅携带识别和验证此服务器的信息以及所选的“关闭”，以便 Dagu Console 显示监控已关闭。',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '从不发送：完整日志、输出、参数、环境变量、步骤命令、DAG YAML、计划表达式以及工作流密钥的值。',
-  Recommended: '推荐',
   Health: '健康状态',
   'Run status': '运行状态',
   'Error messages': '错误消息',
-  'Alerts when the server stops reporting': '服务器停止报告时发出告警',
-  'Failure alerts and run history': '失败告警和运行历史',
-  'Why each run failed': '每次运行失败的原因',
+  'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
   'What is sent?': '会发送什么？',
   'Monitor this server from Dagu Console. Free for one server.':
     '在 Dagu Console 中监控此服务器。一台服务器免费。',
-  'Needs a plan or trial': '需要付费方案或试用',
-  'No card needed': '无需银行卡',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',

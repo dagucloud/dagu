@@ -2882,20 +2882,13 @@ export const baseGerman = {
     'Jede Meldung enthält auch, was diesen Server ausweist und anmeldet, wie bei der Lizenzprüfung: Protokollversion, Lizenz-ID, Server-ID, Heartbeat-Geheimnis und die gewählte Stufe. Mit Laufstatus enthält sie außerdem die Position des Melders und, falls Ereignisse verloren gingen, den Zeitpunkt des Verlusts. Beim Abschalten geht eine letzte Meldung nur mit Ausweis, Anmeldung und der Wahl Aus raus, damit die Dagu Console die Überwachung als aus zeigt.',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Nie gesendet: vollständige Protokolle, Ausgaben, Parameter, Umgebung, Schrittbefehle, DAG-YAML, Zeitplan-Ausdrücke und die Werte von Ablauf-Geheimnissen.',
-  Recommended: 'Empfohlen',
   Health: 'Zustand',
   'Run status': 'Laufstatus',
   'Error messages': 'Fehlermeldungen',
-  'Alerts when the server stops reporting':
-    'Warnung, wenn der Server nicht mehr meldet',
-  'Failure alerts and run history':
-    'Warnungen bei gescheiterten Abläufen und Laufverlauf',
-  'Why each run failed': 'Warum jeder Lauf scheiterte',
+  'Dagu sends no telemetry.': 'Dagu sendet keine Telemetrie.',
   'What is sent?': 'Was wird gesendet?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Überwache diesen Server in Dagu Console. Kostenlos für einen Server.',
-  'Needs a plan or trial': 'Braucht einen Bezahltarif oder eine Testphase',
-  'No card needed': 'Keine Karte nötig',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Health, run status, and error messages':

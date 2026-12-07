@@ -2881,19 +2881,13 @@ export const baseJapanese = {
     'すべての報告には、ライセンスのチェックインと同じく、このサーバーを識別・認証する情報（プロトコルバージョン、ライセンス ID、サーバー ID、ハートビートのシークレット）と、送信時に選択されている報告内容も含まれます。実行状況を報告する場合は、報告の位置を示すカーソルと、イベントが失われたときはその開始時刻も含まれます。報告をオフにすると、このサーバーを識別・認証する情報と、選択された「オフ」だけを含む最後の報告を 1 回送信し、Dagu Console で監視がオフと表示されるようにします。',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     '送信しないもの: ログ全体、出力、パラメータ、環境変数、ステップのコマンド、DAG の YAML、スケジュールの式、ワークフローのシークレットの値。',
-  Recommended: '推奨',
   Health: 'ヘルス',
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
-  'Alerts when the server stops reporting':
-    'サーバーからの報告が止まったときに通知',
-  'Failure alerts and run history': '失敗の通知と実行履歴',
-  'Why each run failed': '各実行の失敗理由',
+  'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
   'What is sent?': '送信される内容',
   'Monitor this server from Dagu Console. Free for one server.':
     'Dagu Console でこのサーバーを監視します。1 台のサーバーまで無料です。',
-  'Needs a plan or trial': '有料プランまたはトライアルが必要',
-  'No card needed': 'カード不要',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'ワークスペースのオーナーと管理者にアラートのメールが届きます。',
   'Health, run status, and error messages':

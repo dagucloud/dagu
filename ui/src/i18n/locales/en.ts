@@ -2851,19 +2851,13 @@ export const baseEnglish = {
     'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.',
-  Recommended: 'Recommended',
   Health: 'Health',
   'Run status': 'Run status',
   'Error messages': 'Error messages',
-  'Alerts when the server stops reporting':
-    'Alerts when the server stops reporting',
-  'Failure alerts and run history': 'Failure alerts and run history',
-  'Why each run failed': 'Why each run failed',
+  'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
   'What is sent?': 'What is sent?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Monitor this server from Dagu Console. Free for one server.',
-  'Needs a plan or trial': 'Needs a plan or trial',
-  'No card needed': 'No card needed',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     "Dagu Console emails alerts to the workspace's owners and admins.",
   'Health, run status, and error messages':

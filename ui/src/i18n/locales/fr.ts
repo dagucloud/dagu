@@ -2930,20 +2930,13 @@ export const baseFrench = {
     'Chaque rapport contient aussi ce qui identifie et authentifie ce serveur, comme lors de la vérification de sa licence\u00a0: la version du protocole, l’ID de licence, l’ID du serveur et le secret de heartbeat, ainsi que le choix sous lequel il a été envoyé. Avec le statut des exécutions, il contient aussi le curseur de l’émetteur et, si des événements ont été perdus, l’heure à partir de laquelle ils l’ont été. Désactiver les rapports envoie un dernier rapport qui ne contient que ce qui identifie et authentifie ce serveur et le choix «\u00a0Désactivé\u00a0», pour que Dagu Console affiche la supervision comme désactivée.',
   'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
     'Jamais envoyés\u00a0: journaux complets, sorties, paramètres, environnement, commandes des étapes, YAML des DAG, expressions de planification et valeurs des secrets des workflows.',
-  Recommended: 'Recommandé',
   Health: 'État de santé',
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
-  'Alerts when the server stops reporting':
-    'Alertes quand le serveur cesse d’envoyer ses rapports',
-  'Failure alerts and run history':
-    'Alertes d’échec et historique des exécutions',
-  'Why each run failed': 'Pourquoi chaque exécution a échoué',
+  'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
   'What is sent?': 'Qu’est-ce qui est envoyé\u00a0?',
   'Monitor this server from Dagu Console. Free for one server.':
     'Supervisez ce serveur depuis Dagu Console. Gratuit pour un serveur.',
-  'Needs a plan or trial': 'Nécessite une offre payante ou un essai',
-  'No card needed': 'Aucune carte bancaire requise',
   "Dagu Console emails alerts to the workspace's owners and admins.":
     'Dagu Console envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Health, run status, and error messages':

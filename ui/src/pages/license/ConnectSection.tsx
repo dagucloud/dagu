@@ -51,14 +51,13 @@ function Countdown({ expiresAt }: { expiresAt?: string }) {
  * for free, reporting from the moment it connects at the level chosen here,
  * or at the level the configuration sets, optionally to let MCP clients use
  * it through Dagu Cloud at a chosen level, which needs a plan or a trial, and
- * optionally to start the trial of paid features in the same approval.
+ * to start the trial of paid features in the same approval unless declined.
  */
 export function ConnectSection({
   connect,
   monitoring,
   remoteAccess,
   disabled,
-  trialRequested = false,
   mcpRequested = false,
 }: {
   connect: ReturnType<typeof useLicenseConnect>;
@@ -67,8 +66,6 @@ export function ConnectSection({
   /** How far MCP calls may go; unknown while loading or unavailable. */
   remoteAccess?: LicenseRemoteAccess;
   disabled: boolean;
-  /** Whether the trial starts out chosen, as when a page asked for it. */
-  trialRequested?: boolean;
   /**
    * Whether MCP clients, and the trial they need, start out chosen, as when a
    * page asked for remote access.
@@ -88,16 +85,13 @@ export function ConnectSection({
     cancel,
   } = connect;
   const [report, setReport] = useState<ReportingLevel>(
-    LicenseMonitoringLevel.runs
+    LicenseMonitoringLevel.errors
   );
-  const [trial, setTrial] = useState(trialRequested || mcpRequested);
+  const [trial, setTrial] = useState(true);
   const [mcp, setMCP] = useState(mcpRequested);
   const [mcpLevel, setMCPLevel] = useState<OnLevel>(
     DEFAULT_REMOTE_ACCESS_LEVEL
   );
-  useEffect(() => {
-    if (trialRequested) setTrial(true);
-  }, [trialRequested]);
   useEffect(() => {
     if (!mcpRequested) return;
     setMCP(true);
@@ -188,9 +182,8 @@ export function ConnectSection({
           </div>
         ) : (
           <div className="space-y-2">
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex items-center gap-2 text-sm">
               <Checkbox
-                className="mt-0.5"
                 checked={mcp}
                 disabled={disabled || starting}
                 onCheckedChange={(checked) => {
@@ -198,12 +191,7 @@ export function ConnectSection({
                   if (checked === true) setTrial(true);
                 }}
               />
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span>{ts('Use this server from MCP clients')}</span>
-                <span className="text-xs text-muted-foreground">
-                  {ts('Needs a plan or trial')}
-                </span>
-              </span>
+              {ts('Use this server from MCP clients')}
             </label>
             {mcp && (
               <RemoteAccessChoices
@@ -215,19 +203,13 @@ export function ConnectSection({
             )}
           </div>
         )}
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm">
           <Checkbox
-            className="mt-0.5"
             checked={trial}
             disabled={disabled || starting}
             onCheckedChange={(checked) => setTrial(checked === true)}
           />
-          <span className="flex flex-wrap items-baseline gap-x-2">
-            <span>{ts('Also try paid features free for 14 days')}</span>
-            <span className="text-xs text-muted-foreground">
-              {ts('No card needed')}
-            </span>
-          </span>
+          {ts('Also try paid features free for 14 days')}
         </label>
         {mcp && !trial && (
           <p className="text-xs text-warning">
