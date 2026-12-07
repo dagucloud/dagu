@@ -529,7 +529,7 @@ func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
 	for _, id := range readLine() {
 		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
 	}
-	require.NoError(t, f.col.Collection.CompareAndDelete(ctx, index))
+	require.NoError(t, f.col.CompareAndDelete(ctx, index))
 	readLine()
 	for _, id := range readLine() {
 		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
