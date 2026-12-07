@@ -1487,7 +1487,7 @@ func (s *Scheduler) Stop(ctx context.Context) {
 		s.units.stop()
 
 		var wg sync.WaitGroup
-		wg.Add(3)
+		wg.Add(4)
 
 		var startupCancel context.CancelFunc
 		var zd *ZombieDetector
@@ -1518,10 +1518,13 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// Stop the producer (entryReader) synchronously BEFORE the consumer (planner).
-		// This ensures er.quit is closed before drainEvents exits, so any in-flight
-		// sendEvent unblocks via the select on er.quit.
-		s.entryReader.Stop()
+		// The entry reader's Stop returns only after the file I/O under way,
+		// so the lock is released without waiting for it. The Stop also ends
+		// any event send that the stopped planner no longer drains.
+		go func() {
+			defer wg.Done()
+			s.entryReader.Stop()
+		}()
 
 		if zd != nil {
 			zd.Stop(ctx)
