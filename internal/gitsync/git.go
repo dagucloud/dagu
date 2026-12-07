@@ -54,6 +54,10 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 	}
 }
 
+// tokenAuthUser is the user name sent with a token. For GitHub, it can be
+// anything.
+const tokenAuthUser = "git"
+
 // getAuth returns the appropriate authentication method based on config.
 func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 	switch c.cfg.Auth.Type {
@@ -62,7 +66,7 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 			return nil, &ValidationError{Field: "auth.token", Message: "token is required for token auth"}
 		}
 		return &http.BasicAuth{
-			Username: "git", // For GitHub, username can be anything
+			Username: tokenAuthUser,
 			Password: c.cfg.Auth.Token,
 		}, nil
 
@@ -1022,5 +1026,5 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: redactURLCredentials(err, c.cfg.Repository)}
+	return &NetworkError{Operation: operation, Cause: redactCredentials(err, c.cfg)}
 }

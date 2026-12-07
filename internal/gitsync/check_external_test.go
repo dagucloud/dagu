@@ -4,8 +4,10 @@
 package gitsync_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,5 +208,36 @@ func TestPullErrorHidesURLCredentials(t *testing.T) {
 		require.NotNil(t, status.LastError, repo)
 		assert.NotContains(t, *status.LastError, "cret", repo)
 		assert.NotContains(t, *status.LastError, "s3", repo)
+	}
+}
+
+// A server's error response, which a failed pull repeats, may repeat the
+// token the pull sent, raw or as HTTP basic credentials. Neither the pull
+// error nor the sync status shows it; the rest of the response stays.
+func TestPullErrorHidesEchoedToken(t *testing.T) {
+	t.Parallel()
+	const token = "s3cret-token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprintf(w, "token %s is refused; Authorization: %s", token, r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(server.Close)
+	root := t.TempDir()
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled: true, Repository: server.URL + "/acme/dags.git", Branch: "main",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token},
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"))
+
+	_, err := svc.Pull(t.Context())
+	require.Error(t, err)
+	status, statusErr := svc.GetStatus(t.Context())
+	require.NoError(t, statusErr)
+	require.NotNil(t, status.LastError)
+	basic := base64.StdEncoding.EncodeToString([]byte("git:" + token))
+	for _, text := range []string{err.Error(), *status.LastError} {
+		assert.Contains(t, text, "token REDACTED is refused; Authorization: Basic REDACTED")
+		assert.NotContains(t, text, token)
+		assert.NotContains(t, text, basic)
 	}
 }

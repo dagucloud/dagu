@@ -4,6 +4,7 @@
 package gitsync
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"path"
@@ -185,11 +186,10 @@ func (e *redactedError) Error() string { return e.msg }
 
 func (e *redactedError) Unwrap() error { return e.err }
 
-// redactURLCredentials returns err with the credentials that repo, the
-// repository URL, carries left out of its message, as redactCredentialText
-// leaves them out.
-func redactURLCredentials(err error, repo string) error {
-	msg := redactCredentialText(err.Error(), repo)
+// redactCredentials returns err with the credentials of cfg left out of
+// its message, as redactCredentialText leaves them out.
+func redactCredentials(err error, cfg *Config) error {
+	msg := redactCredentialText(err.Error(), cfg)
 	if msg == err.Error() {
 		return err
 	}
@@ -205,16 +205,21 @@ var urlUserinfo = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*)://([^\s"'<>]*)
 // parse, which may repeat parts of its user information.
 var urlParseError = regexp.MustCompile(`parse "([^"]*@[^"]*)"`)
 
-// redactCredentialText returns text without the credentials that repo, the
-// repository URL, carries: the password, or the user name of an HTTP or
+// redactCredentialText returns text without the credentials of cfg. Those
+// its repository URL carries: the password, or the user name of an HTTP or
 // HTTPS URL without one, which may be a token, in each form a URL may
-// spell it. When repo, or a URL the text names, does not parse and may
-// carry credentials, the text only says so, since a parse error repeats
-// parts of them. The text also leaves out such credentials of any other
-// URL in it, as a saved error may name a repository URL that has since
-// changed.
-func redactCredentialText(text, repo string) string {
-	text = redactRepoCredentials(text, repo)
+// spell it. Its token, also as the HTTP basic credentials it is sent as,
+// which a server's error response may repeat. When the repository URL, or
+// a URL the text names, does not parse and may carry credentials, the text
+// only says so, since a parse error repeats parts of them. The text also
+// leaves out such credentials of any other URL in it, as a saved error may
+// name a repository URL that has since changed.
+func redactCredentialText(text string, cfg *Config) string {
+	text = redactRepoCredentials(text, cfg.Repository)
+	if token := cfg.Auth.Token; token != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte(tokenAuthUser + ":" + token))
+		text = strings.ReplaceAll(strings.ReplaceAll(text, basic, "REDACTED"), token, "REDACTED")
+	}
 	if m := urlParseError.FindStringSubmatch(text); m != nil {
 		return "the repository URL is not a valid Git URL: " + DisplayURL(m[1])
 	}

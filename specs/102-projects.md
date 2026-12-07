@@ -1625,7 +1625,8 @@ The error names the conflict and how to fix it.
 - A sync status and error never show the credentials that the repository
   URL carries; a URL that does not parse is named without all that may be
   them. A last error saved with a repository URL that has since changed
-  shows no credentials of that URL either.
+  shows no credentials of that URL either. Neither shows the token, also
+  where the server's error response repeats it.
 - A pull or push of a project whose git sync is off answers `503`, and the
   error says that an admin turns it on in the project's settings.
 
