@@ -2465,7 +2465,8 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 
 // An error a coordinator answers with, other than Unavailable, is not an
 // unavailable coordinator, and it stands when another coordinator, tried
-// before or after it, does not answer.
+// before or after it, does not answer. Members are tried in random order, so
+// the lookup repeats until both orders are almost surely covered.
 func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 	t.Parallel()
 
@@ -2504,9 +2505,11 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 			}}
 			client := coordinator.New(monitor, coordinator.DefaultConfig())
 
-			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
-			require.ErrorContains(t, err, "failed to read status")
-			assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+			for range 16 {
+				_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+				require.ErrorContains(t, err, "failed to read status")
+				require.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+			}
 		})
 	}
 }
@@ -2536,6 +2539,7 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 	tests := []struct {
 		name    string
 		members []serviceregistry.HostInfo
+		scope   dispatch.ProjectScope
 	}{
 		{
 			name:    "refused connection",
@@ -2548,6 +2552,7 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 		{
 			name:    "project stores not open",
 			members: []serviceregistry.HostInfo{{Host: openingHost, Port: openingPort, Status: serviceregistry.ServiceStatusActive}},
+			scope:   dispatch.ProjectScope{ID: "p1"},
 		},
 		{
 			name: "no coordinator registered",
@@ -2557,8 +2562,11 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			client := coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig())
-			_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+			client := coordinator.InProject(coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig()), tt.scope)
+			ctx := guardedContext(t)
+			_, err := client.GetDAGRunStatus(ctx, "test-dag", "run-123", nil)
+			// The guard's deadline would also read as unavailable.
+			require.NoError(t, ctx.Err(), "the lookup must end before the hang guard")
 			require.ErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
 		})
 	}
