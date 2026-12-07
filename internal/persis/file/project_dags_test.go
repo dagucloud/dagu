@@ -231,6 +231,25 @@ func TestProjectStoresMigratedBaseConfig(t *testing.T) {
 	}
 }
 
+// A project made from a v2 workspace whose name broke v2's workspace name
+// rules, as default does, reads paths.base_config alone, as v2 did.
+func TestProjectStoresMigratedReservedName(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	legacy, err := projectregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
+		project.CreateInput{Name: "legacy", MigratedFrom: "default"})
+	require.NoError(t, err)
+	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), legacy, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "cleanup.yaml"))
+
+	dag, err := stores.DAGRepository.GetMetadata(ctx, "cleanup")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"FROM_DEFAULT=yes"}, dag.Env)
+}
+
 // Where the file system ignores case, a project's base config is no DAG by
 // any spelling of its name or path.
 func TestProjectStoresBaseConfigIgnoresCase(t *testing.T) {

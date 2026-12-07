@@ -363,13 +363,16 @@ func (s *ProjectStores) BaseConfigFallback() []string {
 
 // migratedBaseConfig returns the base config files that v2 applied to the
 // DAGs of the workspace called name: paths.base_config, then the
-// workspace's own.
+// workspace's own, which a name that breaks v2's workspace name rules,
+// such as default, never had.
 func migratedBaseConfig(cfg *config.Config, name string) []string {
 	var files []string
-	if cfg.Paths.BaseConfig != "" {
-		files = append(files, cfg.Paths.BaseConfig)
+	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name)} {
+		if file != "" {
+			files = append(files, file)
+		}
 	}
-	return append(files, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name))
+	return files
 }
 
 // OpenDAGRepository opens another repository of the project's DAG files,
