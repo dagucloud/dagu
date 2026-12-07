@@ -54,7 +54,11 @@ func TestParseMessage(t *testing.T) {
 		{"task continuation", func() *a2a.Message { m := msg(data(map[string]any{})); m.TaskID = "t"; return m }(), "", "", a2a.ErrUnsupportedOperation},
 		{"missing messageId", func() *a2a.Message { m := msg(data(map[string]any{})); m.ID = ""; return m }(), "", "", a2a.ErrInvalidParams},
 		{"agent role", func() *a2a.Message { m := msg(data(map[string]any{})); m.Role = a2a.MessageRoleAgent; return m }(), "", "", a2a.ErrInvalidParams},
-		{"long contextId", func() *a2a.Message { m := msg(data(map[string]any{})); m.ContextID = strings.Repeat("c", 300); return m }(), "", "", a2a.ErrInvalidParams},
+		{"long contextId", func() *a2a.Message {
+			m := msg(data(map[string]any{}))
+			m.ContextID = strings.Repeat("c", 300)
+			return m
+		}(), "", "", a2a.ErrInvalidParams},
 		{"referenceTaskIds ignored", func() *a2a.Message {
 			m := msg(data(map[string]any{"a": 1}))
 			m.ReferenceTasks = []a2a.TaskID{"other"}

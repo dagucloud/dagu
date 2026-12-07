@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
@@ -31,6 +32,10 @@ func (a *API) A2ABackend() a2ainbound.Backend {
 type a2aBackend struct {
 	api *API
 }
+
+// a2aAdmissionWait bounds how long a replay waits for the request that is
+// still admitting the same message.
+const a2aAdmissionWait = 5 * time.Second
 
 func triggerSubject(s a2ainbound.Subject) *ir.TriggerSubject {
 	return &ir.TriggerSubject{Type: s.Type, ID: s.ID}
@@ -56,9 +61,11 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 		return err
 	}
 	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
-	if _, err := a.dagRunRepository.FindAttempt(ctx, ref); err == nil {
+	_, err = a.dagRunRepository.FindAttempt(ctx, ref)
+	switch {
+	case err == nil, errors.Is(err, dagrun.ErrNoStatusData):
 		return b.replay(ctx, dag, ref, adm)
-	} else if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+	case !errors.Is(err, dagrun.ErrDAGRunIDNotFound):
 		return err
 	}
 	if entry.Retired {
@@ -115,7 +122,7 @@ func invalidParams(err error) error {
 // message, other params reuse the messageId.
 func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, adm a2ainbound.Admission) error {
 	a := b.api
-	status, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	status, err := b.admittedStatus(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -133,6 +140,26 @@ func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, a
 		return a2ainbound.ErrParamsConflict
 	}
 	return nil
+}
+
+// admittedStatus reads the status of a run another request is still admitting:
+// its attempt exists a moment before its queued status does.
+func (b a2aBackend) admittedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	timeout := time.NewTimer(a2aAdmissionWait)
+	defer timeout.Stop()
+	for {
+		status, err := b.api.dagRunMgr.GetSavedStatus(ctx, ref)
+		if !errors.Is(err, dagrun.ErrNoStatusData) {
+			return status, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timeout.C:
+			return nil, err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, access a2ainbound.Access) (*a2ainbound.Run, error) {
