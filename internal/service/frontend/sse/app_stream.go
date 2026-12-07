@@ -554,8 +554,16 @@ type wikiDirectoryWatcher struct {
 
 func (w *wikiDirectoryWatcher) Start(ctx context.Context) error {
 	ready, err := prepareWatchRoot(w.root, w.createRoot)
-	if err != nil || !ready {
+	if err != nil || w.root == "" {
 		return err
+	}
+	if !ready {
+		// The event watcher attaches a missing root once it appears.
+		eventWatcher := newRecursiveDirectoryWatcher(w.mux, w.root, false, w.onEvent, w.onReset)
+		eventWatcher.newFileWatcher = filenotify.NewEventWatcher
+		eventWatcher.skipDirName = wikiPageAttachmentsDirName
+		w.active = eventWatcher
+		return eventWatcher.Start(ctx)
 	}
 
 	eventWatcher := newRecursiveDirectoryWatcher(w.mux, w.root, false, w.onEvent, w.onReset)

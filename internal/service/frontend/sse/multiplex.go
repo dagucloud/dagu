@@ -571,13 +571,9 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 
 	supportedAdds, mutationErrors := m.classifyAddedTopics(ctx, addedParsed, scopeErr)
 
-	resolvedAdds, createdTopics, err := m.resolveTopicsForMutation(session.scope.key, supportedAdds)
+	_, createdTopics, err := m.resolveTopicsForMutation(session.scope.key, supportedAdds)
 	if err != nil {
 		return mutationResult{}, err
-	}
-	resolvedByKey := make(map[string]*multiplexTopic, len(supportedAdds))
-	for idx, parsed := range supportedAdds {
-		resolvedByKey[parsed.Key] = resolvedAdds[idx]
 	}
 
 	session.mutationMu.Lock()
@@ -621,7 +617,7 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 	addedTopics := make([]*multiplexTopic, 0, len(addsToApply))
 	addedTopicKeys := make(map[string]struct{}, len(addsToApply))
 	for _, parsed := range addsToApply {
-		topic, err := m.attachTopicToSession(session, session.scope.key, parsed, resolvedByKey[parsed.Key])
+		topic, err := m.attachTopicToSession(session, session.scope.key, parsed)
 		if err != nil {
 			m.cleanupResolvedTopics(createdTopics, addedTopicKeys)
 			return mutationResult{}, err
@@ -722,38 +718,30 @@ func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []Par
 	return supportedAdds, mutationErrors
 }
 
-func (m *Multiplexer) attachTopicToSession(session *streamSession, scope string, parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
-	for range 3 {
-		topic, err := m.ensureAttachableTopic(scope, parsed, candidate)
-		if err != nil {
-			return nil, err
-		}
-		if topic == nil {
-			return nil, nil
-		}
-
-		if !session.addTopic(topic) {
-			return nil, nil
-		}
-		if topic.addSession(session) {
-			return topic, nil
-		}
-
-		session.removeTopic(topic.key)
-		candidate = nil
-	}
-
-	return nil, fmt.Errorf("topic %q could not be attached", parsed.Key)
-}
-
-func (m *Multiplexer) ensureAttachableTopic(scope string, parsed ParsedTopic, candidate *multiplexTopic) (*multiplexTopic, error) {
-	if candidate != nil && !candidate.isRetiring() {
-		return candidate, nil
-	}
-
-	topic, _, err := m.getOrCreateTopicForMutation(scope, parsed)
+// attachTopicToSession subscribes session to the topic of parsed that a
+// stream of scope reaches. The topic is found or made and joined under mu,
+// under which a topic also retires, so a subscription never joins a topic
+// that is retiring.
+func (m *Multiplexer) attachTopicToSession(session *streamSession, scope string, parsed ParsedTopic) (*multiplexTopic, error) {
+	scope = topicScope(scope, parsed.Type)
+	m.mu.Lock()
+	topic, created, err := m.getOrCreateTopicLocked(scope, parsed)
 	if err != nil {
+		m.mu.Unlock()
 		return nil, err
+	}
+	added := session.addTopic(topic)
+	joined := added && topic.addSession(session)
+	m.mu.Unlock()
+	if created {
+		m.syncScope(scope)
+	}
+	if !joined {
+		if added {
+			session.removeTopic(topic.key)
+		}
+		m.retireTopicIfUnused(topic)
+		return nil, nil
 	}
 	return topic, nil
 }
@@ -826,7 +814,11 @@ func (m *Multiplexer) getOrCreateTopicForMutation(scope string, parsed ParsedTop
 func (m *Multiplexer) getOrCreateTopic(scope string, parsed ParsedTopic) (*multiplexTopic, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.getOrCreateTopicLocked(scope, parsed)
+}
 
+// getOrCreateTopicLocked is getOrCreateTopic for a caller that holds mu.
+func (m *Multiplexer) getOrCreateTopicLocked(scope string, parsed ParsedTopic) (*multiplexTopic, bool, error) {
 	id := topicID(scope, parsed.Key)
 	if topic := m.topics[id]; topic != nil {
 		if !topic.isRetiring() {
@@ -913,6 +905,16 @@ func (m *Multiplexer) stopScopes() {
 // endScope closes every topic of scope. Each subscriber gets a topic error
 // that carries err.
 func (m *Multiplexer) endScope(scope string, err error) {
+	// A subscription whose request resolved the project before it closed
+	// may join a topic of the scope while the topics end, so the scope is
+	// read again until a pass ends nothing.
+	for m.endScopeTopics(scope, err) {
+	}
+}
+
+// endScopeTopics ends the topics of scope that exist now, and reports
+// whether it ended any subscription or topic.
+func (m *Multiplexer) endScopeTopics(scope string, err error) bool {
 	m.mu.RLock()
 	var topics []*multiplexTopic
 	for _, topic := range m.topics {
@@ -921,6 +923,7 @@ func (m *Multiplexer) endScope(scope string, err error) {
 		}
 	}
 	m.mu.RUnlock()
+	ended := false
 	for _, topic := range topics {
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   topic.key,
@@ -935,11 +938,16 @@ func (m *Multiplexer) endScope(scope string, err error) {
 			if session.topicFor(topic.key) == topic {
 				m.unsubscribeTopic(session, topic.key)
 				session.enqueueTopicError(data)
+				ended = true
 			}
 			session.mutationMu.Unlock()
 		}
 		m.retireTopicIfUnused(topic)
+		m.mu.RLock()
+		ended = ended || m.topics[topic.id] != topic
+		m.mu.RUnlock()
 	}
+	return ended
 }
 
 func (m *Multiplexer) refreshModeFor(topicType TopicType) TopicRefreshMode {

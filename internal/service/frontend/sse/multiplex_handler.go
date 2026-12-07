@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 )
 
@@ -208,6 +209,10 @@ func (h *MultiplexHandler) checkMutationProject(query url.Values, session *strea
 			continue
 		}
 		stream := session.scope.query[param]
+		if param == "project" {
+			// No project names the default one.
+			values, stream = namedProject(values), namedProject(stream)
+		}
 		if !slices.EqualFunc(values, stream, strings.EqualFold) {
 			return fmt.Errorf("the stream of this session serves %s; open a stream with %s=%s to watch topics there",
 				describeProject(session.scope.query), param, strings.Join(values, ","))
@@ -216,11 +221,20 @@ func (h *MultiplexHandler) checkMutationProject(query url.Values, session *strea
 	return nil
 }
 
+// namedProject returns the project values of a query, with the default
+// project's name for none.
+func namedProject(values []string) []string {
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return []string{project.DefaultName}
+	}
+	return values
+}
+
 // describeProject names the project that the stream parameters query name.
 func describeProject(query url.Values) string {
 	name := query.Get("project")
 	if name == "" {
-		name = "default"
+		name = project.DefaultName
 	}
 	desc := fmt.Sprintf("project %q", name)
 	if library := query.Get("library"); library != "" {

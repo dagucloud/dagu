@@ -152,17 +152,16 @@ func StartDAGRunEventInvalidation(
 	if scope != "" {
 		wakes = runWakes{mux: mux, scope: scope, serviceWakes: newWakeLimiter(serviceWakeWindow)}
 	}
+	// The cursor starts before this returns, so an event recorded after a
+	// topic that the start serves read its first snapshot still wakes it.
+	cursor, headErr := service.NotificationHeadCursor(ctx)
+	bootstrapped := headErr == nil
 	go func() {
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		if scope != "" {
 			defer wakes.serviceWakes.stop()
 		}
-
-		var (
-			cursor       eventstore.DAGRunCursor
-			bootstrapped bool
-		)
 
 		for {
 			if !bootstrapped {
