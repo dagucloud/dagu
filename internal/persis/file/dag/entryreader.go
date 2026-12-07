@@ -594,13 +594,15 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
 	er.closeOnce.Do(func() {
-		close(er.quit)
 		switch {
 		case er.stopStart != nil:
 			er.stopStart()
 		case er.watcher != nil:
 			_ = er.watcher.Close()
 		}
+		// Closed after the cancel, so work that sees quit closed also sees
+		// its context end.
+		close(er.quit)
 	})
 	er.lock.Unlock()
 	// Start takes the lock while it refreshes, so Stop waits for it unlocked.
@@ -788,6 +790,10 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 	for dir := range er.watchedDirs {
 		if _, exists := next[dir]; exists {
 			continue
+		}
+		// The next refresh removes the watches a canceled one left.
+		if ctx.Err() != nil {
+			return
 		}
 		_ = er.watcher.Remove(dir)
 		delete(er.watchedDirs, dir)

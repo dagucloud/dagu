@@ -1808,45 +1808,56 @@ func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 }
 
 // A refresh that Stop cancels during a watch Add, as on a stalled file
-// system, adds no other watch and loads no DAG.
+// system, changes no other watch and loads no DAG. The refresh adds the
+// watches of a and b, in that order, and then removes the one of gone.
 func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "a"), 0o750))
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "b"), 0o750))
-	store := &holdingMetadataStore{
-		Store:   NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)),
-		loading: make(chan struct{}, 1),
-	}
-	watcher := newAddHoldingWatcher()
-	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
-		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
-	require.NoError(t, er.Init(t.Context()))
-	writeDAGFile(t, dir, "extract.yaml", "extract")
-	watcher.hold.Store(true)
-	go er.Start(t.Context())
+	for _, tc := range []struct{ name, held string }{
+		{name: "BeforeAnotherAdd", held: "a"},
+		{name: "BeforeARemove", held: "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, sub := range []string{"a", "b", "gone"} {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, sub), 0o750))
+			}
+			store := &holdingMetadataStore{
+				Store:   NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)),
+				loading: make(chan struct{}, 1),
+			}
+			watcher := newAddHoldingWatcher()
+			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
+				WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+			require.NoError(t, er.Init(t.Context()))
+			require.NoError(t, os.Remove(filepath.Join(dir, "gone")))
+			writeDAGFile(t, dir, "extract.yaml", "extract")
+			watcher.holdPath = filepath.Join(er.targetDir, tc.held)
+			go er.Start(t.Context())
 
-	// After an overflow, the refresh adds every watch again.
-	watcher.errors <- fsnotify.ErrEventOverflow
-	select {
-	case <-watcher.adding:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the refresh added no watch")
+			// After an overflow, the refresh adds every watch again.
+			watcher.errors <- fsnotify.ErrEventOverflow
+			select {
+			case <-watcher.adding:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the refresh did not reach the held watch")
+			}
+			// The Add ends only once Stop has begun.
+			go func() { <-er.quit; close(watcher.release) }()
+			er.Stop()
+			assert.Zero(t, watcher.after.Load(), "a watch was changed after Stop")
+			assert.Zero(t, store.held.Load(), "a DAG was loaded after Stop")
+		})
 	}
-	// The Add ends only once Stop has begun.
-	go func() { <-er.quit; close(watcher.release) }()
-	er.Stop()
-	assert.Equal(t, int32(1), watcher.held.Load(), "a watch was added after Stop")
-	assert.Zero(t, store.held.Load(), "a DAG was loaded after Stop")
 }
 
-// addHoldingWatcher, once hold is set, holds each Add until release
-// closes, and counts the Adds it held.
+// addHoldingWatcher holds the Add of holdPath until release closes, and
+// counts the Adds and Removes that begin after it.
 type addHoldingWatcher struct {
 	silentWatcher
-	hold    atomic.Bool
-	held    atomic.Int32
-	adding  chan struct{}
-	release chan struct{}
+	holdPath string
+	adding   chan struct{}
+	release  chan struct{}
+	released atomic.Bool
+	after    atomic.Int32
 }
 
 func newAddHoldingWatcher() *addHoldingWatcher {
@@ -1857,16 +1868,25 @@ func newAddHoldingWatcher() *addHoldingWatcher {
 	}
 }
 
-func (w *addHoldingWatcher) Add(string) error {
-	if !w.hold.Load() {
-		return nil
+func (w *addHoldingWatcher) Add(name string) error {
+	if w.released.Load() {
+		w.after.Add(1)
 	}
-	w.held.Add(1)
-	select {
-	case w.adding <- struct{}{}:
-	default:
+	if name == w.holdPath {
+		select {
+		case w.adding <- struct{}{}:
+		default:
+		}
+		<-w.release
+		w.released.Store(true)
 	}
-	<-w.release
+	return nil
+}
+
+func (w *addHoldingWatcher) Remove(string) error {
+	if w.released.Load() {
+		w.after.Add(1)
+	}
 	return nil
 }
 
