@@ -346,9 +346,11 @@ func wakesInPlaceProjects(eventType sse.AppEventType) bool {
 	switch eventType {
 	case sse.AppEventTypeDAGChanged, sse.AppEventTypeWiki, sse.AppEventTypeReset:
 		return true
-	default:
+	case sse.AppEventTypeQueue, sse.AppEventTypeScheduler:
+		// Queue and scheduler state are each project's own.
 		return false
 	}
+	return false
 }
 
 // inPlaceScopes returns the scopes of the watched projects that a migration
