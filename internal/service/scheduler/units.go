@@ -324,10 +324,9 @@ func (u *projectUnits) wanted(id string) (project.Project, bool) {
 	return project.Project{}, false
 }
 
-// start reads the project registry again, then runs the units on wg until
-// ctx ends or stop is called. It returns the error of the read, and does
-// nothing on a nil u.
-func (u *projectUnits) start(ctx context.Context, wg *sync.WaitGroup) error {
+// refresh reads the project registry again, once the scheduler is listed
+// in the service registry and before start. It does nothing on a nil u.
+func (u *projectUnits) refresh(ctx context.Context) error {
 	if u == nil {
 		return nil
 	}
@@ -335,19 +334,24 @@ func (u *projectUnits) start(ctx context.Context, wg *sync.WaitGroup) error {
 	// in the service registry, so a delete that read the service registry
 	// meanwhile did not wait for it. Reading the registry again now keeps
 	// the units off a project marked deleting since.
-	if err := u.stores.Refresh(ctx); err != nil {
-		return err
+	return u.stores.Refresh(ctx)
+}
+
+// start runs the units on wg until ctx ends or stop is called. It does
+// nothing on a nil u.
+func (u *projectUnits) start(ctx context.Context, wg *sync.WaitGroup) {
+	if u == nil {
+		return
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	select {
 	case <-u.quit:
-		return nil
+		return
 	default:
 	}
 	u.started = true
 	wg.Go(func() { u.run(ctx) })
-	return nil
 }
 
 // stop stops every unit and waits until they have stopped. It does nothing

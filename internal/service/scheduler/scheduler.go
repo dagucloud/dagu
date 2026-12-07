@@ -738,20 +738,6 @@ func (s *Scheduler) releaseDirLock(ctx context.Context, msg string) {
 	}
 }
 
-// stopEntryReader stops the entry reader in the background and returns a
-// channel closed once it has stopped. The reader's Stop waits for its file
-// I/O under way, which a stalled DAG directory can hold up, so the lock
-// release does not wait for it. It also ends any event send that the
-// stopped planner no longer drains.
-func (s *Scheduler) stopEntryReader() <-chan struct{} {
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		s.entryReader.Stop()
-	}()
-	return stopped
-}
-
 func (s *Scheduler) beginStartup(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 	startupCtx, cancel := context.WithCancel(ctx)
 	if !s.registerStartupCancel(cancel) {
@@ -772,9 +758,8 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 	if state.queueProcessorStarted {
 		s.queueProcessor.Stop()
 	}
-	var readerStopped <-chan struct{}
 	if state.entryReaderInitialized {
-		readerStopped = s.stopEntryReader()
+		s.entryReader.Stop()
 	}
 	if state.plannerStarted {
 		s.planner.Stop(cleanupCtx)
@@ -788,11 +773,6 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 	}
 	if state.lockAcquired {
 		s.releaseDirLock(cleanupCtx, "Failed to release scheduler lock during startup cleanup")
-	}
-	// A failed Start, like one ended by Stop, returns once the reader has
-	// stopped.
-	if readerStopped != nil {
-		<-readerStopped
 	}
 }
 
@@ -983,12 +963,15 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
+	// The read can fail the startup, so it comes before startUnit starts
+	// the background loops.
+	if err := s.units.refresh(ctx); err != nil {
+		return fmt.Errorf("start the project units: %w", err)
+	}
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		return err
 	}
-	if err := s.units.start(ctx, &wg); err != nil {
-		return fmt.Errorf("start the project units: %w", err)
-	}
+	s.units.start(ctx, &wg)
 	if s.units != nil {
 		s.serverQueues.start(ctx, s.units.ready)
 	}
@@ -1538,9 +1521,12 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// Start returns only after the reader's Start does, so Stop, which
-		// start-all calls before its shutdown timeout begins, does not wait.
-		s.stopEntryReader()
+		// The reader's Stop waits for its file I/O under way, which a stalled
+		// DAG directory can hold up. Start returns only after the reader's
+		// Start does, so neither the lock release nor Stop, which start-all
+		// calls before its shutdown timeout begins, waits for it. The Stop
+		// also ends any event send that the stopped planner no longer drains.
+		go s.entryReader.Stop()
 
 		if zd != nil {
 			zd.Stop(ctx)

@@ -597,7 +597,8 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 // startUnits starts the units, as the scheduler does once it is active.
 func (f *unitsFixture) startUnits(t *testing.T) {
 	t.Helper()
-	require.NoError(t, f.units.start(f.ctx, &f.wg))
+	require.NoError(t, f.units.refresh(f.ctx))
+	f.units.start(f.ctx, &f.wg)
 }
 
 func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
