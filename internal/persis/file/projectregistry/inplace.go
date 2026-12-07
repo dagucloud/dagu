@@ -41,9 +41,11 @@ type inPlaceRecords struct {
 	stamp   fileStamp
 	entries []entry
 	loaded  bool
-	// unsettled indexes, by pathKey, the unsettled-label records of the
-	// entries last read.
-	unsettled map[string]unsettledFile
+	// unsettled indexes the unsettled-label records of the entries last
+	// read by clean path, and unsettledFolded by that path in lower case,
+	// a record that does not load winning over a hidden one.
+	unsettled       map[string]unsettledFile
+	unsettledFolded map[string]unsettledFile
 }
 
 var _ project.InPlaceRecords = (*inPlaceRecords)(nil)
@@ -116,23 +118,19 @@ func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (strin
 	if _, err := rec.load(); err != nil {
 		return "", false, err
 	}
+	path = filepath.Clean(path)
 	rec.mu.Lock()
-	file, ok := rec.unsettled[pathKey(path)]
+	file, ok := rec.unsettled[path]
+	// Where file systems ignore case by default, another spelling of a
+	// recorded path may name the same file.
+	if !ok && ignoresCase() {
+		file, ok = rec.unsettledFolded[strings.ToLower(path)]
+	}
 	rec.mu.Unlock()
 	if !ok {
 		return "", false, nil
 	}
 	return file.label, file.hideOnly, nil
-}
-
-// pathKey returns the key under which a path names one file: the path
-// cleaned, and in lower case where the file systems ignore case.
-func pathKey(path string) string {
-	path = filepath.Clean(path)
-	if ignoresCase() {
-		return strings.ToLower(path)
-	}
-	return path
 }
 
 // live returns the files of the records of e that have not ended, and
@@ -184,9 +182,14 @@ func (rec *inPlaceRecords) load() ([]entry, error) {
 	}
 	rec.entries, rec.stamp, rec.loaded = entries, stamp, true
 	rec.unsettled = make(map[string]unsettledFile)
+	rec.unsettledFolded = make(map[string]unsettledFile)
 	if i := indexByName(entries, project.DefaultName); i >= 0 {
 		for _, file := range entries[i].unsettled {
-			rec.unsettled[pathKey(file.path)] = file
+			rec.unsettled[filepath.Clean(file.path)] = file
+			folded := strings.ToLower(filepath.Clean(file.path))
+			if other, ok := rec.unsettledFolded[folded]; !ok || other.hideOnly {
+				rec.unsettledFolded[folded] = file
+			}
 		}
 	}
 	return entries, nil

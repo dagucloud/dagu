@@ -185,18 +185,27 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	for _, file := range scan.Files {
 		listed[file.RelPath] = true
 	}
+	// The walk follows no link, so it starts where a linked DAG directory
+	// leads, and compares the other roots by where they lead.
+	resolve := func(dir string) string {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return real
+		}
+		return dir
+	}
+	walkRoot := resolve(root)
 	otherRoots := make(map[string]bool)
 	for _, dir := range []string{cfg.Paths.ProjectsDir, cfg.Paths.AltDAGsDir} {
 		if dir != "" {
-			otherRoots[planKey(dir)] = true
+			otherRoots[planKey(resolve(dir))] = true
 		}
 	}
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// An unreadable directory holds nothing a lookup reaches.
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
+		rel, err := filepath.Rel(walkRoot, path)
 		if err != nil {
 			return err
 		}

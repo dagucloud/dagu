@@ -118,6 +118,27 @@ func TestUnsettledRecords(t *testing.T) {
 	label, _, err = records.UnsettledLabel(ctx, typo)
 	require.NoError(t, err)
 	require.Empty(t, label, "a later record replaces the earlier one")
+
+	// Paths that differ only in case keep their own records, as on a file
+	// system that tells them apart. Another spelling of either, where file
+	// systems ignore case, finds the record that does not load.
+	upper, lower := filepath.Join(root, "dags", "Case.yaml"), filepath.Join(root, "dags", "case.yaml")
+	require.NoError(t, reg.RecordUnsettled(ctx,
+		map[string]string{upper: "workspace=blocked"}, map[string]string{lower: "workspace=hidden"}))
+	label, hideOnly, err = records.UnsettledLabel(ctx, upper)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=blocked", label)
+	require.False(t, hideOnly)
+	label, hideOnly, err = records.UnsettledLabel(ctx, lower)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=hidden", label)
+	require.True(t, hideOnly)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		label, hideOnly, err = records.UnsettledLabel(ctx, filepath.Join(root, "dags", "CASE.yaml"))
+		require.NoError(t, err)
+		require.Equal(t, "workspace=blocked", label)
+		require.False(t, hideOnly)
+	}
 }
 
 func TestRegisterMigrated(t *testing.T) {

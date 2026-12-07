@@ -6,10 +6,12 @@ package dag
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -114,10 +116,25 @@ func (scope *projectScope) refuseUnsettled(ctx context.Context, target string, o
 	}
 }
 
+// unsettledError reports a file that does not load until its workspace
+// label is settled. Callers treat it as a DAG they cannot find, as
+// persis.ErrDAGNotFound and os.ErrNotExist, but a reader that waits for a
+// missing file to appear tells it apart: the file exists and stays
+// refused.
+type unsettledError struct {
+	msg string
+}
+
+func (e *unsettledError) Error() string { return e.msg }
+
+func (e *unsettledError) Is(target error) bool {
+	return target == persis.ErrDAGNotFound || target == os.ErrNotExist
+}
+
 // unsettledLoadError is the error of a file that does not load until its
 // workspace label is settled.
 func unsettledLoadError(target, label string) error {
-	return &projectLookupError{msg: fmt.Sprintf(
+	return &unsettledError{msg: fmt.Sprintf(
 		"DAG %s does not load: migration could not place its workspace label %q in a project; "+
 			"remove the workspace label from the file's first document, or move the file into a project's DAG directory",
 		target, label)}
