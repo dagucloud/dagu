@@ -39,6 +39,15 @@ func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot) {
 	a.runChanges.record(changes)
 }
 
+// ForgetRunEvents tells the API that its DAG-run events are no longer read,
+// and that a later read starts after the events missed meanwhile. Until
+// DAGRunsChanged is told again, lists check each kept activity against the
+// latest run, and the change feed tells them to read every row again.
+func (a *API) ForgetRunEvents() {
+	a.activities.unfollow()
+	a.runChanges.forget()
+}
+
 // GetDAGRunChanges returns the change feed as the caller sees it. Only the
 // run events feed it: a server without them answers 501, and a list then
 // draws no activity, rather than read all of it again each minute.
@@ -74,9 +83,11 @@ func changedFile(change *eventstore.DAGRunStatusSnapshot) string {
 
 // runChanges keeps the DAG files whose root runs changed lately, the latest
 // change of each, oldest first. It holds every change after from, which is
-// zero before the first read of the run events. The run events are read from
-// a cursor, so a pause in their reads delays changes and loses none. A reset
-// of the app events does not touch it either: those events tell of files,
+// zero before the first read of the run events and after forget. The run
+// events are read from a cursor, so a pause in their reads delays changes
+// and loses none; a reader that stops and starts again at the latest event
+// loses the changes between, and forget drops the feed when it stops. A
+// reset of the app events does not touch it: those events tell of files,
 // not of runs.
 type runChanges struct {
 	mu      sync.Mutex
@@ -131,6 +142,14 @@ func (c *runChanges) record(changes []*eventstore.DAGRunStatusSnapshot) {
 		c.entries = append(c.entries, runChange{fileName: fileName, labels: labels[fileName], at: at})
 	}
 	c.trim(at)
+}
+
+// forget drops every change and restarts the feed with the next record.
+func (c *runChanges) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
+	c.from = time.Time{}
 }
 
 // trim drops the changes older than the retention or beyond the limit, oldest

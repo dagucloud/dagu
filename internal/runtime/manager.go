@@ -691,7 +691,7 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 	}
 
 	attempt, err := m.dagRunRepository.LatestAttempt(ctx, dag.Name, m.latestAttemptOptions)
-	if errors.Is(err, dagrun.ErrNoStatusData) {
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 		return ir.InitialStatus(dag), nil
 	}
 	if err != nil {

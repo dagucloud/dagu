@@ -2500,12 +2500,7 @@ func (a *API) findRunAttempt(ctx context.Context, name, dagRunID string) (dagrun
 	if dagRunID != "latest" {
 		return a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(name, dagRunID))
 	}
-	attempt, err := a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
-	// The latest lookup reports a DAG that has no run as ErrNoStatusData.
-	if errors.Is(err, dagrun.ErrNoStatusData) {
-		return nil, fmt.Errorf("%w: %w", dagrun.ErrDAGRunIDNotFound, err)
-	}
-	return attempt, err
+	return a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
 }
 
 // rootDAGRunDetails is a root run details response together with the attempt
@@ -3339,22 +3334,14 @@ func (a *API) resolveAttemptForDAGRun(
 	if dagRunID != "latest" {
 		attempt, err := a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dagName, dagRunID))
 		if err != nil {
-			return nil, "", &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, dagName),
-			}
+			return nil, "", dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunID, dagName)
 		}
 		return attempt, dagRunID, nil
 	}
 
 	attempt, err := a.dagRunRepository.LatestAttempt(ctx, dagName, persis.DAGRunLatestAttemptOptions{})
 	if err != nil {
-		return nil, "", &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("no dag-runs found for DAG %s", dagName),
-		}
+		return nil, "", dagRunLookupError(err, "no dag-runs found for DAG %s", dagName)
 	}
 	if attempt == nil {
 		return nil, "", &Error{
@@ -5158,9 +5145,6 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		status     *ir.DAGRunStatus
 		outputs    *ir.DAGRunOutputs
 		outputsErr error
-		// visibleErr is kept out of the closure's error so it isn't wrapped
-		// as not found below.
-		visibleErr error
 	}
 	read, err := withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint:    "/dag-runs/{name}/{dagRunId}/sub/{subDAGRunId}",
@@ -5174,8 +5158,8 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		}
 		// Check the child's visibility before reading its outputs, so a
 		// rejected read does no outputs I/O and logs nothing about the child.
-		if visibleErr := a.requireDAGRunStatusVisible(readCtx, dagStatus); visibleErr != nil {
-			return subRead{visibleErr: visibleErr}, nil
+		if err := a.requireDAGRunStatusVisible(readCtx, dagStatus); err != nil {
+			return subRead{}, err
 		}
 		if !withOutputs || !dagStatus.Status.IsTerminal() {
 			return subRead{status: dagStatus}, nil
@@ -5203,18 +5187,7 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		return subRead{status: dagStatus, outputs: outputs, outputsErr: outputsErr}, nil
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return DAGRunDetailsWithOutputs{}, err
-		}
-		return DAGRunDetailsWithOutputs{}, fmt.Errorf(
-			"sub dag-run ID %s not found for DAG %s: %w",
-			subDAGRunID,
-			name,
-			err,
-		)
-	}
-	if read.visibleErr != nil {
-		return DAGRunDetailsWithOutputs{}, read.visibleErr
+		return DAGRunDetailsWithOutputs{}, dagRunLookupError(err, "sub dag-run ID %s not found for DAG %s", subDAGRunID, name)
 	}
 
 	return DAGRunDetailsWithOutputs{

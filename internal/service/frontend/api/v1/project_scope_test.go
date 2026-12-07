@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,6 +407,51 @@ func TestProjectParam_QueuedResume(t *testing.T) {
 		api.ApproveStepRequest{}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	after := waitProjectRun(t, server, token, "payments", "gated", gated.DagRunId, queuedRun)
 	assert.NotNil(t, after.Nodes[0].ApprovedAt, "the approval is not saved")
+}
+
+// The run change feed lists the DAGs of the project that project names, to
+// a caller with access to it. A key with no access to the default project
+// once listed the default project's DAG names and change times.
+func TestProjectParam_RunChangesNeedProjectAccess(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/dags/cleanup/start", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	feed := func(token, path string) api.DAGRunChanges {
+		var changes api.DAGRunChanges
+		server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &changes)
+		return changes
+	}
+	changed := func(token, path string) []string {
+		var names []string
+		for _, change := range feed(token, path).Changes {
+			names = append(names, change.FileName)
+		}
+		return names
+	}
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(token, "/api/v1/dag-run-changes"), "cleanup")
+	}, 15*time.Second, 100*time.Millisecond)
+
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	resp := projectGet(t, server, viewer.Key, "/api/v1/dag-run-changes")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "default" not found`)
+
+	// A project's run events are read while a stream watches it, from the
+	// time the reader starts, when the feed's since moves before its readAt.
+	openStream(t, server, token, streamQuery("payments", "dagrunchanges:all"))
+	require.Eventually(t, func() bool {
+		changes := feed(viewer.Key, "/api/v1/dag-run-changes?project=Payments")
+		return changes.Since.Before(changes.ReadAt)
+	}, 15*time.Second, 100*time.Millisecond)
+	server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "etl")
+	}, 15*time.Second, 100*time.Millisecond)
+	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "cleanup")
 }
 
 // A path that takes no project refuses one, rather than answer for

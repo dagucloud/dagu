@@ -1191,8 +1191,10 @@ export interface paths {
          * @description Lists the DAG files whose root runs changed lately, as the run events
          *     that this server reads tell, so that a DAG list reads the activity of
          *     those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-         *     same feed, at most once a minute. A file is listed when the caller can
-         *     see the run, by the workspace label of the run.
+         *     same feed, at most once a minute. While projects are on, the feed is
+         *     of the project that `project` names, and lists every file of it to a
+         *     caller who can see the project. While they are off, a file is listed
+         *     when the caller can see the run, by the workspace label of the run.
          *
          */
         get: operations["getDAGRunChanges"];
@@ -16042,6 +16044,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;

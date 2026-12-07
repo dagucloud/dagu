@@ -238,7 +238,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         }
     }
     match seen.registration {
-        Registration::Registered => {}
+        Registration::Registered | Registration::NeedsApproval => {}
         Registration::Other(owner) => notices.push(format!("Dagu runs from {owner}")),
         Registration::WhileOpen => notices.push(WHILE_OPEN.to_owned()),
     }

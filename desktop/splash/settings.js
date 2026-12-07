@@ -48,6 +48,7 @@
     }
     element('mcp-section').hidden = clients.length === 0;
     element('remove').hidden = !view.removable;
+    element('remove-app').textContent = view.removeLabel;
   }
 
   // Runs command, then says done and shows the settings again, or says
