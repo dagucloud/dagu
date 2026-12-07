@@ -909,6 +909,11 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 		return out
 	}
 
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		out.Code = executeErrorResourceUnavailable
+		out.Message = err.Error()
+		return out
+	}
 	if isReadResourceNotFound(err) {
 		out.Code = executeErrorResourceNotFound
 		out.Message = err.Error()
