@@ -114,7 +114,7 @@ func (s projectSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 // saves the result, and applies it at once. A project's credentials are
 // kept in its settings, so its SSH key is the key itself, never a file on
 // the server.
-func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	return s.syncs.save(ctx, s.project, func(cfg *gitsync.Config) error {
 		if err := update(cfg); err != nil {
 			return err
@@ -213,7 +213,7 @@ type checkedGitSync struct {
 	projects *projectSyncs
 }
 
-func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	return updateGitSyncConfig(ctx, g.Service, update, func(ctx context.Context, cfg *gitsync.Config) error {
 		return g.projects.updateGitSync(ctx, g.Service, cfg)
 	})
@@ -225,23 +225,23 @@ type gitSyncAPI struct {
 	gitsync.Service
 }
 
-func (g gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+func (g gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	return updateGitSyncConfig(ctx, g.Service, update, g.Service.UpdateConfig)
 }
 
 // updateGitSyncConfig applies update to the settings of svc, git_sync's
 // service, and saves the result with save.
 func updateGitSyncConfig(ctx context.Context, svc gitsync.Service, update func(*gitsync.Config) error,
-	save func(context.Context, *gitsync.Config) error) (*gitsync.Config, error) {
+	save func(context.Context, *gitsync.Config) error) (*gitsync.Config, []string, error) {
 	cfg, err := svc.GetConfig(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := update(cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := save(ctx, cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return cfg, nil
+	return cfg, nil, nil
 }

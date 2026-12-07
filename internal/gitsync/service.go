@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
@@ -71,6 +72,16 @@ type Service interface {
 
 	// UpdateConfig updates the configuration.
 	UpdateConfig(ctx context.Context, cfg *Config) error
+
+	// Release hands paths, relative to the repository's root, to another
+	// sync. It refuses with an *UnpublishedEditsError when an item under
+	// them has local edits not yet published. Otherwise it runs commit,
+	// after which the service leaves the paths out, then removes the local
+	// files of the items under them that it synced, stops tracking those
+	// items, and returns their IDs. Files it never synced stay. When commit
+	// returns an error, nothing changes. No other operation of the service
+	// runs meanwhile.
+	Release(ctx context.Context, paths []string, commit func() error) ([]string, error)
 
 	// TestConnection tests the connection to the remote repository.
 	TestConnection(ctx context.Context) (*ConnectionResult, error)
@@ -263,8 +274,15 @@ func (s *serviceImpl) isExcluded(relPath string) bool {
 // repository's root, lies under a path that the service leaves out. The
 // caller holds mu and the paths.
 func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
+	return repoPathUnder(repoPath, s.excludedNow)
+}
+
+// repoPathUnder reports whether repoPath, a path relative to the
+// repository's root, is or lies under one of dirs, clean paths of the same
+// kind, matched without regard to case.
+func repoPathUnder(repoPath string, dirs []string) bool {
 	repoPath = strings.ToLower(cleanRepoPath(repoPath))
-	for _, dir := range s.excludedNow {
+	for _, dir := range dirs {
 		dir = strings.ToLower(dir)
 		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
 			return true
@@ -1175,10 +1193,18 @@ func (s *serviceImpl) reconcile(state *State) bool {
 		// The item's file name counts too: a project may sync a directory
 		// named like it, such as ops.yaml/.
 		if s.isExcluded(dagID + s.syncItemFileExtension(dagID, dagState)) {
-			// Another sync owns the item now; its file stays as it is.
-			toDelete = append(toDelete, dagID)
-			changed = true
+			// Another sync owns the item now. Its file stays as it is,
+			// unless a handoff left it to be removed below.
+			if !dagState.HandedOff {
+				toDelete = append(toDelete, dagID)
+				changed = true
+			}
 			continue
+		}
+		if dagState.HandedOff && s.excludedErr == nil {
+			// The path is this service's again.
+			dagState.HandedOff = false
+			changed = true
 		}
 		fileExtension := s.syncItemFileExtension(dagID, dagState)
 		filePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
@@ -1236,6 +1262,14 @@ func (s *serviceImpl) reconcile(state *State) bool {
 
 	for _, dagID := range toDelete {
 		delete(state.Items, dagID)
+	}
+
+	if s.excludedErr == nil {
+		// A file that a handoff could not remove, the status names until
+		// a removal here succeeds.
+		before := len(state.Items)
+		_, _ = s.removeHandedOff(state, s.isExcluded)
+		changed = changed || len(state.Items) != before
 	}
 
 	return changed
@@ -2229,6 +2263,15 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	if state.LastError != nil {
 		status.Summary = SummaryError
 	}
+	if files := s.handedOffFiles(state); len(files) > 0 {
+		message := "these files, whose path another sync took over, could not be removed: " +
+			strings.Join(files, ", ") + "; delete them, or retry: the next pull removes them"
+		if status.LastError != nil {
+			message = *status.LastError + "; " + message
+		}
+		status.LastError = &message
+		status.Summary = SummaryError
+	}
 
 	return status, nil
 }
@@ -2499,6 +2542,138 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 		s.loops.Go(func() { s.pullPath(context.WithoutCancel(ctx)) })
 	}
 	return nil
+}
+
+// Release hands paths to another sync, as Service describes. An item whose
+// file cannot be removed stays tracked, marked handed off, so that a later
+// operation removes it; the returned error then names each such file.
+func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() error) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+	s.ensureSyncItemFileExtensions(state)
+	var handed, edited []string
+	for itemID, itemState := range state.Items {
+		file := itemID + s.syncItemFileExtension(itemID, itemState)
+		if itemState.Status == StatusUntracked || !repoPathUnder(path.Join(cleanRepoPath(s.cfg.Path), file), paths) {
+			continue
+		}
+		// Only the content tells an unpublished edit: one undone since
+		// leaves the item clean, whatever its status says.
+		clean, err := s.localItemMatchesBase(itemID, itemState)
+		if err != nil {
+			return nil, err
+		}
+		if !clean {
+			edited = append(edited, file)
+			continue
+		}
+		handed = append(handed, itemID)
+	}
+	if len(edited) > 0 {
+		sort.Strings(edited)
+		return nil, &UnpublishedEditsError{Items: edited}
+	}
+	if err := commit(); err != nil {
+		return nil, err
+	}
+	for _, itemID := range handed {
+		state.Items[itemID].HandedOff = true
+	}
+	removed, removeErr := s.removeHandedOff(state, func(string) bool { return true })
+	if err := s.stateManager.Save(state); err != nil {
+		return removed, errors.Join(removeErr, fmt.Errorf("save the sync state: %w", err))
+	}
+	return removed, removeErr
+}
+
+// removeHandedOff removes the local files of the items marked handed off
+// that owned reports another sync owns, and stops tracking each once its
+// file is gone. An item edited since its last sync stays a local file that
+// the service no longer tracks. It returns the IDs whose files it removed,
+// and an error naming each file it could not remove. The caller holds mu.
+func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool) ([]string, error) {
+	var removed, failed []string
+	for itemID, itemState := range state.Items {
+		file := itemID + s.syncItemFileExtension(itemID, itemState)
+		if !itemState.HandedOff || !owned(file) {
+			continue
+		}
+		clean, err := s.localItemMatchesBase(itemID, itemState)
+		if err == nil && !clean {
+			delete(state.Items, itemID)
+			continue
+		}
+		if err == nil {
+			err = s.removeItemFileRetrying(itemID, itemState)
+		}
+		if os.IsNotExist(err) {
+			delete(state.Items, itemID)
+			continue
+		}
+		if err != nil {
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))
+			continue
+		}
+		delete(state.Items, itemID)
+		removed = append(removed, itemID)
+	}
+	sort.Strings(removed)
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return removed, errors.New(strings.Join(failed, ", "))
+	}
+	return removed, nil
+}
+
+// removeItemFileRetrying removes the local file of an item as
+// removeItemFile does, retrying while Windows briefly holds the file.
+func (s *serviceImpl) removeItemFileRetrying(itemID string, itemState *SyncItemState) error {
+	filePath, err := s.safeItemFilePath(itemID, itemState.Kind, itemState.FileExtension)
+	if err != nil {
+		return err
+	}
+	baseDir := s.itemBaseDir(itemState.Kind)
+	relPath, err := relativePathWithinBase(baseDir, filePath)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+	if err := rejectUnsafeRootPath(root, relPath, filePath, "remove", true); err != nil {
+		return err
+	}
+	if err := fileutil.Remove(filePath); err != nil {
+		return err
+	}
+	removeEmptyRootParents(root, relPath)
+	return nil
+}
+
+// handedOffFiles returns the files of the items marked handed off, which
+// could not be removed yet.
+func (s *serviceImpl) handedOffFiles(state *State) []string {
+	var files []string
+	for itemID, itemState := range state.Items {
+		if itemState.HandedOff {
+			files = append(files, itemID+s.syncItemFileExtension(itemID, itemState))
+		}
+	}
+	sort.Strings(files)
+	return files
 }
 
 // pendingPath returns the configured path when the last pull synced

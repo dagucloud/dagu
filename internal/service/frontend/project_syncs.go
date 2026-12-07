@@ -76,6 +76,10 @@ type projectSyncs struct {
 	// onSave is called for each project whose settings a save applied, or
 	// is nil.
 	onSave func(project.Project)
+	// onRelease is called with the IDs of the items whose files git_sync
+	// removed from the default project when a save handed their path to
+	// proj, or is nil.
+	onRelease func(ctx context.Context, proj project.Project, removed []string)
 	// known reports that settings have been read of every project not
 	// marked deleting, and globalStarted that git_sync has started. mu
 	// guards them.
@@ -545,7 +549,12 @@ func (p *projectSyncs) settingsOf(proj project.Project) *gitsync.Config {
 // files stay, so a local edit not yet published is kept. Settings that
 // conflict with git_sync's or another project's are refused, and a save
 // that fails changes nothing.
-func (p *projectSyncs) save(ctx context.Context, proj project.Project, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+//
+// A path that git_sync syncs goes to the project: git_sync removes its
+// copies there from the default project, and a save that would lose their
+// unpublished edits is refused. The returned warnings name the copies
+// that could not be removed.
+func (p *projectSyncs) save(ctx context.Context, proj project.Project, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	p.saves.Lock()
 	defer p.saves.Unlock()
 
@@ -560,14 +569,14 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	}
 	p.mu.Unlock()
 	if !open {
-		return nil, errSyncUnready(proj)
+		return nil, nil, errSyncUnready(proj)
 	}
 	if !known {
-		return nil, errSettingsNotKnown
+		return nil, nil, errSettingsNotKnown
 	}
 	store, err := running.stores.GitSyncStore()
 	if err != nil {
-		return nil, fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
+		return nil, nil, fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
 	}
 
 	// The release of the project's stores, before a delete removes its
@@ -575,34 +584,34 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	running.ops.Lock()
 	defer running.ops.Unlock()
 	if running.stopped {
-		return nil, errSyncUnready(proj)
+		return nil, nil, errSyncUnready(proj)
 	}
 	// Servers sharing the data directory take turns from the read of the
 	// stored settings to their save, so of two saves at once the later one
 	// starts from the earlier one's result.
 	lock, err := p.lockSettings(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+		return nil, nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
 	}
 	unlock := sync.OnceFunc(func() { _ = lock.Unlock() })
 	defer unlock()
 	settings, err := store.Get(ctx)
 	if settings == nil {
 		if err != nil {
-			return nil, fmt.Errorf("the settings did not change: read the git sync settings of project %s: %w", proj.Name, err)
+			return nil, nil, fmt.Errorf("the settings did not change: read the git sync settings of project %s: %w", proj.Name, err)
 		}
 		settings = &gitsync.Config{}
 	}
 	// A credential that does not decrypt is left empty, for update to set
 	// it again.
 	if err := update(settings); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	undecryptable := errors.Is(running.err, errUndecryptable)
@@ -620,11 +629,56 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			p.restart(proj, running, previous, undecryptable)
-			return nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
+			return nil, nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
 				proj.Name, err)
 		}
 	}
-	err = store.Save(ctx, settings)
+	// commit stores the settings. They passed the check against git_sync's,
+	// so each git_sync operation that starts from then on leaves their path
+	// out.
+	committed := false
+	commit := func() error {
+		if err := store.Save(ctx, settings); err != nil {
+			return err
+		}
+		committed = true
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if _, registered := p.names[proj.ID]; registered {
+			p.settings[proj.ID] = settings
+		}
+		delete(p.blocked, proj.ID)
+		return nil
+	}
+	var warnings []string
+	handoff := handoffPaths(p.cfg, global, settings)
+	released := len(handoff) > 0 && p.gitSyncService != nil
+	if released {
+		// git_sync gives the paths up while none of its operations runs,
+		// and removes its copies there before the project's first pull,
+		// so no DAG is in both projects at once.
+		var removed []string
+		removed, err = p.gitSyncService.Release(ctx, handoff, commit)
+		if len(removed) > 0 && p.onRelease != nil {
+			p.onRelease(ctx, proj, removed)
+		}
+		if err != nil && committed {
+			logger.Warn(ctx, "Failed to remove files of the default project whose path a project's git sync took over",
+				slog.String("project", proj.Name), tag.Error(err))
+			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes them", err))
+			err = nil
+		}
+		if unpublished, ok := errors.AsType[*gitsync.UnpublishedEditsError](err); ok {
+			err = &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeConflict,
+				Message: fmt.Sprintf("the default project has unpublished edits to files under %q that git_sync syncs: %s; publish or discard them, then save",
+					settings.Path, strings.Join(unpublished.Items, ", ")),
+			}
+		}
+	} else {
+		err = commit()
+	}
 	unlock()
 	if err != nil {
 		if setAside {
@@ -635,7 +689,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 			}
 		}
 		p.restart(proj, running, previous, undecryptable)
-		return nil, err
+		return nil, nil, err
 	}
 	if setAside {
 		if err := fileutil.RemoveAll(aside); err != nil {
@@ -644,15 +698,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 				slog.String("project", proj.Name), tag.Error(err))
 		}
 	}
-	p.mu.Lock()
-	if _, registered := p.names[proj.ID]; registered {
-		p.settings[proj.ID] = settings
-	}
-	// The settings passed the check against git_sync's, so each git_sync
-	// operation that starts from here on leaves their path out.
-	delete(p.blocked, proj.ID)
-	p.mu.Unlock()
-	if p.gitSyncService != nil {
+	if !released && p.gitSyncService != nil {
 		// git_sync fixes the paths it leaves out for the whole of each
 		// operation, so one in flight may still use a path the settings
 		// now claim. Reading its settings waits for that operation to end.
@@ -663,7 +709,24 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		p.onSave(proj)
 	}
 	saved := *settings
-	return &saved, nil
+	return &saved, warnings, nil
+}
+
+// handoffPaths returns the paths, relative to the repository's root, that
+// git_sync, with settings global, leaves out for a project with settings:
+// none while git_sync is off.
+func handoffPaths(cfg *config.Config, global, settings *gitsync.Config) []string {
+	if global == nil || !global.Enabled {
+		return nil
+	}
+	base := gitsync.ExcludedPaths(cfg, global, nil)
+	var paths []string
+	for _, excluded := range gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{settings}) {
+		if !slices.Contains(base, excluded) {
+			paths = append(paths, excluded)
+		}
+	}
+	return paths
 }
 
 // settingsLockFile is the file in the data directory that servers sharing

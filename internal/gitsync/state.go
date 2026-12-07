@@ -229,6 +229,10 @@ type SyncItemState struct {
 
 	// LastStatSize is the file size used for stat-before-hash optimization.
 	LastStatSize *int64 `json:"lastStatSize,omitempty"`
+
+	// HandedOff marks an item whose path another sync took over while its
+	// local file could not be removed yet.
+	HandedOff bool `json:"handedOff,omitempty"`
 }
 
 // StateManager manages the sync state persistence.

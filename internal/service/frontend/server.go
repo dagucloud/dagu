@@ -987,6 +987,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// A project's API takes the read-only mode of its git sync when
 		// built, so a save of its settings builds it again.
 		projectGitSyncs.onSave = apis.forget
+		projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
+			for _, itemID := range removed {
+				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
+					"item_id": itemID,
+					"from":    project.DefaultName,
+					"to":      proj.Name,
+				})
+			}
+		}
 		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
 		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
 		base := allAPIOptions

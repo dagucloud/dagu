@@ -6,6 +6,7 @@ package gitsync
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Common errors for Git sync operations.
@@ -63,6 +64,17 @@ type pathPullError struct {
 func (e *pathPullError) Error() string { return e.msg }
 
 func (e *pathPullError) Unwrap() error { return ErrPathPullPending }
+
+// UnpublishedEditsError reports the items that a handoff of their path to
+// another sync would lose: their local edits are not published.
+type UnpublishedEditsError struct {
+	// Items are the items' files, relative to the synced directory.
+	Items []string
+}
+
+func (e *UnpublishedEditsError) Error() string {
+	return "local edits not yet published: " + strings.Join(e.Items, ", ")
+}
 
 // ConflictError represents a conflict error with details.
 type ConflictError struct {

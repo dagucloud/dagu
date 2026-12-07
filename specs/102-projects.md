@@ -1084,6 +1084,22 @@ Rules:
   repository that `git_sync` syncs, `git_sync` leaves that path out. When
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
+- A save that gives a project a path `git_sync` syncs hands the path's
+  files to the project. Before the project's first pull, `git_sync`
+  removes from the default project its copies under the path that have no
+  local edits, so no DAG is in both projects at once. An audit entry
+  records each removed file. Files `git_sync` never synced stay.
+- Such a save is refused with `409`, and changes nothing, while a copy
+  under the path has edits not yet published. The error names each file
+  and says to publish or discard the edits, then save.
+- A copy that cannot be removed does not undo the save. The response
+  answers `200` with a warning that names the file and says to delete it
+  or retry. The server logs it, and `git_sync`'s sync status reports it as
+  an error until a later `git_sync` pass removes it.
+- A project's pull keeps a local file of any kind that the project's sync
+  never tracked, such as a DAG written before the sync was turned on or a
+  file left from another path or branch. When the remote has other
+  content at its path, the file becomes a conflict.
 - A project's auto sync fetches its repository once per interval.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync

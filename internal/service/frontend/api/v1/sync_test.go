@@ -111,12 +111,12 @@ func (m *mockSyncService) GetSyncItemDiff(ctx context.Context, itemID string) (*
 
 func (m *mockSyncService) GetConfig(_ context.Context) (*gitsync.Config, error) { return nil, nil }
 
-func (m *mockSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+func (m *mockSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	cfg := &gitsync.Config{}
 	if err := update(cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return cfg, nil
+	return cfg, nil, nil
 }
 
 func (m *mockSyncService) TestConnection(_ context.Context) (*gitsync.ConnectionResult, error) {
@@ -1037,10 +1037,12 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
 }
 
-// configSyncService keeps the settings that UpdateConfig saves.
+// configSyncService keeps the settings that UpdateConfig saves, and
+// returns warnings with them.
 type configSyncService struct {
 	mockSyncService
-	cfg gitsync.Config
+	cfg      gitsync.Config
+	warnings []string
 }
 
 func (s *configSyncService) GetConfig(context.Context) (*gitsync.Config, error) {
@@ -1048,13 +1050,35 @@ func (s *configSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 	return &cfg, nil
 }
 
-func (s *configSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, error) {
+func (s *configSyncService) UpdateConfig(_ context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	cfg := s.cfg
 	if err := update(&cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.cfg = cfg
-	return &cfg, nil
+	return &cfg, s.warnings, nil
+}
+
+// A save that succeeded answers 200 with the settings, and with warnings
+// only when it left something undone.
+func TestSyncConfigUpdateWarnings(t *testing.T) {
+	t.Parallel()
+	svc := &configSyncService{cfg: gitsync.Config{Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main"}}
+	a := newSyncAPIForTest(svc)
+	update := apigen.UpdateSyncConfigRequestObject{Body: &apigen.UpdateSyncConfigJSONRequestBody{Path: new("ops")}}
+
+	resp, err := a.UpdateSyncConfig(t.Context(), update)
+	require.NoError(t, err)
+	assert.Nil(t, resp.(apigen.UpdateSyncConfig200JSONResponse).Warnings)
+
+	const warning = "the settings are saved, but these files that git_sync synced to the default project could not be removed: ops/etl.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"
+	svc.warnings = []string{warning}
+	resp, err = a.UpdateSyncConfig(t.Context(), update)
+	require.NoError(t, err)
+	saved := resp.(apigen.UpdateSyncConfig200JSONResponse)
+	assert.Equal(t, "ops", *saved.Path)
+	require.NotNil(t, saved.Warnings)
+	assert.Equal(t, []string{warning}, *saved.Warnings)
 }
 
 // git_sync's repository URL may carry a token. Responses show the URL
