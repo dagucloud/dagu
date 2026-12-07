@@ -752,25 +752,27 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	require.Positive(t, told.Load())
 }
 
-// The default project's run events start with the server, before any topic,
-// so a slow event store holds up no startup.
-func TestDefaultInvalidationStartsInBackground(t *testing.T) {
+// The run events of a scope start in the background, so a slow event store
+// holds up neither server startup nor the watch of a project.
+func TestInvalidationStartsInBackground(t *testing.T) {
 	t.Parallel()
 
-	store, err := fileeventstore.New(t.TempDir())
-	require.NoError(t, err)
-	mux, _ := countingTopics(t, TopicTypeConnectionAttention)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	returned := make(chan struct{})
-	go func() {
-		defer close(returned)
-		StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, nil}), mux, nil, nil, nil, nil, time.Hour)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "the start waited for the head of the event store")
+	for _, scope := range []string{"", "id-a"} {
+		store, err := fileeventstore.New(t.TempDir())
+		require.NoError(t, err)
+		mux, _ := countingTopics(t, TopicTypeConnectionAttention)
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			StartDAGRunEventInvalidation(ctx, scope, eventstore.New(slowHeadStore{store, nil}), mux, nil, nil, nil, nil, time.Hour)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the start waited for the head of the event store", "scope %q", scope)
+		}
 	}
 }
 

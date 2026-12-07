@@ -177,35 +177,20 @@ func StartDAGRunEventInvalidation(
 	if scope != "" {
 		wakes = runWakes{mux: mux, scope: scope, serviceWakes: newWakeLimiter(serviceWakeWindow)}
 	}
-	// A project's cursor starts before this returns, so an event recorded
-	// after a topic that the start serves read its first snapshot still
-	// wakes it. The default project's starts with the server, before any
-	// topic, so its cursor starts in the background and slow storage holds
-	// up no startup.
-	var (
-		cursor       eventstore.DAGRunCursor
-		bootstrapped bool
-	)
-	if scope != "" {
-		head, err := service.NotificationHeadCursor(ctx)
-		cursor, bootstrapped = head, err == nil
-	}
-	// changed learns at once that the events are followed from the cursor,
-	// so its change feed starts there rather than at the first read.
-	started := func() {
-		if changed != nil {
-			changed(nil)
-		}
-	}
-	if bootstrapped {
-		started()
-	}
+	// The cursor starts in the background, so slow storage holds up neither
+	// startup nor the topics of other scopes, and a stalled read no
+	// shutdown.
 	go func() {
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		if scope != "" {
 			defer wakes.serviceWakes.stop()
 		}
+
+		var (
+			cursor       eventstore.DAGRunCursor
+			bootstrapped bool
+		)
 
 		for {
 			if !bootstrapped {
@@ -215,7 +200,12 @@ func StartDAGRunEventInvalidation(
 				} else {
 					cursor = head
 					bootstrapped = true
-					started()
+					// changed learns at once that the events are followed
+					// from the cursor, so its change feed starts there
+					// rather than at the first read.
+					if changed != nil {
+						changed(nil)
+					}
 					// A topic that read its snapshot before the cursor
 					// started may have missed an event, so each reads again.
 					wakes.wakeAll()
