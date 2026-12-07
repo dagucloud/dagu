@@ -255,6 +255,37 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, err.Error(), "project gamma")
+
+	// Another server creates delta and saves its settings while it holds
+	// the lock. The save waiting here holds saves, so this server cannot
+	// hear of delta before the save checks against it.
+	lock, err = fileutil.TryLockFile(t.Context(), filepath.Join(cfg.Paths.DataDir, settingsLockFile), 0o600)
+	require.NoError(t, err)
+	go func() {
+		saved <- replaceConfig(t.Context(), projectSyncService{syncs: syncs, project: projects["alpha"]}, gitsync.Config{
+			Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "infra/alpha",
+		})
+	}()
+	require.Eventually(t, func() bool {
+		if syncs.saves.TryLock() {
+			syncs.saves.Unlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, 5*time.Millisecond, "the save holds saves while it waits for the lock")
+	_, err = projectregistry.New(cfg.Paths.DataDir).Create(t.Context(), project.CreateInput{Name: "delta"})
+	require.NoError(t, err)
+	delta, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), "delta")
+	require.NoError(t, err)
+	store, err = delta.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "infra",
+	}))
+	require.NoError(t, lock.Unlock())
+	err = <-saved
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project delta")
 }
 
 // An update starts from the settings stored, not from those this server

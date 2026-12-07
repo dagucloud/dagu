@@ -611,7 +611,13 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
 		return nil, nil, err
 	}
-	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, p.storedOthers(proj)); err != nil {
+	// Another server may have saved settings, of a project this server has
+	// not heard of yet too, while it held the lock.
+	stored, err := p.stores.StoredGitSync(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the settings did not change: %w", err)
+	}
+	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, stored); err != nil {
 		return nil, nil, err
 	}
 
@@ -754,37 +760,6 @@ func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, er
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-}
-
-// storedOthers returns, by project name, the git sync settings stored for
-// the projects other than proj whose stores are open. A project whose
-// settings cannot be read is left out, as its cached settings were checked.
-func (p *projectSyncs) storedOthers(proj project.Project) map[string]*gitsync.Config {
-	p.mu.Lock()
-	names := make(map[string]string, len(p.settings))
-	for id := range p.settings {
-		if id != proj.ID {
-			names[id] = p.names[id]
-		}
-	}
-	p.mu.Unlock()
-	stored := make(map[string]*gitsync.Config, len(names))
-	for id, name := range names {
-		stores, ok := p.stores.Get(id)
-		if !ok {
-			continue
-		}
-		settings, err := p.read(stores)
-		if settings == nil {
-			if err != nil {
-				logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
-					slog.String("project", name), tag.Error(err))
-			}
-			continue
-		}
-		stored[name] = settings
-	}
-	return stored
 }
 
 // restart starts the sync of proj again with settings, whose credentials

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
@@ -267,6 +268,40 @@ func (c *ProjectStoreCache) Projects() ([]project.Project, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return slices.Clone(c.listed), c.read
+}
+
+// StoredGitSync reads the registry and returns, by project name, the git
+// sync settings stored for each project it lists other than the default
+// one, as every process sharing the data directory saved them, whether or
+// not the cache has heard of the project yet. It leaves the cache as it
+// is. Settings whose credentials do not decrypt are returned without them.
+func (c *ProjectStoreCache) StoredGitSync(ctx context.Context) (map[string]*gitsync.Config, error) {
+	projects, err := c.registry.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	stored := make(map[string]*gitsync.Config, len(projects))
+	for _, p := range projects {
+		if p.Name == project.DefaultName {
+			continue
+		}
+		settings, err := NewProjectSettings(c.defaults.cfg, c.defaults.server, p.Name)
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
+		}
+		store, err := settings.GitSyncStore()
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
+		}
+		cfg, err := store.Get(ctx)
+		if cfg == nil && err != nil {
+			return nil, fmt.Errorf("read the git sync settings of project %s: %w", p.Name, err)
+		}
+		if cfg != nil {
+			stored[p.Name] = cfg
+		}
+	}
+	return stored, nil
 }
 
 // follow opens and releases stores to match projects, the registry's
