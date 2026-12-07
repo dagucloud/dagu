@@ -239,8 +239,18 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 }
 
 // walk returns the index offsets of the visible projects' waiting items in
-// idx, and how many of the other projects' runs wait.
+// idx, and how many of the other projects' runs wait. It records in the
+// index the projects it learns of items whose project the index did not
+// know, so later reads need not read those items.
 func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int) {
+	learned := make(map[string]string)
+	defer func() {
+		if len(learned) > 0 {
+			l.store.mu.Lock()
+			defer l.store.mu.Unlock()
+			l.store.attributeQueueIndexItemsLocked(ctx, l.name, learned)
+		}
+	}()
 	for pos := range idx.total() {
 		id, _ := idx.itemIDAt(pos)
 		if _, ok := l.starting[id]; ok {
@@ -251,6 +261,9 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 			var gone bool
 			if project, known, gone = l.store.itemProject(ctx, queueRecordID(l.name, id)); gone {
 				continue
+			}
+			if known {
+				learned[id] = project
 			}
 		}
 		// A run whose project cannot be learned is counted, unnamed.

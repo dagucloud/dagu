@@ -178,6 +178,26 @@ func (idx *queueReadIndex) projectAt(offset int) (string, bool) {
 	}
 }
 
+// attribute records the project of the item, "" for the default project,
+// when the index holds the item and does not know its project.
+func (idx *queueReadIndex) attribute(itemID, project string) bool {
+	entry := queueIndexEntryName(normalizeQueueItemID(itemID))
+	for _, side := range []struct {
+		entries []string
+		refs    []int
+	}{{idx.High, idx.HighProjects}, {idx.Low, idx.LowProjects}} {
+		pos := sort.SearchStrings(side.entries, entry)
+		if pos < len(side.entries) && side.entries[pos] == entry {
+			if pos >= len(side.refs) || side.refs[pos] != unknownProject {
+				return false
+			}
+			side.refs[pos] = idx.projectRef(project)
+			return true
+		}
+	}
+	return false
+}
+
 // projectsAligned reports whether HighProjects and LowProjects give the
 // project of every entry of sorted, distinct High and Low.
 func (idx *queueReadIndex) projectsAligned() bool {
@@ -565,6 +585,21 @@ func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, p
 	}); err != nil {
 		s.invalidateQueueIndexLocked(ctx, name)
 	}
+}
+
+// attributeQueueIndexItemsLocked records in the named queue's index the
+// projects of items, by item ID, that it did not know. A failure leaves
+// them for a later read to learn again.
+func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, projects map[string]string) {
+	_ = s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
+		changed := false
+		for itemID, project := range projects {
+			if idx.attribute(itemID, project) {
+				changed = true
+			}
+		}
+		return changed
+	})
 }
 
 func (s *QueueStore) removeQueueIndexItemsLocked(ctx context.Context, name string, itemIDs ...string) {

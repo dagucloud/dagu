@@ -528,7 +528,7 @@ func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 
 // An item that cannot be read while the index is built again stays in line,
 // so the queue's other runs can still start. Its project is learned once
-// it reads again.
+// it reads again, and kept, so later lines do not read it to learn it.
 func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
@@ -540,16 +540,30 @@ func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	items, err := f.server.List(ctx, "shared")
 	require.NoError(t, err)
 	assert.Len(t, items, 6)
+	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, 3, line.Hidden(), "an item that cannot be read is counted, unnamed")
 
 	f.col.mu.Lock()
 	f.col.failing = ""
 	f.col.mu.Unlock()
-	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
+	line, err = f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)
 	page, err := line.Page(ctx, "", 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen"}, runIDs(t, page.Items))
 	assert.Equal(t, 2, line.Hidden())
+
+	f.col.reset()
+	line, err = f.server.ReadShared(ctx, "shared", seenOnly)
+	require.NoError(t, err)
+	assert.Equal(t, 2, line.Hidden())
+	for _, id := range f.col.reset() {
+		assert.NotContains(t, id, "a-seen", "read an item whose project was learned")
+	}
+	page, err = line.Page(ctx, "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a-seen"}, runIDs(t, page.Items))
 }
 
 // A corrupt item may queue the run of any project, so a rebuilt index
