@@ -615,7 +615,13 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		localChanged := itemState != nil && (itemState.Status == StatusModified || itemState.Status == StatusConflict)
 		// A file or calendar already present that Git Sync never synced
 		// holds local work, so differing content is a conflict.
-		if itemState == nil && (s.untrackedAsConflicts || item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
+		if itemState == nil && (item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
+			localChanged = true
+		}
+		// So does any file never synced, with untrackedAsConflicts, also
+		// one that a status read recorded as untracked.
+		neverSynced := itemState == nil || itemState.Status == StatusUntracked
+		if s.untrackedAsConflicts && neverSynced {
 			localChanged = true
 		}
 		if localChanged {
@@ -630,7 +636,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 				lastHash := repoHash
 				lastSyncedAt := (*time.Time)(nil)
 				lastExecutable := remoteExecutable
-				if itemState != nil {
+				if !neverSynced {
 					baseCommit = itemState.BaseCommit
 					lastHash = itemState.LastSyncedHash
 					lastSyncedAt = itemState.LastSyncedAt
