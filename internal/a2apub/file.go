@@ -42,15 +42,16 @@ func ValidateID(id string) error {
 	return nil
 }
 
+// FileExtension ends every publishing file name.
+const FileExtension = ".yaml"
+
 // idOf returns the agent ID of a publishing file name, or false when the
 // file is not a YAML file.
 func idOf(name string) (string, bool) {
-	for _, ext := range []string{".yaml", ".yml"} {
-		if id, ok := strings.CutSuffix(name, ext); ok {
-			return id, true
-		}
+	if id, ok := strings.CutSuffix(name, FileExtension); ok {
+		return id, true
 	}
-	return "", false
+	return strings.CutSuffix(name, ".yml")
 }
 
 // parse decodes one publishing file strictly: an unknown or duplicate key,

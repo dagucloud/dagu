@@ -897,7 +897,7 @@ See the [distributed execution documentation](https://docs.dagu.sh/server-admin/
 | `dagu dry <dag>` | Dry run: show what would execute |
 | `dagu status <dag>` | Show DAG run status |
 | `dagu history <dag>` | Show execution history |
-| `dagu validate <dag>` | Validate DAG YAML |
+| `dagu validate <dag>` | Validate DAG YAML; a path in `DAGU_A2A_DIR` validates A2A publishing files (`dagu validate dags/a2a`) |
 | `dagu enqueue <dag>` | Add DAG to the execution queue |
 | `dagu dequeue <queue-name> [--dag-run=<dag>:<run-id>]` | Remove a DAG-run from the queue |
 | `dagu cleanup <dag>` | Clean up old run data |
@@ -959,6 +959,9 @@ Proxy authentication (`auth.proxy`) accepts identity headers only from
 | `DAGU_DAG_DISCOVERY_RECURSIVE` | `false` | Discover DAGs in subdirectories |
 | `DAGU_DAG_DISCOVERY_SYMLINKS` | `false` | Include recursive file symlinks and allow external targets |
 | `DAGU_DAG_DISCOVERY_SKIP_DIRECTORIES` | - | Comma-separated directories directly under the DAGs directory that recursive discovery skips |
+| `DAGU_A2A_DIR` | `<dags_dir>/a2a` | A2A publishing files (`<agent-id>.yaml`, RFC 023). Reserved: DAG discovery skips it, so a DAG folder named `a2a` must move or this must point elsewhere |
+| `DAGU_A2A_ENABLED` | `false` | Reserved for the A2A server; enabling requires `public_url` |
+| `DAGU_A2A_MAX_WAIT` | `30s` | Longest wait of a blocking A2A `SendMessage` |
 | `DAGU_LOG_DIR` | `~/.local/share/dagu/logs` | Log files |
 | `DAGU_DATA_DIR` | `~/.local/share/dagu/data` | Application state |
 | `DAGU_SUSPEND_FLAGS_DIR` | `{DAGU_DATA_DIR}/suspend` | DAG suspension flags |
@@ -1085,7 +1088,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 
 ### Git Sync
 
-Git Sync copies Git-tracked supporting files into the DAGs directory. Workflow and Wiki files retain their existing handling, and each `calendars/<name>.yaml` file syncs with `paths.calendars_dir` as a calendar, including one synced as a DAG before (deeper paths and other extensions keep their handling); supporting file IDs include their extension and preserve the executable bit. On Windows, Git Sync retains the repository mode when publishing because local execute-bit changes cannot be detected.
+Git Sync copies Git-tracked supporting files into the DAGs directory. Workflow and Wiki files retain their existing handling, and each `calendars/<name>.yaml` file syncs with `paths.calendars_dir` as a calendar, including one synced as a DAG before (deeper paths and other extensions keep their handling), and each `a2a/<agent-id>.yaml` file syncs with `paths.a2a_dir` as an A2A publishing file, never as a DAG; supporting file IDs include their extension and preserve the executable bit. On Windows, Git Sync retains the repository mode when publishing because local execute-bit changes cannot be detected.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -457,5 +458,34 @@ func TestDiscoverDanglingFileSymlinks(t *testing.T) {
 			}
 			assert.Equal(t, map[string]outcome{"outside.yaml": tc.outside, "inside.yaml": tc.inside, "bridged.yaml": tc.outside}, got)
 		})
+	}
+}
+
+// The configured publishing directory holds publishing files, not DAGs, so
+// recursive discovery skips it, at the default path and at a custom one.
+func TestDiscoverSkipsPublishingDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeDAGFiles(t,
+		filepath.Join(root, "root.yaml"),
+		filepath.Join(root, "team", "kept.yaml"),
+		filepath.Join(root, "a2a", "incident.yaml"),
+		filepath.Join(root, "team", "agents", "ops.yaml"),
+	)
+	for name, a2aDir := range map[string]string{
+		"Default": filepath.Join(root, "a2a"),
+		"Custom":  filepath.Join(root, "team", "agents"),
+	} {
+		cfg := &config.Config{Paths: config.PathsConfig{DAGsDir: root, A2ADir: a2aDir}}
+		result, err := Discover(root, DiscoveryOptions{Recursive: true, SkipRoots: cfg.DiscoverySkipRoots()})
+		require.NoError(t, err, name)
+		got := relPaths(result)
+		assert.Contains(t, got, "root.yaml", name)
+		assert.Contains(t, got, "team/kept.yaml", name)
+		assert.Len(t, got, 3, name)
+		rel, err := filepath.Rel(root, a2aDir)
+		require.NoError(t, err)
+		for _, p := range got {
+			assert.NotContains(t, p, filepath.ToSlash(rel)+"/", name)
+		}
 	}
 }

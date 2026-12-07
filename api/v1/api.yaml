@@ -25748,6 +25748,7 @@ components:
         - doc-asset
         - file
         - calendar
+        - a2a-publishing
 
     SyncItem:
       type: object

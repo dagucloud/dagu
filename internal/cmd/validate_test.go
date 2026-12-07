@@ -5,6 +5,7 @@ package cmd_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -811,4 +812,69 @@ func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, 
 	command.SetErr(&stderr)
 	err := th.RunCommandWithError(t, command, test.CmdTest{Args: append([]string{"validate"}, args...)})
 	return stderr.String(), err
+}
+
+// A path in paths.a2a_dir validates publishing files against the whole
+// publishing set, exits 1 for an invalid one, and never runs a DAG.
+func TestValidatePublishing(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	agents := filepath.Join(th.Config.Paths.DAGsDir, "a2a")
+	th.CreateDAGFile(t, "incident.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ${PROMPT}\n")
+	th.CreateDAGFile(t, "other.yaml", "steps:\n  - run: echo ok\n")
+	require.NoError(t, os.MkdirAll(agents, 0o750))
+	put := func(name, content string) string {
+		path := filepath.Join(agents, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	good := put("incident-diagnostics.yaml", "dag: incident\ntags: [ops]\ntext_param: PROMPT\n")
+
+	t.Run("ValidFileAndDirectory", func(t *testing.T) {
+		assert.Empty(t, validStderr(t, th, good))
+		assert.Empty(t, validStderr(t, th, agents))
+		retired := put("retired.yaml", "dag: other\nretired: true\n")
+		defer func() { require.NoError(t, os.Remove(retired)) }()
+		assert.NotContains(t, validStderr(t, th, agents), "ERROR")
+	})
+
+	for name, tc := range map[string]struct{ file, content, want string }{
+		"UnknownField":     {"unknown.yaml", "dag: other\nextra: 1\n", `unknown field "extra"`},
+		"MissingDAGField":  {"nodag.yaml", "name: x\n", "dag is required"},
+		"MissingDAG":       {"gone.yaml", "dag: nonexistent\n", `dag "nonexistent"`},
+		"UndeclaredParam":  {"param.yaml", "dag: other\ntext_param: PROMPT\n", `text_param "PROMPT" is not a parameter`},
+		"LongID":           {strings.Repeat("a", 65) + ".yaml", "dag: other\n", "at most 64 characters"},
+		"InvalidID":        {"bad id.yaml", "dag: other\n", "must match"},
+		"WrongExtension":   {"x.yml", "dag: other\n", "must end in .yaml"},
+		"DuplicateDAG":     {"dup.yaml", "dag: incident\nretired: true\n", "published by more than one file"},
+		"InvalidType":      {"type.yaml", "dag: other\nretired: maybe\n", ""},
+		"MultipleDocument": {"docs.yaml", "dag: other\n---\ndag: other\n", "one YAML document"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := put(tc.file, tc.content)
+			defer func() { require.NoError(t, os.Remove(path)) }()
+			for _, arg := range []string{path, agents} {
+				stderr, err := runValidateCommand(t, th, arg)
+				require.Error(t, err)
+				var exit interface{ ExitStatus() int }
+				assert.False(t, errors.As(err, &exit), "an invalid file exits 1, not 2")
+				assert.Contains(t, stderr, "ERROR  "+path+": ")
+				assert.Contains(t, stderr, tc.want)
+			}
+		})
+	}
+
+	t.Run("MixedWithDAGs", func(t *testing.T) {
+		dag := th.CreateDAGFile(t, "mixed.yaml", "steps:\n  - run: echo ok\n")
+		stderr := validStderr(t, th, dag, good)
+		assert.Contains(t, stderr, "DAGs: 2 valid")
+	})
+
+	t.Run("EmptyDirectory", func(t *testing.T) {
+		require.NoError(t, os.Remove(good))
+		defer put("incident-diagnostics.yaml", "dag: incident\n")
+		_, err := runValidateCommand(t, th, agents)
+		require.ErrorContains(t, err, "has no publishing file")
+	})
 }

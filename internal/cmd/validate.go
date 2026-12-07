@@ -69,6 +69,14 @@ argument that is not an existing path is a DAG name, resolved in the DAGs
 directory. A test file argument is invalid, since a test file is not a
 DAG; dagu test runs it.
 
+An argument that is paths.a2a_dir, or a file directly in it, validates A2A
+publishing files rather than DAGs (RFC 023): the file is strict YAML with
+the fields dag, name, description, tags, text_param, and retired, its base
+name is a valid agent ID, its DAG exists and is valid, text_param names one
+of that DAG's parameters, and no other file in the directory publishes the
+same DAG. A directory argument checks every file in the directory. A
+publishing file never runs a workflow.
+
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
 Each finding prints one line with its file: ERROR for each error of an
@@ -85,7 +93,9 @@ when the arguments are invalid.
 
 Example:
   dagu validate workflows/
-  dagu validate workflows/release.yaml workflows/etl.yaml`,
+  dagu validate workflows/release.yaml workflows/etl.yaml
+  dagu validate dags/a2a                          # the publishing directory
+  dagu validate dags/a2a/incident-diagnostics.yaml  # one publishing file`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -123,6 +133,7 @@ Example:
 // each invalid one to stderr as it is found, then a summary when it
 // validates more than one file.
 func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
+	a2aArgs, args := splitA2AArgs(ctx, args)
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -144,8 +155,17 @@ func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) erro
 		report.writeError(files[i].path, err)
 		errs = append(errs, err)
 	}
-	if len(files) > 1 {
-		report.writeSummary(len(files), len(errs))
+	total := len(files)
+	if len(a2aArgs) > 0 {
+		checked, publishingErrs, err := validatePublishing(ctx, report, a2aArgs)
+		if err != nil {
+			return &exitStatusError{code: validateExitInvalidArgs, err: err}
+		}
+		total += checked
+		errs = append(errs, publishingErrs...)
+	}
+	if total > 1 {
+		report.writeSummary(total, len(errs))
 	}
 	if len(errs) == 0 {
 		return nil

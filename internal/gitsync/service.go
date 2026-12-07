@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -194,6 +195,9 @@ const (
 	// calendarFileExtension ends every calendar file name, as Dagu reads
 	// calendars only from <name>.yaml.
 	calendarFileExtension = ".yaml"
+	// a2aFileExtension ends every publishing file name; the loader reads
+	// only <id>.yaml.
+	a2aFileExtension = a2apub.FileExtension
 )
 
 func normalizeDAGFileExtension(extension string) string {
@@ -213,6 +217,7 @@ type serviceImpl struct {
 	wikiDir      string
 	repoWikiDir  string
 	calendarsDir string
+	a2aDir       string
 	dataDir      string
 	stateManager *StateManager
 	gitClient    *GitClient
@@ -240,6 +245,14 @@ type serviceImpl struct {
 	// error excluded returned. mu guards both.
 	excludedNow []string
 	excludedErr error
+}
+
+// WithA2ADir sets the local directory of A2A publishing files, which
+// defaults to a2a in the DAGs directory.
+func WithA2ADir(dir string) ServiceOption {
+	return func(s *serviceImpl) {
+		s.a2aDir = dir
+	}
 }
 
 // WithExcludedPaths makes the service leave out the paths that excluded
@@ -340,6 +353,7 @@ func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string, o
 		wikiDir:      wikiPath,
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
+		a2aDir:       filepath.Join(dagsDir, a2aDir),
 		dataDir:      dataDir,
 		stateManager: NewStateManager(dataDir),
 		gitClient:    NewGitClient(cfg, repoPath),
@@ -537,7 +551,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		}
 		// A calendar listed only as untracked was made on the server, so Git
 		// Sync knows no more of it than of one without a record.
-		if itemState != nil && item.kind == SyncItemKindCalendar && itemState.Status == StatusUntracked {
+		if itemState != nil && (item.kind == SyncItemKindCalendar || item.kind == SyncItemKindA2APublishing) && itemState.Status == StatusUntracked {
 			itemState = nil
 		}
 		// Unchanged fast path: the item was synced against this exact commit
@@ -758,6 +772,9 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 	}
 	if extension == calendarFileExtension && isCalendarItemID(baseID) {
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindCalendar, extension: extension}, true
+	}
+	if extension == a2aFileExtension && isA2AItemID(baseID) {
+		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindA2APublishing, extension: extension}, true
 	}
 	if extension == dagYAMLExtension || extension == dagYMLExtension {
 		if isBaseConfigID(baseID) {
@@ -1021,6 +1038,7 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
+	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
@@ -1033,33 +1051,39 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 
 // scanCalendarFiles registers untracked calendar files.
 func (s *serviceImpl) scanCalendarFiles(state *State) {
-	entries, err := os.ReadDir(s.calendarsDir)
+	s.scanKindFiles(state, s.calendarsDir, calendarsDir, SyncItemKindCalendar, calendarFileExtension, isCalendarItemID)
+}
+
+// scanKindFiles registers the untracked <name>.yaml files of dir as items of
+// kind, whose IDs are name below the repository folder repoDir.
+func (s *serviceImpl) scanKindFiles(state *State, dir, repoDir string, kind SyncItemKind, extension string, validID func(string) bool) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		name, ok := strings.CutSuffix(entry.Name(), calendarFileExtension)
-		itemID := path.Join(calendarsDir, name)
-		if !ok || entry.IsDir() || !isCalendarItemID(itemID) {
+		name, ok := strings.CutSuffix(entry.Name(), extension)
+		itemID := path.Join(repoDir, name)
+		if !ok || entry.IsDir() || !validID(itemID) {
 			continue
 		}
 		if _, exists := state.Items[itemID]; exists {
 			continue
 		}
-		filePath, err := safeJoinWithinBase(s.calendarsDir, entry.Name())
+		filePath, err := safeJoinWithinBase(dir, entry.Name())
 		if err != nil {
 			continue
 		}
 		checkedAt := time.Now()
-		content, err := safeReadFileWithinBase(s.calendarsDir, filePath)
+		content, err := safeReadFileWithinBase(dir, filePath)
 		if err != nil {
 			continue
 		}
 		now := time.Now()
 		itemState := &SyncItemState{
 			Status:        StatusUntracked,
-			Kind:          SyncItemKindCalendar,
-			FileExtension: calendarFileExtension,
+			Kind:          kind,
+			FileExtension: extension,
 			LocalHash:     ComputeContentHash(content),
 			ModifiedAt:    &now,
 		}
@@ -2137,6 +2161,9 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	if oldState.Kind == SyncItemKindCalendar && !isCalendarItemID(newID) {
 		return &ValidationError{Field: "newItemId", Message: "destination must be a calendar in the calendars folder"}
+	}
+	if oldState.Kind == SyncItemKindA2APublishing && !isA2AItemID(newID) {
+		return &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
 	}
 	if oldState.Kind == SyncItemKindFile {
 		item, ok := s.repoFileItem(TrackedFile{Path: newID})
@@ -3718,6 +3745,8 @@ func (s *serviceImpl) safeItemFilePath(itemID string, kind SyncItemKind, extensi
 		localID = strings.TrimPrefix(normalized, wikiRepoDirForID(normalized)+"/")
 	case SyncItemKindCalendar:
 		localID = strings.TrimPrefix(normalized, calendarsDir+"/")
+	case SyncItemKindA2APublishing:
+		localID = strings.TrimPrefix(normalized, a2aDir+"/")
 	case SyncItemKindFile:
 		extension = ""
 	case SyncItemKindDAG:
@@ -3779,6 +3808,8 @@ func normalizeItemExtension(kind SyncItemKind, extension string) string {
 		return normalizeDAGFileExtension(extension)
 	case SyncItemKindCalendar:
 		return calendarFileExtension
+	case SyncItemKindA2APublishing:
+		return a2aFileExtension
 	default:
 		return ""
 	}
@@ -3842,6 +3873,8 @@ func (s *serviceImpl) itemBaseDir(kind SyncItemKind) string {
 		return s.localWikiDir()
 	case SyncItemKindCalendar:
 		return s.calendarsDir
+	case SyncItemKindA2APublishing:
+		return s.a2aDir
 	case SyncItemKindDAG, SyncItemKindFile:
 	}
 	return s.dagsDir
@@ -3928,6 +3961,13 @@ func (s *serviceImpl) syncItemFileExtension(dagID string, dagState *SyncItemStat
 			dagState.FileExtension = calendarFileExtension
 		}
 		return calendarFileExtension
+	}
+	if kind == SyncItemKindA2APublishing {
+		if dagState != nil {
+			dagState.Kind = SyncItemKindA2APublishing
+			dagState.FileExtension = a2aFileExtension
+		}
+		return a2aFileExtension
 	}
 	if kind == SyncItemKindWikiPage {
 		if dagState != nil {

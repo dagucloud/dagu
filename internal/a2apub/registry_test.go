@@ -47,7 +47,7 @@ func problemIDs(res Result) []string {
 func TestRegistryValid(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "incident-diagnostics.yaml", "dag: incident\ntags: [ops, diag]\ntext_param: PROMPT\n")
-	write(t, dir, "old.yml", "dag: other\nname: Old\ndescription: D\nretired: true\n")
+	write(t, dir, "old.yaml", "dag: other\nname: Old\ndescription: D\nretired: true\n")
 	write(t, dir, "README.md", "ignored")
 
 	res, err := New(dir, fakeResolver).Load(t.Context())
@@ -128,14 +128,13 @@ func TestDuplicatePublicationsAreAllRejected(t *testing.T) {
 	assert.Equal(t, "c", res.Entries[0].ID)
 }
 
-func TestSameIDWithBothExtensions(t *testing.T) {
+func TestYMLExtensionIsAProblem(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "a.yaml", "dag: incident\n")
-	write(t, dir, "a.yml", "dag: other\n")
+	write(t, dir, "a.yml", "dag: incident\n")
 	res, err := New(dir, fakeResolver).Load(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries)
-	assert.Len(t, res.Problems, 2)
+	assert.Equal(t, []string{"a"}, problemIDs(res))
 }
 
 func TestGet(t *testing.T) {

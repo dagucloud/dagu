@@ -2216,3 +2216,79 @@ func removeStatePath(t *testing.T, dataDir, want string) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(statePath, data, 0600))
 }
+
+// Publishing files sync with the a2a directory as their own item kind: a
+// round trip covers publish, edit, pull into a clean install, move, delete.
+func TestA2APublishingLifecycle(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "workflow.yaml", content: "steps: []\n"}})
+	a2aDir := filepath.Join(env.dagsDir, "a2a")
+	require.NoError(t, os.MkdirAll(a2aDir, 0755))
+	localPath := filepath.Join(a2aDir, "ops.yaml")
+	require.NoError(t, os.WriteFile(localPath, []byte("dag: workflow\n"), 0600))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "a2a/ops")
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.Equal(t, gitsync.StatusUntracked, status.Items["a2a/ops"].Status)
+
+	_, err = env.svc.Publish(env.ctx, "a2a/ops", "add agent", false)
+	require.NoError(t, err)
+	assert.Equal(t, "dag: workflow\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops.yaml"))
+
+	require.NoError(t, os.WriteFile(localPath, []byte("dag: workflow\nretired: true\n"), 0600))
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusModified, status.Items["a2a/ops"].Status)
+	_, err = env.svc.Publish(env.ctx, "a2a/ops", "retire agent", false)
+	require.NoError(t, err)
+	assert.Equal(t, "dag: workflow\nretired: true\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops.yaml"))
+
+	require.Error(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/nested/ops", "bad move", false))
+	require.NoError(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename agent", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yaml")
+	assert.Equal(t, "dag: workflow\nretired: true\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops-v2.yaml")))
+
+	require.NoError(t, env.svc.Delete(env.ctx, "a2a/ops-v2", "delete agent", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops-v2.yaml")
+	assert.NoFileExists(t, filepath.Join(a2aDir, "ops-v2.yaml"))
+}
+
+// A publishing file in the repository lands in the configured a2a
+// directory, not in the DAGs directory, and is not a DAG.
+func TestPullSyncsA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "workflow.yaml", "steps: []\n", "workflow")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yaml", "dag: workflow\n", "agent")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/nested/x.yaml", "steps: []\n", "nested")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	a2aDir := filepath.Join(root, "agents")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, gitsync.WithA2ADir(a2aDir))
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Contains(t, result.Synced, "a2a/ops")
+	assert.Equal(t, "dag: workflow\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops.yaml")))
+	assert.NoFileExists(t, filepath.Join(dagsDir, "a2a", "ops.yaml"))
+
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["a2a/nested/x"].Kind)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["workflow"].Kind)
+}

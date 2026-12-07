@@ -146,6 +146,10 @@ func (r *Registry) Load(ctx context.Context) (Result, error) {
 			continue
 		}
 		path := filepath.Join(r.dir, de.Name())
+		if filepath.Ext(path) != FileExtension {
+			res.Problems = append(res.Problems, Problem{File: path, ID: id, Err: fmt.Errorf("publishing files must end in %s", FileExtension)})
+			continue
+		}
 		seen[path] = struct{}{}
 		f, err := r.read(path, id)
 		if err != nil {
