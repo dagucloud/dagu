@@ -1063,7 +1063,9 @@ Rules:
   as synced at the configured path.
 - A project whose git sync is on with push off is read-only, as `git_sync`
   makes the default project: DAG edits in it are refused. `git_sync`'s
-  mode applies to the default project alone.
+  mode applies to the default project alone. A user who may edit the
+  project's DAGs still pulls its sync by hand, since a pull is how its
+  files change in that mode; publish, delete, and move are refused.
 - An audit entry records each change of git sync settings, with the
   repository, branch, path, and the names of the credentials that changed,
   never their values.

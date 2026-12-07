@@ -16,6 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -358,6 +361,56 @@ func TestProjectParam_GitSyncSettings(t *testing.T) {
 			return nil
 		}))
 	}
+}
+
+// A project sync that neither pushes nor syncs on a schedule still imports:
+// a member who may edit the project's DAGs pulls by hand, while read-only
+// mode keeps refusing publishing (Spec 102 "Git Sync").
+func TestProjectParam_GitSyncReadOnlyPull(t *testing.T) {
+	t.Parallel()
+	server, admin := setupProjectDAGsServer(t)
+	developer := createAPIKey(t, server, admin, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+	viewer := createAPIKey(t, server, admin, newProjectAPIKeyRequest("infra-viewer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})).Key
+
+	remote := filepath.Join(t.TempDir(), "remote")
+	repo, err := git.PlainInit(remote, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewSymbolicReference(
+		plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
+	require.NoError(t, os.MkdirAll(filepath.Join(remote, "infra"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "infra", "imported.yaml"), []byte(projectTestDAG), 0o600))
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+	_, err = wt.Add("infra/imported.yaml")
+	require.NoError(t, err)
+	_, err = wt.Commit("add imported", &git.CommitOptions{
+		Author: &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{
+		Enabled: new(true), Repository: new(remote), Branch: new("main"), Path: new("infra"),
+	}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	// The remote is a local path, which a clone does not take as a URL, so
+	// the clone is made beforehand where the sync keeps it.
+	_, err = git.PlainClone(filepath.Join(paths.StateDir, "gitsync", "repo"), false, &git.CloneOptions{
+		URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true,
+	})
+	require.NoError(t, err)
+
+	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(viewer).
+		ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(developer).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.FileExists(t, filepath.Join(paths.DAGsDir, "imported.yaml"))
+
+	resp := server.Client().Post("/api/v1/sync/publish-all?project=infra", api.SyncPublishAllRequest{}).
+		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
+	assert.Contains(t, errorMessage(t, resp), "read-only mode")
 }
 
 // A channel delete fails closed: while a project's route set cannot be
