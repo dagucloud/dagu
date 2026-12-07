@@ -58,11 +58,12 @@ type StreamConfig struct {
 	// called to close every topic of the scope: each subscriber gets a
 	// topic error carrying err and stops receiving the topic.
 	WatchScope func(scope string, end func(err error)) (stop func())
-	// RecheckStream, when set, checks at each heartbeat of a stream, with
-	// the context its topics fetch with, that its caller may still read
-	// them. An error that wraps ErrUnauthenticated closes the stream. Any
-	// other error closes the stream's project topics: each gets a topic
-	// error carrying it, and server-wide topics stay.
+	// RecheckStream, when set, checks at each heartbeat of a stream, and
+	// before its first snapshots are sent once reading them outlasted a
+	// heartbeat, with the context its topics fetch with, that its caller
+	// may still read them. An error that wraps ErrUnauthenticated closes
+	// the stream. Any other error closes the stream's project topics: each
+	// gets a topic error carrying it, and server-wide topics stay.
 	RecheckStream func(ctx context.Context) error
 }
 
@@ -1033,6 +1034,17 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 	return ended
 }
 
+// recheckSession checks with check that the caller of session may still
+// read its topics. On an error other than ErrUnauthenticated, the project
+// topics of session end with it, their queued messages unsent.
+func (m *Multiplexer) recheckSession(ctx context.Context, session *streamSession, check func(context.Context) error) error {
+	err := check(ctx)
+	if err != nil && !errors.Is(err, ErrUnauthenticated) {
+		m.endSessionTopics(session, err)
+	}
+	return err
+}
+
 // endSessionTopics closes the project topics of session. Each gets a topic
 // error that carries err.
 func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
@@ -1647,11 +1659,7 @@ func (s *streamSession) Serve(ctx context.Context) error {
 				// The check may read stores, so it must not block the
 				// writer or its heartbeats.
 				go func() {
-					err := check(fetchCtx)
-					if err != nil && !errors.Is(err, ErrUnauthenticated) {
-						s.mux.endSessionTopics(s, err)
-					}
-					rechecked <- err
+					rechecked <- s.mux.recheckSession(fetchCtx, s, check)
 				}()
 			}
 		case <-s.ready:

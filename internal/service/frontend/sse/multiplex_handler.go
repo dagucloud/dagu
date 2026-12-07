@@ -121,7 +121,16 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
+	started := time.Now()
 	result.session.bootstrapTopics(ctx, lastEventID, result.topics)
+	// No heartbeat checks the caller while the first snapshots are read,
+	// so snapshots read for longer than a heartbeat are checked before any
+	// is sent.
+	if check := h.mux.recheckStream; check != nil && time.Since(started) >= h.mux.heartbeatInterval {
+		if errors.Is(h.mux.recheckSession(ctx, result.session, check), ErrUnauthenticated) {
+			return
+		}
+	}
 	_ = result.session.Serve(r.Context())
 }
 

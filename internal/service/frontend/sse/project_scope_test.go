@@ -346,6 +346,43 @@ func TestRecheckEndsStream(t *testing.T) {
 	}
 }
 
+// First snapshots that take longer than a heartbeat to read are checked
+// before any is sent: a caller whose access ended meanwhile gets the topic
+// error and none of them.
+func TestSlowSnapshotsAreRechecked(t *testing.T) {
+	t.Parallel()
+	var revoked atomic.Bool
+	recheck := func(context.Context) error {
+		if revoked.Load() {
+			return errors.New(`access to project "a" ended`)
+		}
+		return nil
+	}
+	const heartbeat = 20 * time.Millisecond
+	mux, _ := newProjectMux(t, StreamConfig{HeartbeatInterval: heartbeat, RecheckStream: recheck})
+	started, release := make(chan struct{}), make(chan struct{})
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, _ string) (any, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return map[string]any{"spec": "steps: []"}, nil
+	})
+	server := newProjectServer(t, mux)
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
+
+	<-started
+	revoked.Store(true)
+	time.Sleep(3 * heartbeat)
+	close(release)
+
+	for frame := readTestFrame(t, reader); frame.event != "topic_error"; frame = readTestFrame(t, reader) {
+		require.NotEqual(t, "message", frame.event, "a snapshot was sent after access ended")
+	}
+}
+
 // A watch that is slow to start, as on a slow event store, holds up only
 // the topics of its own project: a stream of another project still opens.
 func TestSlowWatchHoldsUpOnlyItsProject(t *testing.T) {
