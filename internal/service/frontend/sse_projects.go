@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -41,12 +44,19 @@ import (
 type streamProjectKey struct{}
 
 // inStreamProject returns the API of the project of the stream of ctx and
-// ctx carrying the caller's access to it. The access is read for each call,
-// so a fetch never reads with a role the caller has lost. Only project
-// topics read with it: the access to one project must not decide what a
-// server-wide topic shows. While projects are off, it returns the API and
-// ctx unchanged.
+// ctx carrying the caller's access to it. The caller and its access are
+// read again for each call, so a fetch never reads with a grant the caller
+// has lost. Only project topics read with it: the access to one project
+// must not decide what a server-wide topic shows. While projects are off,
+// it returns the API and ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
+	if caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller); ok {
+		user, err := caller.current()
+		if err != nil {
+			return nil, ctx, err
+		}
+		ctx = authmodel.WithUser(ctx, user)
+	}
 	name, _ := ctx.Value(streamProjectKey{}).(string)
 	target, scoped, err := srv.apiV1.InProject(ctx, name, false)
 	if err != nil {
@@ -78,6 +88,86 @@ func (srv *Server) streamValidate(validate func(*apiv1.API, context.Context, str
 		return validate(target, scoped, identifier)
 	}
 }
+
+// streamCallerRecheck is how long a stream reuses the caller it last
+// authenticated, which bounds how long a revoked credential or grant still
+// reads.
+const streamCallerRecheck = 10 * time.Second
+
+// errStreamCallerGone is the error of a fetch whose caller no longer
+// authenticates.
+var errStreamCallerGone = errors.New("the credentials of this stream no longer authenticate: sign in again and reopen the stream")
+
+type (
+	streamCallerKey  struct{}
+	streamCaptureKey struct{}
+)
+
+// streamCaller authenticates the caller of a stream again with the
+// credentials of the request that opened it, as a new request would.
+type streamCaller struct {
+	request      *http.Request
+	authenticate http.Handler
+
+	mu        sync.Mutex
+	user      *authmodel.User
+	checkedAt time.Time
+}
+
+// current returns the caller as the stream's credentials authenticate it
+// now, reusing the last answer for streamCallerRecheck.
+func (c *streamCaller) current() (*authmodel.User, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.checkedAt.IsZero() && time.Since(c.checkedAt) < streamCallerRecheck {
+		return c.answer()
+	}
+	var user *authmodel.User
+	req := c.request.WithContext(context.WithValue(c.request.Context(), streamCaptureKey{}, &user))
+	c.authenticate.ServeHTTP(discardResponse{header: http.Header{}}, req)
+	c.user, c.checkedAt = user, time.Now()
+	return c.answer()
+}
+
+func (c *streamCaller) answer() (*authmodel.User, error) {
+	if c.user == nil {
+		return nil, errStreamCallerGone
+	}
+	return c.user, nil
+}
+
+// streamCallerMiddleware gives each stream request a streamCaller that runs
+// authentication, the middlewares that authenticate the stream routes, on
+// a copy of the request.
+func streamCallerMiddleware(authentication ...func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	var authenticate http.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if user, ok := authmodel.UserFromContext(r.Context()); ok {
+			if captured, ok := r.Context().Value(streamCaptureKey{}).(**authmodel.User); ok {
+				*captured = user
+			}
+		}
+	})
+	for _, middleware := range slices.Backward(authentication) {
+		authenticate = middleware(authenticate)
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			caller := &streamCaller{
+				request:      r.Clone(context.WithoutCancel(r.Context())),
+				authenticate: authenticate,
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), streamCallerKey{}, caller)))
+		})
+	}
+}
+
+// discardResponse is the response of an authentication run again, which
+// only its effect on the request's context is wanted from.
+type discardResponse struct{ header http.Header }
+
+func (d discardResponse) Header() http.Header       { return d.header }
+func (discardResponse) Write(b []byte) (int, error) { return len(b), nil }
+func (discardResponse) WriteHeader(int)             {}
 
 // apiErrorText returns err with the message the API answers it with.
 func apiErrorText(err error) error {
@@ -205,9 +295,22 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 	}
 }
 
+// wakesInPlaceProjects reports whether a file change of the default
+// project's directories reaches the projects migrated from a v2 workspace,
+// whose DAG files and wiki pages may stay in those directories.
+func wakesInPlaceProjects(eventType sse.AppEventType) bool {
+	switch eventType {
+	case sse.AppEventTypeDAGChanged, sse.AppEventTypeWiki, sse.AppEventTypeReset:
+		return true
+	default:
+		return false
+	}
+}
+
 // inPlaceScopes returns the scopes of the watched projects that a migration
-// made from a v2 workspace. Their DAG files may run in place in the default
-// project's DAG directory, whose changes the server's own stream reports.
+// made from a v2 workspace. Their DAG files and wiki pages may stay in place
+// in the default project's directories, whose changes the server's own
+// stream reports.
 func (p *projectStreams) inPlaceScopes() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()

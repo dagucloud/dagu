@@ -1866,11 +1866,19 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
+	authentication := []func(http.Handler) http.Handler{
+		auth.QueryTokenMiddleware(),
+		auth.ClientIPMiddleware(),
+		auth.Middleware(authOpts),
+		srv.injectDefaultStreamUserMiddleware(),
+	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
-		r.Use(auth.Middleware(authOpts))
-		r.Use(srv.injectDefaultStreamUserMiddleware())
+		if srv.projectStreams != nil {
+			// A project topic authenticates its caller again as it fetches,
+			// so a revoked credential or grant stops its updates.
+			r.Use(streamCallerMiddleware(authentication...))
+		}
+		r.Use(authentication...)
 		r.Use(srv.apiV1.RemoteNodeStreamAuthorization)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
@@ -1898,7 +1906,7 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 					return
 				}
 				srv.wakeMultiplexedTopicsForAppEvent("", event)
-				if srv.projectStreams != nil && (event.Type == sse.AppEventTypeDAGChanged || event.Type == sse.AppEventTypeReset) {
+				if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
 					for _, scope := range srv.projectStreams.inPlaceScopes() {
 						srv.wakeMultiplexedTopicsForAppEvent(scope, event)
 					}
