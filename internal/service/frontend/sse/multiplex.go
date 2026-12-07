@@ -1267,6 +1267,14 @@ func (s *streamSession) enqueueTopicError(data []byte) {
 	size := len(data) + 64
 	s.queue = append(s.queue, &queuedMessage{event: eventTypeTopicError, data: data, size: size})
 	s.queuedBytes += size
+	for s.queuedBytes > s.writeBufferSize && s.dropOldestExcept("") {
+	}
+	// A topic error cannot be dropped, so a stream whose errors outgrow the
+	// write buffer closes, and its client opens it again.
+	if s.queuedBytes > s.writeBufferSize && len(s.queue) > 1 {
+		s.closed = true
+		s.pendingSnapshots = nil
+	}
 	s.signalReady()
 }
 

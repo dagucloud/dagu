@@ -1657,3 +1657,23 @@ func TestRemoteStreamEndsWithCaller(t *testing.T) {
 	_, err = io.ReadAll(resp.Body)
 	require.NoError(t, err, "the proxied stream ends once the caller is gone")
 }
+
+// Topic errors cannot be dropped as stale snapshots are, so a stream whose
+// errors outgrow its write buffer, as one that reads too slowly while its
+// subscriptions keep failing, closes rather than grow without bound.
+func TestTopicErrorsBeyondBufferCloseStream(t *testing.T) {
+	t.Parallel()
+	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 1024}, nil)
+	t.Cleanup(mux.Shutdown)
+	result, err := mux.createSession(context.Background(), httptest.NewRecorder(), nil, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { mux.removeSession(result.session) })
+
+	data := []byte(`{"topic":"dag:etl","code":"invalid_project","message":"project \"a\" not found"}`)
+	result.session.enqueueTopicError(data)
+	require.False(t, result.session.isClosed(), "an error within the buffer is kept")
+	for range 1024 / len(data) {
+		result.session.enqueueTopicError(data)
+	}
+	assert.True(t, result.session.isClosed())
+}
