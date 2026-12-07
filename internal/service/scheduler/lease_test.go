@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/stretchr/testify/require"
 )
@@ -411,6 +412,63 @@ func TestStopDuringRegistryReadEndsStart(t *testing.T) {
 		require.FailNow(t, "Start did not return after Stop")
 	}
 	require.Zero(t, reader.inits.Load(), "a stopped scheduler went on to start")
+}
+
+// A scheduler that Stop ends while startup initializes its entry reader,
+// which does not always end when its context does, saves no watermark state
+// once Init returns: a standby may hold the lock by then, and the stale DAG
+// list would prune the watermarks it saved.
+func TestStopDuringReaderInitSavesNoState(t *testing.T) {
+	t.Parallel()
+
+	fixture := newHASchedulerFixture(t)
+	reader := &heldInitReader{initializing: make(chan struct{}), release: make(chan struct{})}
+	// The watermark of a DAG the stopped scheduler's reader has not seen.
+	state := newMockState(time.Now().Truncate(time.Minute))
+	state.DAGs["added"] = schedulerstate.DAGWatermark{}
+	store := &mockStateStore{state: state}
+	sc, err := NewWithHooksForTest(fixture.cfg, Dependencies{
+		EntryReader:         reader,
+		DAGRunManager:       fixture.dagRunMgr,
+		DAGRepository:       fixture.dagRepository,
+		DAGRunRepository:    fixture.dagRunRepository,
+		QueueStore:          fixture.queueStore,
+		ProcRepository:      fixture.procRepository,
+		SchedulerStateStore: store,
+	}, TestHooks{})
+	require.NoError(t, err)
+	sc.healthServer = newHealthServerWithAddr("127.0.0.1:0")
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- sc.Start(context.Background()) }()
+	select {
+	case <-reader.initializing:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "startup did not initialize the entry reader")
+	}
+	sc.Stop(context.Background())
+	close(reader.release)
+
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Start did not return after Stop")
+	}
+	require.Nil(t, store.lastSaved(), "a stopped scheduler saved watermark state")
+}
+
+// heldInitReader holds Init until release closes and has no entries.
+type heldInitReader struct {
+	staticEntryReader
+	initializing chan struct{}
+	release      chan struct{}
+}
+
+func (r *heldInitReader) Init(context.Context) error {
+	close(r.initializing)
+	<-r.release
+	return nil
 }
 
 // heldListRegistry holds the first List until release closes and lists no

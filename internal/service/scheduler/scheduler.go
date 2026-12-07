@@ -970,6 +970,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
+		if errors.Is(err, context.Canceled) && s.stopping() {
+			return nil
+		}
 		return err
 	}
 	s.units.start(ctx, &wg)
@@ -1019,6 +1022,12 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 		return err
 	}
 	state.entryReaderInitialized = true
+	// Stop can release the lock while Init runs, and Init does not always
+	// end when ctx does. A stopped startup initializes no planner, whose
+	// state would overwrite what the next lock holder saved.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// planner.Init is best-effort: if watermark loading fails, Init falls back
 	// to an empty state internally, so catch-up windows replay from scratch.
