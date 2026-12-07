@@ -155,8 +155,9 @@ describe('SSEManager', () => {
     unsubscribe();
   });
 
-  // A stream reads the topics of one project: a page of another project
-  // opens a stream of its own, and the first one closes once unused.
+  // A stream reads the topics of one project: every subscriber of a project
+  // shares its stream, another project opens its own, and a stream closes
+  // once unused.
   it('opens one stream per project', () => {
     const manager = new SSEManager();
     const callbacks = {
@@ -177,6 +178,13 @@ describe('SSEManager', () => {
       callbacks,
       'infra'
     );
+    const leaveOpsRun = manager.subscribe(
+      '/events/dag-runs/etl/r1',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
 
     expect(
       MockEventSource.instances.map((source) =>
@@ -185,6 +193,7 @@ describe('SSEManager', () => {
     ).toEqual(['ops', 'infra']);
 
     leaveOps();
+    leaveOpsRun();
     // The grace period of an unused stream.
     vi.advanceTimersByTime(2000);
     expect(MockEventSource.instances[0]!.close).toHaveBeenCalled();
