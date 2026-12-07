@@ -91,6 +91,12 @@ type dagSource struct {
 	// by owners. Both are empty while projects are off.
 	project string
 	owners  *filedag.Owners
+	// loadDir is the DAG directory that loaded DAGs resolve skills against,
+	// when it is not paths.DAGsDir.
+	loadDir string
+	// confined makes the repository follow no file symlink out of its DAG
+	// directory, as a project's does.
+	confined bool
 }
 
 func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
@@ -108,8 +114,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	if options.SkipExamples != nil {
 		skipExamples = *options.SkipExamples
 	}
-	dagStore := filedag.NewStore(
-		src.paths.DAGsDir,
+	storeOpts := []filedag.Option{
 		filedag.WithFlagsBaseDir(src.paths.SuspendFlagsDir),
 		filedag.WithLegacyFlagsBaseDir(src.paths.LegacySuspendFlagsDir),
 		filedag.WithIndexDir(dagIndexDir(src.paths.OtherStateDir)),
@@ -126,14 +131,22 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
 		filedag.WithDAGRecords(src.records),
 		filedag.WithProject(src.project, src.owners),
-	)
+	}
+	if src.confined {
+		storeOpts = append(storeOpts, filedag.WithConfinedSymlinks())
+	}
+	dagStore := filedag.NewStore(src.paths.DAGsDir, storeOpts...)
 	if err := dagStore.Initialize(); err != nil {
 		return nil, fmt.Errorf("initialize DAG definition store: %w", err)
+	}
+	loadDir := src.paths.DAGsDir
+	if src.loadDir != "" {
+		loadDir = src.loadDir
 	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
 		BaseConfigPath:         src.baseConfig,
 		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
-		DAGsDir:                src.paths.DAGsDir,
+		DAGsDir:                loadDir,
 		Calendars:              src.calendars,
 	}), nil
 }

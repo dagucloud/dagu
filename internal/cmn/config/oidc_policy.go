@@ -88,7 +88,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 			return OIDCPolicy{}, err
 		}
 	} else {
-		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess = nil, ""
+		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess, roleMapping.DefaultAccessFromWorkspaceKey = nil, "", false
 	}
 
 	policy := cfg.Server.Auth.OIDC.Policy()

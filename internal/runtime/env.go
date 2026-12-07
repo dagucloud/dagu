@@ -45,6 +45,10 @@ type Env struct {
 	// Step references are resolved separately from environment variables.
 	StepMap map[string]cmnvalue.StepInfo
 
+	// promptProducerSteps holds declarations in the visible plan scopes,
+	// including producers that have not yet become upstream of this step.
+	promptProducerSteps map[string]ir.Step
+
 	// Foreach contains the current item scope for foreach body evaluation.
 	Foreach cmnvalue.Values
 	// ForeachItem identifies, within the DAG run, the foreach item whose
@@ -90,6 +94,55 @@ func (e Env) UserEnvsMap() map[string]string {
 		return make(map[string]string)
 	}
 	return e.Scope.AllUserEnvs()
+}
+
+// withInferredSkillToolEnvs prepends the Aqua bin directory without
+// replacing a DAG-defined (possibly secret) PATH with the worker's base PATH.
+func withInferredSkillToolEnvs(scope *cmnvalue.EnvScope, toolEnvs map[string]string) *cmnvalue.EnvScope {
+	entries := maps.Clone(toolEnvs)
+	workerPath := entries["PATH"]
+	delete(entries, "PATH")
+	scope = scope.WithEntries(entries, cmnvalue.EnvSourceDAGEnv)
+	if workerPath == "" {
+		return scope
+	}
+	bin, _, _ := strings.Cut(workerPath, string(os.PathListSeparator))
+	var path cmnvalue.EnvEntry
+	var ok bool
+	if os.PathSeparator == '\\' {
+		// Select the winning spelling first: an exact-key lookup could
+		// otherwise return a lower-precedence uppercase PATH.
+		for key := range scope.ToMap() {
+			if strings.EqualFold(key, "PATH") {
+				path, ok = scope.GetEntry(key)
+				break
+			}
+		}
+	} else {
+		path, ok = scope.GetEntry("PATH")
+	}
+	if !ok {
+		return scope.WithEntry("PATH", workerPath, cmnvalue.EnvSourceDAGEnv)
+	}
+	if path.Source == cmnvalue.EnvSourceSecret && path.Value != "" {
+		// Keep the original value masked as well as the augmented PATH.
+		label := "inferred_skill_original_path"
+		secrets := scope.AllSecrets()
+		for {
+			if _, exists := secrets[label]; !exists {
+				break
+			}
+			label += "_"
+		}
+		scope = scope.WithMaskedSecrets(map[string]string{label: path.Value})
+	}
+	path.Key = "PATH"
+	if path.Value == "" {
+		path.Value = bin
+	} else {
+		path.Value = bin + string(os.PathListSeparator) + path.Value
+	}
+	return scope.WithEnvEntries([]cmnvalue.EnvEntry{path})
 }
 
 // NewEnv creates a new Env configured for executing the provided step.
@@ -143,6 +196,14 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
+	}
+	// Only the trusted host-local harness step that declared skills gets
+	// the inferred tool environment. Other steps keep their original PATH.
+	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
+		step.Container == nil && step.Nodes == nil {
+		if skills, err := ir.ParseHarnessSkills(step.ExecutorConfig.Config["skills"]); err == nil && len(skills) > 0 {
+			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
+		}
 	}
 	scope = scope.WithEnvEntries(foreachParentEntries)
 	scope = scope.WithEntries(stepEnvs, cmnvalue.EnvSourceStepEnv)

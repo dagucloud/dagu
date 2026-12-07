@@ -116,13 +116,25 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	key := connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Servers, ref.Origins); err != nil {
+		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Consumers, ref.Servers, ref.Origins); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
 	conn, err := h.connectionStore.Get(ctx, key)
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
+	}
+	// A model connection's key stays with the coordinator, so no worker
+	// gets a token or a binding of one. A check that admission passed, for
+	// model steps alone, answers its provider.
+	if conn.Provider.HoldsModelKey() {
+		if !req.GetCheckOnly() {
+			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrModelConnection)
+		}
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{Provider: string(conn.Provider)}}, nil
 	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {

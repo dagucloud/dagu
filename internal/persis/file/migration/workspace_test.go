@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,6 +127,8 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 	registry := projectregistry.New(in.cfg.Paths.DataDir)
 	projects, err := registry.List(ctx)
 	require.NoError(t, err)
+	// The default project, which grants name, is registered as well.
+	projects = slices.DeleteFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName })
 	require.Len(t, projects, 2)
 	billing, con := projects[0], projects[1]
 	assert.Equal(t, "billing", billing.Name)
@@ -204,12 +207,244 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.ErrorIs(t, killed.Run(context.Background()), errKilled)
 	before, err := projectregistry.New(in.cfg.Paths.DataDir).List(context.Background())
 	require.NoError(t, err)
+	before = slices.DeleteFunc(before, func(p project.Project) bool { return p.Name == project.DefaultName })
 
 	resumed := newStateMigrator(t, in.cfg)
-	resumed.planMoves = refusePlan(t)
+	resumed.planMoves = refusePlanOf(t, 3, resumed.planMoves)
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))
+}
+
+// A file that does not build moves no state by a name the loader rejects,
+// as one that leads out of the run directory of its name, or by one that
+// keys no directory of its own, as an empty one or .yaml, which would name
+// every DAG's directory.
+func TestRunIgnoresInvalidRawName(t *testing.T) {
+	t.Parallel()
+	for name, file := range map[string]struct{ base, data string }{
+		"PathName":      {"broken.yaml", "name: ../cleanup\n"},
+		"EmptyName":     {".yaml", ""},
+		"ExtensionName": {"broken.yaml", "name: .yaml\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newWorkspaceInstall(t)
+			writeFile(t, filepath.Join(in.root, "logs/cleanup/dag-run_3/run.log"))
+			require.NoError(t, os.WriteFile(filepath.Join(in.cfg.Paths.DAGsDir, file.base), []byte(file.data+
+				"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+
+			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+			def, err := in.cfg.ProjectPaths(project.DefaultName)
+			require.NoError(t, err)
+			assert.FileExists(t, filepath.Join(def.DAGRunsDir, "cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
+			assert.FileExists(t, filepath.Join(def.LogDir, "cleanup/dag-run_3/run.log"))
+		})
+	}
+}
+
+// A DAG whose workspace label names no workspace is recorded: on an install
+// with workspaces, so that it does not load; on an install without any, so
+// that it loads hidden from fallback-only users.
+func TestRunRecordsUnsettledLabels(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	unsettled := func(cfg *config.Config, name string) (string, bool) {
+		t.Helper()
+		path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
+		require.NoError(t, err)
+		label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).UnsettledLabel(ctx, path)
+		require.NoError(t, err)
+		return label, hideOnly
+	}
+
+	t.Run("WithWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		// con becomes con-2, and a label of the new name named no
+		// workspace on v2.
+		in.writeDAG(t, "renamed", "con-2")
+		// A workspace's file that does not build still runs in place as
+		// the project's once it is fixed.
+		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(brokenPath, []byte(
+			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		// A nested file, which discovery that is not recursive skips but a
+		// path lookup reaches, loads hidden whatever its label.
+		nestedPath := filepath.Join(in.cfg.Paths.DAGsDir, "sub", "nested.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o750))
+		require.NoError(t, os.WriteFile(nestedPath, []byte("labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"), 0o600))
+		// Labels that are set replace the tags, as the loader reads them.
+		tagged := filepath.Join(in.cfg.Paths.DAGsDir, "tagged.yaml")
+		require.NoError(t, os.WriteFile(tagged, []byte(
+			"labels:\n  - team: ops\ntags:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		realTagged, err := filepath.EvalSymlinks(tagged)
+		require.NoError(t, err)
+		taggedOwner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, realTagged)
+		require.NoError(t, err)
+		assert.Empty(t, taggedOwner)
+		real, err := filepath.EvalSymlinks(brokenPath)
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, "billing", owner)
+		label, _ := unsettled(in.cfg, "broken")
+		assert.Empty(t, label)
+		label, hidden := unsettled(in.cfg, filepath.Join("sub", "nested"))
+		assert.Equal(t, "workspace=billing", label)
+		assert.True(t, hidden)
+		label, hideOnly := unsettled(in.cfg, "typo")
+		assert.Equal(t, "workspace=nowhere", label)
+		assert.False(t, hideOnly)
+		label, _ = unsettled(in.cfg, "renamed")
+		assert.Equal(t, "workspace=con-2", label)
+		for _, settled := range []string{"invoices", "cleanup"} {
+			label, _ := unsettled(in.cfg, settled)
+			assert.Empty(t, label, settled)
+		}
+	})
+
+	t.Run("WithoutWorkspaces", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "gone", "deleted")
+		in.writeDAG(t, "cleanup", "")
+		// A file that does not build keeps its label once it is fixed.
+		broken := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
+		require.NoError(t, os.WriteFile(broken, []byte(
+			"labels:\n  - workspace: deleted\nschedule: \"not a cron\"\nsteps:\n  - run: echo\n"), 0o600))
+		addRun(t, in.cfg)
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "gone")
+		assert.Equal(t, "workspace=deleted", label)
+		assert.True(t, hideOnly)
+		label, _ = unsettled(in.cfg, "broken")
+		assert.Equal(t, "workspace=deleted", label)
+		label, _ = unsettled(in.cfg, "cleanup")
+		assert.Empty(t, label)
+	})
+
+	// With recursive discovery, a file in a hidden directory or in one of
+	// skip_dirs is left out of listings but reached by path, so it loads
+	// hidden, while a listed nested file is recorded as any listed file.
+	t.Run("RecursiveSkipped", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		in.cfg.DAGDiscovery.Recursive = true
+		in.cfg.DAGDiscovery.SkipDirs = []string{"archive"}
+		for _, rel := range []string{"archive/old", ".hidden/secret", "sub/listed"} {
+			path := filepath.Join(in.cfg.Paths.DAGsDir, filepath.FromSlash(rel)+".yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+			require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n"), 0o600))
+		}
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		for _, rel := range []string{"archive/old", ".hidden/secret"} {
+			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
+			assert.Equal(t, "workspace=nowhere", label, rel)
+			assert.True(t, hidden, rel)
+		}
+		label, hidden := unsettled(in.cfg, filepath.Join("sub", "listed"))
+		assert.Equal(t, "workspace=nowhere", label)
+		assert.False(t, hidden)
+	})
+
+	// A file read as YAML alone, as one that discovery leaves out or one
+	// that does not build, gives the label the loader reads: past a byte
+	// order mark or an empty leading document, before a document that does
+	// not parse, beside a label the loader rejects, and with a repeated
+	// value read once.
+	t.Run("RawRead", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		files := map[string]string{
+			"sub/bom":     "\ufefflabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
+			"sub/empty":   "---\n---\nlabels:\n  - workspace: gone\nsteps:\n  - run: echo\n",
+			"sub/invalid": "labels:\n  - workspace: gone\n  - bad key!: x\nsteps:\n  - run: echo\n",
+			"sub/later":   "labels:\n  - workspace: gone\nsteps:\n  - run: echo\n---\nname: child\nsteps: [\n",
+			"repeated": "labels:\n  - workspace: billing\n  - workspace: billing\n" +
+				"timeout_sec: abc\nsteps:\n  - run: echo\n",
+		}
+		for rel, data := range files {
+			path := filepath.Join(in.cfg.Paths.DAGsDir, filepath.FromSlash(rel)+".yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		}
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		for _, rel := range []string{"sub/bom", "sub/empty", "sub/later", "sub/invalid"} {
+			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
+			assert.Equal(t, "workspace=gone", label, rel)
+			assert.True(t, hidden, rel)
+		}
+		label, _ := unsettled(in.cfg, "repeated")
+		assert.Empty(t, label)
+		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, "repeated.yaml"))
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, "billing", owner)
+	})
+
+	// A label that names no valid workspace, as the reserved name default,
+	// places a file that does not build in no project, as the loader reads
+	// it, even beside a workspace record of that name that an older v2
+	// stored.
+	t.Run("ReservedName", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		now := time.Now()
+		require.NoError(t, persisfile.NewCollection(in.cfg.Paths.WorkspacesDir).Create(ctx, &persis.Record{
+			ID: "ws-default", Data: []byte(`{"id":"ws-default","name":"default"}`), CreatedAt: now, UpdatedAt: now,
+		}))
+		path := filepath.Join(in.cfg.Paths.DAGsDir, "reserved.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(
+			"labels:\n  - workspace: default\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "reserved")
+		assert.Equal(t, "workspace=default", label)
+		assert.False(t, hideOnly)
+		real, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Empty(t, owner)
+	})
+
+	// Only the directory that holds the workspace base configs is no DAG
+	// directory; another of its name in other case is one where the file
+	// system tells case apart.
+	t.Run("ReservedDirCase", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		path := filepath.Join(in.cfg.Paths.DAGsDir, "Workspaces", "ops.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: gone\nsteps:\n  - run: echo\n"), 0o600))
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hidden := unsettled(in.cfg, filepath.Join("Workspaces", "ops"))
+		if _, err := os.Stat(filepath.Join(in.cfg.Paths.DAGsDir, "workspaces")); err == nil {
+			assert.Empty(t, label, "the base config directory in other case")
+		} else {
+			assert.Equal(t, "workspace=gone", label)
+			assert.True(t, hidden)
+		}
+	})
+
+	// An install that left no runs, accounts, or workspaces may still have
+	// run v2 with default_workspace_access: none, so its labelled files
+	// are recorded too; a hide-only record changes nothing elsewhere.
+	t.Run("NoV2State", func(t *testing.T) {
+		t.Parallel()
+		in := &workspaceInstall{root: t.TempDir()}
+		in.cfg = v2Install(in.root)
+		in.writeDAG(t, "labelled", "ops")
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		label, hideOnly := unsettled(in.cfg, "labelled")
+		assert.Equal(t, "workspace=ops", label)
+		assert.True(t, hideOnly)
+	})
 }
 
 // samePathOnDisk reports whether a and b name one existing file.

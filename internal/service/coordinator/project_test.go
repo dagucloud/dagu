@@ -48,7 +48,7 @@ func TestHandlerKeepsProjectRunsApart(t *testing.T) {
 	leaseStore := newTestDAGRunLeaseStore(baseDir)
 	heartbeatStore := newTestWorkerHeartbeatStore(baseDir)
 	require.NoError(t, heartbeatStore.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
-		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(),
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(), Projects: true,
 	}))
 	defaults, weatherRuns := newMockDAGRunStore(), newMockDAGRunStore()
 	weather := dispatch.ProjectScope{ID: "weather-id"}
@@ -75,7 +75,7 @@ func TestHandlerKeepsProjectRunsApart(t *testing.T) {
 			Project:    convert.ProjectScopeToProto(scope),
 		}})
 		require.NoError(t, err)
-		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1", Projects: true})
 		require.NoError(t, err)
 		require.Equal(t, scope, convert.ProtoToProjectScope(polled.Task.GetProject()))
 		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{

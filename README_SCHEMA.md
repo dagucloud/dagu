@@ -204,7 +204,7 @@ Current builtin actions:
 | `human.task` | Operator input before downstream steps continue | `prompt`, optional flat scalar `form`, optional `artifacts`, optional `push_back` |
 | `router.route` | Conditional routing | `value`, `routes` |
 | `chat.completion` | LLM chat completion | `prompt` or `messages`, model config |
-| `harness.run` | CLI coding-agent harnesses | `prompt`, provider config, optional `stdin` |
+| `harness.run` | CLI coding-agent harnesses | `prompt` or `prompt_files`, provider config, optional `stdin` and `skills` |
 | `browser.extract`, `browser.run` | Browser automation in a local Chrome | `url`, `instruction` and `schema`; or `do` operations; `llm` from the DAG or `with.llm` |
 | `computer.extract`, `computer.run` | Desktop automation on macOS and Windows workers | `instruction` and `schema`; or `do` operations; `llm` from the DAG or `with.llm` |
 | `template.render` | Text/template rendering | Exactly one of `template` or `template_ref`, optional data/config |

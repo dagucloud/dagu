@@ -308,6 +308,9 @@ func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject)
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
+		return nil, err
+	}
 	if err := a.dagRepository.Delete(ctx, request.FileName); err != nil {
 		return nil, fmt.Errorf("error deleting DAG: %w", err)
 	}
@@ -440,6 +443,9 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+		return nil, err
+	}
 	expected := request.Body.ExpectedSha256
 	if expected != nil {
 		current, err := a.dagRepository.GetSpec(ctx, request.FileName)
@@ -550,6 +556,9 @@ func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject)
 		}
 	}
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return nil, err
+	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 
@@ -1164,16 +1173,10 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 	}
 
 	if dagRunId == "latest" {
-		attempt, err := a.dagRunRepository.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{})
+		attempt, err := a.findRunAttempt(ctx, dag.Name, dagRunId)
 		if err != nil {
-			if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-				return nil, &Error{
-					HTTPStatus: http.StatusNotFound,
-					Code:       api.ErrorCodeNotFound,
-					Message:    fmt.Sprintf("no dag-runs found for DAG %s", dag.Name),
-				}
-			}
-			return nil, fmt.Errorf("error getting latest attempt: %w", err)
+			return nil, dagRunLookupError(fmt.Errorf("error getting latest attempt: %w", err),
+				"no dag-runs found for DAG %s", dag.Name)
 		}
 
 		latestStatus, err := a.dagRunMgr.GetLatestStatus(ctx, dag)
@@ -1191,27 +1194,14 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, dagRunId))
 	if err != nil {
-		// An attempt with no status yet is a run that is still starting.
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting DAG run attempt: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting DAG run attempt: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus, err := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunId)
 	if err != nil {
-		if errors.Is(err, dagrun.ErrNoStatusData) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting status by dag-run ID: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting status by dag-run ID: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus = a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID())
@@ -1235,6 +1225,12 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if dag, err = a.libraryDAGByLink(ctx, request.FileName, dag); err != nil {
+		return nil, err
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
@@ -1266,6 +1262,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		return nil, err
 	}
 
+	if nameOverride != "" && inLibraryScope(ctx) {
+		return nil, errLibraryRename(request.FileName)
+	}
 	if nameOverride != "" {
 		if err := ir.ValidateDAGName(nameOverride); err != nil {
 			return nil, &Error{
@@ -1282,6 +1281,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	}
 	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
 	if err != nil {
+		return nil, err
+	}
+	if err := a.checkLibraryStart(ctx, request.FileName, dag, targetNodes); err != nil {
 		return nil, err
 	}
 
@@ -1402,6 +1404,9 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 
 	if err := buildErrorsToAPIError(dag.BuildErrors); err != nil {
@@ -2003,6 +2008,10 @@ func (a *API) startPreparedDAGRunWithOptions(
 	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
 	if opts.boundWorker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		if inLibraryScope(ctx) {
+			// The DAG as dispatched decides, whatever an earlier check saw.
+			return nil, errLibraryOnWorker(dag.Name)
+		}
 		if dag.Type == ir.TypeBuild {
 			return nil, buildRequiresLocalAPIError()
 		}
@@ -2122,6 +2131,9 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
@@ -3141,7 +3153,8 @@ func (a *API) projectNextRun(ctx context.Context, dag *ir.DAG) *time.Time {
 // another one due at the same time keeps from starting under the DAG's
 // default runtime profile. dagName names the stored DAG whose profile applies.
 func (a *API) scheduleFires(ctx context.Context, dagName string, dag *ir.DAG) (*[]api.UpcomingRun, *[]api.ScheduleCoincidence) {
-	if dag == nil || len(dag.Schedule) == 0 {
+	// Library DAGs are not scheduled, whatever their schedule says.
+	if dag == nil || len(dag.Schedule) == 0 || inLibraryScope(ctx) {
 		return nil, nil
 	}
 	location := time.Local
@@ -3279,6 +3292,10 @@ func fireZoneLabel(fire time.Time) string {
 }
 
 func (a *API) nextRunProjection(ctx context.Context) func(*ir.DAG, time.Time) time.Time {
+	if inLibraryScope(ctx) {
+		// Library DAGs are not scheduled, whatever their schedule says.
+		return func(*ir.DAG, time.Time) time.Time { return time.Time{} }
+	}
 	location := time.Local
 	if a.config != nil && a.config.Core.Location != nil {
 		location = a.config.Core.Location

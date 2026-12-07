@@ -316,9 +316,10 @@ type DAG struct {
 }
 
 // DeclaresConnections reports whether d or one of its local DAGs declares
-// a connection.
+// a connection, or has llm.connection, which a harness step whose provider
+// is a reference takes only once the reference resolves.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 {
+	if len(d.Connections) > 0 || (d.LLM != nil && d.LLM.Connection != "") {
 		return true
 	}
 	for _, child := range d.LocalDAGs {
@@ -332,6 +333,9 @@ func (d *DAG) DeclaresConnections() bool {
 // ConnectionRef is a connection that a DAG names.
 type ConnectionRef struct {
 	Name string `json:"name"`
+	// Consumers are the consumers that name the connection, each once,
+	// such as http.request or a model step.
+	Consumers []string `json:"consumers,omitempty"`
 	// Servers are the services that steps call through the connection as
 	// MCP servers, each once.
 	Servers []string `json:"servers,omitempty"`

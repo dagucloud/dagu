@@ -108,6 +108,7 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -128,6 +129,12 @@ type QueueProcessor struct {
 	fallbackInterval       time.Duration
 	// admission, while closed, leaves every queued run queued.
 	admission *intake.Gate
+	// sharedElsewhere reports that the supervisor admits the runs of the
+	// queues defined in config.yaml, so this processor leaves them alone.
+	sharedElsewhere bool
+	// server, set on the supervisor's processor, admits the runs of every
+	// project to the queues defined in config.yaml.
+	server *serverAdmission
 }
 
 type queue struct {
@@ -153,6 +160,9 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
+	// units counts the project units started, so the supervisor scans
+	// again for the runs of a project whose unit just started.
+	units uint64
 }
 
 func (q *queue) getMaxConcurrency() int {
@@ -429,7 +439,7 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		p.prevTime = time.Now()
 
 		// Now process each queue
-		queueList, err := p.queueStore.QueueList(ctx)
+		queueList, err := p.listQueues(ctx)
 		if err != nil {
 			logger.Error(ctx, "Failed to get queue list", tag.Error(err))
 			continue
@@ -520,6 +530,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagRunLeaseStore:       p.dagRunLeaseStore,
 		dispatchTaskStore:      p.dispatchTaskStore,
 		dispatchAdmissionStore: p.dispatchAdmissionStore,
+		dispatchScope:          p.dispatchScope,
 		workerHeartbeatStore:   p.workerHeartbeatStore,
 		workerStaleAfter:       p.workerStaleAfter,
 		dagExecutor:            p.dagExecutor,
@@ -574,6 +585,10 @@ func (p *QueueProcessor) processQueueItems(
 	}
 	q := v.(*queue)
 	logger.Debug(ctx, "Processing queue", tag.MaxConcurrency(q.getMaxConcurrency()))
+	if p.server != nil {
+		p.processServerQueue(ctx, queueName, q, workerSnapshot, workerGeneration)
+		return
+	}
 	dispatcher := p.newQueueDispatcher()
 
 	revision, err := p.queueStore.Revision(ctx, queueName)
@@ -643,7 +658,7 @@ func (p *QueueProcessor) processQueueItems(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight) {
+			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight, nil) {
 				return
 			}
 			if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{queuedItem.ID()}); err != nil {
@@ -782,6 +797,22 @@ func (p *QueueProcessor) runEnded() {
 	case p.runEndCh <- struct{}{}:
 	default:
 	}
+}
+
+// ownQueueLister lists a project's own queues, leaving out those every
+// project shares.
+type ownQueueLister interface {
+	OwnQueueList(ctx context.Context) ([]string, error)
+}
+
+// listQueues lists the queues this processor processes. While the
+// supervisor admits the queues defined in config.yaml, it reads none of
+// their items.
+func (p *QueueProcessor) listQueues(ctx context.Context) ([]string, error) {
+	if lister, ok := p.queueStore.(ownQueueLister); ok && p.sharedElsewhere {
+		return lister.OwnQueueList(ctx)
+	}
+	return p.queueStore.QueueList(ctx)
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.

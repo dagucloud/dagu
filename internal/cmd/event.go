@@ -26,3 +26,16 @@ func newEventService(ctx context.Context, cfg *config.Config, dir string) *event
 	}
 	return eventstore.New(store)
 }
+
+// newRunEventServices opens the event store of a run's project, dir, and
+// the one for connection status changes, which are server-wide: the
+// default project's, defaultDir, where the server reads them. Each opens
+// on its own, so a store that cannot open never sends its events to the
+// other.
+func newRunEventServices(ctx context.Context, cfg *config.Config, dir, defaultDir string) (events, connectionEvents *eventstore.Service) {
+	events = newEventService(ctx, cfg, dir)
+	if dir == defaultDir {
+		return events, events
+	}
+	return events, newEventService(ctx, cfg, defaultDir)
+}

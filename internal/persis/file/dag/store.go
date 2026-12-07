@@ -60,6 +60,7 @@ type Options struct {
 	indexDir               string
 	dagRecords             persis.Collection
 	project                *projectScope
+	confineSymlinks        bool
 }
 
 // WithRecursiveDiscovery controls whether DAG files are discovered recursively.
@@ -104,6 +105,15 @@ func WithProject(name string, owners *Owners) Option {
 		if owners != nil {
 			o.project = &projectScope{name: name, owners: owners}
 		}
+	}
+}
+
+// WithConfinedSymlinks makes discovery and lookups follow no file symlink
+// out of the directory that holds it, whatever WithSymlinks says, as
+// WithProject does. Discovery reports each link it does not follow.
+func WithConfinedSymlinks() Option {
+	return func(o *Options) {
+		o.confineSymlinks = true
 	}
 }
 
@@ -226,6 +236,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		skipRoots:              options.SkipRoots,
 		skipDirectoryCreation:  options.SkipDirectoryCreation,
 		project:                options.project,
+		confineSymlinks:        options.confineSymlinks || options.project != nil,
 	}
 }
 
@@ -251,6 +262,7 @@ type Store struct {
 	skipRoots              []string                 // Directories discovery and lookups omit wherever they lie
 	skipDirectoryCreation  bool                     // Skip creating base directory for execution-scoped stores
 	project                *projectScope            // Project whose lookups the store resolves, or nil
+	confineSymlinks        bool                     // Follow no file symlink out of the directory that holds it
 	baseConfigMu           sync.Mutex               // Protects base config state refresh and invalidation
 	indexMu                sync.Mutex               // Protects index load/rebuild/invalidate and indexCopy
 	indexCopy              []byte                   // Index loaded last, to rebuild a removed index from
@@ -317,18 +329,28 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 
 // SavedServiceDAGs is SavedServiceDAGNames with the listing item of each DAG.
 // It builds the items of the service DAGs alone, so its cost does not grow
-// with the other DAGs.
-func (store *Store) SavedServiceDAGs() ([]persis.DAGListItem, bool) {
+// with the other DAGs. It reports false when the unsettled-label records
+// cannot be read, so the caller builds a full listing.
+func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
 	}
 	items := make([]persis.DAGListItem, 0)
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
 		if entry.RestartPolicy == "" {
 			continue
 		}
-		if item := store.listItem(entry); item.RestartPolicy.Enabled() {
+		item := store.listItem(entry)
+		if !item.RestartPolicy.Enabled() {
+			continue
+		}
+		leftOut, _, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return nil, false
+		}
+		if !leftOut {
 			items = append(items, item)
 		}
 	}
@@ -406,8 +428,19 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 		Items:  make([]persis.DAGListItem, 0, len(catalog.entries)),
 		Issues: append([]string(nil), catalog.errors...),
 	}
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
-		result.Items = append(result.Items, store.listItem(entry))
+		item := store.listItem(entry)
+		leftOut, issue, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return persis.DAGCatalog{}, err
+		}
+		if issue != "" {
+			result.Issues = append(result.Issues, issue)
+		}
+		if !leftOut {
+			result.Items = append(result.Items, item)
+		}
 	}
 	return result, nil
 }
@@ -627,9 +660,13 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("failed to read DAGs directory %s: %w", store.baseDir, err)
 		}
+		unsettled := unsettledFilter{store: store}
 		for _, id := range ids {
 			if entry, ok := catalog.byStem[id]; ok {
 				dag := dagindex.DAGFromEntry(entry, store.baseDir)
+				if leftOut, _, err := unsettled.check(ctx, dag); err != nil || leftOut {
+					continue
+				}
 				spec.BindScheduleCalendars(dag.Schedule, store.calendars)
 				dags[id] = dag
 			}
@@ -1068,20 +1105,20 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 		}
 		dirs = dirs[1:]
 		if len(dirs) == 0 {
-			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.project != nil {
+			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.confineSymlinks {
 				return ResolvedFile{}, externalSymlinkLookupError(nameOrPath, true)
 			}
 			return ResolvedFile{}, fmt.Errorf("DAG %s not found: %w", nameOrPath, os.ErrNotExist)
 		}
 	}
 
-	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.project != nil, store.skipRoots)
+	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
 }
 
 // followsExternalSymlinks reports whether a lookup follows a file symlink
 // out of the directory that holds it.
 func (store *Store) followsExternalSymlinks() bool {
-	return store.symlinks && store.project == nil
+	return store.symlinks && !store.confineSymlinks
 }
 
 // discoveryOptions returns the options of a discovery that lists what the
@@ -1092,7 +1129,7 @@ func (store *Store) discoveryOptions(recursive bool) DiscoveryOptions {
 		Symlinks:        store.symlinks,
 		SkipDirs:        store.skipDirs,
 		SkipRoots:       store.skipRoots,
-		ConfineSymlinks: store.project != nil,
+		ConfineSymlinks: store.confineSymlinks,
 	}
 }
 

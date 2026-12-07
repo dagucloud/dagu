@@ -1103,28 +1103,12 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
-	for _, attempt := range harnessAttempts(config) {
+	for _, attempt := range ir.HarnessAttempts(config) {
 		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
 			return false
 		}
 	}
 	return true
-}
-
-// harnessAttempts returns the provider attempts of a harness step config: the
-// config itself, then each entry of its fallback.
-func harnessAttempts(config map[string]any) []map[string]any {
-	attempts := []map[string]any{config}
-	switch fallback := config["fallback"].(type) {
-	case []map[string]any:
-		attempts = append(attempts, fallback...)
-	case []any:
-		for _, item := range fallback {
-			attempt, _ := item.(map[string]any)
-			attempts = append(attempts, attempt)
-		}
-	}
-	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1293,6 +1277,13 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		// Base handlers can be removed or replaced when composing a concrete
+		// DAG. Infer dependencies only from the effective action graph.
+		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			if err := inferHarnessSkillTools(s.result); err != nil {
+				s.errs = append(s.errs, err)
+			}
+		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)
 		}
@@ -1399,6 +1390,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
+	separateInheritedLLM(effective, current.LLM)
 	if err := merge(effective, current); err != nil {
 		return nil, err
 	}
@@ -3272,6 +3264,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
+	// The connection is the default of chat.completion steps and of the
+	// untrusted CLI steps, beside the provider that other steps and the
+	// agent loop use (Spec 093 "Keys").
+	if cfg.Connection != "" {
+		if err := validateLiteralName(cfg.Connection); err != nil {
+			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)
+		}
+	}
 
 	// Get model string or entries (optional at DAG level)
 	var modelString string
@@ -3358,6 +3358,7 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		Provider:    cfg.Provider,
 		Model:       modelString,
 		Models:      models,
+		Connection:  cfg.Connection,
 		System:      cfg.System,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
@@ -3689,6 +3690,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}
 
 	config := cloneMap(d.Harness)
+	if _, ok := config["skills"]; ok {
+		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -3875,13 +3879,14 @@ func buildToolPackage(pkg toolPackage, seenCommands map[string]struct{}) (ir.Too
 	if err != nil {
 		return ir.ToolPackage{}, err
 	}
-	pkg.Name = name
-	pkg.Package = packageName
-	pkg.Version = version
-	pkg.Commands = commands
-	pkg.Registry = registry
-	pkg.Digest = digest
-	return ir.ToolPackage(pkg), nil
+	return ir.ToolPackage{
+		Name:     name,
+		Package:  packageName,
+		Version:  version,
+		Commands: commands,
+		Registry: registry,
+		Digest:   digest,
+	}, nil
 }
 
 func normalizeToolDigest(digest string) (string, error) {
@@ -4010,6 +4015,30 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	}
 	if err := merge(dest, src); err != nil {
 		return inherited, err
+	}
+	// Unlike an omitted key, an explicitly empty skills list clears
+	// inherited skills. Preserve this distinction across zero-value merges.
+	for _, pair := range [][2]*ir.Step{
+		{current.Init, dest.HandlerOn.Init},
+		{current.Failure, dest.HandlerOn.Failure},
+		{current.Success, dest.HandlerOn.Success},
+		{current.Abort, dest.HandlerOn.Abort},
+		{current.Exit, dest.HandlerOn.Exit},
+		{current.Wait, dest.HandlerOn.Wait},
+	} {
+		authored, effective := pair[0], pair[1]
+		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		raw, ok := authored.ExecutorConfig.Config["skills"]
+		if !ok {
+			continue
+		}
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err == nil && len(skills) == 0 {
+			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)
+			effective.ExecutorConfig.Config["skills"] = raw
+		}
 	}
 	return dest.HandlerOn, nil
 }

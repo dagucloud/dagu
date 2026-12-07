@@ -236,6 +236,9 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	if err != nil {
 		return nil, newValidationFailure(file, err)
 	}
+	if err := fileCtx.refuseBlocked(file); err != nil {
+		return nil, newValidationFailure(file, err)
+	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
 	loadOpts := append(fileCtx.projectLoadOptions(),
 		spec.WithoutEval(),

@@ -73,6 +73,10 @@ type Context struct {
 	// storeOptions opens every project's stores with the process's caches.
 	storeOptions file.ProjectStoreOptions
 	event        *eventstore.Service
+	// connectionEvents records connection status changes, which are
+	// server-wide, in the default project's store, where the server reads
+	// them. It is nil when that store is off or cannot open.
+	connectionEvents *eventstore.Service
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
 	runPlaced bool
@@ -145,6 +149,8 @@ func (c *Context) withRunRegistry(ctx context.Context) context.Context {
 func (c *Context) withEvent(service *eventstore.Service) *Context {
 	clone := *c
 	clone.event = service
+	// Every event, connection changes included, goes to service.
+	clone.connectionEvents = service
 	if service != nil {
 		clone.Context = eventstore.WithContext(clone.Context, service, eventstore.Source{
 			Service:  eventSourceServiceForCommand(clone.Command.Name()),
@@ -389,21 +395,6 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		return nil, err
 	}
 
-	var eventService *eventstore.Service
-	switch cmd.Name() {
-	case "server", "scheduler", "start-all":
-	default:
-		if !workerCommand {
-			eventService = newEventService(ctx, cfg, settings.Paths.EventStoreDir)
-		}
-	}
-	if eventService != nil {
-		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
-			Service:  eventSourceServiceForCommand(cmd.Name()),
-			Instance: eventSourceInstance,
-		})
-	}
-
 	// Workers run DAGs through the remote task handler and push runtime state
 	// to the coordinator, so they do not need local file-backed run stores.
 	if workerCommand {
@@ -467,6 +458,21 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	projectStores, err := openProject(ctx, cfg, serverStores, addressed, storeOptions)
 	if err != nil {
 		return nil, err
+	}
+
+	// A run records its events in the store of the project it runs in,
+	// where that project's notifications and live updates read them.
+	var eventService, connectionEvents *eventstore.Service
+	switch cmd.Name() {
+	case "server", "scheduler", "start-all":
+	default:
+		eventService, connectionEvents = newRunEventServices(ctx, cfg, projectStores.Paths.EventStoreDir, settings.Paths.EventStoreDir)
+	}
+	if eventService != nil {
+		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
+			Service:  eventSourceServiceForCommand(cmd.Name()),
+			Instance: eventSourceInstance,
+		})
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
 	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
@@ -535,6 +541,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		settings:            projectStores.ProjectSettings,
 		storeOptions:        storeOptions,
 		event:               eventService,
+		connectionEvents:    connectionEvents,
 		Flags:               flags,
 		configLoader:        loader,
 		Caches:              caches,

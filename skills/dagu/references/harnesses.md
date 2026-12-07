@@ -37,13 +37,13 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 
 ## Feature Reference
 
-- `with.prompt` is required and is passed to the selected provider according to its built-in adapter or custom harness definition. Multiline prompt text is preserved.
+- Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (a non-empty array of literal paths). Multiline prompt text is preserved. Prompt files are relative to the authored DAG's directory, independent of the step working directory. Local runs keep using that authored directory even when file dependencies use a different working directory. Dagu joins their contents in order with two newlines, then applies the same value substitution as an inline prompt. Missing, unreadable, or empty files fail the step before the provider starts. Combined raw prompt text is limited to 4 MiB including separators. References to step outputs in files require an existing upstream dependency (use `depends`); they do not infer graph edges and fail setup if the producer is unavailable. Legacy dotted references keep their usual JSON environment fallback. Attempt-only outputs of reusable build steps are not allowed; use their declared path outputs instead. Prompt reads cannot escape the authored directory or materialized workspace through symlinks. For distributed execution, declare every file under step-level `dependencies`; the authored DAG directory must be inside the dependency workspace. Absolute paths, traversal, glob patterns, and variable references in paths are not supported.
 - `with.stdin` is optional supplementary input for host subprocess runs. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above. Containerized harness runs reject it.
 - Built-in provider adapters are `aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, and `qwen`. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider` and `fallback` are harness control keys. They are not passed as CLI flags.
+- `provider`, `fallback`, and `skills` are harness control keys. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -237,6 +237,33 @@ Merge rules:
 - A top-level `harness:` config only supplies defaults. It does not set the type of a step that does not name one, so shell `run:` steps can sit alongside harness steps in the same DAG.
 - A step that named its prompt with a bare `command:`, relying on the removed inference, is rejected while loading. Port it to `action: harness.run` with `with.prompt`, and `with.stdin` where it used `script:`.
 
+## Agent Skills
+
+`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery.
+
+```yaml
+working_dir: /srv/repo
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      fallback:
+        - provider: codex
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+      prompt: Implement the approved plan.
+```
+
+- `source` is a GitHub `owner/repo`, optionally `@<tag>` or `@<full commit SHA>`. Without a revision the default branch is used; pin a full commit SHA for repeatable runs. Abbreviated commits are rejected.
+- `name` is the skill's lowercase name. Names are unique within a step, and each name has one source across the DAG.
+- Supported providers: `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode` (not `managed: true`), `pi`, and `qwen`, on the host. Containers, node targets, and custom `harnesses:` providers are rejected.
+- Declare skills on the step. They are rejected on fallback entries and in DAG-level `harness:` defaults. An explicit empty list clears skills a handler would inherit.
+- Dagu adds Node.js to the DAG tools for the installer unless the DAG already declares `nodejs/node`, and only steps with skills see it.
+- Skills land where the installer puts them for the provider, such as `.claude/skills/<name>` or `.agents/skills/<name>`. An identical copy is reused, and a copy Dagu installed is replaced when the source changes. A different copy Dagu did not install, or one edited since, fails the step. Caches a skill writes while it runs, such as `__pycache__`, do not count as edits. A copy Dagu installed from a full commit SHA, unedited since, is reused without the network. Add these directories to `.gitignore` if the agent should not commit them.
+- With skills, `with.cd` (codex), `with.dir` (opencode), and `with.workspace` (cursor) must name the step's working directory. Use step `working_dir` to choose another directory.
+
 ## Containerized Harness Steps
 
 `container:` is optional for `harness.run`. It can be defined at the DAG root or on a specific harness step.
@@ -380,7 +407,7 @@ steps:
     output: REFINED
 ```
 
-`with.prompt` is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
+The inline `with.prompt` or combined `with.prompt_files` text is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
 
 ## Pattern 3: Parameterized
 

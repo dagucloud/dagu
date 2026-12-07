@@ -79,6 +79,18 @@ func TestAllBoundHosts(t *testing.T) {
 		}
 		assert.Equal(t, []string{"mcp.example.com:8443"}, conn.AllBoundHosts())
 	})
+	t.Run("ModelBaseURLs", func(t *testing.T) {
+		t.Parallel()
+		conn := &connection.Connection{
+			Provider: connection.ProviderModel,
+			Model: &connection.ModelSettings{Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIChat:        {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIResponses:   {Origin: "http://localhost:11434"},
+			}},
+		}
+		assert.Equal(t, []string{"openrouter.ai", "localhost:11434"}, conn.AllBoundHosts())
+	})
 }
 
 // A preset that gains a scope in an upgrade reports it as missing for a
@@ -112,4 +124,16 @@ func TestLookupPreset(t *testing.T) {
 
 	_, ok = connection.LookupPreset(connection.ProviderMicrosoft, "gmail")
 	assert.False(t, ok)
+}
+
+// A path that some preset publishes as the path of its default base URL is
+// public for every connection; any other path is not.
+func TestIsPresetPath(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"", "/v1", "/v1/", "/openai/v1", "/api/paas/v4", "/anthropic"} {
+		assert.True(t, connection.IsPresetPath(path), path)
+	}
+	for _, path := range []string{"/gw/tok-9f2e", "/v1/tok", "/v2"} {
+		assert.False(t, connection.IsPresetPath(path), path)
+	}
 }

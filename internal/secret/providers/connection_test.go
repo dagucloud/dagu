@@ -66,6 +66,8 @@ func TestConnectionResolver(t *testing.T) {
 		{name: "UnknownOption", key: "work-google", options: map[string]string{"scope": "x"}, wantErr: `unknown option "scope"`},
 		{name: "Microsoft", key: "work-microsoft", wantErr: `connection "work-microsoft": a Microsoft connection cannot export a token yet`},
 		{name: "Withdrawn", key: "withdrawn", wantErr: `connection "withdrawn" does not allow token export`},
+		// A model connection has no token to export, whatever its flag.
+		{name: "Model", key: "anthropic-main", wantErr: `connection "anthropic-main": a model connection serves only model steps`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +77,7 @@ func TestConnectionResolver(t *testing.T) {
 				"ops-mail":       {Name: "ops-mail", Services: gmail},
 				"work-microsoft": {Name: "work-microsoft", Provider: connection.ProviderMicrosoft, AllowTokenExport: true},
 				"withdrawn":      {Name: "withdrawn", Services: gmail, AllowTokenExport: true},
+				"anthropic-main": {Name: "anthropic-main", Provider: connection.ProviderModel, AllowTokenExport: true},
 			}}
 			ctx := WithConnections(context.Background(), conns)
 			got, err := NewRegistry().Resolve(ctx, secretref.Ref{

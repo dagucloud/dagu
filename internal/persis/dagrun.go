@@ -23,6 +23,10 @@ type DAGRunStore interface {
 	OpenLog(ctx context.Context, path string) (io.ReadCloser, error)
 	CreateAttempt(ctx context.Context, req DAGRunCreateAttemptRequest) (dagrun.Attempt, error)
 	RecentStatuses(ctx context.Context, name string, limit int) ([]ir.DAGRunStatus, error)
+	// LatestAttempt returns the newest visible attempt of the query's DAG
+	// that holds a status. It returns dagrun.ErrDAGRunIDNotFound when the
+	// DAG has no run in the query's range, and dagrun.ErrNoStatusData when
+	// it has runs but none of them holds a status.
 	LatestAttempt(ctx context.Context, query DAGRunLatestAttemptQuery) (dagrun.Attempt, error)
 	// LatestStatuses returns the status of each DAG's newest run when that
 	// run was created at or after NotBefore and matches the query's filters.

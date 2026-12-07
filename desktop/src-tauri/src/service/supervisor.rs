@@ -533,6 +533,11 @@ exit 1
             launch_id.as_str().unwrap()
         );
         assert!(args.starts_with(&expected), "{args}");
+        // The service listens on loopback whatever the profile's host says.
+        assert!(
+            args.split_whitespace().any(|arg| arg == "--host=127.0.0.1"),
+            "{args}"
+        );
         let env = fs::read_to_string(dir.0.join("bin").join("env")).unwrap();
         assert!(
             env.lines()

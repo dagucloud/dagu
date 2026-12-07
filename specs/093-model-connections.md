@@ -2,18 +2,91 @@
 
 ## Status
 
-Not implemented.
+Partly implemented, behind the `experimental_connections` switch of
+Spec 107.
 
-This spec describes planned behavior. No version of Dagu accepts a
-connection of the provider `model`, or a model connection in the step key
-`connection`, yet.
+Implemented so far:
+
+- The provider `model` with the grants `api_key` and `none`: the
+  [Fields](#fields) `preset`, `protocols`, and `allowed_models`, and an
+  own key ([Credentials](#credentials)), kept encrypted with its base URLs
+  in the connection's token state. A create is `connected` at once, and a
+  rotation sets `connected`.
+- The [Presets](#presets) as data of the server, for validation and
+  defaults. `GET /connection-providers` does not list them yet.
+- `POST /connections` with `provider: model`, and `PATCH
+  /connections/{name}` with `key`, `protocols`, and `allowed_models`
+  ([REST API](#rest-api)): a write-only key, a blank key that keeps the
+  stored one, a base URL change that needs the key again
+  ([Binding](#binding)), closed bodies of at most 1 MiB, and responses
+  and [Audit](#audit) entries that show origins, `keySet`, and
+  `keyUpdatedAt`.
+- The CLI of Spec 107 [CLI](107-connections.md#cli): `dagu connection
+  add model`, `rotate`, which read the key from stdin or without echo on
+  a terminal, and `list` and `show`.
+- Every consumer of Spec 107 refuses a model connection: admission of
+  `http.request`, `mcp.call`, and `secrets` entries, mail, the token
+  broker, and the coordinator's token answers to workers.
+- Admission of model steps: a model connection takes only the consumers
+  of [Choosing the Protocol](#choosing-the-protocol), each through its
+  protocol order or with `protocol_mismatch`; a model step on a
+  connection of another provider, and a reference that mixes a model step
+  with another consumer, fail; a run on a worker fails with a loopback
+  base URL ([Binding](#binding)).
+- The [Keys](#keys) of `chat.completion`: `with.connection`, a model
+  entry's `connection` and `name`, and `llm.connection` of the DAG, in the
+  order that Keys gives, with the [Errors](#errors) of `dagu validate`
+  for `chat.completion`. Each connection that a chat step uses is a
+  declared connection of Spec 107 with the consumer `chat.completion`, so
+  admission and the editor check it, and the DAG uses the consumer `model`
+  of Spec 094 [Version Check](094-ai-gateway.md#version-check), which no
+  worker reports yet, so no worker gets such a run. In a local run, the
+  step sends its model requests through the gateway of Spec 094
+  [Local Mode](094-ai-gateway.md#local-mode), in the protocol that
+  [Choosing the Protocol](#choosing-the-protocol) gives: the
+  [Model Traffic](#model-traffic) rules apply, `allowed_models` included,
+  and a failure names the connection and the reason of Spec 094. The
+  step uses no other credential: in a run without a gateway, a step
+  whose models name a connection fails before any request, whatever its
+  other entries. A model list may mix a connection with provider entries,
+  each with its own credential, so a failed connection entry falls back
+  to the next entry as in Spec 059.
+- The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
+  of the step and of each `fallback` entry, also from the DAG-level
+  `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
+  `llm.connection` and `llm.model` of the DAG for an untrusted step of
+  Spec 103 that names no connection, the one case of [Policy](#policy)
+  that applies yet. `dagu validate` gives the [Errors](#errors) of these
+  keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
+  Each attempt's connection is a declared connection with the CLI as its
+  consumer, so admission and the editor check its protocol, and the DAG
+  uses the consumer `model`. An attempt whose provider is a reference
+  declares nothing; its connection is found when the reference resolves.
+  A local run fails such a step before any CLI starts, naming the step
+  and the connection, since no adapter is implemented; the step uses no
+  other credential. A custom harness passes `connection` as a flag.
+- The key lookup of the gateway: a request gets the stored key with the
+  base URLs and auth saved with it, only while the connection is
+  `connected` and each base URL is on its bound hosts. It fails with
+  `reconnect_required` while the connection is not `connected`, with
+  `key_missing` without a key, and with `connection_unavailable` for a
+  base URL off its bound hosts. A 401 to the stored key
+  sets `needs_reconnect` as [Connection Status](#connection-status)
+  states, and its one `connection.needs_attention` notification says
+  "Key rejected" and points to Rotate. The gateway of a local run
+  reports a 401.
+
+Not implemented yet: shared keys, `models_url` and the
+[Models List](#models-list), the runtime of the step keys of `agent.run`
+(Spec 091 checks them and refuses the step), model requests of a
+`harness.run` step through its connection, model requests of a step on a
+worker, [Adapters](#adapters), the rest of [Policy](#policy), the gateway
+of Spec 094 beyond its local mode for `chat.completion`,
+`GET /model-choices`, the `ai` [Configuration](#configuration), and the
+[User Interface](#user-interface).
 
 **Open items.** These points are not decided:
 
-- Whether the gateway of a step on an agent worker moves out of the
-  coordinator, where Specs 092 and [094](094-ai-gateway.md) place it,
-  to sit next to the worker, such as in the egress proxy of
-  [Spec 105](105-egress-proxy.md). See [Model Traffic](#model-traffic).
 - Subscriptions, such as a Claude or ChatGPT plan. This draft stores no
   subscription credential: Spec 107 defines no OAuth app for the
   provider `model`, and Anthropic's terms restrict storing or relaying a
@@ -168,7 +241,7 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 | `preset` | A preset ID, or `custom`. Fixed at creation |
 | `protocols` | A map from a protocol to its `base_url` and `auth`. At least one entry. A preset fills it, and a person may remove an entry. `custom` sets each entry |
 | `models_url` | `custom` only. A URL and the one protocol of the connection whose auth and response form a read uses. See [Models List](#models-list) |
-| `allowed_models` | Optional. Model IDs as the provider receives them, matched exactly. Empty means every model |
+| `allowed_models` | Optional. Model IDs as the provider receives them, matched exactly. Empty means every model. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character |
 
 - `base_url` is an `https` URL with no user information, query, or
   fragment. A local-model preset and `custom` also accept `http`, and the
@@ -424,7 +497,11 @@ flowchart TD
   Spec 102 [Base Config](102-projects.md#base-config) states. So
   `llm.connection` in the base config is the project's default model.
   It does not configure the decision loop of an agent DAG, which keeps
-  the model keys of Spec 032.
+  the model keys of Spec 032. A DAG's `llm` that sets `provider` or a
+  model list replaces an inherited `connection` and its model, and one
+  that sets `connection` replaces an inherited `provider`, its keys, and
+  its model, so a connection of one level never pairs with a model or
+  provider of another.
 - `chat.completion` with `connection` rejects `provider`, `base_url`, and
   `api_key_name`. The connection's protocol decides the request. For
   `agent.run` and `harness.run`, `provider` names the CLI and stays.
@@ -440,8 +517,9 @@ flowchart TD
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
   have `connection`, since its meaning depends on the provider. When it
-  would inherit `llm.connection`, the policy and protocol checks run
-  after the reference resolves, before the CLI starts.
+  would inherit `llm.connection`, the policy, protocol, and
+  `option_conflict` checks run after the reference resolves, before the
+  CLI starts.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
   server, such as `attach` or `managed: true` for `opencode`. Such a step
@@ -531,7 +609,7 @@ conformance test confirms them.
   warning. Dagu passes an alias to the CLI unchanged.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
-  refuses `mcp_servers` there. Such a step fails admission with
+  refuses `mcp_servers` there. Such a step fails validation with
   `option_conflict`.
 - The `opencode` adapter covers the CLI only. An `opencode` step that
   uses a model connection runs the CLI, never the managed server.
@@ -559,11 +637,11 @@ conformance test confirms them.
   `models` or `fallbacks` fields of OpenRouter.
 - It maps the provider's answer to an unknown model to `model_unknown`,
   and a 401 to `key_rejected`.
-- For a step on an agent worker, it runs in the coordinator, as Specs 092
-  and 094 state. See [Status](#status).
-- Every worker that serves the relay announces `ai_relay.v1` of Spec 092,
-  general workers too. A run with a model connection goes only to such a
-  worker.
+- For a step on a worker, it runs in the coordinator, as Specs 092 and
+  [094](094-ai-gateway.md#where-the-gateway-runs) state.
+- Every worker that serves the gateway reports the connection consumer
+  `model` of Spec 094, general workers too. A run with a model connection
+  goes only to such a worker.
 
 ## Runs
 
@@ -587,7 +665,8 @@ conformance test confirms them.
 - An unknown key of the block `ai` is logged as a warning and ignored, so
   a newer configuration file does not stop an older binary.
 - No key of the block holds a secret. Spec 094 adds the keys of the
-  gateway under `ai.relay`.
+  gateway under `ai.relay`. See
+  [Configuration](094-ai-gateway.md#configuration).
 
 ## User Interface
 
@@ -686,16 +765,20 @@ No entry holds a key or a value derived from it.
 - a `connection` that is not a literal
 - `connection` with `provider`, `base_url`, or `api_key_name` on a
   `chat.completion` step or model entry
+- `connection` beside a model list on a `chat.completion` step, its own
+  or one that it takes from the DAG's `llm`
 - `connection` with no model, when `llm` gives none for that connection
 - `connection` on a built-in CLI with no adapter: `adapter_missing`. A
   custom harness keeps `connection` as a flag, and only
   [Policy](#policy) applies to it
+- `connection` on a `harness.run` step or `fallback` entry whose
+  `provider` is a reference
 - an effort level that the CLI does not accept: `effort_unsupported`
+- `option_conflict`: a step that uses a model connection has a CLI option
+  that changes the CLI's provider, base URL, credential, or server, or
+  runs in a container
 
 Admission, at the start of a run and in the editor, fails with:
-
-- `option_conflict`: a step that uses a model connection has a CLI option
-  that changes the CLI's provider, base URL, credential, or server
 
 - a connection that the run's project lacks, as Spec 107 states
 - `protocol_mismatch`: the connection serves none of the consumer's
@@ -740,7 +823,7 @@ A read of it:
   "provider": "model",
   "preset": "anthropic",
   "protocols": {
-    "anthropic-messages": { "baseUrl": "https://api.anthropic.com", "auth": "x-api-key" }
+    "anthropic-messages": { "origin": "https://api.anthropic.com", "auth": "x-api-key" }
   },
   "grant": "api_key",
   "keySet": true,
@@ -802,5 +885,20 @@ steps:
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+`conformance/spec093_model_connections` runs the real binary. It asserts
+that an `http.request` step and a `secrets` entry that name a model
+connection fail admission before the first step, with an error that
+names the connection and holds no key. It also asserts that `dagu
+validate` takes a `chat.completion` step that names a model connection
+and rejects one that also sets `provider`, that such a step fails
+admission with `protocol_mismatch` on a connection that serves none of
+its protocols, and that in a local run it sends its model request
+through the gateway with the connection's key, and never with another
+model entry, a provider beside the connection, or a key of the
+environment. For a `harness.run` step with its own connection, one that
+it takes from `llm` as an untrusted step, and one whose provider is a
+reference: `dagu validate` takes them and rejects a CLI with no adapter,
+`codex` fails admission on an `anthropic-messages` connection, and a
+local run fails the step before a fake CLI starts, with a provider key in
+the environment. Each change that implements a part of this spec adds its
+tests here and updates [Status](#status).

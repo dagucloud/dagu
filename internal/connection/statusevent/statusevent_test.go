@@ -164,3 +164,31 @@ func TestRecordWithoutStore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries.Entries, 1)
 }
+
+// A rejected model key records one connection.needs_attention event that
+// marks the key as rejected, so its message points to Rotate.
+func TestRecordKeyRejected(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+	require.NoError(t, err)
+	eventService := eventstore.New(events)
+	recorder := statusevent.New(statusevent.Config{Events: eventService})
+
+	recorder.Record(ctx, broker.StatusChange{
+		Connection: connection.Key{Workspace: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
+		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
+		Reason: "the provider rejected the key (401)", KeyRejected: true,
+	})
+
+	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, eventstore.TypeConnectionNeedsAttention, recorded[0].Type)
+	change, err := eventstore.ConnectionChangeFromEvent(recorded[0])
+	require.NoError(t, err)
+	assert.Equal(t, &eventstore.ConnectionChange{
+		Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "anthropic-main"}},
+		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
+	}, change)
+}

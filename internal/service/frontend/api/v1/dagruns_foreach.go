@@ -279,6 +279,9 @@ func (a *API) foreachNodeByRef(ctx context.Context, ref ir.DAGRunRef, subRunID, 
 func (a *API) rootForeachNode(ctx context.Context, name, dagRunID, stepName string) (foreachStep, *api.Error, error) {
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ir.NewDAGRunRef(name, dagRunID))
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return foreachStep{}, nil, err
+		}
 		return foreachStep{}, &api.Error{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name),

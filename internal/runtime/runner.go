@@ -2657,8 +2657,9 @@ func waitForExecution(ctx context.Context, duration time.Duration) bool {
 // working_dir does not resolve step references.
 func NewPlanEnv(ctx context.Context, step ir.Step, plan *Plan) Env {
 	env := NewEnv(ctx, step)
-	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env
+	nodes := plan.Nodes()
+	maps.Copy(env.StepMap, planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes)
 }
 
 // NewPlanEnvWithError is NewPlanEnv with strict working_dir resolution. It
@@ -2668,16 +2669,73 @@ func NewPlanEnvWithError(ctx context.Context, step ir.Step, plan *Plan) (Env, er
 	if err != nil {
 		return Env{}, err
 	}
-	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env, nil
+	nodes := plan.Nodes()
+	maps.Copy(env.StepMap, planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes), nil
 }
 
 func NewPlanEnvForNode(ctx context.Context, node *Node, plan *Plan) Env {
-	return newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	nodes := planPredecessorNodes(plan, node)
+	env := newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes)
 }
 
 func NewPlanEnvForNodeWithError(ctx context.Context, node *Node, plan *Plan) (Env, error) {
-	return newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	nodes := planPredecessorNodes(plan, node)
+	env, err := newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, nodes))
+	if err != nil {
+		return Env{}, err
+	}
+	return withPromptProducerSteps(ctx, env, plan, nodes), nil
+}
+
+// withPromptProducerSteps captures the declarations in the current execution
+// plan, not nested bodies that belong to other foreach items. A foreach
+// executor passes its enclosing scope into its item context.
+func withPromptProducerSteps(ctx context.Context, env Env, plan *Plan, valueNodes []*Node) Env {
+	if plan == nil || !usesHarnessPromptFiles(env.Step) {
+		return env
+	}
+	producers := make(map[string]ir.Step)
+	if env.ForeachItem != "" {
+		if parent, ok := LookupEnv(ctx); ok {
+			maps.Copy(producers, parent.promptProducerSteps)
+		}
+	}
+	// Keep an inherited declaration whenever its value survives in StepMap.
+	// An unrelated inner step can share an ID but cannot change the identity
+	// of the enclosing producer that supplied the value.
+	for _, node := range plan.Nodes() {
+		step := node.Step()
+		if step.ID == "" {
+			continue
+		}
+		if _, inherited := producers[step.ID]; inherited {
+			if _, available := env.StepMap[step.ID]; available {
+				continue
+			}
+		}
+		producers[step.ID] = step
+	}
+	// Overlay declarations in exactly the same order as planStepInfos:
+	// only nodes that supplied actual values can replace inherited values.
+	for _, node := range valueNodes {
+		step := node.Step()
+		if step.ID != "" {
+			producers[step.ID] = step
+		}
+	}
+	env.promptProducerSteps = producers
+	return env
+}
+
+// usesHarnessPromptFiles reports whether step, or a foreach body at any depth
+// below it, reads prompt files.
+func usesHarnessPromptFiles(step ir.Step) bool {
+	if len(step.HarnessPromptFiles) > 0 {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, usesHarnessPromptFiles)
 }
 
 // planStepInfos returns the inherited step references overlaid with the

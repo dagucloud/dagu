@@ -1,0 +1,246 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package aigateway
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"unicode/utf8"
+)
+
+// maxEscapes is the longest run of backslashes before a character of a
+// masked form. It covers a value escaped in a JSON string, and in a JSON
+// string inside another one: one or three backslashes before an escaped
+// character, and one or two before a \u escape.
+const maxEscapes = 3
+
+// masker finds the copies of its secrets in a text: each secret as sent, and
+// in every JSON-escaped form of it, up to two levels of JSON strings. Each
+// byte of a copy becomes '*', so a text keeps its length.
+type masker struct {
+	secrets [][]atom
+}
+
+// atom is one character of a secret and its JSON-escaped forms.
+type atom struct {
+	// raw is the character's UTF-8 bytes.
+	raw []byte
+	// escapes are the forms that follow a run of backslashes: the \u escape
+	// of the first UTF-16 code unit, and the short escape of a character that
+	// JSON has one for.
+	escapes [][]byte
+	// low is the \u escape of the second code unit of a surrogate pair. It
+	// follows the \u escape of the first, after its own run of backslashes.
+	low []byte
+}
+
+// shortEscapes are the characters that JSON escapes with one letter.
+var shortEscapes = map[rune]byte{
+	'"': '"', '\\': '\\', '/': '/', '\b': 'b', '\f': 'f', '\n': 'n', '\r': 'r', '\t': 't',
+}
+
+// newMasker returns a masker of the non-empty secrets.
+func newMasker(secrets []string) *masker {
+	m := &masker{}
+	for _, s := range secrets {
+		if s == "" {
+			continue
+		}
+		var atoms []atom
+		for _, r := range s {
+			a := atom{raw: utf8.AppendRune(nil, r)}
+			if r >= 0x10000 {
+				r -= 0x10000
+				a.escapes, a.low = [][]byte{unitHex(0xd800 + (r >> 10))}, unitHex(0xdc00+(r&0x3ff))
+			} else {
+				a.escapes = [][]byte{unitHex(r)}
+			}
+			if short, ok := shortEscapes[r]; ok {
+				a.escapes = append(a.escapes, []byte{short})
+			}
+			atoms = append(atoms, a)
+		}
+		m.secrets = append(m.secrets, atoms)
+	}
+	return m
+}
+
+func unitHex(r rune) []byte { return fmt.Appendf(nil, "u%04x", r) }
+
+// empty reports whether the masker has no secret.
+func (m *masker) empty() bool { return len(m.secrets) == 0 }
+
+// mask replaces each copy in buf with '*'. At each position it takes the
+// longest copy of any secret, so a secret inside a longer one never hides the
+// rest of the longer one. carry is how many leading bytes of buf an earlier
+// call found inside a copy. With more true, mask stops at the first position
+// where more bytes could still complete a copy, or a longer one. It returns
+// final, how many bytes of buf are decided, and the carry of the bytes from
+// final on, which keep their original value.
+func (m *masker) mask(buf []byte, carry int, more bool) (final, nextCarry int) {
+	covered := carry
+	for i := range buf {
+		end, partial := -1, false
+		for _, secret := range m.secrets {
+			n, part := matchAtoms(buf, i, secret)
+			end, partial = max(end, n), partial || part
+		}
+		if partial && more {
+			return i, max(0, covered-i)
+		}
+		covered = max(covered, end)
+		if i < covered {
+			buf[i] = '*'
+		}
+	}
+	return len(buf), max(0, covered-len(buf))
+}
+
+// matchAtoms returns the end of the longest form of atoms that starts at p in
+// buf, or -1. partial reports that buf ends inside a form that more bytes
+// could complete.
+func matchAtoms(buf []byte, p int, atoms []atom) (int, bool) {
+	if len(atoms) == 0 {
+		return p, false
+	}
+	end, partial := -1, false
+	for _, e := range atomForms(buf, p, atoms[0], &partial) {
+		n, part := matchAtoms(buf, e, atoms[1:])
+		end, partial = max(end, n), partial || part
+	}
+	return end, partial
+}
+
+// atomForms returns the ends of the forms of a that start at p in buf: the
+// character as sent, or one of its escapes after a run of backslashes.
+func atomForms(buf []byte, p int, a atom, partial *bool) []int {
+	var ends []int
+	if end := matchText(buf, p, a.raw, false, partial); end >= 0 {
+		ends = append(ends, end)
+	}
+	for k := 1; k <= maxEscapes; k++ {
+		q := p + k
+		if q > len(buf) {
+			*partial = true
+			break
+		}
+		if buf[q-1] != '\\' {
+			break
+		}
+		for i, escape := range a.escapes {
+			end := matchText(buf, q, escape, i == 0, partial)
+			if end >= 0 && i == 0 && len(a.low) > 0 {
+				end = matchLow(buf, end, a.low, partial)
+			}
+			if end >= 0 {
+				ends = append(ends, end)
+			}
+		}
+	}
+	return ends
+}
+
+// matchLow returns the end of the escaped low half of a surrogate pair at p,
+// after its own run of backslashes, or -1.
+func matchLow(buf []byte, p int, low []byte, partial *bool) int {
+	for k := 1; k <= maxEscapes; k++ {
+		q := p + k
+		if q > len(buf) {
+			*partial = true
+			return -1
+		}
+		if buf[q-1] != '\\' {
+			return -1
+		}
+		if end := matchText(buf, q, low, true, partial); end >= 0 {
+			return end
+		}
+	}
+	return -1
+}
+
+// matchText returns the end of text at p in buf, or -1. hex compares the hex
+// digits of a \u escape in any case. It sets partial when buf ends inside
+// text.
+func matchText(buf []byte, p int, text []byte, hex bool, partial *bool) int {
+	for i, want := range text {
+		if p+i >= len(buf) {
+			*partial = true
+			return -1
+		}
+		got := buf[p+i]
+		if hex && i > 0 && got >= 'A' && got <= 'F' {
+			got += 'a' - 'A'
+		}
+		if got != want {
+			return -1
+		}
+	}
+	return p + len(text)
+}
+
+// maskHeader masks the values of header in place.
+func (m *masker) maskHeader(header http.Header) {
+	for _, values := range header {
+		for i, value := range values {
+			buf := []byte(value)
+			m.mask(buf, 0, false)
+			values[i] = string(buf)
+		}
+	}
+}
+
+// maskReader reads a body and masks its secrets. It holds back only the bytes
+// that could start a copy that the next bytes complete, so a stream that holds
+// no secret passes as it arrives.
+type maskReader struct {
+	src     io.Reader
+	m       *masker
+	chunk   []byte
+	pending []byte
+	// ready is how many bytes of pending are final.
+	ready int
+	// carry is how many leading bytes of the held-back pending lie inside a
+	// copy that an earlier scan found.
+	carry int
+	// err is the error of src, returned once pending is empty.
+	err error
+}
+
+// maskBody returns a reader of src that masks the secrets of m.
+func maskBody(src io.Reader, m *masker) io.Reader {
+	if m.empty() {
+		return src
+	}
+	return &maskReader{src: src, m: m, chunk: make([]byte, chunkBytes)}
+}
+
+func (r *maskReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		if r.ready > 0 {
+			n := copy(p, r.pending[:r.ready])
+			r.pending = r.pending[n:]
+			r.ready -= n
+			return n, nil
+		}
+		if r.err != nil {
+			return 0, r.err
+		}
+		n, err := r.src.Read(r.chunk)
+		r.pending = append(r.pending, r.chunk[:n]...)
+		r.err = err
+		broken := err != nil && !errors.Is(err, io.EOF)
+		r.ready, r.carry = r.m.mask(r.pending, r.carry, err == nil || broken)
+		if broken {
+			// The held-back bytes could start a copy that the broken stream
+			// never completes, so they are dropped, not sent in clear.
+			r.pending = r.pending[:r.ready]
+		}
+	}
+}

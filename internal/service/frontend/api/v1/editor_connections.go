@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -93,7 +94,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		if field.consumer == spec.ConnectionConsumerMail {
 			continue
 		}
-		if err := conn.Admit(ctx, a.connectionStore, field.ref.Servers, field.ref.Origins); err != nil {
+		if err := conn.Admit(ctx, a.connectionStore, []string{field.consumer}, field.ref.Servers, field.ref.Origins); err != nil {
 			issues = append(issues, connectionIssue(&field, err.Error()))
 		}
 	}
@@ -250,6 +251,25 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				stepName: step.Name, stepPath: stepPath, fieldPath: path + ".with.connection",
 			})
 		}
+		for _, use := range spec.ChatConnections(*step) {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ConsumerChatCompletion,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: chatConnectionPath(doc, path, use),
+			})
+		}
+		// An attempt whose provider is a reference has no consumer until the
+		// run resolves it.
+		for _, use := range ir.HarnessModelConnections(*step, dag.Harnesses, dag.LLM) {
+			if use.Provider == "" {
+				continue
+			}
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: use.Provider,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: harnessConnectionPath(doc, path, use),
+			})
+		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				visit(&step.Foreach.Steps[i], stepPath, fmt.Sprintf("%s.foreach.steps[%d]", path, i))
@@ -290,6 +310,77 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 		})
 	}
 	return fields
+}
+
+// chatConnectionPath returns the field that names use for the chat step at
+// path: a key of the step in doc, the DAG's first YAML document, when the
+// step's own block names it, and otherwise a key of the DAG-level llm
+// block, which the step inherits.
+func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConnection) string {
+	step := docStep(doc, path)
+	// An action step writes its keys under with, a type: chat step under llm.
+	for _, key := range []string{"with", "llm"} {
+		block, _ := step[key].(map[string]any)
+		if _, own := block[use.Key]; own {
+			return path + "." + key + "." + use.Key
+		}
+		// The entries of a model list name their own connections.
+		if _, list := block["model"].([]any); list && strings.HasPrefix(use.Key, "model[") {
+			return path + "." + key + "." + use.Key
+		}
+	}
+	return "llm." + use.Key
+}
+
+// harnessConnectionPath returns the field that names use for the harness
+// step at path: the key of the step's with, or of config for a type:
+// harness step, in doc, the DAG's first YAML document, when the attempt sets
+// it there, and otherwise the key of the DAG-level block that the step
+// inherits it from, llm or harness.
+func harnessConnectionPath(doc map[string]any, path string, use ir.HarnessModelConnection) string {
+	if use.Inherited {
+		return "llm.connection"
+	}
+	key := ir.HarnessConnectionKey
+	if use.Attempt > 0 {
+		key = fmt.Sprintf("fallback[%d].%s", use.Attempt-1, ir.HarnessConnectionKey)
+	}
+	step := docStep(doc, path)
+	for _, block := range []string{"with", "config"} {
+		attempt, _ := step[block].(map[string]any)
+		if use.Attempt > 0 {
+			fallback, _ := attempt["fallback"].([]any)
+			attempt = nil
+			if use.Attempt <= len(fallback) {
+				attempt, _ = fallback[use.Attempt-1].(map[string]any)
+			}
+		}
+		if _, own := attempt[ir.HarnessConnectionKey]; own {
+			return path + "." + block + "." + key
+		}
+	}
+	return "harness." + key
+}
+
+// docStep returns the mapping of doc at path, such as steps[0],
+// steps[0].foreach.steps[1], or handler_on.failure, or nil.
+func docStep(doc map[string]any, path string) map[string]any {
+	var node any = doc
+	for segment := range strings.SplitSeq(path, ".") {
+		name, index, indexed := strings.Cut(strings.TrimSuffix(segment, "]"), "[")
+		m, _ := node.(map[string]any)
+		node = m[name]
+		if indexed {
+			i, err := strconv.Atoi(index)
+			list, _ := node.([]any)
+			if err != nil || i < 0 || i >= len(list) {
+				return nil
+			}
+			node = list[i]
+		}
+	}
+	m, _ := node.(map[string]any)
+	return m
 }
 
 // jsonQuote returns s as a JSON string, the form a field path gives a key

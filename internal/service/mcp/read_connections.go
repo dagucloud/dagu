@@ -54,12 +54,16 @@ func (svc *Service) connectionsEnabled() bool {
 }
 
 // referenceText returns ref's text, without its connection text while
-// connections are off.
+// connections are off, and with the project rules while projects are on.
 func (svc *Service) referenceText(ref referenceResource) string {
-	if svc.connectionsEnabled() {
-		return ref.text
+	text := ref.text
+	if !svc.connectionsEnabled() {
+		text = withoutConnections(text)
 	}
-	return withoutConnections(ref.text)
+	if svc.projectsEnabled() && referencesTools(ref.topic) {
+		text += projectsReferenceText
+	}
+	return text
 }
 
 func withoutConnections(text string) string {

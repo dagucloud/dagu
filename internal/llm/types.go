@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -207,6 +208,9 @@ type Config struct {
 	// DisableRequestTimeout leaves the underlying request client without a
 	// response timeout. Callers must cancel through the request context.
 	DisableRequestTimeout bool
+	// Transport, when set, carries each request in place of a connection
+	// of the provider's own.
+	Transport http.RoundTripper
 
 	// Retry configuration
 	// MaxRetries is the maximum number of retry attempts for transient errors.

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -27,11 +28,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -50,8 +57,12 @@ const (
 	// that plans moves an earlier one did not make raises it, so the
 	// migration runs again where the earlier one finished. Version 1 planned
 	// no moves; version 2 moves the default project's state; version 3
-	// makes each workspace a project and moves its DAGs' state on into it.
-	planVersion = 3
+	// makes each workspace a project and moves its DAGs' state on into it;
+	// version 4 gives each such project its workspace's settings and grants
+	// and puts the logs of sub-DAG runs beside their records; version 5
+	// moves the items of the queues defined in config.yaml from the default
+	// project's queues into the server-wide store.
+	planVersion = 5
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -128,6 +139,20 @@ type Migrator struct {
 	// finished is the last plan version that the journal records as
 	// finished. Only the process that holds the lock sets it.
 	finished int
+	// held fences the writes a planner makes: it fails once this process
+	// lost the lock. It is set while the process holds the lock.
+	held func() error
+	// fromV2 reports that the data directory held v2 state. Only the
+	// process that holds the lock sets it.
+	fromV2 *bool
+	// hasV2Records reports whether a user, API key, or v2 workspace that
+	// its store can read exists, which only an install that ran before
+	// holds when migration starts.
+	hasV2Records func(context.Context) bool
+	// runsDirs are v2's directories of run records, ephemeral ones too.
+	runsDirs []string
+	// dataDir holds the project registry.
+	dataDir string
 
 	mu       sync.Mutex
 	progress Progress
@@ -189,10 +214,21 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		pollTicks: newPollTicker,
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
+
+		hasV2Records: v2RecordsReader(cfg),
+		runsDirs:     v2RunsDirs(cfg),
+		dataDir:      cfg.Paths.DataDir,
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
-	m.planMoves = versionPlanner(cfg, func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) })
+	m.planMoves = versionPlanner(cfg,
+		func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) },
+		func() error {
+			if m.held == nil {
+				return fmt.Errorf("plan the migration: %w", dirlock.ErrLockNotHeld)
+			}
+			return m.held()
+		})
 	return m
 }
 
@@ -265,7 +301,9 @@ func (m *Migrator) checkDone() (bool, error) {
 
 func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) error {
 	held, stopRenewing := m.keepLock(ctx)
+	m.held = held
 	defer func() {
+		m.held = nil
 		stopRenewing()
 		_ = m.lock.Unlock()
 	}()
@@ -274,11 +312,19 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if done, err := m.checkDone(); err != nil || done {
 		return err
 	}
-	status, _, err := m.journal.readStatus()
+	status, found, err := m.journal.readStatus()
 	if err != nil {
 		return err
 	}
-	m.finished = status.Version
+	m.finished, m.fromV2 = status.Version, status.FromV2
+	// A release with projects that finished a migration here before the
+	// moves of the default project's state were planned ran with projects
+	// on, so the accounts and runs since then are no v2 evidence: the
+	// origin is unknown, and access stays as projects give it.
+	if found && status.Phase == phaseDone && status.Version < firstPlanVersion && m.fromV2 == nil {
+		unknown := false
+		m.fromV2 = &unknown
+	}
 	if err := m.waitForV2(ctx, ticks, held); err != nil {
 		return err
 	}
@@ -290,12 +336,39 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		if err != nil {
 			return err
 		}
+		// The plan of the default project's state records whether v2 left
+		// state here. A plan an earlier release recorded without it shows
+		// an upgrade only through the runs it moves: accounts made since
+		// may come from a release with projects.
+		if plan.Version == firstPlanVersion && m.fromV2 == nil {
+			m.fromV2 = plan.FromV2
+			if plan.FromV2 == nil {
+				held, err := m.heldV2State(ctx, plan, false, false)
+				if err != nil {
+					return err
+				}
+				// Without runs the origin stays unknown, and the projects
+				// made of v2 workspaces decide it.
+				if held {
+					m.fromV2 = &held
+				}
+			}
+		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
 			return err
 		}
 		m.finished = plan.Version
 		if plan.Version >= planVersion {
+			// The origin is fixed when migration finishes, so a project
+			// deleted later does not change it.
+			if m.fromV2 == nil {
+				migrated, err := hasMigratedProject(ctx, m.dataDir)
+				if err != nil {
+					return err
+				}
+				m.fromV2 = &migrated
+			}
 			progress.Phase = phaseDone
 			if err := m.publishHeld(progress, held); err != nil {
 				return err
@@ -533,10 +606,17 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 	if err := checkPlan(moves); err != nil {
 		return planFile{}, err
 	}
+	plan = planFile{Version: version, Moves: moves}
+	if version == firstPlanVersion {
+		fromV2, err := m.heldV2State(ctx, plan, true, true)
+		if err != nil {
+			return planFile{}, err
+		}
+		plan.FromV2 = &fromV2
+	}
 	if err := held(); err != nil {
 		return planFile{}, err
 	}
-	plan = planFile{Version: version, Moves: moves}
 	if err := m.journal.writePlan(plan); err != nil {
 		return planFile{}, err
 	}
@@ -687,7 +767,185 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 		return err
 	}
 	m.setProgress(progress)
-	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished})
+	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished, FromV2: m.fromV2})
+}
+
+// heldV2State reports whether the data directory held v2 state when
+// migration started: a run that plan moves, or, when accounts is set, a
+// user, API key, or v2 workspace, which a fresh install creates only after
+// migration. A move's destination counts only when destinations is set: a
+// release with projects may have written runs there since.
+func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts, destinations bool) (bool, error) {
+	if accounts && m.hasV2Records(ctx) {
+		return true, nil
+	}
+	// Of the state that moves, a run that the run store finds in v2's run
+	// directory is v2's mark: a log, a backup, or another file a deployment
+	// placed is not.
+	for _, mv := range plan.Moves {
+		for _, dir := range m.runsDirs {
+			var layout []string
+			switch {
+			case planKey(mv.From) == planKey(dir):
+				layout = runLayout
+			case planKey(filepath.Dir(mv.From)) == planKey(dir):
+				layout = runLayout[1:]
+			default:
+				continue
+			}
+			roots := []string{mv.From}
+			if destinations {
+				roots = append(roots, mv.To)
+			}
+			for _, root := range roots {
+				if hasRun(ctx, root, layout) {
+					return true, nil
+				}
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+// runLayout is where the run store finds runs below its directory:
+// <DAG>/dag-runs/YYYY/MM/DD/dag-run_....
+var runLayout = []string{
+	"*", "dag-runs", "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]", filedagrun.DAGRunDirPrefix + "*",
+}
+
+// hasRun reports whether root holds, at layout below it, a run with an
+// attempt whose status reads. It stops at the first such run, skips a
+// directory that cannot be read, so the check never stops a migration,
+// and stops when ctx ends.
+func hasRun(ctx context.Context, root string, layout []string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if len(layout) == 0 {
+		return hasReadableAttempt(ctx, root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if ok, err := filepath.Match(layout[0], entry.Name()); err != nil || !ok {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		// A link to a directory counts as the directory.
+		if !entry.IsDir() {
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if hasRun(ctx, path, layout[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasReadableAttempt reports whether the run in dir has an attempt whose
+// status reads, skipping each one that does not.
+func hasReadableAttempt(ctx context.Context, dir string) bool {
+	run, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !filedagrun.IsAttemptDirName(entry.Name()) {
+			continue
+		}
+		attempt, err := run.AttemptByDir(entry.Name(), nil)
+		if err != nil {
+			continue
+		}
+		if status, err := attempt.ReadStatus(ctx); err == nil && status.DAGRunID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// v2RecordsReader returns a check for a user, API key, or v2 workspace in
+// the stores of cfg. Only a record the store reads counts, and an account
+// with a project grant, which only a release with projects gives, does
+// not; a stray or
+// unreadable file, or a store that cannot open, counts as none, so the
+// check never stops migration.
+func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		server := persisfile.NewServerStores(cfg)
+		if cfg.Paths.UsersDir != "" {
+			if users, err := server.UserStore(); err == nil {
+				list, err := users.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(u *auth.User) bool { return u.ID != "" && u.Username != "" && len(u.ProjectGrants) == 0 }) {
+					return true
+				}
+			}
+		}
+		if cfg.Paths.APIKeysDir != "" {
+			if keys, err := server.APIKeyStore(); err == nil {
+				list, err := keys.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(k *auth.APIKey) bool { return k.ID != "" && k.Name != "" && len(k.ProjectGrants) == 0 }) {
+					return true
+				}
+			}
+		}
+		if cfg.Paths.WorkspacesDir == "" {
+			return false
+		}
+		// A record without an ID, such as a hand-made backup, is no
+		// workspace v2 made.
+		workspaces, err := server.WorkspaceStore()
+		if err != nil {
+			return false
+		}
+		list, err := workspaces.List(ctx)
+		return err == nil && slices.ContainsFunc(list, func(ws *workspace.Workspace) bool { return ws.ID != "" && ws.Name != "" })
+	}
+}
+
+// v2RunsDirs returns v2's directories of run records of cfg.
+func v2RunsDirs(cfg *config.Config) []string {
+	if cfg.Paths.DAGRunsDir == "" {
+		return nil
+	}
+	return []string{cfg.Paths.DAGRunsDir, persisfile.EphemeralDAGRunsDir(cfg.Paths.DAGRunsDir)}
+}
+
+// UpgradedFromV2 reports whether the data directory of cfg was migrated
+// from a v2 install, as opposed to made by a release with projects. It is
+// false until migration finishes.
+func UpgradedFromV2(cfg *config.Config) (bool, error) {
+	status, found, err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).readStatus()
+	if err != nil || !found || !status.done() {
+		return false, err
+	}
+	if status.FromV2 != nil {
+		return *status.FromV2, nil
+	}
+	// A release that did not record it migrated this directory; a project
+	// made from a v2 workspace marks the upgrade.
+	return hasMigratedProject(context.Background(), cfg.Paths.DataDir)
+}
+
+// hasMigratedProject reports whether the registry in dataDir holds a
+// project made from a v2 workspace.
+func hasMigratedProject(ctx context.Context, dataDir string) (bool, error) {
+	projects, err := projectregistry.New(dataDir).List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(projects, func(p project.Project) bool { return p.MigratedFrom != "" }), nil
 }
 
 func (m *Migrator) setProgress(progress Progress) {

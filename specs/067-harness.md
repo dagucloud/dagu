@@ -15,12 +15,15 @@ command step.
 
 This spec covers:
 
-- the `action: harness.run` step shape: `with.prompt` (required, becomes
-  the step's command/prompt text), `with.stdin` (optional, piped to the
+- the `action: harness.run` step shape: exactly one of `with.prompt`
+  (inline command/prompt text) or `with.prompt_files` (an ordered array of
+  external prompt files), `with.stdin` (optional, piped to the
   process's stdin), `with.provider` (required, selects a built-in CLI
   provider or a custom `harnesses:` entry), and `with.fallback` (an
   ordered list of alternative provider configs tried after the primary
   fails)
+- `with.skills`: Agent Skills that Dagu installs into the step's working
+  directory before each attempt of a supported built-in CLI provider
 - any other `with:` key becomes a CLI flag passed to the provider's
   binary: a boolean `true` becomes a bare flag, a string or number becomes
   `--key value`, and an array repeats `--key` once per element
@@ -61,6 +64,8 @@ This spec does not define:
   ([Spec 032: Agent DAGs](032-agent-dag.md))
 - prompt engineering, model behavior, or the semantics of any particular
   agent CLI's own flags
+- a successful skill installation, which needs npm registry and GitHub
+  access
 - the failed check output that a harness step repeating `until` its condition
   is met gets, which [Spec 075: Repeat Policy](075-repeat-policy.md#failed-check-output)
   defines
@@ -75,12 +80,34 @@ names or an arbitrary custom CLI wired in through `harnesses:`.
 
 ### Step shape and invocation building
 
-A harness step is written `action: harness.run` with `with.prompt`
-required; `with.prompt` becomes the step's command text (equivalent to a
-`run:` step's command), and `with.stdin`, when set, is piped to the
+A harness step is written `action: harness.run` with exactly one of
+`with.prompt` or `with.prompt_files`. The resulting prompt becomes the step's
+command text (equivalent to a `run:` step's command), and `with.stdin`, when set, is piped to the
 process's stdin as a separate script body. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+
+The file form accepts one or more literal paths relative to the authored DAG
+directory (not the agent's working directory). Files are read as UTF-8 text
+and concatenated in declaration order with exactly two newline characters
+between their original contents. The combined text follows normal command
+value substitution, without shell command substitution. Empty arrays,
+non-string entries, path traversal, absolute paths, and glob patterns are
+invalid. A missing, unreadable, non-regular or blank file fails setup before
+any provider is invoked. The combined raw file text, including separators,
+is limited to 4 MiB; this does not change provider-specific argument limits.
+Because files are loaded at runtime, their step-output references do not
+infer graph edges. Declare `depends` on referenced producers (or ensure they
+are already upstream); a reference to an unavailable predecessor fails setup.
+Attempt-only outputs of reusable build steps are rejected, just as for inline
+prompts. File reads are confined to the authored directory or materialized
+workspace; symlinks cannot redirect a read outside that root.
+Local runs always use the authored DAG directory, even when dependencies
+are packed from a different working directory. Legacy dotted references
+retain their normal JSON environment fallback when no step value is available.
+For distributed runs, declare the files under
+step-level `dependencies`; the dependency workspace must contain the authored DAG
+directory. The worker resolves paths inside the materialized workspace.
 
 For a custom (`harnesses:`-defined) provider, the invocation is built as:
 
@@ -98,8 +125,8 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    to the process's stdin as a separate stream from the argument-delivered
    prompt.
 
-The input keys `prompt` and `stdin`, and executor options `provider`,
-`fallback`, and `managed`, do not become CLI flags. Other keys are sorted
+The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
+`fallback`, `skills`, and `managed`, do not become CLI flags. Other keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
 `option_flags` maps that key to a different literal flag token. A boolean
@@ -189,6 +216,49 @@ that config's stdout becomes the step's stdout; each earlier attempt's own
 stderr remains part of the step's stderr. If every config fails, the step
 fails with the last config's own error.
 
+### Skills
+
+`with.skills` is an array of `{source, name}` entries. `source` is a GitHub
+`owner/repo`, optionally followed by `@<tag>` or `@<full 40-character commit
+SHA>`. `name` is a lowercase skill name of at most 64 characters, unique within
+the step. Skills are declared on the step only, not on a `with.fallback` entry
+or in DAG-level `harness:` defaults. An explicit empty list clears skills that
+a handler would otherwise inherit.
+
+Every provider a step with skills may run, fallbacks included, must be one of
+the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
+`cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
+`qwen`, running on the host: not in a container, not on a node target, and not
+as managed OpenCode. An `opencode` step that does not set `managed: true` runs
+the local CLI. When skills are declared, `with.cd` (codex), `with.dir`
+(opencode) and `with.workspace` (cursor) must name the step's working
+directory.
+
+Before each provider attempt, Dagu installs every skill with the skills
+installer. A lockfile in the `dagu` binary pins the installer and every
+package it loads; npm installs them once per tools directory and checks each
+against its integrity hash. Dagu then publishes the complete skill directory
+into the step's working directory, under the project directory the installer
+selects for that provider (for example `.claude/skills/<name>` or
+`.agents/skills/<name>`). A tag is fetched as `refs/tags/<tag>`, never as a
+branch of the same name, and a commit must match the fetched commit exactly.
+A source without a revision uses the repository's default branch.
+
+An existing skill directory with identical contents is reused. The comparison
+ignores entries the installer never copies: files named `metadata.json` and
+directories named `.git`, `__pycache__` or `__pypackages__`. A directory
+that Dagu published earlier, and that has not changed since, is replaced with
+the new contents. Any other existing directory is left in place and the step
+fails. A directory Dagu published from the same full commit SHA with the same
+installer, unchanged since, is reused without installing again, so it needs no
+network. The prompt ends with a line asking the agent to load the named skills
+through its own skill discovery.
+
+npm and the installer receive only the host, proxy, certificate and npm
+settings of the step's environment, not workflow variables or secrets. Unless
+the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
+installer and puts it on the `PATH` of the steps that declare skills only.
+
 ### Result
 
 A harness step captures the provider process's stdout and stderr. A declared
@@ -203,7 +273,9 @@ A harness step captures the provider process's stdout and stderr. A declared
 `harnesses:` definitions fully -- both are local to the DAG file and this
 binary, unlike a remote action's schema. It checks:
 
-- `with.prompt` missing: `with.prompt is required`.
+- Neither `with.prompt` nor `with.prompt_files` supplied:
+  `with.prompt is required when with.prompt_files is not supplied`.
+  Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
   provider "<name>"`.
@@ -217,6 +289,20 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
+- `with.skills` not an array of `{source, name}` objects, with an invalid
+  source (an abbreviated commit included) or name, or with a duplicate name:
+  for example `skills[0].source must be GitHub owner/repo, optionally
+  followed by @<tag> or @<full commit SHA>`.
+- One skill name declared from two sources in a DAG: `use one source per
+  skill name in a DAG`. Steps that share a working directory share the skill
+  directory, so one step would replace the copy another is running with.
+- Skills on a fallback entry: `declare skills on the step`. Skills in
+  DAG-level `harness:` defaults: `declare skills on each harness.run step
+  with with.skills`.
+- Skills with an unsupported provider: `harness skills are not supported
+  for provider "<name>"`; with managed OpenCode: `harness skills do not
+  support managed OpenCode`; on a containerized step: `skills require
+  host-local harness execution`.
 
 `dagu validate` does not check whether the configured binary actually
 exists on disk or in `PATH` -- that is deferred to run time.
@@ -236,6 +322,11 @@ exists on disk or in `PATH` -- that is deferred to run time.
   `provider: opencode` step sets `managed: true`: each fails as described
   above in Containerized execution, before any container daemon is
   contacted.
+- A step with skills that runs in a container, on a node target or as
+  untrusted execution fails with `harness: skills require trusted
+  host-local execution`. A skill that cannot be installed or published fails
+  the step with `harness: provision skill "<name>": ...` before that
+  provider attempt starts.
 - A containerized step whose configured container daemon cannot be reached
   (wrong socket, daemon not running): the step fails with `harness: failed
   to initialize container client: ...`.

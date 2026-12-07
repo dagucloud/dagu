@@ -91,6 +91,9 @@ type activityCache struct {
 	// forgottenAt is the latest change that changedAt no longer holds. A read
 	// that began before it may miss a change of any DAG.
 	forgottenAt time.Time
+	// droppedAt is when the cache last began to follow the run events. A
+	// read that began before it may miss changes that the events never tell.
+	droppedAt time.Time
 	// followedAt is when the run events were last read, in Unix nanoseconds,
 	// or 0 before the first read.
 	followedAt atomic.Int64
@@ -200,12 +203,13 @@ func (c *activityCache) maxAge(key activityKey, now time.Time) time.Duration {
 }
 
 // put keeps an activity whose read for the latest run began at readAt, unless
-// a run of its DAG changed since then: the read may have missed the change,
-// which the events have already applied.
+// a run of its DAG changed since then, or the cache began to follow the run
+// events since then: the read may have missed a change that the events have
+// already applied, or one that they never tell.
 func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, readAt time.Time, activity *api.DAGListActivity) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.changedSince(key.dag, readAt) {
+	if readAt.Before(c.droppedAt) || c.changedSince(key.dag, readAt) {
 		return
 	}
 	c.store().Add(key, keptActivity{latest: latestRunKeyOf(latest), readAt: readAt, activity: activity})
@@ -217,7 +221,15 @@ func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, readAt time
 // place in the cache, and one that it cannot change in place: that of a
 // service DAG, which holds buckets, not runs, and a truncated one that loses a
 // run.
+//
+// The first read, and the first after unfollow, drops every kept activity
+// first. Those were checked against the latest run only, which lists stop
+// doing once the events are followed, and the events missed before the read
+// never change them.
 func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at time.Time) {
+	if c.followedAt.Load() == 0 {
+		c.dropKept(at)
+	}
 	c.followedAt.Store(at.UnixNano())
 	if len(changes) == 0 {
 		return
@@ -251,6 +263,21 @@ func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at t
 		kept.activity = activity
 		entries.Add(key, kept)
 	}
+}
+
+// unfollow tells the cache that the run events are no longer read, so that
+// lists check each kept activity against the latest run at once.
+func (c *activityCache) unfollow() {
+	c.followedAt.Store(0)
+}
+
+// dropKept drops every kept activity, and keeps no activity whose read
+// began before at.
+func (c *activityCache) dropKept(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.store().Purge()
+	c.droppedAt = at
 }
 
 // follows reports whether the run events were read recently enough at now

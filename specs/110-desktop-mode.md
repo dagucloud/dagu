@@ -142,8 +142,8 @@ The binary reads these members and ignores every other one:
 
 | Member | Read by | Section |
 | --- | --- | --- |
-| `profile.configFile` | A desktop binary | [Profile Resolution](#profile-resolution) |
-| `profile.paths` | A desktop binary | [Profile Resolution](#profile-resolution) |
+| `profile.configFile` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
+| `profile.paths` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
 | `desktopUser` | The desktop service | [Desktop User](#desktop-user) |
 | `storeKeys` | A process in desktop mode | [Store Key](#store-key) |
 
@@ -211,8 +211,10 @@ variable, and goes on with the desktop profile:
 
 Rules:
 
-- A binary without the marker resolves as before this spec, and does not
-  read `profile`.
+- The desktop service resolves its profile as a desktop binary does,
+  whatever binary runs it.
+- Another process of a binary without the marker resolves as before this
+  spec, and does not read `profile`.
 - `dagu desktop report` resolves as a binary without the marker, whatever
   binary runs it, as [Profile Report](#profile-report) states.
 - A run in desktop mode takes its profile from the process that launched
@@ -335,6 +337,10 @@ The start lock orders the starts, stops, and discovery of one profile.
 | `--report-pipe` | The number of an inherited pipe: a file descriptor on macOS and Linux, a handle on Windows |
 
 `--launch-id` and `--report-pipe` need `--lifeline=stdin`.
+
+The host passes `--host=127.0.0.1` and `--port` with the port it chose.
+Flags win over the config file and the environment, so the web server
+listens on loopback whatever the profile's `host` says.
 
 Rules:
 

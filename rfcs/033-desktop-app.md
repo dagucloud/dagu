@@ -104,6 +104,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
    line tool", and lists any shell credentials it can keep in the OS
    keychain for the service.
 
+Cancel in a question at startup quits Dagu Desktop and records nothing, so
+the next start asks again. A start that fails quits too, once the user
+dismisses the error.
+
 ### Everyday use
 
 - The tray shows the web UI state (ready, starting, stopped, failed) and
@@ -388,7 +392,9 @@ token to a server it has not identified through the OS.
   `ip_access.trusted_proxies`, and `headless: true`.
 - Desktop mode turns off trusted-proxy login on TCP, ignores
   `auth.builtin.initial_admin`, and refuses any listener address other
-  than loopback on the final configuration.
+  than loopback on the final configuration. The host passes
+  `--host=127.0.0.1`, so the web server listens on loopback whatever the
+  profile's `host` says.
 - An existing `start-all` or `dagu server` can opt in with
   `server.local_socket: true` and `server.local_socket_user`, which binds
   socket peers of its own OS account to that user.
@@ -461,7 +467,8 @@ token to a server it has not identified through the OS.
 
 - Phase 0 adds one resolver in `internal/cmn/config` for the server and the
   CLI. A binary uses the desktop profile when its folder holds a
-  `desktop-profile` marker; it then selects folders by flags
+  `desktop-profile` marker, and `start-all --lifeline=stdin` uses it on any
+  binary; it then selects folders by flags
   (`--dagu-home`, `--config`), else the desktop profile, else today's
   defaults. Ambient `DAGU_*` path variables do not move the desktop CLI to
   another store; it warns when they disagree with the desktop profile, so

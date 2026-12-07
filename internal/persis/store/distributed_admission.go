@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ const (
 type dispatchAdmissionAttemptPayload struct {
 	Version          int                    `json:"version"`
 	QueueName        string                 `json:"queueName"`
+	Project          dispatch.ProjectScope  `json:"project,omitzero"`
 	AttemptKey       string                 `json:"attemptKey"`
 	AttemptID        string                 `json:"attemptId"`
 	DAGRun           ir.DAGRunRef           `json:"dagRun"`
@@ -53,13 +55,14 @@ type dispatchAdmissionAttemptPayload struct {
 }
 
 type dispatchAdmissionSlotPayload struct {
-	Version          int          `json:"version"`
-	QueueName        string       `json:"queueName"`
-	AttemptKey       string       `json:"attemptKey"`
-	AttemptID        string       `json:"attemptId"`
-	DAGRun           ir.DAGRunRef `json:"dagRun"`
-	ReservationToken string       `json:"reservationToken"`
-	CreatedAt        int64        `json:"createdAt"`
+	Version          int                   `json:"version"`
+	QueueName        string                `json:"queueName"`
+	Project          dispatch.ProjectScope `json:"project,omitzero"`
+	AttemptKey       string                `json:"attemptKey"`
+	AttemptID        string                `json:"attemptId"`
+	DAGRun           ir.DAGRunRef          `json:"dagRun"`
+	ReservationToken string                `json:"reservationToken"`
+	CreatedAt        int64                 `json:"createdAt"`
 }
 
 type dispatchAdmissionTokenPayload struct {
@@ -83,7 +86,8 @@ func (s *DispatchTaskStore) ReserveAdmission(
 		return nil, err
 	}
 
-	occupied, err := s.dispatchAdmissionOccupancy(ctx, dispatch.ProjectScope{}, req.QueueName, req.NonAdmissionOccupancy, staleThreshold)
+	queue := admissionQueue{scope: req.Project, name: req.QueueName}
+	occupied, err := s.dispatchAdmissionOccupancy(ctx, queue, req.NonAdmissionOccupancy, staleThreshold)
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +107,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 	attemptPayload := dispatchAdmissionAttemptPayload{
 		Version:          dispatchAdmissionStoreVersion,
 		QueueName:        req.QueueName,
+		Project:          req.Project,
 		AttemptKey:       req.AttemptKey,
 		AttemptID:        req.AttemptID,
 		DAGRun:           req.DAGRun,
@@ -125,12 +130,12 @@ func (s *DispatchTaskStore) ReserveAdmission(
 	}
 
 	for {
-		slots, err := s.listDispatchAdmissionSlots(ctx, req.QueueName)
+		slots, err := s.listDispatchAdmissionSlots(ctx, queue)
 		if err != nil {
 			cleanupErr := s.deleteAdmissionRecordIfPresent(context.WithoutCancel(ctx), attemptID)
 			return nil, joinAdmissionCleanupError(err, cleanupErr)
 		}
-		legacyOccupancy, err := s.dispatchLegacyAdmissionOccupancy(ctx, dispatch.ProjectScope{}, req.QueueName, staleThreshold)
+		legacyOccupancy, err := s.dispatchLegacyAdmissionOccupancy(ctx, queue, staleThreshold)
 		if err != nil {
 			cleanupErr := s.deleteAdmissionRecordIfPresent(context.WithoutCancel(ctx), attemptID)
 			return nil, joinAdmissionCleanupError(err, cleanupErr)
@@ -144,7 +149,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 		}
 
 		for slotNo := 0; slotNo < req.MaxConcurrency; slotNo++ {
-			slotID := dispatchAdmissionSlotRecordID(req.QueueName, slotNo)
+			slotID := dispatchAdmissionSlotRecordID(queue, slotNo)
 			if _, ok := slots[slotID]; ok {
 				continue
 			}
@@ -152,6 +157,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 			slotPayload := dispatchAdmissionSlotPayload{
 				Version:          dispatchAdmissionStoreVersion,
 				QueueName:        req.QueueName,
+				Project:          req.Project,
 				AttemptKey:       req.AttemptKey,
 				AttemptID:        req.AttemptID,
 				DAGRun:           req.DAGRun,
@@ -239,6 +245,7 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 			return dispatch.ErrDispatchAdmissionConflict
 		}
 		if attemptPayload.QueueName != req.Task.QueueName ||
+			attemptPayload.Project != req.Task.Project ||
 			attemptPayload.AttemptKey != req.Task.AttemptKey ||
 			attemptPayload.AttemptID != "" && req.Task.AttemptID != "" && attemptPayload.AttemptID != req.Task.AttemptID {
 			return dispatch.ErrDispatchAdmissionConflict
@@ -424,21 +431,19 @@ func (s *DispatchTaskStore) validateAdmissionConfigured() error {
 	return nil
 }
 
-// dispatchAdmissionOccupancy counts the dispatched runs of scope's queue
-// queueName. Tasks and leases admitted without a reservation are counted
-// for scope alone, since two projects' queues of the same name are apart.
+// dispatchAdmissionOccupancy counts the dispatched runs of queue. Two
+// projects' queues of the same name are apart.
 func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 	ctx context.Context,
-	scope dispatch.ProjectScope,
-	queueName string,
+	queue admissionQueue,
 	nonAdmissionOccupancy int,
 	staleThreshold time.Duration,
 ) (int, error) {
-	slots, err := s.listDispatchAdmissionSlots(ctx, queueName)
+	slots, err := s.listDispatchAdmissionSlots(ctx, queue)
 	if err != nil {
 		return 0, err
 	}
-	legacy, err := s.dispatchLegacyAdmissionOccupancy(ctx, scope, queueName, staleThreshold)
+	legacy, err := s.dispatchLegacyAdmissionOccupancy(ctx, queue, staleThreshold)
 	if err != nil {
 		return 0, err
 	}
@@ -447,25 +452,24 @@ func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 
 func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 	ctx context.Context,
-	scope dispatch.ProjectScope,
-	queueName string,
+	queue admissionQueue,
 	staleThreshold time.Duration,
 ) (int, error) {
 	seen := make(map[string]struct{})
-	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchPendingPrefix, staleThreshold); err != nil {
+	if err := s.addLegacyDispatchRecords(ctx, seen, queue, dispatchPendingPrefix, staleThreshold); err != nil {
 		return 0, err
 	}
-	if err := s.addLegacyDispatchRecords(ctx, seen, scope, queueName, dispatchClaimsPrefix, staleThreshold); err != nil {
+	if err := s.addLegacyDispatchRecords(ctx, seen, queue, dispatchClaimsPrefix, staleThreshold); err != nil {
 		return 0, err
 	}
 
-	leases, err := s.admissionLeaseStore.ListByQueue(ctx, queueName)
+	leases, err := s.admissionLeaseStore.ListByQueue(ctx, queue.name)
 	if err != nil {
 		return 0, err
 	}
 	now := time.Now().UTC()
 	for _, lease := range leases {
-		if lease.AttemptKey == "" || lease.Project != scope || !lease.IsFresh(now, staleThreshold) {
+		if lease.AttemptKey == "" || lease.Project != queue.scope || !lease.IsFresh(now, staleThreshold) {
 			continue
 		}
 		if s.admissionAttemptExists(ctx, lease.AttemptKey) {
@@ -479,8 +483,7 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 func (s *DispatchTaskStore) addLegacyDispatchRecords(
 	ctx context.Context,
 	seen map[string]struct{},
-	scope dispatch.ProjectScope,
-	queueName string,
+	queue admissionQueue,
 	prefix string,
 	staleThreshold time.Duration,
 ) error {
@@ -494,7 +497,7 @@ func (s *DispatchTaskStore) addLegacyDispatchRecords(
 		if err != nil {
 			return err
 		}
-		if payload.Task == nil || payload.Task.QueueName != queueName || payload.Task.Project != scope {
+		if payload.Task == nil || payload.Task.QueueName != queue.name || payload.Task.Project != queue.scope {
 			continue
 		}
 		if payload.AdmissionReservationToken != "" {
@@ -756,9 +759,9 @@ func (s *DispatchTaskStore) dispatchAdmissionHasClaim(
 
 func (s *DispatchTaskStore) listDispatchAdmissionSlots(
 	ctx context.Context,
-	queueName string,
+	queue admissionQueue,
 ) (map[string]dispatchAdmissionSlotPayload, error) {
-	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: dispatchAdmissionSlotQueuePrefix(queueName)})
+	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: dispatchAdmissionSlotQueuePrefix(queue)})
 	if err != nil {
 		return nil, err
 	}
@@ -768,7 +771,7 @@ func (s *DispatchTaskStore) listDispatchAdmissionSlots(
 		if err := persis.Decode(rec, &payload); err != nil {
 			return nil, fmt.Errorf("dispatch admission slot: decode %q: %w", rec.ID, err)
 		}
-		if payload.QueueName != queueName || payload.ReservationToken == "" {
+		if payload.QueueName != queue.name || payload.Project != queue.scope || payload.ReservationToken == "" {
 			continue
 		}
 		slots[rec.ID] = payload
@@ -925,12 +928,28 @@ func dispatchAdmissionAttemptRecordID(attemptKey string) string {
 	return dispatchAdmissionAttemptsPrefix + distributedRecordKey(attemptKey)
 }
 
-func dispatchAdmissionSlotQueuePrefix(queueName string) string {
-	return dispatchAdmissionSlotsPrefix + distributedRecordKey(queueName) + "/"
+// admissionQueue is a queue of one project's runs. Two projects' queues of
+// the same name hold separate slots.
+type admissionQueue struct {
+	scope dispatch.ProjectScope
+	name  string
 }
 
-func dispatchAdmissionSlotRecordID(queueName string, slotNo int) string {
-	return dispatchAdmissionSlotQueuePrefix(queueName) + fmt.Sprintf("slot_%06d", slotNo)
+// key names the queue's slots. The default project's own DAGs keep the key
+// of the queue name alone, which earlier releases sharing the store use.
+func (q admissionQueue) key() string {
+	if q.scope == (dispatch.ProjectScope{}) {
+		return q.name
+	}
+	return strings.Join([]string{"project", q.scope.ID, strconv.FormatBool(q.scope.Library), q.name}, "\x00")
+}
+
+func dispatchAdmissionSlotQueuePrefix(queue admissionQueue) string {
+	return dispatchAdmissionSlotsPrefix + distributedRecordKey(queue.key()) + "/"
+}
+
+func dispatchAdmissionSlotRecordID(queue admissionQueue, slotNo int) string {
+	return dispatchAdmissionSlotQueuePrefix(queue) + fmt.Sprintf("slot_%06d", slotNo)
 }
 
 func dispatchAdmissionTokenRecordID(token string) string {

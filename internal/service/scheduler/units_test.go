@@ -26,6 +26,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
@@ -519,6 +520,10 @@ type unitsFixture struct {
 	onOpen    func(project.Project)
 	onStop    func(project.Project)
 	onRelease func([]string)
+	// webhooks holds, by project name, the webhooks a unit is built with.
+	webhooks map[string]publicwebhook.Webhooks
+	// failOpen names the projects whose units fail to build.
+	failOpen map[string]bool
 
 	// ctx and wg run the cache and the units until the test ends.
 	ctx context.Context
@@ -599,6 +604,9 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
+	if f.failOpen[p.Name] {
+		return nil, errors.New("the unit cannot be built")
+	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
@@ -610,6 +618,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
 		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
+		Webhooks:            f.webhooks[p.Name],
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
 				f.onStop(p)
@@ -844,10 +853,10 @@ func (h stopHook) Cleanup(context.Context) error {
 	return nil
 }
 
-// A unit sends no run to a worker, so its queue scan reads no distributed
-// state, while its restart scanner still sees an attempt of its project
-// that the coordinator holds for a worker and does not fail the run.
-func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
+// A unit's queues count the tasks of its project's runs that wait for a
+// worker, and its restart scanner sees an attempt of its project that the
+// coordinator holds for a worker and does not fail the run.
+func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -885,9 +894,10 @@ func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
 	}, false)
 	require.NoError(t, err)
 
-	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
-	assert.Nil(t, unit.queueProcessor.dispatchAdmissionStore)
-	assert.Nil(t, unit.queueProcessor.dagRunLeaseStore)
+	outstanding, err := unit.queueProcessor.newQueueDispatcher().countOutstandingDispatchReservations(ctx, "service")
+	require.NoError(t, err)
+	assert.Equal(t, 1, outstanding)
+	require.NotNil(t, unit.queueProcessor.dispatchAdmissionStore)
 	require.NotNil(t, unit.restartScanner.cfg.IsDispatchPending)
 	pending, err := unit.restartScanner.cfg.IsDispatchPending(ctx, status)
 	require.NoError(t, err)

@@ -33,6 +33,8 @@ auth:
         Team:
           - workspace: payments
             role: developer
+          - workspace: Payments
+            role: viewer
       default_workspace_access: all
 `
 
@@ -114,6 +116,8 @@ auth:
 		"team": {{Project: "default", Role: "viewer"}},
 	}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
+	require.False(t, oidc.DefaultAccessFromWorkspaceKey)
+	require.False(t, proxy.DefaultAccessFromWorkspaceKey)
 	require.Empty(t, cfg.Warnings)
 }
 
@@ -124,18 +128,99 @@ func TestLoad_ProjectAccessDefaults(t *testing.T) {
 	require.Equal(t, projectAccessNone, cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess)
 }
 
+// Each workspace mapping reads as a project mapping that also gives viewer
+// on the default project, which v2 showed to every user limited to
+// workspaces. Workspace names differing in case only are two workspaces.
 func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 	cfg := loadFromYAML(t, projectsOn+workspaceAccessYAML)
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "operator"}}}, oidc.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "operator"}, {Project: "default", Role: "viewer"},
+	}}, oidc.ProjectMappings)
 	require.Equal(t, projectAccessNone, oidc.DefaultProjectAccess)
-	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {{Project: "payments", Role: "developer"}}}, proxy.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {
+		{Project: "payments", Role: "developer"}, {Project: "Payments", Role: "viewer"}, {Project: "default", Role: "viewer"},
+	}}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
-	for _, prefix := range []string{"auth.oidc.role_mapping.", "auth.proxy.role_mapping."} {
-		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1; rename it")
-		require.Contains(t, cfg.Warnings, prefix+"default_workspace_access is read as "+prefix+"default_project_access until v3.1; rename it")
+	require.True(t, oidc.DefaultAccessFromWorkspaceKey)
+	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
+	for prefix, roles := range map[string]string{
+		"auth.oidc.role_mapping.":  "group_mappings or role_attribute_path role",
+		"auth.proxy.role_mapping.": "group_mappings role",
+	} {
+		require.Contains(t, cfg.Warnings, prefix+"workspace_mappings is read as "+prefix+"project_mappings until v3.1, "+
+			"gives each group viewer on the default project, and yields to a matched "+roles+"; "+
+			"when renaming it to "+prefix+"project_mappings, add {project: default, role: viewer} to each group, "+
+			"write each workspace as the name of the project migration made of it (dagu project list shows it), "+
+			"and first check each user in a mapped group who also gets a "+roles+", "+
+			"since that user then gets the higher of the two, and settle each DAG file that migration "+
+			"logged as hidden for its workspace label, since that viewer grant then shows it")
 	}
+	// none keeps a meaning default_project_access: none lacks, so the
+	// warning says to keep it; another value is renamed as it is.
+	require.Contains(t, cfg.Warnings, "auth.oidc.role_mapping.default_workspace_access: none gives a user no mapping matches "+
+		"viewer on the default project, as on v2; keep it until v3.1, since "+
+		"auth.oidc.role_mapping.default_project_access: none gives that user no role")
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.default_workspace_access is read as "+
+		"auth.proxy.role_mapping.default_project_access until v3.1; replace "+
+		"auth.proxy.role_mapping.default_workspace_access: all with auth.proxy.role_mapping.default_project_access: all")
+}
+
+// Proxy authentication with workspace mappings and no default access key
+// keeps v2's built-in none, which gave an unmatched user viewer on the DAGs
+// without a workspace.
+func TestLoad_ProxyWorkspaceMappingsKeepBuiltInDefault(t *testing.T) {
+	cfg := loadFromYAML(t, projectsOn+`
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers: {user: X-User, groups: X-Groups}
+    role_mapping:
+      workspace_mappings:
+        Team:
+          - {workspace: payments, role: developer}
+`)
+	proxy := cfg.Server.Auth.Proxy.RoleMapping
+	require.Equal(t, projectAccessNone, proxy.DefaultProjectAccess)
+	require.True(t, proxy.DefaultAccessFromWorkspaceKey)
+	require.False(t, proxy.DefaultAccessBuiltIn)
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings keeps v2's built-in default, "+
+		"which gives a user no mapping matches viewer on the default project; when renaming it to "+
+		"auth.proxy.role_mapping.project_mappings, also set auth.proxy.role_mapping.default_workspace_access: none")
+}
+
+// Proxy authentication that sets no default access key and no mappings
+// uses the built-in default, whose meaning depends on whether the data
+// directory was migrated from v2. A set key is not the built-in default.
+func TestLoad_ProxyDefaultAccessBuiltIn(t *testing.T) {
+	const proxyYAML = `
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers: {user: X-User, groups: X-Groups}
+`
+	cfg := loadFromYAML(t, projectsOn+proxyYAML)
+	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
+
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      default_project_access: none\n")
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+
+	// An explicit project_mappings, even empty, is the project key, whose
+	// default gives no role.
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      project_mappings: {}\n")
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+
+	// An empty workspace_mappings maps nothing, so it is no reason to keep
+	// v2's meaning.
+	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
+	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
+	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
+	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings maps no group; "+
+		"remove it rather than renaming it to auth.proxy.role_mapping.project_mappings")
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {
@@ -147,7 +232,9 @@ func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {
 	})
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "viewer"}}}, oidc.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "viewer"}, {Project: "default", Role: "viewer"},
+	}}, oidc.ProjectMappings)
 	require.Equal(t, projectAccessNone, oidc.DefaultProjectAccess)
 	require.Equal(t, map[string][]ProjectMappingGrant{"Team": {{Project: "payments", Role: "manager"}}}, proxy.ProjectMappings)
 	require.Equal(t, projectAccessAll, proxy.DefaultProjectAccess)
@@ -221,9 +308,9 @@ auth:
       project_mappings:
         Team:
           - {project: payments, role: viewer}
-          - {project: Payments, role: operator}
+          - {project: payments, role: operator}
 `,
-			wantErr: `auth.proxy.role_mapping.project_mappings["Team"] contains duplicate project "Payments"`,
+			wantErr: `auth.proxy.role_mapping.project_mappings["Team"] contains duplicate project "payments"`,
 		},
 		{
 			name: "InvalidProjectName",
@@ -280,8 +367,11 @@ auth:
 
 	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
 	require.NoError(t, err)
-	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {{Project: "payments", Role: "developer"}}}, policy.RoleMapping.ProjectMappings)
+	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
+		{Project: "payments", Role: "developer"}, {Project: "default", Role: "viewer"},
+	}}, policy.RoleMapping.ProjectMappings)
 	require.Equal(t, projectAccessNone, policy.RoleMapping.DefaultProjectAccess)
+	require.False(t, policy.RoleMapping.DefaultAccessFromWorkspaceKey, "default_project_access is the project key")
 
 	// While projects are off, the workspace rules apply and the project key
 	// does not stand in for default_workspace_access.

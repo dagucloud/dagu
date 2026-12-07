@@ -47,6 +47,10 @@ type DAGStateKeys struct {
 	// Others names every other DAG, so a directory that a released version
 	// named for one of them as well is left where it is.
 	Others []string
+	// SharedRuns reports that the DAG's run directories hold another DAG's
+	// runs too. Its runs, and their logs, artifacts, and queue items, are
+	// then left out, for DAGRunPaths to place run by run.
+	SharedRuns bool
 }
 
 // rootEntry is a path relative to a store directory.
@@ -69,21 +73,24 @@ var legacyArtifactDirPattern = regexp.MustCompile(`^[0-9]{4}$`)
 func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStatePath, error) {
 	name := keys.Name
 	roots := stateRoots(from, to)
-	entries := []rootEntry{
-		{&roots.runs, filedagrun.DAGDirName(roots.runs.From, name)},
-		{&roots.ephemeral, filedagrun.DAGDirName(roots.ephemeral.From, name)},
-		{&roots.work, filedagrun.DAGDirName(roots.work.From, name)},
-		{&roots.logs, fileutil.SafeKey(name)},
-		{&roots.artifacts, fileutil.SafeKey(name)},
-		{&roots.slots, hex.EncodeToString([]byte(name))},
+	var entries []rootEntry
+	if !keys.SharedRuns {
+		entries = []rootEntry{
+			{&roots.runs, filedagrun.DAGDirName(roots.runs.From, name)},
+			{&roots.ephemeral, filedagrun.DAGDirName(roots.ephemeral.From, name)},
+			{&roots.work, filedagrun.DAGDirName(roots.work.From, name)},
+			{&roots.logs, fileutil.SafeKey(name)},
+			{&roots.artifacts, fileutil.SafeKey(name)},
+		}
 	}
-	if keys.OwnQueue {
+	entries = append(entries, rootEntry{&roots.slots, hex.EncodeToString([]byte(name))})
+	if keys.OwnQueue && !keys.SharedRuns {
 		entries = append(entries, rootEntry{&roots.queue, escapeSegment(name, true)})
 	}
 	// Released versions named a DAG's directory of logs, and of artifacts
 	// before artifacts were kept by date, with SafeName, which other names
 	// can share.
-	if legacy, own := fileutil.LegacySafeName(name, keys.Others); own && legacy != fileutil.SafeKey(name) {
+	if legacy, own := fileutil.LegacySafeName(name, keys.Others); own && legacy != fileutil.SafeKey(name) && !keys.SharedRuns {
 		entries = append(entries, rootEntry{&roots.logs, legacy}, rootEntry{&roots.artifacts, legacy})
 	}
 	// The DAG state of the dag and root_dag scopes is kept by DAG name.
@@ -101,6 +108,9 @@ func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStateP
 		if err := appendExisting(&paths, entry.root.From, entry.root.To, entry.rel); err != nil {
 			return nil, err
 		}
+	}
+	if keys.SharedRuns {
+		return paths, nil
 	}
 	artifacts, err := datedArtifactPaths(from.ArtifactDir, to.ArtifactDir, name)
 	if err != nil {

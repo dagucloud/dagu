@@ -4,9 +4,11 @@
 package spec102_projects_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +22,9 @@ import (
 // once and has a webhook. After the first start with projects on, billing is
 // a project, invoices runs in place as billing's with its past run, and its
 // v2 webhook URL reaches it there with its v2 token, while the default
-// project no longer reaches it. The DAG file is not changed.
+// project no longer reaches it. The DAG file is not changed. It also proves
+// "`workspace` Labels After Migration": a default-project DAG labelled
+// billing afterwards does not load, and the error names the project.
 func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	t.Parallel()
 
@@ -74,4 +78,67 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	data, err := os.ReadFile(invoices)
 	require.NoError(t, err)
 	require.Equal(t, invoicesSpec, string(data))
+
+	in.write(t, "dags/late.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo late\n")
+	late := in.run(true, nil, "start", "late")
+	require.NotEqual(t, 0, late.ExitCode())
+	requireOutput(t, late, `its workspace label names project "billing"`)
+}
+
+// migratedSettingsDAG is workspace billing's DAG on v2. Its step runs only
+// when the run reads billing's own db/pass, the global api/token billing
+// inherited, and billing's profile default TIER over the global one.
+const migratedSettingsDAG = `name: invoices
+labels: [workspace=billing]
+secrets:
+  - name: TOKEN
+    ref: api/token
+  - name: PASS
+    ref: db/pass
+steps:
+  - name: check
+    preconditions:
+      - condition: "${TOKEN}/${PASS}/${TIER}/${REGION}"
+        expected: "global-token/billing-token/billing/eu"
+    run: echo "settings ${TIER}"
+`
+
+// TestFirstStartGivesWorkspaceSettings proves Spec 102 "Settings of
+// Migrated Projects". On v2, workspace billing has its own secret db/pass
+// and profile default TIER, and inherits the global secret api/token and
+// profile default REGION. After the first start with projects on, billing's
+// DAG reads the same values in project billing, and its output masks the
+// secrets.
+func TestFirstStartGivesWorkspaceSettings(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home}
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+	send(t, http.MethodPost, base+"/workspaces", `{"name":"billing"}`)
+	for _, secret := range []struct{ workspace, ref, value string }{
+		{"", "api/token", "global-token"},
+		{"", "db/pass", "global-pass-token"},
+		{"billing", "db/pass", "billing-token"},
+	} {
+		send(t, http.MethodPost, base+"/secrets", fmt.Sprintf(
+			`{"workspace":%q,"ref":%q,"providerType":"dagu-managed","value":%q}`, secret.workspace, secret.ref, secret.value))
+	}
+	send(t, http.MethodPut, base+"/profiles/_global/variables/TIER", `{"value":"global"}`)
+	send(t, http.MethodPut, base+"/profiles/_global/variables/REGION", `{"value":"eu"}`)
+	send(t, http.MethodPut, base+"/profiles/_workspaces/billing/variables/TIER", `{"value":"billing"}`)
+	server.Stop()
+
+	dagFile := filepath.Join(home, "dags", "invoices.yaml")
+	require.NoError(t, os.WriteFile(dagFile, []byte(migratedSettingsDAG), 0o600))
+	result := dagu.RunWithEnv(append(env, "DAGU_EXPERIMENTAL_PROJECTS=true"), "start", "--project", "billing", dagFile)
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "settings billing")
+	require.NotContains(t, result.Stdout()+result.Stderr(), "-token")
 }

@@ -86,9 +86,9 @@ func newServerBackend(paths config.PathsConfig) *Backend {
 	return &Backend{dataDir: paths.DataDir, specs: serverCollectionSpecs(paths)}
 }
 
-// newProjectBackend creates a file backend for the collections of the
-// project whose directories are p.
-func newProjectBackend(p config.ProjectPaths) *Backend {
+// NewProjectBackend creates a file backend for the collections of the
+// project whose directories are p. It does not access the filesystem.
+func NewProjectBackend(p config.ProjectPaths) *Backend {
 	return &Backend{dataDir: p.OtherStateDir, specs: projectCollectionSpecs(p)}
 }
 
@@ -116,8 +116,11 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 			idPrefixes: notificationChannelIDPrefixes,
 			indented:   true,
 		},
-		persis.CollectionOAuthApps:        {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
-		persis.CollectionPublicWebhooks:   {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		persis.CollectionOAuthApps:      {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
+		persis.CollectionPublicWebhooks: {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		// The queues defined in config.yaml, which every project shares
+		// while projects are on.
+		persis.CollectionQueue:            {dir: filepath.Join(paths.DataDir, "server", "queues")},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},

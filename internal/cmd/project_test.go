@@ -263,6 +263,131 @@ func TestCheckDAGFile(t *testing.T) {
 	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "cleanup.yaml")}), "only a DAG argument is checked")
 }
 
+// blockedDAG writes the default project's DAG file name.yaml, labelled with
+// a workspace that does not exist, and blocks it.
+func (h projectsHome) blockedDAG(t *testing.T, name string) string {
+	t.Helper()
+	path := h.labelledDAG(t, name)
+	h.block(t, path)
+	return path
+}
+
+// labelledDAG writes the default project's DAG file name.yaml, labelled
+// with a workspace that does not exist, once the install has migrated.
+func (h projectsHome) labelledDAG(t *testing.T, name string) string {
+	t.Helper()
+	// The first command migrates the install, which would record the file
+	// on its own.
+	_, err := NewContext(h.command(t, "status", ""), nil)
+	require.NoError(t, err)
+	path := filepath.Join(h.dags, name+".yaml")
+	require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: nowhere\nsteps:\n  - run: echo ok\n"), 0o600))
+	return path
+}
+
+// block records the DAG files at paths as migration records files whose
+// workspace label it could not place, which do not load until the label
+// is settled.
+func (h projectsHome) block(t *testing.T, paths ...string) {
+	t.Helper()
+	blocked := make(map[string]string, len(paths))
+	for _, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		blocked[resolved] = "workspace=nowhere"
+	}
+	registry := projectregistry.New(filepath.Join(h.home, "data"))
+	require.NoError(t, registry.RecordUnsettled(context.Background(), blocked, nil))
+}
+
+// A command that loads the DAG its argument names, to run, plan, or stop
+// it, refuses a blocked file by name and by path, and the error names the
+// label.
+func TestProjectBlockedDAGArgument(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.blockedDAG(t, "typo")
+
+	for _, args := range [][]string{
+		{"start", "typo"}, {"start", path}, {"enqueue", "typo"}, {"dry", "typo"}, {"restart", "typo"},
+		{"stop", "typo"}, {"backfill", "start", "typo"}, {"calendar", "fires", "typo"},
+	} {
+		commands := []*cobra.Command{Start(), Enqueue(), Dry(), Restart(), Stop(), Backfill(), Calendar()}
+		_, _, err := h.runDagu(t, commands, args...)
+		require.ErrorContains(t, err, `workspace label "workspace=nowhere"`, args)
+	}
+
+	// A label that names a project made from a v2 workspace blocks the
+	// file too, and the error names that project.
+	_, err := projectregistry.New(filepath.Join(h.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "payments", MigratedFrom: "payments"})
+	require.NoError(t, err)
+	pay := filepath.Join(h.dags, "pay.yaml")
+	require.NoError(t, os.WriteFile(pay, []byte("labels:\n  - workspace: payments\nsteps:\n  - run: echo ok\n"), 0o600))
+	for _, args := range [][]string{{"start", "pay"}, {"start", pay}} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Start()}, args...)
+		require.ErrorContains(t, err, `its workspace label names project "payments"`, args)
+	}
+}
+
+// A command that acts on a stored run, as a start from a past run or
+// status, reaches the runs of a blocked file by its name or its path, of
+// which it reads only the DAG name.
+func TestProjectBlockedDAGReplay(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.labelledDAG(t, "typo")
+	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=saved", "typo")
+	require.NoError(t, err)
+	h.block(t, path)
+
+	for _, target := range []string{"typo", path} {
+		_, _, err = h.runDagu(t, []*cobra.Command{Start()}, "start", "--from-run-id=saved", target)
+		require.NoError(t, err, target)
+	}
+	_, _, err = h.runDagu(t, []*cobra.Command{Status()}, "status", path)
+	require.NoError(t, err)
+}
+
+// A command that loads each DAG file it selects reports a blocked file as
+// one that does not load, and the error names the label.
+func TestProjectBlockedDAGFiles(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	tested, untested := h.labelledDAG(t, "typo"), h.labelledDAG(t, "untested")
+	h.block(t, tested, untested)
+	require.NoError(t, os.WriteFile(filepath.Join(h.dags, "typo.test.yaml"), []byte("cases:\n  - name: runs\n    expect:\n      status: succeeded\n"), 0o600))
+	const label = `workspace label "workspace=nowhere"`
+
+	_, _, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", tested)
+	require.ErrorContains(t, err, label)
+
+	_, _, err = h.runDagu(t, []*cobra.Command{Test()}, "test", "--init", untested)
+	require.ErrorContains(t, err, label)
+	assert.NoFileExists(t, filepath.Join(h.dags, "untested.test.yaml"))
+
+	// The tested DAG is reported through its test file, the other as a DAG
+	// that does not load.
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--format=json", h.dags)
+	require.Error(t, err)
+	var report struct {
+		InvalidFiles []struct {
+			File   string `json:"file"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		} `json:"invalid_files"`
+		UntestedDAGs []string `json:"untested_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	assert.NotContains(t, report.UntestedDAGs, testReportPath(untested))
+	require.Len(t, report.InvalidFiles, 2)
+	for _, file := range report.InvalidFiles {
+		require.Len(t, file.Errors, 1, file.File)
+		assert.Contains(t, file.Errors[0].Message, label, file.File)
+	}
+}
+
 // TestProjectTestFiles proves Spec 102 criterion 47: dagu test with no
 // argument selects the addressed project's test files and no other
 // project's, and a test file given by path runs in its own project.

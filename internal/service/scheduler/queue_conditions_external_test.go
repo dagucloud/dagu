@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -304,7 +305,8 @@ func TestQueueProcessorRecordsDAGSnapshotUnavailableCondition(t *testing.T) {
 
 	f := newQueueConditionFixture(t, config.ExecutionModeDistributed, nil)
 	f.enqueueRun("waiting-run", nil)
-	f.dagRunRepository.failReadDAG("waiting-run", errors.New("snapshot read failed"))
+	// A read error of the file system may pass, so the run waits.
+	f.dagRunRepository.failReadDAG("waiting-run", &fs.PathError{Op: "read", Path: "dag.json", Err: errors.New("snapshot read failed")})
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -438,6 +440,55 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 				require.Equal(t, int32(1), dispatcher.callCount.Load())
 				return
 			}
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
+		})
+	}
+}
+
+// A run of a DAG whose chat.completion or harness.run step uses a model
+// connection waits even for a worker that runs every consumer of this
+// version, since no worker serves the model gateway yet (Spec 094 "Version
+// Check"). An untrusted harness step takes the DAG's llm.connection, which
+// a provider that is a reference does only when it resolves, so its DAG
+// declares no connection.
+func TestQueueProcessorHoldsModelConnectionRun(t *testing.T) {
+	t.Parallel()
+
+	untrustedHarness := func(dag *ir.DAG, provider string) {
+		dag.LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+		dag.Steps[0].Untrusted = true
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+	}
+	for name, useConnection := range map[string]func(*ir.DAG){
+		"Chat": func(dag *ir.DAG) {
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
+			dag.Steps[0].LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+		},
+		"Harness": func(dag *ir.DAG) {
+			untrustedHarness(dag, "claude")
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+		},
+		"HarnessProviderReference": func(dag *ir.DAG) { untrustedHarness(dag, "${CLI}") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			useConnection(f.dag)
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			requireQueuedConditions(t, f.readStatus("waiting-run"),
 				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
 				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},

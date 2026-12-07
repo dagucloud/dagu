@@ -350,9 +350,12 @@ func TestDispatchReportsDAGsWithOpenBackfill(t *testing.T) {
 	f.submit(backfill.Options{MaxConcurrency: 3})
 	assert.False(t, f.dispatcher.HasOpen("etl"), "no tick has read the backfill yet")
 
+	assert.Empty(t, f.dispatcher.OpenDAGs())
+
 	f.tick()
 	assert.True(t, f.dispatcher.HasOpen("etl"))
 	assert.False(t, f.dispatcher.HasOpen("other"))
+	assert.Equal(t, []string{"etl"}, f.dispatcher.OpenDAGs())
 
 	for _, runID := range f.queued {
 		f.finish(runID, ir.Succeeded)
@@ -360,6 +363,7 @@ func TestDispatchReportsDAGsWithOpenBackfill(t *testing.T) {
 	f.tick()
 	f.tick()
 	assert.False(t, f.dispatcher.HasOpen("etl"), "the backfill ended")
+	assert.Empty(t, f.dispatcher.OpenDAGs())
 }
 
 // TickDAGs advances the backfills of the DAGs it names, and a backfill no

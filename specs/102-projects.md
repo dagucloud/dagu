@@ -69,7 +69,11 @@ Some cases need a step, and the preview lists each before the upgrade:
 - An install whose paths overlap ([Overlapping Paths](#overlapping-paths))
   sets `paths.projects_dir` or moves a path.
 - A DAG that migration finds with an [unsettled label](#unsettled-labels)
-  loads once its label is removed or its file moves into a project.
+  on an install with workspaces loads once its label is removed or its
+  file moves into a project. On an install without workspaces, such a DAG
+  loads, and is shown to a user whose only role in the default project is
+  the [fallback grant](#access-after-migration) once its label is removed
+  or its file moves into a project.
 - A DAG that v2 found through a symbolic link out of `<dags_dir>`, and a
   library DAG that v2 scheduled because `alt_dags_dir` lay inside
   `dags_dir`, are scheduled again once their files move into a DAG
@@ -566,9 +570,66 @@ Rules:
 
 - MCP tools that address DAGs, runs, secrets, profiles, notification routes,
   incident policies, base config, or wiki pages take `project`, with the
-  default project as the default, as the API does.
+  default project as the default, as the API does. A call that names a
+  project the caller cannot see is not found, and a call for a DAG the
+  project lacks names the projects the caller can see that have one.
+- `library` beside `project` addresses the library DAGs that run in the
+  project and their runs there, where the API takes it.
+- A DAG or Wiki search that names no project covers every project the
+  caller can see, as [Search](#search) states.
+- DAG and run URIs name their project with `?project=<name>`, and every URI
+  a result returns names the project it reads back.
 - Wiki URIs are `dagu://wiki/{project}` and `dagu://wiki/{project}/{path}`.
-- Specs 020 and 021 define the rest of each tool and URI.
+- Specs 020, 021, 022, and 036 define the rest of each tool and URI.
+
+#### Live Updates
+
+- The event stream `/events/stream` takes `project`, as the API does, with
+  the default project as the default. Every topic of a stream belongs to
+  its project, except the connection attention topic, which shows
+  server-wide state.
+- `/events/stream/topics` adds and removes topics in the project of the
+  session's stream. A request that names another project gets `400`.
+- A stream whose project the caller cannot see, or that does not exist,
+  refuses each project topic with code `invalid_project` and the error the
+  API would answer, such as `project "infra" not found`, in its control
+  event or the mutation's response. A project whose stores are not open
+  gets the API's `unavailable` text. The stream itself opens, since an
+  event stream client cannot read the body of a refused request.
+- A topic reads what the API reads in the stream's project, with the
+  caller's role there. A caller without access to the default project
+  reads none of its topics.
+- When a project is deleted, or its stores close, each of its topics ends
+  with a `topic_error` event whose data is
+  `{"topic": "...", "code": "invalid_project", "message": "..."}`, and the
+  stream stops sending that topic.
+- The stream does not take `library`: a request that names it refuses its
+  project topics.
+- A project's file changes and run events wake only that project's topics.
+  The server watches a project's files and reads its run events only
+  while a stream has a topic of it.
+- When the server cannot watch a project's files or read its run events,
+  each topic of the project ends with a `topic_error` event, code
+  `invalid_project`, whose message says that its live updates stopped and
+  why.
+- The run events of the time no stream had a topic of a project are never
+  read. When a stream watches the project again, its change feed starts
+  again with a `since` after every row a list read before, so the list
+  reads each row once more.
+- At each heartbeat of a stream, every 10 seconds by default, the server
+  authenticates the stream's credentials again and checks the caller's
+  access to the stream's project. The first snapshots of a stream that
+  took longer than a heartbeat to read are checked so before any is sent.
+  - When the caller lost that access, no snapshot that the check held back
+    is sent, and each project topic ends with a `topic_error` event, code
+    `invalid_project`, whose message says that access ended and how to
+    regain it: a grant from an administrator, or another account.
+    Server-wide topics stay.
+  - When the credentials no longer authenticate, such as a deleted API key
+    or an expired session, the stream closes. A client that reopens it gets
+    the server's refusal of the credentials. Credentials that come to
+    authenticate another user count as such. A stream proxied to a remote
+    node closes too.
 
 #### Webhooks
 
@@ -580,14 +641,29 @@ Rules:
   under that name while that DAG exists, and otherwise the default
   project's DAG of that name.
 - Neither URL reaches a library DAG: a request for one gets `404`.
-- The API paths that list webhooks or create and change a DAG's webhook
-  take `project` and address that project's webhooks.
+- The API paths that list webhooks, create and change a DAG's webhook, and
+  manage its public URL take `project` and address that project's
+  webhooks.
 - A project's webhooks, public ones included, belong to that project. Each
   is the webhook of one DAG name in that project, so two projects may each
   have a webhook for a DAG of the same name, each with its own token.
 - A run that a webhook starts belongs to the project the URL reached. It
   waits in that project's queue, and the request gets `200` once it is
   queued, in the default project and in every other one.
+- The scheduler holds one Dagu Cloud relay connection for the public
+  webhook URLs of every project it schedules. A delivery to a public URL
+  queues its run in the project of the webhook that has the URL. A
+  deleted project has its public URLs left out of the relay's set. A
+  registered project that is not scheduled for now, as while it is
+  missing or marked deleting, keeps those the scheduler last read, and
+  their deliveries wait at Dagu Cloud. Until it has read the webhooks of every
+  registered project that is not missing, the scheduler leaves the
+  relay's set as it was.
+- The plan's limit on public URLs counts those of every project, since the
+  one relay connection holds them all. A new public URL past the limit is
+  refused, whichever project asks for it. The count leaves out a project
+  whose webhooks cannot be read, as one missing for now; when its URLs
+  still take their place, the relay leaves out the newest.
 - A webhook request to a project marked deleting is refused and queues
   nothing. A missing project has no DAG to start, so a request to it gets
   `404`.
@@ -596,6 +672,13 @@ Rules:
 
 - Search reads the index of each project the caller can see, a few at a
   time, and merges the results.
+- A search of DAGs or wiki pages that names no project covers every
+  project the caller can see, in the order of their names, and each result
+  names its project. A search that names a project covers that project
+  alone. A page of results may end inside a project; its cursor resumes
+  there. A cursor resumes only the search that made it.
+- A DAG search with `library=true` covers the library's DAGs alone, through
+  the project it names, and marks each result as a library DAG.
 - Search runs only when a caller asks. No server-wide index copies the
   projects' indexes.
 
@@ -708,6 +791,17 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   project DAG of its name.
 - API paths, URLs, and CLI commands address a library DAG in a project with
   `library` beside `project`.
+- Through the API, `library=true` reads the library's DAGs and the runs of
+  library DAGs in the project, and retries and stops those runs, even
+  where the project has a DAG of the same name. It also starts a library
+  DAG, which the next rule refuses in a project with a DAG of the same
+  name. A path that queues runs or changes runs or DAGs takes no
+  `library` and refuses it with `400`. A library run that would go to a
+  worker or through a queue is refused with `400`, since library runs run
+  only on the server that starts them.
+- While no library is configured, `library=true` gets `404`, and the error
+  names `paths.alt_dags_dir`. A request that sets `library` and names a
+  remote node gets `400`.
 - An explicit start of a library DAG is refused in a project that has a DAG
   of the same name.
 - A library DAG that sets no `working_dir` has its file's directory as its
@@ -720,6 +814,8 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 - Library DAGs are not listed among a project's DAGs and are not scheduled.
   Validation warns when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every project.
+  Through the API, the request names a project the caller can see, since
+  a project the caller cannot see gets `404` on every path.
 - Only admins change library DAGs through Dagu.
 
 ### Lifecycle
@@ -884,8 +980,32 @@ Rules:
 - A queue defined in `config.yaml` is server-wide. Runs from every project
   that use it wait in one store in `<data_dir>/server/`, and are admitted
   oldest first under the queue's one limit.
+- An admitted run holds one of the queue's slots, recorded in the same
+  store, until it ends. A run of the default project and a run of a
+  migrated project with the same DAG name and run ID are two runs: each
+  waits, is admitted, and is dequeued apart from the other.
+- A run that starts without waiting in the queue, such as `dagu start` or
+  a start from the API that skips the queue, takes no slot of a queue
+  defined in `config.yaml`, and the queue's limit does not hold it back.
+- When the scheduler starts, each run already in progress in a queue
+  defined in `config.yaml` holds one of its slots until it ends, so a run
+  that an earlier scheduler started, or that started before its queue was
+  added to `config.yaml`, counts against the limit. When the scheduler
+  cannot read them, it logs that the queue may run more than its limit
+  until they end.
+- A run admitted while its project is not scheduled, because the project
+  is missing or its scheduler unit is not running, keeps its slot until it
+  ends; its project's runs that wait are admitted once the project is
+  scheduled again.
+- After the scheduler restarts or another scheduler takes over, each
+  admitted run keeps its slot until the scheduler reads it as ended from
+  its project. A slot whose run cannot be read is logged with the run and
+  how to free it.
 - Every other queue belongs to a project. Two projects that use a queue of
   the same name have two queues, each with its own limit.
+- When a queue is added to `config.yaml` or removed from it, the runs that
+  wait in it keep their order and move to where the queue now lives when
+  the scheduler next starts.
 - A queue page for a queue defined in `config.yaml` lists the runs of the
   projects the user can see. It counts the runs of the other projects
   without naming their projects or DAGs.
@@ -932,6 +1052,14 @@ Rules:
   Each says why in its log, and the workers page shows it.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
+- Every coordinator that shares a data directory has the same projects
+  setting, and while projects are on, every one of them is v3.0 or later.
+  A coordinator older than v3.0 sharing the data directory of one with
+  projects on is not supported: migration waits for such coordinators to
+  stop, and afterwards they read a layout that no longer exists.
+- The scheduler sends a project's scheduled and queued runs to workers as
+  that project's. Queue limits count the runs on workers of each project's
+  queue apart from another project's queue of the same name.
 
 ### Wiki
 
@@ -944,6 +1072,9 @@ Rules:
 - A wiki link resolves in the page's project. Backlinks of a page list only
   pages of its project.
 - A user without a role in a project gets `404` for its wiki pages.
+- A role in a project covers its whole wiki. A page under a v2 workspace's
+  directory of the default project's wiki is listed, read, and written by
+  its path, such as `ops/runbook`, without `workspace`.
 - A project that migration made reads its wiki from its v2 directory until
   `<projects_dir>/<name>/wiki/` exists. See
   [Wiki of Migrated Projects](#wiki-of-migrated-projects).
@@ -965,7 +1096,46 @@ Rules:
   repository, and credentials, a token or an SSH key, in the UI or API.
 - They are kept with the project's settings. The credentials are encrypted
   with the server's key, and no response returns them.
+- A project's SSH key is given in its settings. A project's git sync reads
+  no key file on the server. Its repository URL carries no credentials.
+- No response, audit entry, or log shows the credentials that the
+  repository URL of `git_sync` may carry. An update that sends the URL
+  back as shown keeps them.
 - Users who may edit the project's DAGs pull and push its files.
+- API paths for git sync take `project`. Every user with a role in the
+  project reads its sync status and settings. The settings say whether
+  each credential is set and never return its value.
+- The server that saves a project's settings applies them at once, with
+  no restart. Another server applies them at its next start.
+  An update changes only the fields it gives, on the settings as stored,
+  so what another server sharing the data directory saved, such as a new
+  token, is kept.
+  A change of repository or branch removes the project's clone, which the
+  next pull makes again. The project's DAG files and sync state stay.
+  A save that fails keeps the clone.
+- After a change of path in the repository, the next pull reads each file
+  of the new path, as a pull reads a file the remote changed. A file that
+  only the old path has is handled as one the remote deleted: removed
+  when not edited locally, a conflict when edited. This holds for
+  `git_sync` too, also for a file whose new path another project syncs.
+  Such an edited file then stays, and `git_sync`'s sync status names it
+  until it is deleted.
+- A change of path starts that pull at once. Publish, delete, and move
+  never run on the new path before a pull of it finishes. One that comes
+  while the pull runs waits for it, as any sync call waits for a running
+  pull, and then runs. One that comes before the pull starts, or after
+  it failed, is refused with `409`: the error names the new path and says
+  to retry once a pull finishes, and the sync status names the new path.
+  A sync state written before it recorded the synced path counts as
+  synced at the configured path.
+- A project whose git sync is on with push off is read-only, as `git_sync`
+  makes the default project: DAG edits in it are refused. `git_sync`'s
+  mode applies to the default project alone. A user who may edit the
+  project's DAGs still pulls its sync by hand, since a pull is how its
+  files change in that mode; publish, delete, and move are refused.
+- An audit entry records each change of git sync settings, with the
+  repository, branch, path, and the names of the credentials that changed,
+  never their values.
 - A project's git sync keeps its clone in the project's state directory and
   copies files to and from the project's DAG directory. The DAG directory
   never holds `.git`.
@@ -975,6 +1145,37 @@ Rules:
   repository that `git_sync` syncs, `git_sync` leaves that path out. When
   `<projects_dir>` lies inside `<dags_dir>`, `git_sync` leaves
   `<projects_dir>` out.
+- A save that gives a project a path `git_sync` syncs hands the path's
+  files to the project. Before the project's first pull, `git_sync`
+  removes from the default project its copies under the path that have no
+  local edits, so no DAG is in both projects at once. The project's pull
+  then starts at once, whatever its auto sync settings. An audit entry
+  records each removed file. Files `git_sync` never synced stay. A server
+  stopped during the handoff removes the copies when it runs again.
+  `git_sync` also leaves out the project's inventory file when it lies
+  outside the project's path, but keeps its copy there, which holds no
+  DAG. A later save that keeps the path, such as one that rotates a
+  token, hands nothing over again.
+- Such a save is refused with `409`, and changes nothing, while a copy
+  under the path has edits not yet published. The error names each file
+  and says to publish or discard the edits, then save. It is also refused
+  with `409` while a change of `git_sync`'s own path waits for a pull,
+  since which copies lie under the path is not known until then, and with
+  `400` when the path names files `git_sync` syncs in another case than
+  the repository spells them, or is itself a DAG or page `git_sync` syncs,
+  since the project's pull would read none of them.
+- A copy that cannot be removed does not undo the save. The response
+  answers `200` with a warning that names the file and says to delete it
+  or retry. The server logs it, and `git_sync`'s sync status reports it as
+  an error until a later `git_sync` pass removes it. A copy edited while
+  the save runs is never removed: it is named the same way until it is
+  deleted.
+- A project's pull, `git_sync`'s included, keeps a local file of any kind
+  that its sync never tracked, such as a DAG written before the sync was
+  turned on or a file left from another path or branch. When the remote has other
+  content at its path, the file becomes a conflict. A local DAG whose
+  extension, `.yaml` or `.yml`, differs from the remote's counts as at
+  its path: it takes the remote's extension rather than stand beside it.
 - A project's auto sync fetches its repository once per interval.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync
@@ -1049,6 +1250,7 @@ the default project's state moves too.
 | DAG labelled `workspace=X`, where `X` is a v2 workspace | Project `X`'s DAG. Its file stays where it is and runs in place. Its runs, logs, artifacts, DAG state, suspend flags, and DAG settings move to `X`'s state directories |
 | DAG without a `workspace` label | The default project's DAG. Its file stays in `<dags_dir>`. Its runs, logs, and state move to the default project's state directories |
 | On an install with workspaces, DAG whose `workspace` label is not a valid workspace name, has two values, or names no v2 workspace | Recorded, and does not load. Its file stays in `<dags_dir>`, and its runs and state move to the default project's state directories. See [Unsettled Labels](#unsettled-labels) |
+| On an install without workspaces, DAG with a `workspace` label | Recorded. The default project's DAG, which loads and is scheduled, hidden from a user whose only role there is the fallback grant. See [Unsettled Labels](#unsettled-labels) |
 | File with several documents | The first document decides the file's project. See [Files With Several Documents](#files-with-several-documents) |
 | DAG under `paths.alt_dags_dir` | A library DAG, in place |
 | Global base config (`paths.base_config`) | The default project's base config, at the same path |
@@ -1103,13 +1305,17 @@ Rules:
   stays in the default project when they name none, as v2 showed the run
   to that workspace's users. The rest of the name's state stays in the
   default project, and the report lists the name.
-- v2 keeps a DAG's suspend flag, DAG settings, scheduler record, and
-  webhook by its file's name, so they move with the file to its project.
+- v2 keeps a DAG's suspend flag, DAG settings, notification routes,
+  incident policies, scheduler record, and webhook by its file's name, so
+  they move with the file to its project.
   When files of more than one project have the same name, they stay in the
   default project when it has such a file, else move to the project of the
   one whose path sorts first, so v2's webhook URL of the name keeps reaching a DAG
   that holds its webhook. A suspend flag is copied to each project with
   such a file, so no suspended DAG resumes. The report lists the name.
+- A sub-DAG run's record stays in its root run, which moves to the root
+  DAG's project. The sub-DAG run's logs and artifacts move with that
+  record, also when the sub-DAG is another project's DAG.
 - State moves by rename. A directory on another file system, such as one
   that `paths.queue_dir` placed, is copied.
 - A v2 directory that is a symbolic link or a junction moves as a link.
@@ -1123,10 +1329,13 @@ Rules:
   incident providers, and the scheduler's lock, pause flag, and restart
   backoff beside the default project's routes, policies, and scheduler
   state.
-- Runs waiting in a queue keep their order and move to their DAG's
-  project's queue, those in a queue defined in `config.yaml` included. The
-  release that admits queues defined in `config.yaml` across projects moves
-  their items to `<data_dir>/server/`.
+- Runs waiting in a queue keep their order. Those in a queue not defined
+  in `config.yaml` move to their DAG's project's queue. Those in a queue
+  defined in `config.yaml` move to `<data_dir>/server/` as runs of the
+  project that holds their run, also on a data directory that an earlier
+  v3.0 start migrated. An item whose run no project holds is logged
+  with its file and does not run; the scheduler drops it as it drops any
+  queued item whose run is gone.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its
@@ -1174,9 +1383,18 @@ Rules:
   every global secret, profile, and profile default; the global routes when
   `X`'s route set has `inheritGlobal`; and the global policies when `X`'s
   policy set has `inheritParent`.
-- An entry of `X`'s own with the same name stays as it is.
+- An entry of `X`'s own with the same name stays as it is: a secret of the
+  same ref, a profile of the same name, or a profile default of the same
+  key.
+- v2 chose a whole route set and a whole policy set. When `X`'s set
+  inherited the global one, or `X` had none, `X` gets the global routes or
+  policies; `X`'s own routes and policies, which v2 never applied, are
+  dropped. When `X`'s set did not inherit, `X` gets its own set alone.
 - Both inheritance flags are then dropped.
+- The routes and incident policies of a single DAG move with its DAG
+  settings, as [What Moves](#what-moves) says.
 - A later change to a default-project entry does not reach its copies.
+- `X`'s settings leave the default project's stores.
 
 #### Wiki of Migrated Projects
 
@@ -1219,13 +1437,49 @@ Rules:
 #### Access After Migration
 
 - Each user and API key can see and do what it could on v2, and no more,
-  with three exceptions: every user can read a library DAG that carried a
+  with four exceptions: every user can read a library DAG that carried a
   `workspace` label; a user limited to workspaces can read default-project
-  DAGs through MCP, as through the UI on v2; and a user with a role in the
-  default project can read the past runs of a DAG with an
-  [unsettled label](#unsettled-labels). The report lists each of these.
+  DAGs through MCP, as through the UI on v2; a user with a role in the
+  default project can read the runs of a DAG with an
+  [unsettled label](#unsettled-labels), those made before migration and,
+  for a file that still loads, those made after; and a user with a role
+  in a root run's project can read the logs and artifacts of that run's
+  sub-DAG runs made before migration, which move with the run's record,
+  also when the sub-DAG is another project's. The report lists each of
+  these.
+- A user or API key limited to workspaces gets, for each workspace it had
+  a role in, a grant with that role on the workspace's project, and a
+  `viewer` grant on the default project. It keeps no server-wide role.
+- The fallback grant is the `viewer` grant on the default project that
+  stands for v2's view of the DAGs without a workspace: the one migration
+  gives a user or API key limited to workspaces, and the one that
+  `workspace_mappings` or `default_workspace_access: none` gives. It is
+  stored as such, and a change to an API key that leaves the grant as it
+  is keeps it so. Any other grant on the default project, and any
+  server-wide role, is a real role there.
 - A workspace name that migration changed reads, in `workspace_mappings`,
-  as its project's name.
+  as its project's name. A name in `workspace_mappings` names the project
+  made from the v2 workspace of exactly that name, else the project of
+  exactly that name, since v2 told workspace names apart by case. A name in
+  `project_mappings` names the project of exactly that name, else the
+  project of that name without regard to case.
+- Each group in `workspace_mappings` also gives `viewer` on the default
+  project, as v2 showed DAGs without a workspace to its users. `default`
+  always names the default project.
+- `default_workspace_access: none` gives a user no mapping matches `viewer`
+  on the default project, as on v2. `default_project_access: none` gives
+  that user no role.
+- When neither default access key is set, the built-in default of proxy
+  authentication keeps v2's meaning, `viewer` on the default project,
+  beside `workspace_mappings`, and, when no mappings are set, on a data
+  directory migrated from v2. Beside `project_mappings`, and on a data
+  directory created with projects on, it gives no role. OIDC
+  authentication's built-in default is `all` either way.
+- The server warns at startup for each workspace key it reads, and names
+  the project key and value to use instead. It does not suggest renaming
+  `default_workspace_access: none`, which has no project key equivalent.
+- While `workspace_mappings` is read, a matched global role applies in
+  every project in place of the mapped grants, as on v2.
 
 #### Names of Migrated Projects
 
@@ -1252,7 +1506,9 @@ Rules:
   the error names the project. Moving the file to `<projects_dir>/X/` or
   removing the label fixes it.
 - A file that migration recorded for an
-  [unsettled label](#unsettled-labels) does not load.
+  [unsettled label](#unsettled-labels) on an install with workspaces does
+  not load. One recorded on an install without workspaces loads, hidden
+  as that section says.
 - Both rules read the first document of a file. A later document's
   `workspace` label is an ordinary label.
 
@@ -1268,8 +1524,25 @@ users with access to every workspace saw such a DAG.
   unsettled label. A recorded file does not load, and the error names the
   label. Loaded in the default project, the DAG would be visible to every
   user with a role there.
-- An install without workspaces has no such records, since no v2 user
-  there could be limited to a workspace.
+- On an install that had no workspace, as when every workspace was
+  deleted, every `workspace` label is unsettled, and
+  migration records each DAG file in `<dags_dir>` whose first document
+  has one. A recorded file loads and is scheduled in the default project,
+  as on v2. A user or API key whose only role in the default project is
+  the [fallback grant](#access-after-migration) does not see it: listings
+  and searches, through the UI, the API, and MCP, leave it out, and a
+  request for it gets `404`, as for a DAG that does not exist. Admins and
+  every other role there see it as before.
+- Only v2's default access keys and migration give the fallback grant, so
+  such a record changes nothing on an install that never ran v2.
+- Migration also records each DAG file in `<dags_dir>` that discovery
+  leaves out, in a subdirectory while discovery is not recursive or in a
+  hidden directory or one of `dag_discovery.skip_dirs`, whose first
+  document has a `workspace` label, whatever its value, as on an install
+  without workspaces. A link that discovery leaves out counts as the file
+  in `<dags_dir>` it leads to, whatever that file's name. No DAG
+  is listed or scheduled from such a file, but a lookup by path, as of a
+  `dag.run` step, still reaches it, and a fallback-only caller gets `404`.
 - Only migration records such files. A file added or labelled later is an
   ordinary default-project DAG, unless its label names a migrated project.
 - A record ends when the file's first document has no `workspace` label,
@@ -1277,7 +1550,8 @@ users with access to every workspace saw such a DAG.
   ends it on the projects page. The DAG then loads where its file is. The
   record stays while the file is absent.
 - A later document of a file is never recorded, and its label is ordinary.
-- The preview and the report list each recorded file.
+- The preview and the report list each recorded file, and how to settle
+  it.
 
 #### Files With Several Documents
 
@@ -1315,7 +1589,8 @@ attention:
 - each `dag.run` target that contains a variable, which migration cannot
   resolve
 - each DAG file recorded for an unsettled `workspace` label, which does not
-  load
+  load, or, on an install without workspaces, which users whose only role
+  in the default project is the fallback grant do not see
 - each later document of a file whose `workspace` label differs from the
   first document's
 - each workspace DAG whose name a DAG in `<projects_dir>/X/` already has,
@@ -1432,8 +1707,9 @@ delete of a project runs for more than 10 seconds.
 - A default-project DAG whose `workspace` label names a migrated project,
   by its name or by the v2 workspace name it came from, does not load, and
   the error names the project.
-- A DAG file that migration recorded for an unsettled `workspace` label
-  does not load, and the error names the label.
+- A DAG file that migration recorded for an unsettled `workspace` label,
+  on an install with workspaces, does not load, and the error names the
+  label.
 - An explicit start of a library DAG in a project that has a DAG of the
   same name is refused.
 - A library DAG with a `schedule` loads with a validation warning and is
@@ -1448,6 +1724,59 @@ delete of a project runs for more than 10 seconds.
   it.
 - A v3.0 worker does not connect to a coordinator older than v3.0, and logs
   why.
+
+### Git Sync
+
+A change of a project's git sync settings is refused with `400`, and
+changes nothing, when:
+
+- its path or inventory file is not inside the repository: it starts
+  with `/` or a drive, or `..` leads out of the repository's root;
+- its path or inventory file holds `\`: folders are separated with `/`,
+  so the path reads the same on every server;
+- its path or inventory file lies in a `.git` folder, in any case, where
+  a clone keeps Git's own files;
+- its inventory file is the repository's root;
+- its path or inventory file names files that `git_sync` syncs in another
+  case than the repository spells them;
+- its path is itself a DAG or page that `git_sync` syncs, not a folder;
+- its path is, holds, or lies in the `wiki/` or legacy `docs/` folder that
+  `git_sync` syncs for the default project from the same repository;
+- its repository is `git_sync`'s named with another host name or port,
+  such as `ssh.github.com` for `github.com` or a host alias of the SSH
+  config, which `git_sync` would not leave out;
+- its path is, holds, or lies in the path that another project syncs from
+  the same branch of the same repository, as this server knows it or as
+  another server sharing the data directory saved it;
+- its inventory file lies in the path that another project syncs from the
+  same branch of the same repository, or its path holds the inventory file
+  of such a project, so one project's users could change the other's node
+  inventories;
+- its repository URL carries a token or password.
+
+The error names the conflict and how to fix it.
+
+- A change of `git_sync`'s settings through the API is refused with `400`
+  when a project's git sync, other than one already stopped by a
+  conflict, would conflict with it in the same ways.
+- When `git_sync` conflicts with a project's saved git sync in those
+  ways, as when `git_sync` is turned on in `config.yaml` after the
+  project's settings were saved, the project's git sync does not run. The
+  server logs the conflict once. `git_sync` keeps running and keeps the
+  project's path. The project's sync status reports the conflict and how
+  to fix it, and each pull or push of the project answers `409` with the
+  same text.
+- When two projects' saved git syncs conflict in those ways, as when
+  servers sharing the data directory saved them at once, the project
+  first by name runs and the other is handled as one in conflict with
+  `git_sync`.
+- A sync status and error never show the credentials that the repository
+  URL carries; a URL that does not parse is named without all that may be
+  them. A last error saved with a repository URL that has since changed
+  shows no credentials of that URL either. Neither shows the token, also
+  where the server's error response repeats it.
+- A pull or push of a project whose git sync is off answers `503`, and the
+  error says that an admin turns it on in the project's settings.
 
 ### Startup
 

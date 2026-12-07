@@ -26,6 +26,10 @@ tungstenite = "0.30.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9.12"
 webkit2gtk = { version = "3.1.0", features = ["v2_40"] }

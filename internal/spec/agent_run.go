@@ -53,18 +53,13 @@ const (
 	agentRunToolCallsOutput = "tool_calls"
 )
 
-// agentRunEffortLevels are the values of the key effort, from the lowest to
-// the highest (Spec 093, "Keys").
-var agentRunEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+// effortLevels are the values of the key effort of agent.run and
+// harness.run, from the lowest to the highest (Spec 093, "Keys").
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// agentRunAdapterProviders lists the built-in CLI providers that have an
-// adapter of Spec 093 ("CLIs"). Another built-in CLI cannot use a model
-// connection.
-var agentRunAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
-
-// agentRunCLIEffortLevels lists the effort levels of a CLI that accepts fewer
+// cliEffortLevels lists the effort levels of a CLI that accepts fewer
 // than the levels of Spec 093 ("CLIs"). Another CLI accepts each level.
-var agentRunCLIEffortLevels = map[string][]string{
+var cliEffortLevels = map[string][]string{
 	"pi": {"low", "medium", "high", "xhigh"},
 }
 
@@ -261,7 +256,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.Model, _, err = src.str("model")
 	add(err)
-	run.Effort, _, err = src.enum("effort", agentRunEffortLevels...)
+	run.Effort, _, err = src.enum("effort", effortLevels...)
 	add(err)
 	if number, present, err := src.integer("max_tool_iterations", 1); present {
 		add(err)
@@ -271,10 +266,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(err)
 		run.MaxToolCalls = number
 	}
-	if run.Connection != "" && !src.has("model") {
-		add(ir.NewValidationError(src.field("model"), nil,
-			fmt.Errorf("a step with connection needs a model; name a model of the connection")))
-	}
+	add(inheritAgentRunModel(ctx, src, run))
 
 	// A key that the provider can never run gets that error, not the one of a
 	// later version.
@@ -357,6 +349,37 @@ func readAgentRunProvider(ctx stepBuildContext, src agentRunSource) (string, err
 	return provider, nil
 }
 
+// inheritAgentRunModel gives the step the connection and model of the
+// DAG-level llm block (Spec 093 "Keys"). An agent node is untrusted, so a
+// provider with an adapter that names no connection takes llm.connection,
+// and a step on that connection with no model takes llm.model. A step on a
+// connection with no model fails.
+func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
+	var dagLLM *ir.LLMConfig
+	if ctx.dag != nil {
+		dagLLM = ctx.dag.LLM
+	}
+	if dagLLM == nil || dagLLM.Connection == "" {
+		dagLLM = nil
+	}
+	if run.Connection == "" && !src.has("connection") && dagLLM != nil && ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
+		run.Connection = dagLLM.Connection
+	}
+	if run.Connection == "" || src.has("model") {
+		return nil
+	}
+	if dagLLM != nil && dagLLM.Connection == run.Connection {
+		if len(dagLLM.Models) > 0 {
+			return ir.NewValidationError("llm.model", nil, connectionBesideList(run.Connection))
+		}
+		run.Model = dagLLM.Model
+	}
+	if run.Model == "" {
+		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(run.Connection))
+	}
+	return nil
+}
+
 // readAgentRunConnection reads the connection. It must be the literal name of
 // a connection (Spec 093, "Keys").
 func readAgentRunConnection(src agentRunSource) (string, error) {
@@ -412,13 +435,11 @@ func checkAgentRunProviderKeys(ctx stepBuildContext, src agentRunSource, s *step
 			errs = append(errs, agentRunNotSupported("output_schema", "output_schema", run.Provider, reason))
 		}
 	}
-	if run.Connection != "" && builtin && !slices.Contains(agentRunAdapterProviders, run.Provider) {
-		errs = append(errs, ir.NewValidationError(src.field("connection"), nil,
-			fmt.Errorf("adapter_missing: the provider %q has no adapter, so it cannot use a model connection", run.Provider)))
+	if run.Connection != "" && builtin && !ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
+		errs = append(errs, ir.NewValidationError(src.field("connection"), nil, adapterMissing(run.Provider)))
 	}
-	if levels, ok := agentRunCLIEffortLevels[run.Provider]; ok && builtin && run.Effort != "" && !slices.Contains(levels, run.Effort) {
-		errs = append(errs, ir.NewValidationError(src.field("effort"), nil,
-			fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", run.Provider, strings.Join(levels, ", "))))
+	if levels, ok := cliEffortLevels[run.Provider]; ok && builtin && run.Effort != "" && !slices.Contains(levels, run.Effort) {
+		errs = append(errs, ir.NewValidationError(src.field("effort"), nil, effortUnsupported(run.Provider, levels)))
 	}
 	return errs
 }

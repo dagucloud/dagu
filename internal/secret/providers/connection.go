@@ -96,6 +96,9 @@ func exportedConnection(ctx context.Context, ref secretref.Ref) (*connection.Con
 	if err != nil {
 		return nil, err
 	}
+	if conn.Provider.HoldsModelKey() {
+		return nil, fmt.Errorf("connection %q: %w", ref.Key, connection.ErrModelConnection)
+	}
 	if !conn.AllowTokenExport {
 		return nil, fmt.Errorf("connection %q does not allow token export; an admin can set allow_token_export on it", ref.Key)
 	}

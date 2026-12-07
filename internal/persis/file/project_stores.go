@@ -164,6 +164,7 @@ func NewProjectStores(
 		dags:                     dags,
 	}
 	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
+	s.shareQueues(cfg, server, p)
 	s.projectState = s.StateStore
 	dagOpts := []DAGRepositoryOption{WithDAGFileCache(opts.DAGCache)}
 	if !isDefault {
@@ -182,6 +183,34 @@ func NewProjectStores(
 	}
 	logger.Debug(ctx, "Opened project stores", tag.Name(p.Name), tag.Dir(paths.StateDir))
 	return s, nil
+}
+
+// shareQueues makes the queues defined in config.yaml, in s's queue store,
+// the server-wide ones that every project shares while projects are on. A
+// run of the default project records no project.
+func (s *ProjectStores) shareQueues(cfg *config.Config, server *ServerStores, p project.Project) {
+	local, ok := s.QueueStore.(*store.QueueStore)
+	if !ok || server.QueueStore == nil {
+		return
+	}
+	id := p.ID
+	if strings.EqualFold(p.Name, project.DefaultName) {
+		id = ""
+	}
+	s.QueueStore = server.QueueStore.ForProject(id, local, serverQueueNames(cfg))
+}
+
+// serverQueueNames names the queues defined in config.yaml, which every
+// project shares while projects are on.
+func serverQueueNames(cfg *config.Config) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.Queues.Config))
+	for _, q := range cfg.Queues.Config {
+		names = append(names, q.Name)
+	}
+	return names
 }
 
 // openRuns opens on paths the stores that record runs: their records and
@@ -224,7 +253,7 @@ func (s *ProjectStores) openLibrary(cfg *config.Config, name string, opts Projec
 
 	library := *s
 	library.ProjectSettings = &ProjectSettings{Paths: paths, cfg: cfg, server: s.server, backend: s.backend}
-	library.openRuns(cfg, paths, newProjectBackend(paths), runPaths(cfg, paths, false),
+	library.openRuns(cfg, paths, NewProjectBackend(paths), runPaths(cfg, paths, false),
 		filepath.Join(paths.OtherStateDir, ephemeralRunsDirName), opts)
 	library.libraryState = library.StateStore
 	library.StateStore = scopedStateStore{dag: library.libraryState, rootDAG: library.libraryState, other: s.projectState}
@@ -328,22 +357,58 @@ func (s *ProjectStores) OpenDAGRepository(opts ...DAGRepositoryOption) (*persis.
 	return newDAGRepository(s.cfg, s.dags, opts...)
 }
 
+// LibraryDAGRepository opens a repository of the library's DAG files alone,
+// loaded with the project's base config and skills. It follows no symbolic
+// link out of the library. It fails while projects are off.
+func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
+	project := s
+	if s.project != nil {
+		project = s.project
+	}
+	if project.library == nil || s.dags.library == "" {
+		return nil, errors.New("the library is served only while projects are on")
+	}
+	src := project.dags
+	src.paths = project.library.Paths
+	src.paths.DAGsDir = s.dags.library
+	// A library DAG runs with the project's skills.
+	src.loadDir = project.dags.paths.DAGsDir
+	src.library, src.project, src.owners = "", "", nil
+	src.confined = true
+	// Renames and deletes of library DAGs move no scheduler record.
+	src.records = nil
+	return newDAGRepository(s.cfg, src,
+		WithDAGSkipExamples(true),
+		WithDAGSkipDirectoryCreation(true),
+	)
+}
+
 // CheckStart refuses an explicit start of the library DAG file at path in
 // the project when the project has a DAG of the same name, since the name
-// there addresses the project's own DAG. Any other file passes. It passes
-// everything while projects are off.
+// there addresses the project's own DAG, and a start of a file that does
+// not load until its workspace label is settled. Any other file passes. It
+// passes everything while projects are off.
 func (s *ProjectStores) CheckStart(ctx context.Context, path string) error {
 	if s.dags.owners == nil {
 		return nil
 	}
 	owner, err := s.dags.owners.Of(ctx, path)
-	if err != nil || !owner.Library {
+	if err != nil {
 		return err
+	}
+	if !owner.Library {
+		// The lookup refuses a blocked file with the error that says how
+		// to settle its label; any other error is the start's to report.
+		if _, err := s.DAGRepository.GetMetadata(ctx, path); errors.Is(err, persis.ErrDAGBlocked) {
+			return err
+		}
+		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	// A blocked file of the name still shadows the library DAG.
+	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
 		return nil
 	case err != nil:
 		return fmt.Errorf("library DAG %s cannot start in project %q: read its DAG named %s in %s: %w",
@@ -368,7 +433,7 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 		Paths:   paths,
 		cfg:     cfg,
 		server:  server,
-		backend: newProjectBackend(paths),
+		backend: NewProjectBackend(paths),
 		v2Dirs:  v2Dirs,
 	}, nil
 }

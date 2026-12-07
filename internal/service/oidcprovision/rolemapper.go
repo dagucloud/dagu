@@ -45,15 +45,26 @@ type RoleMapperConfig struct {
 	Projects             project.Registry
 	ProjectMappings      map[string][]authmapping.ProjectGrantConfig
 	DefaultProjectAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // RoleMapper maps OIDC claims to Dagu authorization.
 type RoleMapper struct {
-	groupsClaim             string
-	jqQuery                 *gojq.Code
-	groupMapper             *authmapping.Mapper
+	groupsClaim string
+	jqQuery     *gojq.Code
+	groupMapper *authmapping.Mapper
+	// claimMapper maps the groups of a user whose role came from
+	// RoleAttributePath: groupMapper without the default access.
+	claimMapper             *authmapping.Mapper
 	groupMappingsConfigured bool
 	projectMapping          bool
+	// workspaceNames reports that the project mappings were read from
+	// workspace_mappings. v2 applied a role from RoleAttributePath in
+	// every workspace in place of their grants.
+	workspaceNames bool
 }
 
 // ErrNoRoleFound is returned when strict mode finds no global or workspace mapping.
@@ -91,7 +102,7 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		workspaceMappings[group] = converted
 	}
 
-	groupMapper, err := authmapping.New(authmapping.Config{
+	mapping := authmapping.Config{
 		DefaultRole:            defaultRole,
 		GroupMappings:          groupMappings,
 		WorkspaceMappings:      workspaceMappings,
@@ -100,16 +111,30 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		Projects:               config.Projects,
 		ProjectMappings:        config.ProjectMappings,
 		DefaultProjectAccess:   config.DefaultProjectAccess,
-	})
+
+		DefaultAccessFromWorkspaceKey: config.DefaultAccessFromWorkspaceKey,
+	}
+	groupMapper, err := authmapping.New(mapping)
 	if err != nil {
 		return nil, err
+	}
+	// A role from RoleAttributePath matches the user, so the default access
+	// for a user no mapping matches does not apply to it.
+	claimMapper := groupMapper
+	if mapping.DefaultAccessFromWorkspaceKey {
+		mapping.DefaultAccessFromWorkspaceKey = false
+		if claimMapper, err = authmapping.New(mapping); err != nil {
+			return nil, err
+		}
 	}
 
 	rm := &RoleMapper{
 		groupsClaim:             groupsClaim,
 		groupMapper:             groupMapper,
+		claimMapper:             claimMapper,
 		groupMappingsConfigured: len(config.GroupMappings) > 0,
 		projectMapping:          config.Projects != nil,
+		workspaceNames:          config.Projects != nil && len(workspaceMappings) > 0,
 	}
 
 	if config.RoleAttributePath != "" {
@@ -152,10 +177,10 @@ func (rm *RoleMapper) MapAccess(ctx context.Context, rawClaims map[string]any) (
 	if rm.jqQuery != nil {
 		if role, found := rm.evaluateJqExpression(rawClaims); found {
 			access := authmapping.Result{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
-			if !rm.projectMapping {
+			if !rm.projectMapping || rm.workspaceNames {
 				return access, nil
 			}
-			mapped, err := rm.groupMapper.Map(ctx, rm.extractGroups(rawClaims))
+			mapped, err := rm.claimMapper.Map(ctx, rm.extractGroups(rawClaims))
 			if err != nil && !errors.Is(err, authmapping.ErrNoMatch) {
 				return authmapping.Result{}, err
 			}
