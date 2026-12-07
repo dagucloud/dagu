@@ -1978,6 +1978,30 @@ func TestEntryReaderStopBeforeInitOpensNoWatcher(t *testing.T) {
 	}
 }
 
+// A reader whose Start has returned owns no watcher, so a Stop after it
+// closes the watcher of a later Init, as when a scheduler reuses the reader
+// before the previous one's Stop runs.
+func TestEntryReaderStopAfterStartClosesLaterWatcher(t *testing.T) {
+	dir := t.TempDir()
+	var watchers []*removeHoldingWatcher
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		WithWatcher(func() filenotify.FileWatcher {
+			w := newRemoveHoldingWatcher()
+			watchers = append(watchers, w)
+			return w
+		}))
+	require.NoError(t, er.Init(t.Context()))
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	er.Start(ended)
+
+	require.NoError(t, er.Init(t.Context()))
+	er.Stop()
+	require.Len(t, watchers, 2)
+	assert.Equal(t, int32(1), watchers[0].closes.Load(), "the first watcher")
+	assert.Equal(t, int32(1), watchers[1].closes.Load(), "the later watcher")
+}
+
 // removeHoldingWatcher holds each Remove until release closes, and records
 // a Close made while a Remove is in progress.
 type removeHoldingWatcher struct {

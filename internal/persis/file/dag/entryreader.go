@@ -60,7 +60,7 @@ type entryReaderImpl struct {
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
 
-	// stopStart cancels the context Start works under. Once it is set,
+	// stopStart cancels the context Start works under. While it is set,
 	// Start rather than Stop closes the watcher. Guarded by lock.
 	stopStart context.CancelFunc
 	// running counts the Start in progress, which Stop waits for.
@@ -291,10 +291,19 @@ func (er *entryReaderImpl) Start(ctx context.Context) {
 	er.running.Add(1)
 	er.lock.Unlock()
 	defer er.running.Done()
-	defer cancel()
 	// The watcher is closed only once nothing adds or removes a watch: on
-	// Windows, a Remove that races Close waits forever.
-	defer func() { _ = er.watcher.Close() }()
+	// Windows, a Remove that races Close waits forever. Start then owns no
+	// watcher, so a Stop after it closes one that a later Init opens, as a
+	// scheduler reusing the reader does.
+	defer func() {
+		er.lock.Lock()
+		watcher := er.watcher
+		er.watcher = nil
+		er.stopStart = nil
+		er.lock.Unlock()
+		_ = watcher.Close()
+		cancel()
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error(ctx, "Entry reader watcher panicked", tag.Error(fmt.Errorf("%v", r)))
