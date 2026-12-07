@@ -335,6 +335,7 @@ func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovi
 		roleMapping.Projects = projects
 		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
 		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
+		roleMapping.DefaultAccessFromWorkspaceKey = policy.RoleMapping.DefaultAccessFromWorkspaceKey
 	}
 	return oidcprovision.Policy{
 		AutoSignup:     policy.AutoSignup,
@@ -389,6 +390,8 @@ func toConfigOIDCMapping(mapping oidcprovision.RoleMapperConfig) config.OIDCRole
 		DefaultRole:            string(mapping.DefaultRole),
 		ProjectMappings:        toConfigProjectMappings(mapping.ProjectMappings),
 		DefaultProjectAccess:   mapping.DefaultProjectAccess,
+
+		DefaultAccessFromWorkspaceKey: mapping.DefaultAccessFromWorkspaceKey,
 	}
 }
 
@@ -634,6 +637,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				roleMapping.Projects = stores.Projects
 				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
 				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
+				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,

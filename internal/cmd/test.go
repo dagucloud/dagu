@@ -462,6 +462,10 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 		report.writeInvalidTestFile(file.report, invalid.Errors)
 		return nil
 	}
+	if err := ctx.refuseBlocked(loaded.DAGPath); err != nil {
+		report.writeInvalidTestFile(file.report, []dagtest.Finding{{Message: "The tested DAG does not load: " + err.Error()}})
+		return nil
+	}
 	var update *dagtest.Update
 	if opts.update {
 		if update, err = dagtest.NewUpdate(loaded); err != nil {

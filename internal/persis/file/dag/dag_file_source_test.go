@@ -39,6 +39,27 @@ func TestDAGFileSourceSnapshotRetriesTemporaryAbsence(t *testing.T) {
 	assert.Equal(t, 2, attempts)
 }
 
+// A file that does not load until its workspace label is settled is left
+// out at once, without the retries that wait for a missing file.
+func TestDAGFileSourceSnapshotSkipsUnsettled(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	source := &dagFileSource{
+		dir: t.TempDir(),
+		load: func(context.Context, string) (*ir.DAG, error) {
+			attempts++
+			return nil, fmt.Errorf("locate: %w", unsettledLoadError("typo", "workspace=nowhere"))
+		},
+	}
+
+	snapshot, err := source.snapshot(context.Background(), "typo.yaml")
+
+	require.NoError(t, err)
+	assert.False(t, snapshot.exists)
+	assert.Equal(t, 1, attempts)
+}
+
 // TestDAGFileSourceSnapshotReturnsNonAbsenceError verifies parse/load errors are not treated as deletion.
 func TestDAGFileSourceSnapshotReturnsNonAbsenceError(t *testing.T) {
 	t.Parallel()

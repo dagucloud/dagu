@@ -605,6 +605,10 @@ type OIDCRoleMapping struct {
 	// workspace keys while projects are on, and are empty while they are off.
 	ProjectMappings      map[string][]ProjectMappingGrant // IdP group -> project grants
 	DefaultProjectAccess string                           // Default: "all"; required with project mappings
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // OIDCWorkspaceGrant assigns an OIDC group member a role in one workspace.
@@ -663,6 +667,13 @@ type TrustedProxyRoleMapping struct {
 	// workspace keys while projects are on, and are empty while they are off.
 	ProjectMappings      map[string][]ProjectMappingGrant
 	DefaultProjectAccess string
+	// DefaultAccessBuiltIn reports that no default access key and no
+	// mappings are set, so DefaultProjectAccess is the built-in default.
+	DefaultAccessBuiltIn bool
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // TrustedProxyWorkspaceGrant assigns a proxy group member a role in one workspace.
