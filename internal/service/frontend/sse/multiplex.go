@@ -369,10 +369,11 @@ func (m *Multiplexer) WakeTopicType(scope string, topicType TopicType) {
 }
 
 // WakeTopicTypeInEveryScope requests an immediate refetch for all active
-// topics of the given type, whatever their scope.
+// topics of the given type, whatever their scope. A refetch it causes sends
+// a payload only when it changed.
 func (m *Multiplexer) WakeTopicTypeInEveryScope(topicType TopicType) {
 	for _, topic := range m.activeTopics(topicType, func(string) bool { return true }) {
-		topic.requestPoll(nil)
+		topic.wake(nil, false)
 	}
 }
 
@@ -1741,6 +1742,7 @@ type multiplexTopic struct {
 	notifyCh                 chan struct{}
 	pendingBatch             *persis.DAGRunListReadBatch
 	pollPending              bool
+	pendingPublish           bool // a pending wake asks to publish an unchanged payload
 	wg                       sync.WaitGroup
 	errorBackoff             backoff.Retrier
 	backoffUntil             time.Time
@@ -1873,8 +1875,9 @@ func (t *multiplexTopic) start() {
 		var timerCh <-chan time.Time
 		// deferredWake marks a timer that stands in for a wake held back by
 		// the minimum interval; idle marks one set only by the maximum
-		// interval, which a wake may bring forward.
-		deferredWake, idle := false, false
+		// interval, which a wake may bring forward. deferredPublish
+		// reports that a wake held back asks to publish.
+		deferredWake, idle, deferredPublish := false, false, false
 		// scheduleNext arms the timer for the next refetch no wake asks for.
 		scheduleNext := func() {
 			switch {
@@ -1902,15 +1905,15 @@ func (t *multiplexTopic) start() {
 			case <-timerCh:
 				timerCh = nil
 				idle = false
-				t.poll(deferredWake && t.publishOnWake, nil)
-				deferredWake = false
+				t.poll(deferredWake && deferredPublish && t.publishOnWake, nil)
+				deferredWake, deferredPublish = false, false
 				if delay, shouldRetry := t.nextRetryDelay(); shouldRetry {
 					t.resetTimer(timer, &timerCh, delay)
 					continue
 				}
 				scheduleNext()
 			case <-t.notifyCh:
-				batch := t.takePendingBatch()
+				batch, publish := t.takePendingWake()
 				if wait := t.wakeDelay(); wait > 0 {
 					// A pending timer refetches soon enough; otherwise defer
 					// this wake to the end of the interval.
@@ -1918,10 +1921,11 @@ func (t *multiplexTopic) start() {
 						t.resetTimer(timer, &timerCh, wait)
 						deferredWake, idle = true, false
 					}
+					deferredPublish = deferredPublish || publish
 					continue
 				}
 				idle = false
-				t.poll(t.publishOnWake, batch)
+				t.poll(publish && t.publishOnWake, batch)
 				if delay, shouldRetry := t.nextRetryDelay(); shouldRetry {
 					t.resetTimer(timer, &timerCh, delay)
 					continue
@@ -1955,9 +1959,18 @@ func (t *multiplexTopic) stop() {
 	t.wg.Wait()
 }
 
+// requestPoll asks for a refetch, which a topic that publishes on wake
+// publishes even when its payload is unchanged.
 func (t *multiplexTopic) requestPoll(batch *persis.DAGRunListReadBatch) {
+	t.wake(batch, true)
+}
+
+// wake asks for a refetch, which publishes an unchanged payload only when
+// publish is set and the topic publishes on wake.
+func (t *multiplexTopic) wake(batch *persis.DAGRunListReadBatch, publish bool) {
 	t.notifyMu.Lock()
 	t.pendingBatch = batch
+	t.pendingPublish = t.pendingPublish || publish
 	if t.pollPending {
 		t.notifyMu.Unlock()
 		return
@@ -1967,13 +1980,15 @@ func (t *multiplexTopic) requestPoll(batch *persis.DAGRunListReadBatch) {
 	t.notifyCh <- struct{}{}
 }
 
-func (t *multiplexTopic) takePendingBatch() *persis.DAGRunListReadBatch {
+// takePendingWake returns the pending wake's batch and whether it asks to
+// publish an unchanged payload.
+func (t *multiplexTopic) takePendingWake() (*persis.DAGRunListReadBatch, bool) {
 	t.notifyMu.Lock()
 	defer t.notifyMu.Unlock()
-	batch := t.pendingBatch
-	t.pendingBatch = nil
+	batch, publish := t.pendingBatch, t.pendingPublish
+	t.pendingBatch, t.pendingPublish = nil, false
 	t.pollPending = false
-	return batch
+	return batch, publish
 }
 
 func (t *multiplexTopic) stopTimer(timer *time.Timer, timerCh *<-chan time.Time) {
