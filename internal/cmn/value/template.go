@@ -103,25 +103,19 @@ type shieldedValue struct {
 // protectedReferences maps the placeholders that stand in for references while
 // a field is evaluated.
 type protectedReferences struct {
-	all              *strings.Replacer // placeholder to inserted text or original reference
-	toCommand        *strings.Replacer // unresolved placeholder to ASCII command token
-	fromCommand      *strings.Replacer // command token back to its unresolved placeholder
-	allPairs         []string
-	toCommandPairs   []string
-	fromCommandPairs []string
-	literals         []shieldedValue
-	shield           *expandedValueShield
+	all         *strings.Replacer // placeholder to inserted text or original reference
+	toCommand   *strings.Replacer // unresolved placeholder to ASCII command token
+	fromCommand *strings.Replacer // command token back to its unresolved placeholder
+	literals    []shieldedValue
+	shield      *expandedValueShield
 }
 
 func newProtectedReferences(all, toCommand, fromCommand []string, literals []shieldedValue) protectedReferences {
 	return protectedReferences{
-		all:              newReferenceReplacer(all),
-		toCommand:        newReferenceReplacer(toCommand),
-		fromCommand:      newReferenceReplacer(fromCommand),
-		allPairs:         all,
-		toCommandPairs:   toCommand,
-		fromCommandPairs: fromCommand,
-		literals:         literals,
+		all:         newReferenceReplacer(all),
+		toCommand:   newReferenceReplacer(toCommand),
+		fromCommand: newReferenceReplacer(fromCommand),
+		literals:    literals,
 	}
 }
 
