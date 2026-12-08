@@ -66,6 +66,10 @@ func (p *reportedProjects) list() ([]cloudreport.Project, bool) {
 		if stores, ok := p.cache.Get(proj.ID); ok && !proj.Deleting {
 			runs := projectRuns{stores: stores}
 			entry.Statuses, entry.Runs = runs, runs
+			entry.Schedules, entry.Procs = stores.SchedulerStateStore, stores.ProcRepository
+			if queues := stores.OwnQueueStore(); queues != nil {
+				entry.Queues = queues
+			}
 			if p.events {
 				dir := stores.Paths.EventStoreDir
 				if reader := p.reader(proj.Name, dir); reader != nil {

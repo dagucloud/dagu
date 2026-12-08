@@ -6,6 +6,7 @@ package cloudreport
 import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
 // projectsProtocolVersion is the report protocol of a server with projects,
@@ -27,6 +28,15 @@ type Project struct {
 	// Runs reads the latest attempt of a run of the project. A nil Runs
 	// sends its runs in progress without steps.
 	Runs RunFinder
+	// Schedules holds the project's scheduled DAGs. A nil Schedules leaves
+	// them out.
+	Schedules schedulerstate.Store
+	// Queues sums up the project's own queues, those config.yaml does not
+	// define, and Procs lists the project's runs in progress on the
+	// server's processes, by queue. A nil Queues or Procs leaves out what
+	// it tells.
+	Queues QueueStore
+	Procs  ProcLister
 }
 
 // reportedProject names the project of a run in a protocol 3 report.
