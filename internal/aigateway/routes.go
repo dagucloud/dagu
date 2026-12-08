@@ -27,6 +27,7 @@ const (
 	routeMessages        = "messages"
 	routeCountTokens     = "count_tokens"
 	routeChatCompletions = "chat_completions"
+	routeResponses       = "responses"
 	routeModels          = "models"
 )
 
@@ -68,6 +69,10 @@ var protocolRoutes = map[connection.Protocol]routeTable{
 	connection.ProtocolOpenAIChat: {models: "/models", rules: map[string]routeRule{
 		"/chat/completions": {http.MethodPost, routeChatCompletions, nil},
 		"/models":           {http.MethodGet, routeModels, nil},
+	}},
+	connection.ProtocolOpenAIResponses: {models: "/models", rules: map[string]routeRule{
+		"/responses": {http.MethodPost, routeResponses, nil},
+		"/models":    {http.MethodGet, routeModels, nil},
 	}},
 }
 
