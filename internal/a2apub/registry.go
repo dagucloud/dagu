@@ -94,6 +94,8 @@ type Registry struct {
 }
 
 type cached struct {
+	// target is the resolved file, so a link that points elsewhere misses.
+	target  string
 	modTime time.Time
 	size    int64
 	parsed  fields
@@ -289,7 +291,7 @@ func (r *Registry) read(path, id string) (fields, error) {
 	r.mu.Lock()
 	c, ok := r.cache[path]
 	r.mu.Unlock()
-	if ok && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
+	if ok && c.target == target && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
 		return c.parsed, nil
 	}
 
@@ -303,7 +305,7 @@ func (r *Registry) read(path, id string) (fields, error) {
 	}
 	if time.Since(info.ModTime()) > racyWindow {
 		r.mu.Lock()
-		r.cache[path] = cached{modTime: info.ModTime(), size: info.Size(), parsed: f}
+		r.cache[path] = cached{target: target, modTime: info.ModTime(), size: info.Size(), parsed: f}
 		r.mu.Unlock()
 	}
 	return f, nil

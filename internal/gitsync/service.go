@@ -2167,7 +2167,10 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if oldState.Kind == SyncItemKindWikiPage && !isWikiPageFile(newID) {
 		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
-	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG {
+	// A .yml DAG under a2a/ is a DAG, not a publishing file, so it may move
+	// within that folder when the folder is not the publishing directory.
+	ymlDAGInA2AFolder := isA2AItemID(newID) && strings.EqualFold(oldState.FileExtension, dagYMLExtension) && !s.inA2ADir(newID)
+	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG && !ymlDAGInA2AFolder {
 		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
 	if oldState.Kind == SyncItemKindDAG && s.inA2ADir(newID) {

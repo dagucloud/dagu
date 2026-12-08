@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/parser"
 )
 
 // MaxIDLength is the longest agent ID.
@@ -62,8 +63,9 @@ func parse(data []byte) (fields, error) {
 	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return fields{}, err
 	}
-	var extra any
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+	// The decoder drops an empty trailing document, so count them in the
+	// syntax tree.
+	if tree, err := parser.ParseBytes(data, 0); err == nil && len(tree.Docs) > 1 {
 		return fields{}, errors.New("a publishing file holds one YAML document")
 	}
 	if err := checkTypes(data); err != nil {

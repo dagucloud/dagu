@@ -739,7 +739,9 @@ func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(weather, "forecast.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(weather, "a2a", "agent.yaml"), []byte("dag: forecast\n"), 0o600))
 
-	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", weather)
-	require.NoError(t, err, stderr)
-	assert.NotContains(t, stderr, "agent.yaml")
+	for _, args := range [][]string{{"validate", "--project=weather", weather}, {"validate", weather}} {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, args...)
+		require.NoError(t, err, stderr)
+		assert.NotContains(t, stderr, "agent.yaml")
+	}
 }

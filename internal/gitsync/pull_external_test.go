@@ -6,6 +6,7 @@ package gitsync_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -2356,4 +2357,34 @@ func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {
 	require.ErrorAs(t, err, &invalid)
 	assert.Equal(t, "newItemId", invalid.Field)
 	assert.FileExists(t, filepath.Join(dagsDir, "workflow.yaml"))
+}
+
+// A .yml file under a2a/ is a DAG, not a publishing file, so it can be
+// renamed within that folder when the publishing directory is elsewhere.
+func TestMoveYMLDAGWithinA2AFolder(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yml", "steps: []\n", "DAG")
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:     true,
+		PushEnabled: true,
+		Repository:  remotePath,
+		Branch:      "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir,
+		gitsync.WithA2ADir(filepath.Join(root, "agents")))
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+
+	// The non-bare test remote refuses the push; what matters is that the
+	// destination passes validation.
+	err = svc.Move(ctx, "a2a/ops", "a2a/ops-v2", "rename", false)
+	var invalid *gitsync.ValidationError
+	assert.False(t, errors.As(err, &invalid), "%v", err)
 }

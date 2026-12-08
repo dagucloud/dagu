@@ -318,6 +318,13 @@ func TestScalarTypesAreNotCoerced(t *testing.T) {
 	res, err := New(dir, fakeResolver).Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"num", "retired", "tags"}, problemIDs(res))
+	messages := map[string]string{}
+	for _, p := range res.Problems {
+		messages[p.ID] = p.Err.Error()
+	}
+	assert.Contains(t, messages["num"], "name must be a string")
+	assert.Contains(t, messages["tags"], "tags must be strings")
+	assert.NotContains(t, messages["num"], "more than one file")
 	require.Len(t, res.Entries, 1)
 	assert.Equal(t, "123", res.Entries[0].Name)
 }
@@ -347,4 +354,48 @@ func TestLoadAndGetAgreeOnConflictingExtensions(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = reg.Get(t.Context(), "bar")
 	require.NoError(t, err)
+}
+
+func TestDocumentCount(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "trailing.yaml", "dag: other\n---\n")
+	write(t, dir, "leading.yaml", "---\ndag: other\n")
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"trailing"}, problemIDs(res))
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "leading", res.Entries[0].ID)
+}
+
+func TestRetargetedLinkMissesTheCache(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	require.NoError(t, os.Mkdir(store, 0o750))
+	one := write(t, store, "one.yaml", "dag: incident\n")
+	two := write(t, store, "two.yaml", "dag: other\n")
+	link := filepath.Join(dir, "link.yaml")
+	if err := os.Symlink(one, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for _, f := range []string{one, two} {
+		require.NoError(t, os.Chtimes(f, old, old))
+	}
+	reg := New(dir, fakeResolver)
+	entries, err := reg.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "incident", entries[0].DAG)
+
+	// Unchanged: still served from the cache.
+	reg.mu.Lock()
+	require.Len(t, reg.cache, 1)
+	reg.mu.Unlock()
+
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(two, link))
+	entries, err = reg.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "other", entries[0].DAG)
 }

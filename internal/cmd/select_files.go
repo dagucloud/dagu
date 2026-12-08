@@ -131,7 +131,8 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 // DAGs in it are not left unchecked.
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
 	opts := dagDiscoveryOptions(c.Config)
-	owner, err := c.inProjectOf(dir)
+	// Ownership is of files, so ask about a file the directory would hold.
+	owner, err := c.inProjectOf(filepath.Join(dir, "x.yaml"))
 	if err != nil {
 		return nil, err
 	}
