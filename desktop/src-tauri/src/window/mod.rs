@@ -28,9 +28,8 @@ mod streams;
 #[cfg(windows)]
 mod webview2;
 
-use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
@@ -41,7 +40,6 @@ use tauri::{
 use crate::{startup, tray};
 use policy::Destination;
 pub(crate) use policy::{ask, chose, open};
-use protocol::Shown;
 #[cfg(all(test, unix))]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
@@ -70,12 +68,6 @@ const LABEL_PREFIX: &str = "dagu-";
 /// Numbers the windows of Dagu.
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
-/// The labels of the windows that show the page saying Dagu is not
-/// available. Nothing on that page loads Dagu again, so the app reloads them
-/// once Dagu answers.
-#[derive(Default)]
-struct Stranded(Mutex<HashSet<String>>);
-
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
 /// window.
@@ -86,8 +78,6 @@ pub(crate) fn run(hidden: bool) {
     let open_streams = Arc::new(Streams::default());
     let protocol_locator = Arc::clone(&locator);
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
-    let stranded = Arc::new(Stranded::default());
-    let (answering, forgetting) = (Arc::clone(&stranded), Arc::clone(&stranded));
     let app = tauri::Builder::default()
         // A second start of the app shows the window of the first.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -98,24 +88,9 @@ pub(crate) fn run(hidden: bool) {
         }))
         .manage(locator)
         .manage(open_streams)
-        .manage(stranded)
-        .register_asynchronous_uri_scheme_protocol(SCHEME, move |context, request, responder| {
-            let (locator, stranded) = (Arc::clone(&protocol_locator), Arc::clone(&answering));
-            let (label, app) = (
-                context.webview_label().to_owned(),
-                context.app_handle().clone(),
-            );
-            thread::spawn(move || {
-                let answered = protocol::answer(&locator, &request);
-                // A window that newly shows Dagu unavailable makes the tray
-                // ask more often, to load it again soon after Dagu answers.
-                if let Some(shown) = answered.shows
-                    && stranded.note(&label, shown)
-                {
-                    tray::poll_now(&app);
-                }
-                responder.respond(answered.response);
-            });
+        .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
+            let locator = Arc::clone(&protocol_locator);
+            thread::spawn(move || responder.respond(protocol::answer(&locator, &request)));
         })
         .invoke_handler(tauri::generate_handler![
             streams::open_event_source,
@@ -145,7 +120,6 @@ pub(crate) fn run(hidden: bool) {
         .on_window_event(move |window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
-                forgetting.forget(window.label());
             }
         })
         .setup(move |app| {
@@ -192,46 +166,6 @@ pub(crate) fn reload(app: &AppHandle) {
         if label.starts_with(LABEL_PREFIX) {
             let _ = window.reload();
         }
-    }
-}
-
-/// Reports whether a window shows the page saying Dagu is not available.
-pub(crate) fn is_stranded(app: &AppHandle) -> bool {
-    !app.state::<Arc<Stranded>>().0.lock().unwrap().is_empty()
-}
-
-/// Loads again each window that shows the page saying Dagu is not
-/// available, once Dagu answers again.
-pub(crate) fn recover(app: &AppHandle) {
-    for label in app.state::<Arc<Stranded>>().take() {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.reload();
-        }
-    }
-}
-
-impl Stranded {
-    /// Records what the window labeled label loaded, and reports whether
-    /// that window shows Dagu unavailable now and did not before.
-    fn note(&self, label: &str, shown: Shown) -> bool {
-        let mut labels = self.0.lock().unwrap();
-        match shown {
-            Shown::Unavailable => labels.insert(label.to_owned()),
-            Shown::Dagu => {
-                labels.remove(label);
-                false
-            }
-        }
-    }
-
-    /// Forgets the window labeled label, which closed.
-    fn forget(&self, label: &str) {
-        self.0.lock().unwrap().remove(label);
-    }
-
-    /// Returns the labels, and forgets them.
-    fn take(&self) -> Vec<String> {
-        self.0.lock().unwrap().drain().collect()
     }
 }
 
@@ -315,23 +249,4 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         }
     })?;
     Ok(window)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stranded_tracks_windows_until_they_show_dagu() {
-        let stranded = Stranded::default();
-
-        assert!(stranded.note("dagu-0", Shown::Unavailable));
-        assert!(!stranded.note("dagu-0", Shown::Unavailable));
-        assert!(stranded.note("dagu-1", Shown::Unavailable));
-        assert!(!stranded.note("dagu-1", Shown::Dagu));
-        stranded.forget("dagu-2");
-
-        assert_eq!(stranded.take(), ["dagu-0"]);
-        assert!(stranded.take().is_empty());
-    }
 }

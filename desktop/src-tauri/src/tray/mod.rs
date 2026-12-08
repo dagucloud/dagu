@@ -42,10 +42,8 @@ use status::{Control, Observation, View};
 pub(crate) const HIDDEN: &str = "--hidden";
 const TRAY: &str = "dagu";
 const TOOLTIP: &str = "Dagu Desktop";
-/// How often the app asks the host and the server how Dagu is, and how
-/// often while a window shows that Dagu is not available.
+/// How often the app asks the host and the server how Dagu is.
 const POLL: Duration = Duration::from_secs(10);
-const STRANDED_POLL: Duration = Duration::from_secs(2);
 /// How long a restart waits for the new service, and how often it asks.
 const RESTART_WAIT: Duration = Duration::from_secs(60);
 const RESTART_POLL: Duration = Duration::from_millis(500);
@@ -307,15 +305,7 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
         let registration = *tray.registration.lock().unwrap();
         let view = observe(&locator, &mut holders, other.as_deref(), registration);
         show_view(app, view);
-        if window::is_stranded(app) && locator.verify().is_ok() {
-            window::recover(app);
-        }
-        let wait = if window::is_stranded(app) {
-            STRANDED_POLL
-        } else {
-            POLL
-        };
-        if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(wait) {
+        if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
         }
     }
