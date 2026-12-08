@@ -355,12 +355,40 @@ func TestPowerShellLiteralQuotes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
-				{placeholder: placeholder, raw: tt.value, rendered: tt.value},
-			})
-			got, err := restoreProtectedCommandArguments(tt.command, "pwsh", protected)
+			got, err := restoreValueInCommand(tt.command, "pwsh", placeholder, tt.value)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// PowerShell compares and adds a quoted number as a string: '10' -gt 3 is
+// false and '5' + 1 is "51". A plain number therefore goes in bare.
+func TestPowerShellNumberValue(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		value string
+		want  string
+	}{
+		{value: "10", want: "if (10 -gt 3) { 'yes' }"},
+		{value: "-2.5", want: "if (-2.5 -gt 3) { 'yes' }"},
+		{value: "10; calc", want: "if ('10; calc' -gt 3) { 'yes' }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand("if ("+placeholder+" -gt 3) { 'yes' }", "pwsh", placeholder, tt.value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func restoreValueInCommand(command, shell, placeholder, value string) (string, error) {
+	protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
+		{placeholder: placeholder, raw: value, rendered: value},
+	})
+	return restoreProtectedCommandArguments(command, shell, protected)
 }

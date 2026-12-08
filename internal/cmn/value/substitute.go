@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -171,6 +172,9 @@ type hereDocSlot struct {
 // is inserted into, so that the body lines after it would run as commands.
 var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
 
+// decimalNumberPattern matches a value PowerShell reads as a number literal.
+var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
 func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) (string, error) {
 	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
 	if !strings.ContainsRune(cmdStr, '\uE000') {
@@ -305,6 +309,10 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
 		case shellUnquoted, shellHereDoc:
 			// Quoted as one word below.
+		}
+		if decimalNumberPattern.MatchString(entry.raw) {
+			// A quoted number is a string to PowerShell: '10' -gt 3 is false.
+			return entry.raw
 		}
 		return "'" + powerShellSingleQuotedReplacer.Replace(entry.raw) + "'"
 	}

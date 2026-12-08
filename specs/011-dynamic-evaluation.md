@@ -68,6 +68,8 @@ Rules:
   literal text in the quoting context where it appears.
 - An unquoted inserted value is one shell word. The shell does not split it
   into separate arguments.
+- In PowerShell, an unquoted inserted value that is a decimal number stays a
+  number literal.
 - A command substitution fails when an inserted value would end the
   here-document that contains it.
 
