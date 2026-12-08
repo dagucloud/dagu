@@ -35,6 +35,11 @@ type fakeBackend struct {
 	admitted int
 	status   ir.Status
 	audits   []string
+	// flipAfter, when set, makes Run answer the status only from that call on
+	// and Queued before.
+	flipAfter int
+	calls     int
+	busy      bool
 }
 
 type fakeRun struct {
@@ -61,6 +66,9 @@ func (b *fakeBackend) Admit(_ context.Context, e a2apub.Entry, adm Admission) er
 	if e.Retired {
 		return ErrRetired
 	}
+	if b.busy {
+		return ErrBusy
+	}
 	if strings.Contains(adm.Params, "bad") {
 		return ErrInvalidParams
 	}
@@ -76,6 +84,10 @@ func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access
 	run, ok := b.runs[id]
 	if !ok || run.subject != subject || (access == AccessExecute && !b.mayRun) {
 		return nil, ErrTaskNotFound
+	}
+	b.calls++
+	if b.flipAfter > 0 && b.calls < b.flipAfter {
+		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: ir.Queued}}, nil
 	}
 	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status}}, nil
 }
@@ -252,6 +264,23 @@ func TestBlockingWaitIsBounded(t *testing.T) {
 	assert.Less(t, time.Since(start), 3*time.Second)
 }
 
+// The answer at the limit reads the run once more, so a run that ended since
+// the last poll is not reported as queued.
+func TestBlockingWaitRefreshesAtLimit(t *testing.T) {
+	g := newRig(t, 150*time.Millisecond)
+	g.backend.status = ir.Succeeded
+	g.backend.flipAfter = 3
+	_, state := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, false)))
+	assert.Equal(t, "TASK_STATE_COMPLETED", state)
+}
+
+func TestBusyServiceAgentIsUnsupported(t *testing.T) {
+	g := newRig(t, time.Second)
+	g.backend.busy = true
+	out := g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true))
+	requireErr(t, out, -32004)
+}
+
 func TestBlockingWaitEndsOnTerminal(t *testing.T) {
 	g := newRig(t, 10*time.Second)
 	g.backend.status = ir.Succeeded
@@ -417,4 +446,10 @@ func TestCardVersionChangesWithContract(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, old, old))
 	_, after := g.card(t, "incident")
 	assert.NotEqual(t, before.Version, after.Version)
+}
+
+func requireErr(t *testing.T, r rpcResponse, code int) {
+	t.Helper()
+	require.NotNil(t, r.Error)
+	assert.Equal(t, code, r.Error.Code)
 }

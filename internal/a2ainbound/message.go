@@ -6,6 +6,7 @@ package a2ainbound
 import (
 	"encoding/json"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 )
@@ -25,10 +26,10 @@ func parseMessage(msg *a2a.Message, textParam string) (string, error) {
 	if msg.TaskID != "" {
 		return "", fmt.Errorf("%w: tasks are single-turn, so a message cannot continue task %q", a2a.ErrUnsupportedOperation, msg.TaskID)
 	}
-	if msg.ID == "" || len(msg.ID) > maxIDLength {
+	if msg.ID == "" || utf8.RuneCountInString(msg.ID) > maxIDLength {
 		return "", invalid("messageId is required and at most %d characters", maxIDLength)
 	}
-	if len(msg.ContextID) > maxIDLength {
+	if utf8.RuneCountInString(msg.ContextID) > maxIDLength {
 		return "", invalid("contextId is at most %d characters", maxIDLength)
 	}
 	if msg.Role != a2a.MessageRoleUser {

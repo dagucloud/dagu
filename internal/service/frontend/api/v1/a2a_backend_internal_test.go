@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
@@ -41,4 +42,29 @@ func TestCancelErrorMapping(t *testing.T) {
 			assert.ErrorIs(t, got, tc.want)
 		})
 	}
+}
+
+func TestA2AAdmissionsSerializeAndRelease(t *testing.T) {
+	m := &a2aAdmissions{held: map[string]*a2aHold{}}
+	release := m.acquire("dag/run")
+	entered := make(chan struct{})
+	go func() {
+		defer close(entered)
+		m.acquire("dag/run")()
+	}()
+	select {
+	case <-entered:
+		t.Fatal("a second admission of the same message entered while the first holds it")
+	case <-time.After(100 * time.Millisecond):
+	}
+	m.acquire("dag/other")()
+	release()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second admission never entered after the first released")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assert.Empty(t, m.held, "released keys leave no entry behind")
 }

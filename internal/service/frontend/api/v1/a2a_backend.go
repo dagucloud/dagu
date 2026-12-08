@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -20,17 +21,69 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // A2ABackend returns the access of A2A agents to runs, queues, and
 // permissions. It applies the checks of the REST routes it stands in for.
 func (a *API) A2ABackend() a2ainbound.Backend {
-	return a2aBackend{api: a}
+	return a2aBackend{api: a, admitting: &a2aAdmissions{held: map[string]*a2aHold{}}}
 }
 
 type a2aBackend struct {
-	api *API
+	api       *API
+	admitting *a2aAdmissions
+}
+
+// a2aAdmissions serializes the admissions of one message in this process, so
+// a replay answers only after the first request committed or rolled back its
+// run. Requests of other processes rely on the bounded wait of admittedStatus.
+type a2aAdmissions struct {
+	mu   sync.Mutex
+	held map[string]*a2aHold
+}
+
+type a2aHold struct {
+	lock    sync.Mutex
+	waiters int
+}
+
+func (m *a2aAdmissions) acquire(key string) func() {
+	m.mu.Lock()
+	hold := m.held[key]
+	if hold == nil {
+		hold = &a2aHold{}
+		m.held[key] = hold
+	}
+	hold.waiters++
+	m.mu.Unlock()
+	hold.lock.Lock()
+	return func() {
+		hold.lock.Unlock()
+		m.mu.Lock()
+		if hold.waiters--; hold.waiters == 0 {
+			delete(m.held, key)
+		}
+		m.mu.Unlock()
+	}
+}
+
+// scoped gives ctx the caller's access to the default project while projects
+// are on, as the REST routes do, so project grants decide the checks below.
+func (b a2aBackend) scoped(ctx context.Context) context.Context {
+	a := b.api
+	if a.projectRequests == nil {
+		return ctx
+	}
+	if _, ok := projectScopeFrom(ctx); ok {
+		return ctx
+	}
+	access, err := a.projectAccessFor(ctx, project.DefaultName)
+	if err != nil {
+		return ctx
+	}
+	return withProjectScope(ctx, access)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -42,6 +95,7 @@ func triggerSubject(s a2ainbound.Subject) *ir.TriggerSubject {
 }
 
 func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
+	ctx = b.scoped(ctx)
 	if b.api.isAllowed(config.PermissionRunDAGs) != nil {
 		return false
 	}
@@ -50,9 +104,11 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 
 func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
 	a := b.api
+	ctx = b.scoped(ctx)
 	if !b.MayRun(ctx, entry) {
 		return a2ainbound.ErrAgentNotFound
 	}
+	defer b.admitting.acquire(entry.Target.Name + "/" + adm.RunID)()
 	// The registry loaded the target for this request, as a REST enqueue does.
 	dag := entry.Target
 	if err := a.checkProjectDAGRun(ctx, entry.DAG, dag); err != nil {
@@ -71,6 +127,9 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	}
 	if err := a.requireAdmission(); err != nil {
 		return err
+	}
+	if err := a.checkServiceRun(ctx, dag, adm.RunID); err != nil {
+		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, "the DAG of the agent is a service that already runs")
 	}
 	err = b.enqueue(ctx, entry, dag, adm)
 	if errors.Is(err, dagrun.ErrDAGRunAlreadyExists) {
@@ -162,6 +221,7 @@ func (b a2aBackend) admittedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.D
 
 func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, access a2ainbound.Access) (*a2ainbound.Run, error) {
 	a := b.api
+	ctx = b.scoped(ctx)
 	subject, ok := a2ainbound.SubjectFrom(ctx)
 	if !ok || ir.ValidateDAGRunID(runID) != nil {
 		return nil, a2ainbound.ErrTaskNotFound
@@ -201,6 +261,7 @@ func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, a
 
 func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string) error {
 	a := b.api
+	ctx = b.scoped(ctx)
 	run, err := b.Run(ctx, entry, runID, a2ainbound.AccessExecute)
 	if err != nil {
 		return err
@@ -217,9 +278,19 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 	if err == nil {
 		return nil
 	}
-	// The run can have ended while the cancel was on its way.
-	if again, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil && again.Status.Status.IsTerminal() {
-		return a2ainbound.ErrNotCancelable
+	// The run can have ended, or a queued run can have started, while the
+	// cancel was on its way.
+	if again, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil {
+		if again.Status.Status.IsTerminal() {
+			return a2ainbound.ErrNotCancelable
+		}
+		if again.Status.Status != ir.NotStarted && again.Status.Status != ir.Queued &&
+			(run.Status.Status == ir.NotStarted || run.Status.Status == ir.Queued) {
+			_, err = a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
+			if err == nil {
+				return nil
+			}
+		}
 	}
 	return cancelError(err)
 }

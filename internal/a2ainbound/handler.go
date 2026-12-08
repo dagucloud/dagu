@@ -72,6 +72,8 @@ func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	case err == nil:
 	case errors.Is(err, ErrAgentNotFound):
 		return nil, fmt.Errorf("%w: agent not found", a2a.ErrInvalidRequest)
+	case errors.Is(err, ErrBusy):
+		return nil, fmt.Errorf("%w: the agent is a service that already runs", a2a.ErrUnsupportedOperation)
 	case errors.Is(err, ErrRetired):
 		return nil, fmt.Errorf("%w: the agent is retired and accepts no new message", a2a.ErrUnsupportedOperation)
 	case errors.Is(err, ErrParamsConflict):
@@ -107,7 +109,7 @@ func (h *Handler) wait(ctx context.Context, runID string) (*a2a.Task, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline.C:
-			return BuildTask(run), nil
+			return h.task(ctx, runID, AccessExecute)
 		case <-time.After(interval):
 		}
 		interval = min(interval*2, pollMax)

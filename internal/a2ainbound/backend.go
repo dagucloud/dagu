@@ -51,6 +51,8 @@ var (
 	// ErrAgentNotFound means the caller may not run the agent, which answers
 	// as an agent that does not exist.
 	ErrAgentNotFound = errors.New("agent not found")
+	// ErrBusy means the agent's DAG is a service that already runs.
+	ErrBusy = errors.New("agent is busy")
 	// ErrNotCancelable means the run is terminal.
 	ErrNotCancelable = errors.New("task is terminal")
 	// ErrRetired means the agent accepts no new message.

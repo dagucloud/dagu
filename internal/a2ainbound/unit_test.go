@@ -17,6 +17,8 @@ import (
 func TestRunID(t *testing.T) {
 	alice := Subject{Type: "user", ID: "alice"}
 	id := RunID(alice, "m1")
+	// Changing the derivation orphans the runs of every earlier message.
+	assert.Equal(t, "6WXS2bEcEg9a0qVwPLuwNj", id)
 	assert.Len(t, id, 22)
 	require.NoError(t, ir.ValidateDAGRunID(id))
 	assert.Equal(t, id, RunID(alice, "m1"))
@@ -59,6 +61,13 @@ func TestParseMessage(t *testing.T) {
 			m.ContextID = strings.Repeat("c", 300)
 			return m
 		}(), "", "", a2a.ErrInvalidParams},
+		{"multibyte ids count characters", func() *a2a.Message {
+			m := msg(data(map[string]any{"a": 1}))
+			m.ID = strings.Repeat("é", 256)
+			m.ContextID = strings.Repeat("é", 256)
+			return m
+		}(), "", `{"a":1}`, nil},
+		{"too many characters", func() *a2a.Message { m := msg(data(map[string]any{})); m.ID = strings.Repeat("é", 257); return m }(), "", "", a2a.ErrInvalidParams},
 		{"referenceTaskIds ignored", func() *a2a.Message {
 			m := msg(data(map[string]any{"a": 1}))
 			m.ReferenceTasks = []a2a.TaskID{"other"}

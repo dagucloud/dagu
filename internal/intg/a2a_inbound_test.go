@@ -374,10 +374,11 @@ func TestA2AFailedTaskExposesNothing(t *testing.T) {
 		return got.Status.State == "TASK_STATE_FAILED"
 	}, 30*time.Second, 200*time.Millisecond)
 	assert.Empty(t, got.Artifacts)
-	raw, err := json.Marshal(got)
-	require.NoError(t, err)
-	assert.NotContains(t, string(raw), "secret-internal-detail")
-	assert.NotContains(t, string(raw), env.server.Config.Paths.DAGsDir)
+	// The raw answer, metadata included, holds nothing of the failure.
+	raw := string(env.rpc(t, "boom", alice.secret, "GetTask", map[string]any{"id": task.ID}).Result)
+	assert.NotContains(t, raw, "secret-internal-detail")
+	assert.NotContains(t, raw, env.server.Config.Paths.DAGsDir)
+	assert.NotContains(t, raw, "metadata")
 }
 
 func TestA2ARetirementAndDeletion(t *testing.T) {

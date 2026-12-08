@@ -32,7 +32,7 @@ All paths are under the server's base path.
 - Only built-in API keys are accepted, so the server must run with built-in authentication; with any other authentication mode every request answers 401.
 - The key must allow the `a2a` surface. A key whose surfaces are empty or legacy (`rest_api`, `mcp`) does not. A missing, invalid, or wrong-surface key answers HTTP 401 with `WWW-Authenticate: Bearer`. Authentication precedes every other check, so 401 does not reveal whether an agent exists.
 - The `a2a` surface does not open the REST API or MCP, and adding it to a key changes nothing else about that key. Existing keys keep their surfaces.
-- The subject of a request is the owner user of a `user_owned` key (type `user`) or the service account of a `service_account` key (type `service_account`). It is never the key. The role and workspace access of the key are read on each request.
+- The subject of a request is the owner user of a `user_owned` key (type `user`) or the service account of a `service_account` key (type `service_account`). It is never the key. The role, workspace access, and, while projects are on, the default project grants of the key are read on each request.
 
 ### Access
 
@@ -59,7 +59,9 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### SendMessage
 
-1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run.
+Admission rules: A message of a DAG that is a service (`restart_policy`) while it already runs answers `UnsupportedOperationError`, as REST enqueue answers 409. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
+
+1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
 3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId` when the message has a `contextId`.
 4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed can read as other params. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A run left admitted but never queued is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
@@ -81,10 +83,10 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 | `aborted` | `TASK_STATE_CANCELED` |
 | `rejected` | `TASK_STATE_REJECTED` |
 
-- A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted. JSON and string types are kept.
+- A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted, and when none is left the completed task has no artifact. JSON and string types are kept.
 - When the encoded result is larger than the DAG's `max_output_size`, the artifact is omitted and the status message says so.
 - Failed, canceled, and rejected tasks carry no artifact and a fixed status message. No step, path, log, or error text is exposed.
-- Cost: a blocking `SendMessage` holds one connection and one goroutine for at most `a2a.max_wait`, and reads the status at most a few dozen times. Waiters multiply that read by the number of concurrent blocking calls, and `a2a.max_wait` is the only bound; the server adds no cap.
+- Cost: a blocking `SendMessage` holds one connection and one goroutine for at most `a2a.max_wait`. It reads the status every 100 ms, doubling to 2 s: about a dozen reads in the default 30 s, and one more every 2 s beyond that, so a long `a2a.max_wait` raises the reads in proportion. Concurrent blocking calls multiply both, and `a2a.max_wait` is the only bound; the server adds no cap or per-key limit.
 - A task's availability and the deduplication window last as long as the run is retained.
 
 ### CancelTask
