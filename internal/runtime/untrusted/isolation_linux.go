@@ -691,6 +691,21 @@ func (iso *isolation) makePrivateDir() error {
 	return nil
 }
 
+// tempDir makes a new folder in HOME that belongs to the restricted user.
+// The restricted user can replace the folder with a link; os.RemoveAll then
+// removes the link and never follows it.
+func (iso *isolation) tempDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.home, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.home, err)
+	}
+	if err := os.Lchown(dir, int(iso.uid), int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
+}
+
 // setOutputTarget records the file that the runtime reads, and returns the
 // file that the process writes.
 func (iso *isolation) setOutputTarget(target string) string {

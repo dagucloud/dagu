@@ -959,7 +959,6 @@ export const baseEnglish = {
   'Loading API keys...': 'Loading API keys...',
   'Loading artifacts...': 'Loading artifacts...',
   'Loading audit logs...': 'Loading audit logs...',
-  'Loading workflow...': 'Loading workflow...',
   'Loading diff...': 'Loading diff...',
   'Loading event feed...': 'Loading event feed...',
   'Loading image preview...': 'Loading image preview...',

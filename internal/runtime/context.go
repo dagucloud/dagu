@@ -28,6 +28,8 @@ type (
 	ModelGateway = runctx.ModelGateway
 	// ModelTransport carries a step's model requests to the gateway.
 	ModelTransport = runctx.ModelTransport
+	// RemoteModelGateway is a ModelGateway in another process than the run's.
+	RemoteModelGateway = runctx.RemoteModelGateway
 	// RedirectRoot is an alias for runctx.RedirectRoot.
 	RedirectRoot = runctx.RedirectRoot
 	// Dispatcher is an alias for execution.Dispatcher

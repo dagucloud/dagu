@@ -55,12 +55,11 @@ import {
   workspaceSelectionKey,
   workspaceSelectionQuery,
 } from '../../lib/workspace';
-import LoadingIndicator from '@/components/ui/loading-indicator';
 import { type View, type ViewSpec } from '@/hooks/useViews';
 import { useSharedViews } from '@/hooks/useSharedViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { LoadErrorState } from '@/components/PageStates';
+import { LoadErrorState, PageLoading } from '@/components/PageStates';
 
 type DAGDefinitionsFilters = WorkflowFilterSet;
 
@@ -1255,7 +1254,7 @@ function DAGsContent() {
   );
 
   return (
-    <div>
+    <div className="flex min-h-full flex-col">
       <DAGListHeader
         onRefresh={refreshFn}
         resultCount={data?.pagination.totalRecords}
@@ -1348,7 +1347,7 @@ function DAGsContent() {
           onRetry={() => void mutate()}
         />
       ) : (
-        <LoadingIndicator />
+        <PageLoading />
       )}
     </div>
   );

@@ -64,9 +64,16 @@ Implemented so far:
   consumer, so admission and the editor check its protocol, and the DAG
   uses the consumer `model`. An attempt whose provider is a reference
   declares nothing; its connection is found when the reference resolves.
-  A local run fails such a step before any CLI starts, naming the step
-  and the connection, since no adapter is implemented; the step uses no
-  other credential. A custom harness passes `connection` as a flag.
+  In a local run, an attempt of `claude` runs through the relay of its
+  attempt, as the `claude` adapter of [Adapters](#adapters) states, and
+  a failure names the connection and the reason of Spec 094. A step
+  that uses a connection on `codex`, `opencode`, or `pi`, whose adapters
+  are not implemented yet, fails before any CLI starts, naming the step
+  and the connection, and so does a step in a run without a gateway; the
+  step uses no other credential. A DAG with an attempt of `claude` on a
+  connection uses the consumer `model.claude`, which no worker reports
+  yet, so such a run never goes to a worker. A custom harness passes
+  `connection` as a flag.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -80,10 +87,10 @@ Implemented so far:
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the runtime of the step keys of `agent.run`
-(Spec 091 checks them and refuses the step), model requests of a
-`harness.run` step through its connection, [Adapters](#adapters), the
-rest of [Policy](#policy), the gateway of Spec 094 beyond
-`chat.completion`,
+(Spec 091 checks them and refuses the step), the adapters of `codex`,
+`opencode`, and `pi`, an adapter on a worker, the items 4 to 6 of the
+adapter [Contract](#contract), the rest of [Policy](#policy), the
+gateway of Spec 094 beyond `chat.completion` and `claude`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
@@ -595,7 +602,7 @@ conformance test confirms them.
 
 | CLI | Gateway | Removed | Model | Effort |
 | --- | --- | --- | --- | --- |
-| `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN` | `--model` | `--effort`: `low` to `max` |
+| `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key` | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_API_KEY`. A new `CODEX_HOME` | `-m` | `model_reasoning_effort`: the levels the model lists |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, with the relay `baseURL` and the secret as `{env:<variable>}` | `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, the project config. A new data directory | `-m dagu/<model>` | `--variant` |
 | `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, its `api`, and the secret as `$<variable>` | Project-local files, with `--no-approve`. A new `PI_CODING_AGENT_DIR` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh` |
@@ -609,6 +616,13 @@ conformance test confirms them.
 - An adapter lists the aliases of its CLI, such as `sonnet` and `opus` for
   `claude`. The editor offers them, and they pass the editor's model
   warning. Dagu passes an alias to the CLI unchanged.
+- An adapter controls the CLI's environment, arguments, and config
+  directory, and uses each switch that the CLI documents to keep its
+  settings from changing the route or the credential. A policy of the
+  host that the CLI applies beyond those switches, such as managed
+  settings of a CLI version without them, ranks above the adapter, and
+  the CLI then uses the route and credential it sets. The operator
+  controls the host; Dagu does not detect such a policy.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
   refuses `mcp_servers` there. Such a step fails validation with
@@ -642,8 +656,9 @@ conformance test confirms them.
 - For a step on a worker, it runs in the coordinator, as Specs 092 and
   [094](094-ai-gateway.md#where-the-gateway-runs) state.
 - Every worker that serves the gateway reports the connection consumer
-  `model` of Spec 094, general workers too. A run with a model connection
-  goes only to such a worker.
+  `model` of Spec 094, general workers too, and the consumer of each CLI
+  adapter that it runs. A run with a model connection goes only to a
+  worker that reports each consumer the run uses.
 
 ## Runs
 

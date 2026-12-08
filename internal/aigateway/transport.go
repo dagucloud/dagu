@@ -184,9 +184,7 @@ func (t *Transport) record(req *http.Request, answer Reason, failure *Failure) {
 		return
 	}
 	t.last.Store(failure)
-	if t.stepLog != nil {
-		_, _ = fmt.Fprintf(t.stepLog, "model request %s %s: %s [kind: %s]\n", req.Method, req.URL.Path, failure, failure.Reason.Kind())
-	}
+	writeRefusalLine(t.stepLog, req.Method, req.URL.Path, failure)
 }
 
 // responseHead is the status and the headers of an answer.

@@ -2253,16 +2253,16 @@ func TestHarnessExecutorRun_UsesPATHFromRuntimeEnv(t *testing.T) {
 
 // A step that uses a model connection in any attempt, its own or the DAG's
 // llm.connection on an untrusted step, fails before any CLI starts, even
-// with a provider key in the environment: this version has no model gateway
-// (Spec 094). An option that conflicts with the connection fails first,
-// also on a provider that was a reference until set-up. A trusted step
-// without its own connection runs the CLI.
+// with a provider key in the environment, in a run without a model gateway
+// or on a CLI with no adapter yet (Spec 094). An option that conflicts with
+// the connection fails first, also on a provider that was a reference until
+// set-up. A trusted step without its own connection runs the CLI.
 func TestModelConnectionRefused(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("Skipping shell-based test on Windows")
 	}
 
-	const noGateway = `step "review": connection "anthropic-main": the model gateway is not available`
+	const noGateway = `step "review": connection "anthropic-main": this run has no model gateway`
 	tests := []struct {
 		name      string
 		config    map[string]any
@@ -2274,6 +2274,10 @@ func TestModelConnectionRefused(t *testing.T) {
 			map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"},
 		}}, wantErr: noGateway},
 		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
+		{
+			name: "NoAdapter", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"},
+			wantErr: `step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`,
+		},
 		{
 			// The provider was ${CLI} at load, where attach was a flag of an
 			// unknown CLI.

@@ -1,0 +1,11 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - name: review
+    action: harness.run
+    stdout: answer.txt
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.

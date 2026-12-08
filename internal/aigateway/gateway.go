@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -555,9 +556,19 @@ func setCredential(header http.Header, auth connection.Auth, key string) {
 	}
 }
 
+// auditMethods are the methods that an audit line names. A client of the
+// relay sends any token as its method, so another one is "other".
+var auditMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+	http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace,
+}
+
 // writeAudit writes the audit line of a request. The line has the fields of Spec
 // 094, "Audit", and never a key.
 func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
+	if r.Method != "" && !slices.Contains(auditMethods, r.Method) {
+		r.Method = "other"
+	}
 	attrs := []slog.Attr{slog.String("action", "model_relay_request")}
 	// Spec 094, "Audit": a text field with no value is absent. The numbers
 	// are always present.

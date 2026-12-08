@@ -592,6 +592,14 @@ type ModelGateway interface {
 	Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) ModelTransport
 }
 
+// RemoteModelGateway is a ModelGateway in another process than the run's,
+// the coordinator of a run on a worker.
+type RemoteModelGateway interface {
+	ModelGateway
+	// Remote marks the gateway as one in another process.
+	Remote()
+}
+
 // ModelTransport carries a step's model requests to the gateway.
 type ModelTransport interface {
 	http.RoundTripper

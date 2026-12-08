@@ -209,6 +209,30 @@ func TestIsolatedStepRunsAsTheRestrictedUser(t *testing.T) {
 	assert.Equal(t, "answer=42\n", string(output))
 }
 
+// An isolated step's folder is in its HOME and belongs to the restricted
+// user, whose process can write in it.
+func TestIsolatedStepTempDir(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.TempDir("dagu-test-")
+	require.NoError(t, err)
+	assert.Equal(t, step.Home(), filepath.Dir(dir))
+	info, err := os.Lstat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{testUID, testGID}, []int{uid, gid})
+	out := runAs(t, WithStep(ctx, step), workDir, `echo {} > "$DIR/settings.json" && echo write:allowed`, "DIR="+dir)
+	assert.Equal(t, "write:allowed\n", out)
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
 // A command that does not exist exits with 127, as in a shell, and says why on
 // stderr.
 func TestIsolatedStepCommandNotFound(t *testing.T) {

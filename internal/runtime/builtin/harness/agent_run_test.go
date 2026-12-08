@@ -121,7 +121,7 @@ func TestClaudeFailureKinds(t *testing.T) {
 	}
 }
 
-// fakeClaude is a script that stands for the claude CLI. It records its argv,
+// fakeAgentClaude is a script that stands for the claude CLI. It records its argv,
 // and prints the file stream.<n> of its directory, where n is the number of the
 // call, or the last file when there are fewer. It exits with the code in the
 // file exit.<n>, or 0. It keeps a copy of the MCP config (mcp.<n>.json, with its
@@ -130,7 +130,7 @@ func TestClaudeFailureKinds(t *testing.T) {
 // name in one step, with its mode already written. It waits for the file
 // go.<n> when the file wait.<n> exists, and it writes the file stderr.<n> to its
 // stderr.
-const fakeClaude = `#!/bin/sh
+const fakeAgentClaude = `#!/bin/sh
 dir="$FAKE_CLAUDE_DIR"
 n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$dir/count"
@@ -192,7 +192,7 @@ func acquireFakeClaude(t *testing.T) string {
 	if shared.users == 0 {
 		dir, err := os.MkdirTemp("", "dagu-fake-claude-*")
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "claude"), []byte(fakeClaude), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "claude"), []byte(fakeAgentClaude), 0o755))
 		shared.dir = dir
 	}
 	shared.users++

@@ -244,7 +244,7 @@ function BaseConfigPage(): React.ReactNode {
   }, [editable]);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 space-y-4 p-4">
+    <div className="flex flex-col flex-1 min-h-full space-y-4 p-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.01em]">
           <I18nText text={'Base Configuration'} />

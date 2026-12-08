@@ -45,6 +45,8 @@ func processPrivileges() (privileges, error) { return privileges{}, errNeedsLinu
 // CheckExecutable fails: the restricted user exists on Linux only.
 func CheckExecutable(string, config.UntrustedConfig) error { return errNeedsLinux }
 
+func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
+
 // Poisoned reports no failed end: a process outside Linux has no isolation.
 func Poisoned() error { return nil }
 
