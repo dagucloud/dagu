@@ -43,10 +43,12 @@ import (
 
 // connectionRun is an attempt that worker-1 runs of a DAG in workspace ops
 // that declares the connection work, calling its service mail. Its local
-// DAG calendar calls work's calendar, which is not one of its services, and
-// unlabeled declares notify, the name of the notification connection. The
-// attempt was dispatched with the claim token claim-1 and accepted with the
-// worker certificate cert-a.
+// DAG calendar calls work's calendar, which is not one of its services,
+// unlabeled declares notify, the name of the notification connection,
+// models declares work for claude, and reference has a harness.run step
+// whose provider is a reference, which takes work from its llm and declares
+// nothing. The attempt was dispatched with the claim token claim-1 and
+// accepted with the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
 	attemptKey string
@@ -124,6 +126,14 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Name:        "models",
 				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
+			"reference": {
+				Name:   "reference",
+				Labels: ir.NewLabels([]string{"workspace=ops"}),
+				LLM:    &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
+				Steps: []ir.Step{{Name: "review", Untrusted: true, ExecutorConfig: ir.ExecutorConfig{
+					Type: "harness", Config: map[string]any{"provider": "${CLI}"},
+				}}},
 			},
 		},
 	}
@@ -248,23 +258,7 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	ctx := context.Background()
-	key := connection.Key{Workspace: "ops", Name: "work"}
-	require.NoError(t, run.conns.Delete(ctx, key))
-	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
-			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
-		}},
-	})
-	require.NoError(t, err)
-	_, err = run.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.Status = connection.TokenStatusConnected
-		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
-			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
-		}}
-		return nil
-	})
-	require.NoError(t, err)
+	key := run.modelWork(t)
 
 	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
@@ -290,6 +284,57 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
+}
+
+// A harness.run step whose provider is a reference declares no connection,
+// so a check-only request answers the binding of the model connection that
+// it takes from llm, whose protocol the worker checks once the reference
+// resolves. It gets no token, no binding of another connection, and none
+// of a connection that is not a model connection (Spec 094 "Open Items").
+func TestResolveConnectionTokenProviderReference(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	reference := func(name string, checkOnly bool) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+		return run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: name, DagName: "reference", CheckOnly: checkOnly})
+	}
+
+	_, err := reference("work", true)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.ErrorContains(t, err, `connection "work": a model step needs a model connection`)
+
+	run.modelWork(t)
+	resp, err := reference("work", true)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
+	_, err = reference("work", false)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, err = reference("notify", true)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+}
+
+// modelWork replaces the connection work with a model connection that serves
+// anthropic-messages, and returns its key.
+func (r connectionRun) modelWork(t *testing.T) connection.Key {
+	t.Helper()
+	ctx := context.Background()
+	key := connection.Key{Workspace: "ops", Name: "work"}
+	require.NoError(t, r.conns.Delete(ctx, key))
+	conn, err := r.conns.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = r.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+	return key
 }
 
 // A connection that needs reconnecting fails with a detail that a pending
