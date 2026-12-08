@@ -20,10 +20,6 @@ on:
       - "api/v1/**"
       - ".github/workflows/desktop-window-e2e.yaml"
   workflow_dispatch:
-  # Temporary: validates the job on its own pull request.
-  pull_request:
-    paths:
-      - ".github/workflows/desktop-window-e2e.yaml"
 
 permissions:
   contents: read
