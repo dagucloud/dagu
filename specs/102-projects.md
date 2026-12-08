@@ -1341,6 +1341,10 @@ Rules:
   stays in the default project when they name none, as v2 showed the run
   to that workspace's users. The rest of the name's state stays in the
   default project, and the report lists the name.
+- The runs of a name that a DAG file that fails to load has, or a file
+  recorded for an unsettled `workspace` label, move by their labels in the
+  same way, since such a file's label may not be the one its runs had.
+  The rest of the name's state goes as for any other name.
 - v2 keeps a DAG's suspend flag, DAG settings, notification routes,
   incident policies, scheduler record, and webhook by its file's name, so
   they move with the file to its project.

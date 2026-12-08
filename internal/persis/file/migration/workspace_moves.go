@@ -61,6 +61,9 @@ type attentionItem struct {
 // state. For a name that DAGs of several projects have, each run moves to
 // the project of the workspace that the run's labels name, as v2 showed it
 // to that workspace's users, and the rest stays in the default project.
+// The runs of a name that a file of an unsure placement has, one that does
+// not build or does not load until its label is settled, move by their
+// labels the same way, and the rest goes as the name's DAGs decide.
 // Names whose runs share a directory, as cleanup and cleanup.yaml, split
 // that directory's runs the same way, and each name's other state goes as
 // that name alone decides.
@@ -114,19 +117,30 @@ func planWorkspaceMoves(
 	runDir := func(name string) string { return filedagrun.DAGDirName(from.DAGRunsDir, name) }
 	dirOwners := groupOwners(dags, func(dag scannedDAG) string { return runDir(dag.name) })
 	nameOwners := groupOwners(dags, func(dag scannedDAG) string { return dag.name })
+	// unsure holds, by planKey of a run directory, the directories that a
+	// file of an unsure placement keys: no such file claims their runs.
+	unsure := make(map[string]bool)
+	for _, dag := range dags {
+		if dag.unsure() {
+			unsure[planKey(runDir(dag.name))] = true
+		}
+	}
 	planned := make(map[string]bool)
 	split := make(map[string]bool)
 	for _, dag := range dags {
-		if dag.workspace == "" || !keysOwnState(from, dag.name) || planned[planKey(dag.name)] {
+		dirKey := planKey(runDir(dag.name))
+		shared := len(dirOwners[dirKey]) > 1
+		sharedRuns := shared || unsure[dirKey]
+		if (dag.workspace == "" && !sharedRuns) || !keysOwnState(from, dag.name) || planned[planKey(dag.name)] {
 			continue
 		}
 		planned[planKey(dag.name)] = true
 		var found []persisfile.DAGStatePath
-		dirKey := planKey(runDir(dag.name))
-		sharedRuns := len(dirOwners[dirKey]) > 1
 		if sharedRuns && !split[dirKey] {
 			split[dirKey] = true
-			attention = append(attention, sharedItem(attentionSharedName, dag.name, dirOwners[dirKey], projectOf))
+			if shared {
+				attention = append(attention, sharedItem(attentionSharedName, dag.name, dirOwners[dirKey], projectOf))
+			}
 			for _, spelling := range spellings(dags, dirKey, runDir) {
 				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, byRunLabels)
 				if err != nil {
@@ -135,7 +149,7 @@ func planWorkspaceMoves(
 				found = append(found, runs...)
 			}
 		}
-		if len(nameOwners[planKey(dag.name)]) == 1 {
+		if dag.workspace != "" && len(nameOwners[planKey(dag.name)]) == 1 {
 			state, err := persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
 				Name:       dag.name,
 				OwnQueue:   ownsQueue(cfg, dags, dag),
