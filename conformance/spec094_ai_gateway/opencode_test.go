@@ -16,10 +16,13 @@ import (
 var fakeOpenCode = fakeCLI("opencode")
 
 // openCodeEnv puts the fake opencode first in the PATH of dagu, beside a
-// provider key, a stored login, and a data home of the environment.
+// provider key, a stored login, and a data home of the environment. The
+// key and the login pass through to the step's environment, so the
+// adapter has them to remove.
 func openCodeEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 	t.Helper()
 	return append(installCLI(t, dagu, env, "opencode", fakeOpenCode),
+		"DAGU_ENV_PASSTHROUGH=OPENCODE_API_KEY,OPENCODE_AUTH_CONTENT",
 		"OPENCODE_API_KEY="+environmentKey,
 		`OPENCODE_AUTH_CONTENT={"anthropic":{"type":"api","key":"`+environmentKey+`"}}`,
 		"XDG_DATA_HOME="+dagu.ProjectPath("user-data"))
