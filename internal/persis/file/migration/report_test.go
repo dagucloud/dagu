@@ -154,7 +154,7 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 // that every user reads although its label named a workspace;
 // a file reached through a link out of the DAG directory, which discovery
 // no longer follows; a later document whose label differs from its file's
-// first document; a workspace's file that a file in its project's
+// first document, but not one without a label, which keeps the first's; a workspace's file that a file in its project's
 // directory replaces; and a workspace's file that names a skill of the DAG
 // directory that its project lacks.
 func TestPreviewListsChangedFiles(t *testing.T) {
@@ -164,7 +164,8 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	in.cfg.Paths.AltDAGsDir = filepath.Join(in.cfg.Paths.DAGsDir, "lib")
 	in.writeFile(t, "dags/lib/shared.yaml", "labels:\n  - workspace: billing\nschedule: \"0 1 * * *\"\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
-		"---\nname: child\nsteps:\n  - run: echo\n")
+		"---\nname: child\nlabels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
+		"---\nname: helper\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
 	in.writeFile(t, "dags/ask.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: ask\n"+
 		"    action: chat.completion\n    with:\n      provider: local\n      model: m\n"+
@@ -188,7 +189,7 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		filepath.Join(dags, "multi.yaml") + ": document child (no workspace label) reads the base config of project billing",
+		filepath.Join(dags, "multi.yaml") + ": document child (workspace=con) reads the base config of project billing",
 	}, items[attentionLaterDocument])
 	assert.Equal(t, []string{filepath.Join(dags, "ask.yaml") + " (project billing) names skill tone"},
 		items[attentionMissingSkill])
@@ -203,6 +204,25 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 		require.Len(t, items[attentionLinkOut], 1)
 		assert.Contains(t, items[attentionLinkOut][0], linked+" (leads to ")
 	}
+}
+
+// The preview lists a library DAG with a workspace label in a subdirectory
+// of the library while discovery is not recursive, since a call by path
+// reads it.
+func TestPreviewListsNestedLibraryLabel(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.DAGDiscovery.Recursive = false
+	in.cfg.Paths.AltDAGsDir = filepath.Join(in.root, "lib")
+	in.writeFile(t, "lib/team/inner.yaml", "labels:\n  - workspace: con\nsteps:\n  - run: echo\n")
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionLibraryLabel })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, []string{filepath.Join(in.cfg.Paths.AltDAGsDir, "team", "inner.yaml") + " (workspace=con)"},
+		report.Attention[i].Items)
 }
 
 // With the run, log, artifact, and run work directories set in config.yaml,

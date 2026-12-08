@@ -73,14 +73,14 @@ func v2OnlyFiles(cfg *config.Config) (linked, library []string, err error) {
 // labelledLibraryDAGs returns each DAG file of the library, which is
 // paths.alt_dags_dir, whose first document has a workspace label, with the
 // label. On v2 only the users of that workspace saw the DAG; every user can
-// read a library DAG.
+// read a library DAG, in a subdirectory too, as a call by path reaches it.
 func labelledLibraryDAGs(cfg *config.Config) ([]string, error) {
 	root := cfg.Paths.AltDAGsDir
 	if root == "" {
 		return nil, nil
 	}
 	scan, err := filedag.Discover(root, filedag.DiscoveryOptions{
-		Recursive:       cfg.DAGDiscovery.Recursive,
+		Recursive:       true,
 		Symlinks:        cfg.DAGDiscovery.Symlinks,
 		SkipDirs:        cfg.DAGDiscovery.SkipDirs,
 		ConfineSymlinks: true,
@@ -129,9 +129,10 @@ func missingSkills(ctx context.Context, cfg *config.Config, plan workspacePlan) 
 	return items
 }
 
-// laterDocuments returns each later document of a DAG file of plan whose
-// workspace label differs from the first document's. On v2 it read the
-// base config of its own label; it now reads that of the file's project.
+// laterDocuments returns each later document of a DAG file of plan with a
+// workspace label that differs from the first document's. On v2 it read
+// the base config of its own label; it now reads that of the file's
+// project. A later document without one read the first document's on v2.
 func laterDocuments(plan workspacePlan) []string {
 	var items []string
 	for _, dag := range plan.dags {
@@ -150,12 +151,12 @@ func laterDocuments(plan workspacePlan) []string {
 		}
 		for i, doc := range docs[1:] {
 			label := rawWorkspaceLabel(doc)
-			if label == first {
+			if label == "" || label == first {
 				continue
 			}
 			name, _ := doc["name"].(string)
 			items = append(items, fmt.Sprintf("%s: document %s (%s) reads the base config of project %s",
-				dag.path, cmp.Or(name, "#"+strconv.Itoa(i+2)), cmp.Or(label, "no workspace label"), owner))
+				dag.path, cmp.Or(name, "#"+strconv.Itoa(i+2)), label, owner))
 		}
 	}
 	return items
