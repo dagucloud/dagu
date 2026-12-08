@@ -6,6 +6,7 @@ package a2apub
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -364,6 +365,14 @@ func checkTextParam(name string, dag *ir.DAG) error {
 	}
 	if slices.ContainsFunc(dag.ParamDefs, func(p ir.ParamDef) bool { return p.Name == name }) {
 		return nil
+	} // A schema-backed parameter set declares its names as properties.
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(dag.ParamSchema, &schema) == nil {
+		if _, ok := schema.Properties[name]; ok {
+			return nil
+		}
 	}
 	return fmt.Errorf("text_param %q is not a parameter of dag %q", name, dag.Name)
 }

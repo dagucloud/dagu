@@ -399,3 +399,20 @@ func TestRetargetedLinkMissesTheCache(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Equal(t, "other", entries[0].DAG)
 }
+
+func TestTextParamMayBeDeclaredInTheParamSchema(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: schemad\ntext_param: PROMPT\n")
+	write(t, dir, "b.yaml", "dag: other\ntext_param: PROMPT\n")
+	resolve := func(ctx context.Context, name string) (*ir.DAG, error) {
+		if name == "schemad" {
+			return &ir.DAG{Name: "schemad", Location: "/d/schemad.yaml", ParamSchema: []byte(`{"type":"object","properties":{"PROMPT":{"type":"string"}}}`)}, nil
+		}
+		return fakeResolver(ctx, name)
+	}
+	res, err := New(dir, resolve).Load(t.Context())
+	require.NoError(t, err)
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "a", res.Entries[0].ID)
+	assert.Equal(t, []string{"b"}, problemIDs(res))
+}
