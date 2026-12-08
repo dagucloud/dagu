@@ -331,7 +331,7 @@ func TestProjectCatalogInPlaceFiles(t *testing.T) {
 		assert.Empty(t, catalog.Issues)
 		names := make(map[string]string)
 		for _, item := range catalog.Items {
-			names[item.DAG.Name] = sameAs(t, item.DAG.Location)
+			names[item.Name] = sameAs(t, item.Location)
 		}
 		return names
 	}
