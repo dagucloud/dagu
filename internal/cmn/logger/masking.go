@@ -91,6 +91,10 @@ func (h *maskingHandler) maskAttr(attr slog.Attr) slog.Attr {
 		if maskedText := h.mask(text); maskedText != text {
 			return slog.String(attr.Key, maskedText)
 		}
+	case slog.KindBool, slog.KindDuration, slog.KindFloat64, slog.KindInt64,
+		slog.KindTime, slog.KindUint64, slog.KindLogValuer:
+		// A number, time or flag holds no text, and Resolve leaves no
+		// LogValuer.
 	}
 	return slog.Attr{Key: attr.Key, Value: value}
 }
