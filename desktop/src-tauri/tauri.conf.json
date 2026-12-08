@@ -11,6 +11,11 @@
       "csp": "default-src 'self'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "nsis", "appimage"],

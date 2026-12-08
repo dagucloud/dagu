@@ -9,6 +9,7 @@ mod startup;
 #[cfg(unix)]
 mod tools;
 mod tray;
+mod update;
 mod window;
 
 fn main() {

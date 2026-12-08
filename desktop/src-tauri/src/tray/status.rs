@@ -6,6 +6,7 @@
 //! report.
 
 use crate::service::{Registration, State, Status};
+use crate::update::Offer;
 use crate::window::Report;
 
 /// The health status of a server that waits to migrate its state.
@@ -62,6 +63,8 @@ pub(super) struct View {
     /// How the OS service manager runs the host, so that the menu offers
     /// to switch to this installation or says that quitting stops Dagu.
     pub(super) registration: Registration,
+    /// What the menu offers for updates.
+    pub(super) update: Offer,
 }
 
 /// What a poll found.
@@ -93,6 +96,7 @@ impl Default for View {
             control: None,
             data_dir: None,
             registration: Registration::default(),
+            update: Offer::default(),
         }
     }
 }
@@ -251,6 +255,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         control,
         data_dir: seen.data_dir.map(str::to_owned),
         registration: seen.registration,
+        update: Offer::default(),
     }
 }
 
@@ -303,6 +308,7 @@ mod tests {
             control: Some(Control::Stop),
             data_dir: Some("/data".to_owned()),
             registration: Registration::Registered,
+            update: Offer::default(),
         };
         assert_eq!(view, ready);
 

@@ -616,6 +616,22 @@ instruction.
   pinned updater key that names the version, the channels and each
   target's payload hash. The app installs only a payload whose manifest
   matches the feed, its channel and its target, with a newer version.
+- **Feed:** each channel's head is the release tagged `desktop-<channel>`
+  on GitHub Releases, holding `latest.json` and `latest.json.sig`. The
+  manifest is the Tauri updater's static `latest.json` with `channels` and
+  a `sha256` in each entry of `platforms`, keyed by the updater's target
+  (`windows-x86_64`, `darwin-aarch64`, `linux-x86_64`). The signature is
+  made with the updater key and encoded as the updater encodes a payload's
+  signature, so `tauri signer sign` makes both. Release builds pin the
+  public key and the channel at build time (`DAGU_DESKTOP_UPDATER_KEY`,
+  `DAGU_DESKTOP_CHANNEL`, `stable` by default); a build without the key
+  does not update itself and its Check for Updates opens the releases
+  page.
+- **Download:** the app checks at start, daily and on Check for Updates.
+  It downloads the payload in the background, checks the payload's
+  signature, which binds the version, and its SHA-256 against the
+  manifest, and keeps it in the Desktop folder until Restart to Update
+  installs it. A failed check shows in the tray until a check succeeds.
 
 ### Linux packages and repositories
 

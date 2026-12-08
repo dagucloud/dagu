@@ -89,6 +89,7 @@ pub(crate) fn run(hidden: bool) {
                 thread::spawn(move || show(&app));
             }
         }))
+        .plugin(crate::update::plugin())
         .manage(locator)
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
@@ -131,6 +132,7 @@ pub(crate) fn run(hidden: bool) {
         })
         .setup(move |app| {
             // Without a tray, nothing but the window shows the app.
+            crate::update::setup(app.handle());
             if !tray::setup(app.handle()) || !hidden {
                 show(app.handle());
             }
