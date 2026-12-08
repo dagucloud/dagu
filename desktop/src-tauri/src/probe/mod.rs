@@ -14,8 +14,9 @@
 //!                                  fixture profile <--- dagu start-all
 //! ```
 //!
-//! It prints the outcome of each step, and exits with 0 once the scenario
-//! passes, and with 1 at the first failure or when it runs out of time.
+//! A step that fails does not stop the scenario. The probe prints the
+//! outcome of each step, and exits with 0 once all pass, and with 1 when
+//! one fails or the scenario runs out of time.
 
 mod fixture;
 
@@ -61,8 +62,9 @@ struct Progress {
     data: Map<String, Value>,
     /// The files of the saves, in order.
     saved: Vec<PathBuf>,
-    /// The outcome of each step that passed.
-    passed: Vec<String>,
+    /// The outcome of each step that ended, as a line of the summary.
+    outcomes: Vec<String>,
+    failed: bool,
 }
 
 /// What a page asks of the probe.
@@ -71,13 +73,14 @@ struct Progress {
 enum Action {
     /// The step to run, the data, and the fixture.
     Context,
-    /// Records that from passed, with detail when it is the step's outcome,
-    /// and makes to the step that runs next; without to, the scenario
-    /// passed.
-    Advance {
-        from: String,
-        to: Option<String>,
+    /// Records the outcome of step, detail when it passed or error when it
+    /// failed, and makes next the step that runs next; without next, the
+    /// scenario ends.
+    Done {
+        step: String,
         detail: Option<String>,
+        error: Option<String>,
+        next: Option<String>,
         #[serde(default)]
         data: Map<String, Value>,
     },
@@ -87,8 +90,6 @@ enum Action {
         #[serde(default)]
         data: Map<String, Value>,
     },
-    /// Fails the scenario.
-    Fail { step: String, error: String },
     /// Restarts the service, as a new generation, and answers once it
     /// answers on the socket again.
     Restart,
@@ -127,7 +128,7 @@ pub(crate) fn run() -> i32 {
         thread::spawn(move || {
             thread::sleep(TIMEOUT);
             let step = handle.state::<Probe>().progress().step.clone();
-            finish(&handle, Err(format!("timed out in step {step:?}")));
+            finish(&handle, Some(format!("timed out in step {step:?}")));
         });
         window::show(app.handle());
         Ok(())
@@ -136,7 +137,7 @@ pub(crate) fn run() -> i32 {
         if let RunEvent::Exit = event {
             finish(
                 app,
-                Err("the app exited before the scenario ended".to_owned()),
+                Some("the app exited before the scenario ended".to_owned()),
             );
         }
     });
@@ -178,23 +179,28 @@ fn answer(app: &AppHandle, action: Action) -> Result<Value, String> {
                 "fixture": probe.context,
             }))
         }
-        Action::Advance {
-            from,
-            to,
+        Action::Done {
+            step,
             detail,
+            error,
+            next,
             data,
         } => {
             let mut progress = probe.progress();
-            if let Some(detail) = detail {
-                println!("probe: ok {from}: {detail}");
-                progress.passed.push(format!("{from}: {detail}"));
-            }
+            let outcome = match error {
+                Some(error) => {
+                    progress.failed = true;
+                    format!("FAILED {step}: {error}")
+                }
+                None => format!("ok {step}: {}", detail.unwrap_or_default()),
+            };
+            println!("probe: {outcome}");
+            progress.outcomes.push(outcome);
             progress.data.extend(data);
-            progress.step.clone_from(&to);
+            progress.step.clone_from(&next);
             drop(progress);
-            match to {
-                Some(to) => println!("probe: next {to}"),
-                None => finish(app, Ok(())),
+            if next.is_none() {
+                finish(app, None);
             }
             Ok(Value::Null)
         }
@@ -202,7 +208,6 @@ fn answer(app: &AppHandle, action: Action) -> Result<Value, String> {
             probe.progress().data.extend(data);
             Ok(Value::Null)
         }
-        Action::Fail { step, error } => finish(app, Err(format!("{step}: {error}"))),
         Action::Restart => {
             println!("probe: restarting dagu");
             let mut service = probe.service.lock().unwrap_or_else(PoisonError::into_inner);
@@ -232,40 +237,34 @@ fn answer(app: &AppHandle, action: Action) -> Result<Value, String> {
     }
 }
 
-/// Stops the service, reports outcome, and exits.
-fn finish(app: &AppHandle, outcome: Result<(), String>) -> ! {
+/// Stops the service, reports the outcomes of the steps and failure, a
+/// failure of the scenario itself, and exits.
+fn finish(app: &AppHandle, failure: Option<String>) -> ! {
     let probe = app.state::<Probe>();
     probe
         .service
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .stop();
-    let passed = probe.progress().passed.clone();
-    let code = match &outcome {
-        Ok(()) => {
-            println!("probe: passed");
-            0
-        }
-        Err(err) => {
-            eprintln!("probe: FAILED: {err}");
-            1
-        }
-    };
-    summarize(&passed, outcome.err());
-    std::process::exit(code)
+    let mut progress = probe.progress();
+    if let Some(failure) = failure {
+        progress.failed = true;
+        progress.outcomes.push(format!("FAILED {failure}"));
+    }
+    let verdict = if progress.failed { "failed" } else { "passed" };
+    println!("probe: the scenario {verdict}");
+    summarize(&progress.outcomes);
+    std::process::exit(i32::from(progress.failed))
 }
 
-/// Adds the outcome of each step to the summary of a GitHub Actions job.
-fn summarize(passed: &[String], failure: Option<String>) {
+/// Adds outcomes to the summary of a GitHub Actions job.
+fn summarize(outcomes: &[String]) {
     let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
         return;
     };
     let mut summary = format!("### Window probe on {}\n\n", std::env::consts::OS);
-    for step in passed {
-        let _ = writeln!(summary, "- ok {step}");
-    }
-    if let Some(failure) = failure {
-        let _ = writeln!(summary, "- FAILED {failure}");
+    for outcome in outcomes {
+        let _ = writeln!(summary, "- {outcome}");
     }
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) {
         let _ = file.write_all(summary.as_bytes());

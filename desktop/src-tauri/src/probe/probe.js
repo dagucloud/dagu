@@ -15,24 +15,47 @@
   }
   const call = (action) => window.__TAURI_INTERNALS__.invoke('probe', { action });
 
-  // What the streams of the bridge and the workers of the page did, and the
-  // errors that the page did not catch.
+  // What the streams of the bridge and the workers of the page did, the
+  // requests of the page and the notices it showed, and the errors that it
+  // did not catch.
   const streamEvents = [];
   const workers = [];
+  const requests = [];
+  const notices = [];
   const pageErrors = [];
-  const MAX_STREAM_EVENTS = 5000;
+  const MAX_RECORDS = 5000;
+  const record = (list, entry) => {
+    list.push(entry);
+    if (list.length > MAX_RECORDS) {
+      list.splice(0, list.length - MAX_RECORDS);
+    }
+    return entry;
+  };
 
   const nativeDispatch = EventTarget.prototype.dispatchEvent;
   EventTarget.prototype.dispatchEvent = function dispatchEvent(event) {
     const kind = this?.constructor?.name;
     if (kind === 'DesktopEventSource' || kind === 'DesktopWebSocket') {
       const data = typeof event.data === 'string' ? event.data : '';
-      streamEvents.push({ kind, type: event.type, data, at: Date.now() });
-      if (streamEvents.length > MAX_STREAM_EVENTS) {
-        streamEvents.splice(0, streamEvents.length - MAX_STREAM_EVENTS);
-      }
+      record(streamEvents, { kind, type: event.type, data, at: Date.now() });
     }
     return nativeDispatch.call(this, event);
+  };
+
+  // Wraps the fetch of the bridge, which the page calls.
+  const bridgeFetch = window.fetch;
+  window.fetch = async function fetch(input, init) {
+    const method = String(init?.method ?? (input instanceof Request ? input.method : 'GET'));
+    const url = input instanceof Request ? input.url : String(input);
+    const entry = record(requests, { method, url, status: 'pending' });
+    try {
+      const response = await bridgeFetch.call(window, input, init);
+      entry.status = response.status;
+      return response;
+    } catch (error) {
+      entry.status = String(error);
+      throw error;
+    }
   };
 
   const NativeWorker = window.Worker;
@@ -50,8 +73,22 @@
     }
   };
 
-  window.addEventListener('error', (event) => pageErrors.push(String(event.message)));
-  window.addEventListener('unhandledrejection', (event) => pageErrors.push(String(event.reason)));
+  window.addEventListener('error', (event) => record(pageErrors, String(event.message)));
+  window.addEventListener('unhandledrejection', (event) => record(pageErrors, String(event.reason)));
+  // Toasts and other notices of the page.
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node instanceof Element) {
+          for (const notice of [node, ...node.querySelectorAll('[role="alert"], [role="status"]')]) {
+            if (notice.matches('[role="alert"], [role="status"]') && notice.textContent.trim()) {
+              record(notices, notice.textContent.trim());
+            }
+          }
+        }
+      }
+    }
+  }).observe(document, { childList: true, subtree: true });
 
   const WIKI_PAGE = 'probe';
   const TEXT = 'text/plain';
@@ -369,10 +406,23 @@
     unsavedEdit: { page: () => '/base-config', next: null, run: unsavedEdit },
   };
 
+  // Describes error with what the page did that may explain it: its
+  // uncaught errors, notices, requests that changed something or failed,
+  // and the events of its streams.
   function describe(error) {
     const parts = [error instanceof Error ? error.message : String(error), `at ${location.href}`];
     if (pageErrors.length > 0) {
       parts.push(`page errors: ${pageErrors.slice(-3).join(' | ')}`);
+    }
+    if (notices.length > 0) {
+      parts.push(`notices: ${notices.slice(-3).join(' | ')}`);
+    }
+    const notable = requests.filter(
+      (request) => request.method.toUpperCase() !== 'GET' || typeof request.status !== 'number' || request.status >= 400
+    );
+    if (notable.length > 0) {
+      const lines = notable.slice(-5).map((request) => `${request.method} ${request.url} ${request.status}`);
+      parts.push(`requests: ${lines.join(' | ')}`);
     }
     const counts = {};
     for (const event of streamEvents) {
@@ -404,15 +454,16 @@
       return;
     }
     await call({ kind: 'log', message: `${name} runs at ${location.pathname}${location.search}` });
+    // A step that fails records why, and the scenario goes on.
+    let outcome;
     try {
-      const outcome = await step.run(context.data);
-      const data = { ...context.data, ...outcome.data };
-      await call({ kind: 'advance', from: name, to: step.next, detail: outcome.detail, data: outcome.data ?? {} });
-      if (step.next) {
-        location.assign(fixture.basePath + steps[step.next].page(data));
-      }
+      outcome = await step.run(context.data);
     } catch (error) {
-      await call({ kind: 'fail', step: name, error: describe(error) });
+      outcome = { error: describe(error) };
+    }
+    await call({ kind: 'done', step: name, next: step.next, data: {}, ...outcome });
+    if (step.next) {
+      location.assign(fixture.basePath + steps[step.next].page({ ...context.data, ...outcome.data }));
     }
   }
 
