@@ -687,7 +687,12 @@ instruction.
 - A `desktop` job in `release.yaml` runs after `goreleaser`, wraps the
   published binaries, signs with the existing secrets plus the Tauri
   updater key, and moves each channel head only after every payload is
-  uploaded, never backwards.
+  uploaded, never backwards. A stable release heads `stable` and
+  `preview`; a prerelease heads `preview` and is built for that channel.
+- Release assets: `dagu-desktop_<version>_darwin_universal.dmg` and
+  `.app.tar.gz` (the macOS updater payload),
+  `dagu-desktop_<version>_windows_<amd64|arm64>-setup.exe`, and
+  `dagu-desktop_<version>_linux_amd64` `.AppImage`, `.deb` and `.rpm`.
 - Source lives in `desktop/` (`src-tauri/`, `packaging/`, `splash/`). The
   binary is named `dagu-desktop` to avoid a clash with `dagu` on
   case-insensitive file systems.
