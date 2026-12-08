@@ -6,7 +6,6 @@ package gitsync_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -2364,27 +2363,22 @@ func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {
 func TestMoveYMLDAGWithinA2AFolder(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	root := t.TempDir()
-	remotePath := filepath.Join(root, "remote")
-	remoteRepo := initPullExternalTestRepo(t, remotePath)
-	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yml", "steps: []\n", "DAG")
-	dataDir := filepath.Join(root, "data")
-	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
-	dagsDir := filepath.Join(root, "dags")
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "a2a/ops.yml", content: "steps: []\n"}})
 	svc := gitsync.NewService(&gitsync.Config{
 		Enabled:     true,
-		PushEnabled: true,
-		Repository:  remotePath,
+		Repository:  filepath.Join(filepath.Dir(env.dataDir), "remote.git"),
 		Branch:      "main",
-	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir,
-		gitsync.WithA2ADir(filepath.Join(root, "agents")))
-	_, err := svc.Pull(ctx)
+		PushEnabled: true,
+		Commit:      gitsync.CommitConfig{AuthorName: "Test User", AuthorEmail: "test@example.com"},
+	}, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithA2ADir(filepath.Join(filepath.Dir(env.dataDir), "agents")))
+	_, err := svc.Pull(env.ctx)
 	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
 
-	// The non-bare test remote refuses the push; what matters is that the
-	// destination passes validation.
-	err = svc.Move(ctx, "a2a/ops", "a2a/ops-v2", "rename", false)
-	var invalid *gitsync.ValidationError
-	assert.False(t, errors.As(err, &invalid), "%v", err)
+	require.NoError(t, svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename", false))
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops-v2.yml"))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yml")
+	assert.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops-v2.yml"))
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
 }

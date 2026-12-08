@@ -89,3 +89,20 @@ func TestLoad_A2ADirAliasOfDAGsDir(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.dags_dir")
 }
+
+func TestLoad_A2ADirAliasThroughLinkedParent(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	require.NoError(t, os.Mkdir(real, 0o750))
+	linked := filepath.Join(root, "linked")
+	if err := os.Symlink(real, linked); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Neither final directory exists, but both lie in the same place.
+	err := loadWithErrorFromYAML(t, "paths:\n  dags_dir: "+filepath.Join(real, "dags")+"\n  a2a_dir: "+filepath.Join(linked, "dags")+"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.dags_dir")
+
+	cfg := loadFromYAML(t, "paths:\n  dags_dir: "+filepath.Join(real, "dags")+"\n  a2a_dir: "+filepath.Join(linked, "agents")+"\n")
+	assert.NotEmpty(t, cfg.Paths.A2ADir)
+}

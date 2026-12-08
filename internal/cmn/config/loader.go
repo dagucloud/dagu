@@ -3157,10 +3157,10 @@ func skipDirectories(input any) []string {
 	return dirs
 }
 
-// samePath reports whether a and b are the same path, or existing
-// directories that are one, such as a link to the other.
+// samePath reports whether a and b are the same path, or the same directory
+// reached through links, even when its last components do not exist yet.
 func samePath(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
+	if resolveExisting(a) == resolveExisting(b) {
 		return true
 	}
 	first, err := os.Stat(a)
@@ -3169,4 +3169,22 @@ func samePath(a, b string) bool {
 	}
 	second, err := os.Stat(b)
 	return err == nil && os.SameFile(first, second)
+}
+
+// resolveExisting cleans p and resolves the links of its longest existing
+// prefix.
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for current := p; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }

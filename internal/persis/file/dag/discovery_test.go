@@ -509,3 +509,20 @@ func TestDiscoverSkipsLinkIntoExternalSkipRoot(t *testing.T) {
 		assert.Equal(t, []string{"ext-link.yaml", "root.yaml"}, relPaths(result), "recursive=%v", recursive)
 	}
 }
+
+// A lookup, like discovery, does not find a link into an external skip root.
+func TestLocateSkipsLinkIntoExternalSkipRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "dags")
+	pub := filepath.Join(base, "pub")
+	writeDAGFiles(t, filepath.Join(root, "root.yaml"), filepath.Join(pub, "agent.yaml"), filepath.Join(base, "other", "ext.yaml"))
+	if err := os.Symlink(filepath.Join(pub, "agent.yaml"), filepath.Join(root, "agent.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink(filepath.Join(base, "other", "ext.yaml"), filepath.Join(root, "ext.yaml")))
+
+	_, err := locateDAGInDirectories("agent", []string{root}, true, false, []string{pub})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = locateDAGInDirectories("ext", []string{root}, true, false, []string{pub})
+	require.NoError(t, err)
+}
