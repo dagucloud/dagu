@@ -6,6 +6,7 @@ package spec102_projects_test
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,11 +86,14 @@ func TestPreviewChangesNothing(t *testing.T) {
 func fileTree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	tree := make(map[string]string)
-	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// A directory listing on Windows reports the times NTFS keeps in the
+		// parent directory, which it updates some time after a change;
+		// Lstat reads the file's own.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}

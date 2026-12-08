@@ -6,6 +6,7 @@ package migration
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -137,11 +138,14 @@ type fileState struct {
 func snapshot(t *testing.T, root string) map[string]fileState {
 	t.Helper()
 	files := make(map[string]fileState)
-	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// A directory listing on Windows reports the times NTFS keeps in the
+		// parent directory, which it updates some time after a change;
+		// Lstat reads the file's own.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
