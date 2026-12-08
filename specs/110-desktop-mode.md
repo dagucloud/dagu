@@ -1011,7 +1011,9 @@ On Windows:
   object. A job that sets `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, which
   lets its processes start others outside it, does not count when it is
   the innermost job of the service; some Windows sessions place every
-  process of the user in such a job. Inside any other job, the service
+  process of the user in such a job. Windows shows a process only the
+  limits of its innermost job, so a job that holds that one and keeps the
+  processes its members start goes unseen. Inside any other job, the service
   keeps every admission path closed, as [Lifeline](#lifeline) states,
   with the message
   `Run isolation unavailable`, and logs
@@ -1079,7 +1081,7 @@ Other operating systems run no such check.
 | `dagu mcp` finds a server of another profile | `The local socket <path> belongs to another profile` |
 | The server refuses a request of `dagu mcp` without a JSON-RPC reply, as for an invalid key | `Dagu answered <status>`, then `: <reason>` when the server gives one |
 | A coordinator with own certificates in the desktop service | `Dagu Desktop runs the coordinator with built-in TLS only: remove peer.cert_file and peer.key_file` |
-| Windows, inside a job object | `Run isolation unavailable` |
+| Windows, inside a job object that keeps the processes its members start | `Run isolation unavailable` |
 | `dagu upgrade`, `desktop` | `Installed with Dagu Desktop. Update from Dagu Desktop.` |
 | `dagu upgrade`, `apt` | `Installed with apt. Update with apt.` |
 | `dagu upgrade`, `dnf` | `Installed with dnf. Update with dnf.` |
@@ -1115,7 +1117,7 @@ Other operating systems run no such check.
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |
-| The desktop service inside a job object on Windows | Admission stays closed; health reports why |
+| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health reports why |
 | `dagu upgrade` with an `install-owner` marker | Exits with code 1, changing nothing |
 
 ## Examples

@@ -167,28 +167,26 @@ fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
 #[cfg(windows)]
 pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHandle>> {
     let run = os::desktop_folder()?.join("run");
+    let mut connection = match os::connect(&run) {
+        Ok(connection) => connection,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let process = os::host_process(&connection)?;
     let request = Request {
         command: Command::Status,
         keep: BTreeMap::new(),
     };
     let mut data = serde_json::to_vec(&request)?;
     data.push(b'\n');
-    let found = os::within_deadline(move || -> io::Result<_> {
-        let mut connection = os::connect(&run)?;
-        let process = os::host_process(&connection)?;
-        // A whole exchange leaves the host no failed connection to log. A
-        // host that exits meanwhile fails it, and its process tells so.
-        let _ = connection.write_all(&data).and_then(|()| {
-            BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut String::new())
-        });
-        Ok(process)
-    })
-    .and_then(|found| found);
-    match found {
-        Ok(process) => Ok(Some(process)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }
+    // A whole exchange leaves the host no failed connection to log. It
+    // decides nothing: a host that exits or stalls meanwhile is still the
+    // process to wait on.
+    let _ = os::within_deadline(move || {
+        connection.write_all(&data)?;
+        BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut String::new())
+    });
+    Ok(Some(process))
 }
 
 /// Sends request to the host whose runtime folder is run, and returns its

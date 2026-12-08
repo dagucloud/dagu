@@ -20,12 +20,20 @@ on:
       - labeled # the full-ci label runs these jobs
     paths:
       - desktop/**
+      # The installer check runs the bundled dagu, whose run isolation
+      # decides whether the service admits runs.
+      - internal/launcher/job_*.go
+      - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
   push:
     branches:
       - main
     paths:
       - desktop/**
+      # The installer check runs the bundled dagu, whose run isolation
+      # decides whether the service admits runs.
+      - internal/launcher/job_*.go
+      - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
   workflow_dispatch:
 

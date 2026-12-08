@@ -169,6 +169,7 @@ Assert 'the replacing install keeps the task' (Test-Task)
 Assert 'the replacing install keeps the host and the service' (@($running | Where-Object { -not (Test-Running $_.ProcessId) }).Count -eq 0)
 Assert 'Dagu admits runs after the replacing install' (Test-Admitting)
 Assert 'the replacing install adds the app again' (Test-Path (Join-Path $Desktop 'dagu-desktop.exe'))
+Assert 'the replacing install keeps dagu on PATH' (Test-OnPath)
 
 # The uninstaller runs in place, so that the wait covers it. The path after
 # _?= takes no quotes.
