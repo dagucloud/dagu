@@ -40,8 +40,7 @@ const (
 	// requests go through the model gateway (Spec 094 "Version Check").
 	ConnectionConsumerModel = "model"
 	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
-	// model connection, which its adapter points at the gateway. No worker
-	// of this build runs it yet, so such a DAG runs only locally.
+	// model connection, which its adapter points at the gateway.
 	ConnectionConsumerModelClaude = "model.claude"
 )
 
@@ -54,9 +53,13 @@ var connectionStepConsumers = map[string]string{
 
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
-// coordinator's gateway, so it runs ConnectionConsumerModel.
+// coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
+// claude adapter, so it runs ConnectionConsumerModelClaude.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerModel, ConnectionConsumerSecret}
+	return []string{
+		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
+		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerSecret,
+	}
 }
 
 // StepConnection returns the consumer of the connection that step names in
@@ -524,18 +527,59 @@ func effortUnsupported(provider string, levels []string) error {
 }
 
 // ModelConnectionStep reports whether dag has a step named stepName, among
-// its steps, foreach bodies, and handlers, and whether each step of that
-// name uses the model connection conn (Spec 094 "Identity Checks").
-func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found, uses bool) {
-	uses = true
+// its steps, foreach bodies, and handlers, and, when each step of that name
+// uses the model connection conn, the model consumers by which each of them
+// uses it, one list per step (Spec 094 "Identity Checks"): chat.completion,
+// and the CLI of each harness.run attempt on conn, own, of a fallback entry,
+// or inherited from llm. The consumer of an attempt whose provider is a
+// reference is empty, since its CLI is known only once the reference
+// resolves. steps is nil when a step of that name does not use conn.
+//
+// The DAG of a run's snapshot holds no harness definitions, so an attempt
+// of a CLI counts only when the DAG declares conn for that CLI, as its load
+// did with the definitions: a custom harness named like a CLI with an
+// adapter declares none.
+func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps [][]string) {
+	declared := func(consumer string) bool {
+		return slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool {
+			return ref.Name == conn && slices.Contains(ref.Consumers, consumer)
+		})
+	}
+	uses := true
 	walkSteps(dag, func(step ir.Step, _ string) {
 		if step.Name != stepName {
 			return
 		}
 		found = true
-		if !slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
-			uses = false
+		var consumers []string
+		if slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
+			consumers = append(consumers, connection.ConsumerChatCompletion)
+		}
+		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
+			if use.Name == conn && (use.Provider == "" || declared(use.Provider)) && !slices.Contains(consumers, use.Provider) {
+				consumers = append(consumers, use.Provider)
+			}
+		}
+		uses = uses && len(consumers) > 0
+		steps = append(steps, consumers)
+	})
+	if !uses {
+		return found, nil
+	}
+	return found, steps
+}
+
+// ReferenceModelConnection reports whether a harness.run step of dag, among
+// its steps, foreach bodies, and handlers, whose provider is a reference
+// takes the model connection conn from llm (Spec 093 "Keys"). Such a step
+// declares no connection, since its CLI is known only once the reference
+// resolves, and checks the connection then.
+func ReferenceModelConnection(dag *ir.DAG, conn string) bool {
+	takes := false
+	walkSteps(dag, func(step ir.Step, _ string) {
+		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
+			takes = takes || (use.Provider == "" && use.Name == conn)
 		}
 	})
-	return found, found && uses
+	return takes
 }

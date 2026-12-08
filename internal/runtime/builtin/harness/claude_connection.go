@@ -47,19 +47,13 @@ var (
 	// errNoAdapter refuses a model connection on a CLI whose adapter this
 	// version does not implement yet.
 	errNoAdapter = errors.New("this version of Dagu has no adapter for the CLI yet, so it cannot use a model connection")
-	// errAdapterOnWorker refuses a model connection on a worker, which runs
-	// no adapter yet. Only a provider reference that resolves on the worker
-	// gets here: the DAG of any other such step needs a consumer that no
-	// worker reports.
-	errAdapterOnWorker = errors.New("this version of Dagu runs the adapter of the CLI only in a local run, not on a worker")
 )
 
 // checkModelConnections returns the model connections that the attempts of
 // step use. It fails the step before any CLI starts when an attempt has an
 // option that conflicts with its connection, runs in a container, has a CLI
-// with no adapter yet, or when the run has no model gateway or has the
-// gateway of a worker's run, so that no attempt runs with the CLI's own
-// sign-in or another credential. The step's
+// with no adapter yet, or when the run has no model gateway, so that no
+// attempt runs with the CLI's own sign-in or another credential. The step's
 // provider has resolved, so the checks of an attempt whose provider was a
 // reference run here.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
@@ -91,9 +85,6 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 	rCtx, ok := runtime.LookupDAGContext(ctx)
 	if !ok || rCtx.ModelGateway == nil || rCtx.Connections == nil {
 		return nil, fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
-	}
-	if _, remote := rCtx.ModelGateway.(runtime.RemoteModelGateway); remote {
-		return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, uses[0].Name, uses[0].Provider, errAdapterOnWorker)
 	}
 	return uses, nil
 }
