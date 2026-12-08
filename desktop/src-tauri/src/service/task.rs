@@ -486,6 +486,11 @@ impl Scheduler for UserTask {
                 .flat_map(u16::to_le_bytes),
         );
         super::write_private(&self.definition, &definition)?;
+        // Replacing the task leaves its process running, and while it runs,
+        // IgnoreNew skips the start below, so the process ends first. The
+        // host runs outside the task's job and stays; the started task waits
+        // on it. Ending a task that does not exist yet fails harmlessly.
+        let _ = self.schtasks(["/End", "/TN", self.name.as_str()]);
         let created = self.schtasks([
             OsString::from("/Create"),
             "/TN".into(),
@@ -496,11 +501,8 @@ impl Scheduler for UserTask {
         ]);
         let _ = fs::remove_file(&self.definition);
         created?;
-        // Replacing the task leaves its process running, and while it runs,
-        // the task starts no other. Ending it leaves the host, which runs
-        // outside the task's job, and the started task waits on that host.
-        // A failed end leaves the earlier process waiting on the same host.
-        let _ = self.schtasks(["/End", "/TN", self.name.as_str()]);
+        // The registration trigger may have started the task already, which
+        // makes this start a no-op.
         self.schtasks(["/Run", "/TN", self.name.as_str()])
     }
 

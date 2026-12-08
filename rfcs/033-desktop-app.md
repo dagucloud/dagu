@@ -251,16 +251,17 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   on it; a task's process that finds a host running waits on that host.
   When the host exits, the task's process starts it again at once, or
   after a delay that doubles, from 1 second up to 1 minute, while the host
-  keeps exiting within a minute. It reads `activeVersion` before each
+  keeps exiting within a minute of the wait. It reads `activeVersion` before each
   start and leaves once that no longer names its copy, so an uninstall or
   a handoff, which change `activeVersion` before they end the hosts, does
   not bring the host back. Ending the host from Task Manager starts it
   again; the app's stop stops the service. The relaunch waits a bounded
   time for Explorer's shell window first; if none appears the task's
-  process exits, as it does when it dies, and the next repetition, a
-  minute later at most, starts it again. Registering the task again ends
-  the task's process, since a replaced task keeps its running instance
-  and `IgnoreNew` would skip the start that follows. The host starts
+  process exits, as it does when it dies, and the task starts it again at
+  the next repetition, every minute while the user is signed in.
+  Registering the task again first ends the task's process, since a
+  replaced task keeps its running instance and `IgnoreNew` would skip the
+  start that follows. The host starts
   `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
   way, so ending the task cannot kill them. `start-all` admits work only
   when `IsProcessInJob` reports no job at all, else it reports "Run
@@ -754,8 +755,8 @@ instruction.
   files, so runs would lose shares, Credential Manager and DPAPI.
 - **The same launcher with the user's password stored.** Runs keep the
   network and the profile but not the desktop or mapped drive letters,
-  which belong to the logon session, and every run fails once the password
-  changes until it is entered again. A later "keep running while signed
+  which belong to the logon session, and once the password changes the
+  launcher cannot log on again until it is entered again. A later "keep running while signed
   out" option would take this form, with runs using UNC paths.
 - **No-login local mode** (`auth.mode: none` on loopback). Any local user or
   process could drive Dagu, and roles and the audit log lose their meaning.

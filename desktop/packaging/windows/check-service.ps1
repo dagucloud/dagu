@@ -140,15 +140,22 @@ Write-Host "The parent of the host: $($parent.Name)"
 $services = @(Get-CopyProcess | Where-Object Name -eq 'dagu.exe')
 Assert 'the service runs from the copy' ($services.Count -eq 1)
 
+$watcher = (Get-TaskProcess)[0].ProcessId
 Stop-Process -Id $hostProcesses[0].ProcessId -Force
 Wait-Until 'the service stops once its host ends' { -not (Test-Running $services[0].ProcessId) }
 Wait-Until "the task's process starts the host again" { @(Get-HostProcess | Where-Object ProcessId -ne $hostProcesses[0].ProcessId).Count -eq 1 } 30
+Assert "the same task's process started it" (Test-Running $watcher)
 Wait-Until 'Dagu admits runs again' { Test-Admitting }
 
-# Should the task's process die, the task's repetition starts it again.
-Get-TaskProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Wait-Until "the task starts its process again" { (Get-TaskProcess).Count -eq 1 } 150
-Assert 'the restarted task keeps the running host' ((Get-HostProcess).Count -eq 1)
+# Should the task's process die, the task's repetition starts another, which
+# waits on the running host instead of starting one.
+$restarted = (Get-HostProcess)[0].ProcessId
+Stop-Process -Id $watcher -Force
+Wait-Until "the task starts another process" { @(Get-TaskProcess | Where-Object ProcessId -ne $watcher).Count -eq 1 } 150
+Assert 'the host keeps running' ((Test-Running $restarted) -and (Get-HostProcess).Count -eq 1)
+Stop-Process -Id $restarted -Force
+Wait-Until "the new task's process starts the host again" { @(Get-HostProcess | Where-Object ProcessId -ne $restarted).Count -eq 1 } 30
+Wait-Until 'Dagu admits runs once more' { Test-Admitting }
 
 # A passive install over the same version runs the old uninstaller from the
 # reinstall page of Tauri's template, which marks the run as a replacement

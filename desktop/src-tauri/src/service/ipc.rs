@@ -162,8 +162,8 @@ fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
     }
 }
 
-/// Returns the process of the host of the user once it answers a status
-/// request, or None when no host serves the IPC.
+/// Returns the process of the host of the user, or None when no host serves
+/// the IPC.
 #[cfg(windows)]
 pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHandle>> {
     let run = os::desktop_folder()?.join("run");
@@ -176,9 +176,11 @@ pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHan
     let found = os::within_deadline(move || -> io::Result<_> {
         let mut connection = os::connect(&run)?;
         let process = os::host_process(&connection)?;
-        // A whole exchange leaves the host no failed connection to log.
-        connection.write_all(&data)?;
-        BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut String::new())?;
+        // A whole exchange leaves the host no failed connection to log. A
+        // host that exits meanwhile fails it, and its process tells so.
+        let _ = connection.write_all(&data).and_then(|()| {
+            BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut String::new())
+        });
         Ok(process)
     })
     .and_then(|found| found);
