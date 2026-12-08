@@ -1004,11 +1004,16 @@ In the desktop service:
 
 On Windows:
 
-- The desktop service launches runs outside every job object, so ending
-  the host's task or its job ends no run.
+- The desktop service launches runs outside every job object that keeps
+  the processes its members start, so ending the host's task or its job
+  ends no run.
 - When it starts, the desktop service checks whether it runs inside a job
-  object. If it does, it keeps every admission path closed, as
-  [Lifeline](#lifeline) states, with the message
+  object. A job that sets `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, which
+  lets its processes start others outside it, does not count when it is
+  the innermost job of the service; some Windows sessions place every
+  process of the user in such a job. Inside any other job, the service
+  keeps every admission path closed, as [Lifeline](#lifeline) states,
+  with the message
   `Run isolation unavailable`, and logs
   `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
   Health reports `admission: closed`. The web UI and the API keep working.

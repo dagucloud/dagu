@@ -264,8 +264,10 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   start that follows. The host starts
   `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
   way, so ending the task cannot kill them. `start-all` admits work only
-  when `IsProcessInJob` reports no job at all, else it reports "Run
-  isolation unavailable".
+  outside every job, or inside one that lets its processes start others
+  outside it (`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`), as the job that
+  some Windows 11 sessions place every process of the user in does; else
+  it reports "Run isolation unavailable".
 
 #### macOS service check
 
