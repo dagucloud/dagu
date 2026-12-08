@@ -64,6 +64,10 @@ func TestPreviewChangesNothing(t *testing.T) {
 	requirePreview()
 	require.Equal(t, before, fileTree(t, home), "the preview changed the install")
 
+	remote := dagu.RunWithEnv(v3, "--context", "prod", "migrate", "workspaces")
+	require.NotEqual(t, 0, remote.ExitCode())
+	requireOutput(t, remote, "only supports the local context")
+
 	off := dagu.RunWithEnv(v2, "migrate", "workspaces")
 	require.NotEqual(t, 0, off.ExitCode())
 	requireOutput(t, off, `unknown command "migrate"`)

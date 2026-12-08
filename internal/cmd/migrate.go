@@ -90,7 +90,32 @@ func projectsConfig(cmd *cobra.Command) (*config.Config, error) {
 	if !cfg.ProjectsEnabled {
 		return nil, unknownCommand(cmd, migrateCommandName)
 	}
+	if err := requireLocalContext(cmd, cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// requireLocalContext refuses, as every other local command does, when cmd
+// selects a context other than the local one by flag or as the current
+// context. It reads the current context without opening the context store,
+// which would create its directory and key.
+func requireLocalContext(cmd *cobra.Command, cfg *config.Config) error {
+	name, err := requestedCLIContextName(cmd)
+	if err != nil {
+		return err
+	}
+	if name == "" && cfg.Paths.ContextsDir != "" {
+		store := &cliContextStore{baseDir: cfg.Paths.ContextsDir}
+		if current, err := store.Current(cmd.Context()); err == nil {
+			name = current
+		}
+	}
+	if name != "" && name != localContextName {
+		commandPath := strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()))
+		return fmt.Errorf("command %q only supports the local context", commandPath)
+	}
+	return nil
 }
 
 func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
@@ -163,8 +188,16 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 			base += " (v2's order)"
 		}
 		writeWrapped(w, "    ", base)
-		writeWrapped(w, "    ", "runs and state: "+p.StateDir)
-		if p.LogDir != "" && !strings.HasPrefix(p.LogDir, p.StateDir+string(filepath.Separator)) {
+		apart := func(dir string) bool {
+			return dir != "" && !strings.HasPrefix(dir, p.StateDir+string(filepath.Separator))
+		}
+		if apart(p.RunsDir) {
+			writeWrapped(w, "    ", "state: "+p.StateDir)
+			writeWrapped(w, "    ", "runs: "+p.RunsDir)
+		} else {
+			writeWrapped(w, "    ", "runs and state: "+p.StateDir)
+		}
+		if apart(p.LogDir) {
 			writeWrapped(w, "    ", "logs: "+p.LogDir)
 		}
 	}
@@ -199,7 +232,7 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 // its own.
 func writeWrapped(w io.Writer, indent, text string) {
 	line, words := indent, 0
-	for _, word := range strings.Fields(text) {
+	for word := range strings.FieldsSeq(text) {
 		if words > 0 && len(line)+1+len(word) > previewWidth {
 			_, _ = fmt.Fprintln(w, line)
 			line, words = indent+"  ", 0

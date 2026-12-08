@@ -73,6 +73,22 @@ func TestPreviewChangesNothing(t *testing.T) {
 	assert.Equal(t, []string{"batch (projects billing, con-2, default)"}, report.Attention[4].Items)
 }
 
+// With paths.dag_runs_dir set in config.yaml, the preview places a project's
+// runs in that directory, apart from its state.
+func TestPreviewRunsDirSetApart(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.Paths.Explicit.DAGRunsDir = true
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, report.Projects)
+	billing := report.Projects[0]
+	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing"), billing.StateDir)
+	assert.Equal(t, filepath.Join(in.cfg.Paths.DAGRunsDir, ".projects", "billing"), billing.RunsDir)
+}
+
 // The first start makes the projects that the preview names, from the same
 // workspaces and with the same files, and refuses a preview once it moved
 // state.

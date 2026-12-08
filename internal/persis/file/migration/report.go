@@ -44,8 +44,11 @@ type ReportProject struct {
 	// BaseConfigV2Order reports that the project reads its base config in
 	// v2's order, until its own base.yaml exists.
 	BaseConfigV2Order bool `json:"baseConfigV2Order"`
-	// StateDir holds the project's runs and state, and LogDir its logs.
+	// StateDir holds the project's state, RunsDir its runs, and LogDir its
+	// logs. A path set in config.yaml places RunsDir or LogDir outside
+	// StateDir.
 	StateDir string `json:"stateDir"`
+	RunsDir  string `json:"runsDir"`
 	LogDir   string `json:"logDir"`
 }
 
@@ -275,7 +278,7 @@ func reportProjects(cfg *config.Config, plan workspacePlan) ([]ReportProject, er
 		if err != nil {
 			return nil, err
 		}
-		p := ReportProject{Name: name, DisplayName: ws, Files: []string{}, StateDir: paths.StateDir, LogDir: paths.LogDir}
+		p := ReportProject{Name: name, DisplayName: ws, Files: []string{}, StateDir: paths.StateDir, RunsDir: paths.DAGRunsDir, LogDir: paths.LogDir}
 		for _, dag := range plan.dags {
 			if dag.workspace == ws {
 				p.Files = append(p.Files, dag.path)
