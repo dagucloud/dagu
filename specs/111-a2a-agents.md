@@ -54,7 +54,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - `version` is a short digest of the publication fields, the DAG's parameter schema, and its output types.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
-- `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema), `outputs` (name to type), and `maxWaitSeconds` (`a2a.max_wait`).
+- `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
 
 ### SendMessage

@@ -112,13 +112,19 @@ func outputTypes(dag *ir.DAG) map[string]string {
 		return types
 	}
 	for name, out := range dag.Outputs {
-		types[name] = "string"
+		// An output with no declaration on a step keeps the JSON value its
+		// source published, so it is advertised as json, not as a string.
+		types[name] = "json"
 		for _, step := range dag.Steps {
 			if step.ID != out.Step {
 				continue
 			}
 			for _, decl := range step.ValueOutputs() {
-				if decl.Name == out.Output && decl.Type != "" {
+				if decl.Name != out.Output {
+					continue
+				}
+				types[name] = "string"
+				if decl.Type != "" {
 					types[name] = decl.Type
 				}
 			}

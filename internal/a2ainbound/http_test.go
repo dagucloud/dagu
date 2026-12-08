@@ -438,7 +438,7 @@ func TestAgentCard(t *testing.T) {
 	ext := card.Capabilities.Extensions[0]
 	assert.Equal(t, ExtensionURI, ext.URI)
 	assert.EqualValues(t, 30, ext.Params["maxWaitSeconds"])
-	assert.Equal(t, map[string]any{"summary": "string"}, ext.Params["outputs"])
+	assert.Equal(t, map[string]any{"summary": "json"}, ext.Params["outputs"], "an output with no step declaration is json")
 	assert.Len(t, card.SecurityRequirements, 1)
 	assert.NotEmpty(t, card.Version)
 
