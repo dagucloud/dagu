@@ -28598,7 +28598,9 @@ components:
             - renamed-workspace
             - file-in-place
             - copied-global-setting
+            - library-in-dags-dir
             - link-out-of-dags-dir
+            - labelled-library-dag
             - unsettled-label
             - hidden-label
             - later-document

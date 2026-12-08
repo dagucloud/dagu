@@ -146,13 +146,19 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 	}, report.Attention[i].Items)
 }
 
-// The preview lists the DAG files whose DAGs change: a file reached through
-// a link out of the DAG directory, which discovery no longer follows; a
-// later document whose label differs from its file's first document; and a
-// workspace's file that a file in its project's directory replaces.
+// The preview lists the DAG files whose DAGs change: a file under
+// paths.alt_dags_dir inside the DAG directory, which becomes a library DAG
+// that every user reads although its label named a workspace;
+// a file reached through a link out of the DAG directory, which discovery
+// no longer follows; a later document whose label differs from its file's
+// first document; and a workspace's file that a file in its project's
+// directory replaces.
 func TestPreviewListsChangedFiles(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
+	in.cfg.DAGDiscovery.Recursive = true
+	in.cfg.Paths.AltDAGsDir = filepath.Join(in.cfg.Paths.DAGsDir, "lib")
+	in.writeFile(t, "dags/lib/shared.yaml", "labels:\n  - workspace: billing\nschedule: \"0 1 * * *\"\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
 		"---\nname: child\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
@@ -180,6 +186,9 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 		filepath.Join(dags, "invoices.yaml") + " (project billing): " +
 			filepath.Join(in.cfg.Paths.ProjectsDir, "billing", "invoices.yaml") + " runs in its place",
 	}, items[attentionShadowed])
+	library := filepath.Join(in.cfg.Paths.AltDAGsDir, "shared.yaml")
+	assert.Equal(t, []string{library}, items[attentionLibraryInDAGsDir])
+	assert.Equal(t, []string{library + " (workspace=billing)"}, items[attentionLibraryLabel])
 	if linked != "" {
 		require.Len(t, items[attentionLinkOut], 1)
 		assert.Contains(t, items[attentionLinkOut][0], linked+" (leads to ")

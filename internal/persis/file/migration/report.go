@@ -83,20 +83,22 @@ const reportFileName = "report.json"
 
 // The kinds of attention groups, in the order a report lists them.
 const (
-	attentionPathOverlap    = "path-overlap"
-	attentionLiveRun        = "live-run"
-	attentionCancelledRun   = "cancelled-run"
-	attentionRenamed        = "renamed-workspace"
-	attentionInPlace        = "file-in-place"
-	attentionCopiedSetting  = "copied-global-setting"
-	attentionLinkOut        = "link-out-of-dags-dir"
-	attentionUnsettled      = "unsettled-label"
-	attentionHidden         = "hidden-label"
-	attentionLaterDocument  = "later-document"
-	attentionShadowed       = "shadowed-in-place"
-	attentionSharedName     = "shared-dag-name"
-	attentionSharedFileName = "shared-dag-file-name"
-	attentionSharedQueue    = "shared-queue"
+	attentionPathOverlap      = "path-overlap"
+	attentionLiveRun          = "live-run"
+	attentionCancelledRun     = "cancelled-run"
+	attentionRenamed          = "renamed-workspace"
+	attentionInPlace          = "file-in-place"
+	attentionCopiedSetting    = "copied-global-setting"
+	attentionLibraryInDAGsDir = "library-in-dags-dir"
+	attentionLinkOut          = "link-out-of-dags-dir"
+	attentionLibraryLabel     = "labelled-library-dag"
+	attentionUnsettled        = "unsettled-label"
+	attentionHidden           = "hidden-label"
+	attentionLaterDocument    = "later-document"
+	attentionShadowed         = "shadowed-in-place"
+	attentionSharedName       = "shared-dag-name"
+	attentionSharedFileName   = "shared-dag-file-name"
+	attentionSharedQueue      = "shared-queue"
 )
 
 // Preview returns what the first start with projects on would do to the
@@ -288,14 +290,27 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"A change to the default project's setting no longer reaches the other projects. "+
 			"Remove each copy that a project does not need.",
 		copied)
-	linked, err := linksOutOfDAGsDir(cfg)
+	linked, library, err := v2OnlyFiles(cfg)
 	if err != nil {
 		return nil, err
 	}
+	add(attentionLibraryInDAGsDir, "DAGs that become library DAGs",
+		"paths.alt_dags_dir lies inside "+cfg.Paths.DAGsDir+", so v2 listed and scheduled these DAGs. They are "+
+			"library DAGs now: not listed or scheduled, and every project can call them with dag.run. To schedule "+
+			"one, move its file into a project's DAG directory.",
+		library)
 	add(attentionLinkOut, "DAGs reached through a link out of the DAG directory",
 		"Discovery no longer follows a symbolic link out of "+cfg.Paths.DAGsDir+", so these DAGs are not listed "+
 			"or scheduled. To keep one, move its file into a DAG directory.",
 		linked)
+	labelled, err := labelledLibraryDAGs(cfg)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionLibraryLabel, "Library DAGs with a workspace label",
+		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
+			"definition, so move a file that must stay private into its project's DAG directory.",
+		labelled)
 	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {

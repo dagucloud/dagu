@@ -18,43 +18,81 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// linksOutOfDAGsDir returns each DAG file that v2 found in paths.dags_dir
-// through a symbolic link that leads out of it, with where the link leads.
-// Discovery no longer follows such a link, so the DAG is not listed or
-// scheduled.
-func linksOutOfDAGsDir(cfg *config.Config) ([]string, error) {
+// v2OnlyFiles returns the DAG files that v2 listed from paths.dags_dir and
+// that discovery now leaves out of it: each reached through a symbolic link
+// that leads out of it, with where the link leads, which is not listed or
+// scheduled; and each under paths.alt_dags_dir, which is a library DAG.
+func v2OnlyFiles(cfg *config.Config) (linked, library []string, err error) {
 	root := cfg.Paths.DAGsDir
-	if root == "" || !cfg.DAGDiscovery.Symlinks {
-		return nil, nil
+	if root == "" {
+		return nil, nil, nil
 	}
-	v2 := filedag.DiscoveryOptions{
+	// v2 skipped no other DAG directory and followed every link.
+	opts := filedag.DiscoveryOptions{
 		Recursive: cfg.DAGDiscovery.Recursive,
-		Symlinks:  true,
+		Symlinks:  cfg.DAGDiscovery.Symlinks,
 		SkipDirs:  cfg.DAGDiscovery.SkipDirs,
-		SkipRoots: cfg.DiscoverySkipRoots(),
 	}
-	found, err := filedag.Discover(root, v2)
+	found, err := filedag.Discover(root, opts)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find the DAGs of the DAG directory: %w", err)
+		return nil, nil, fmt.Errorf("find the DAGs of the DAG directory: %w", err)
 	}
-	confined := v2
-	confined.ConfineSymlinks = true
-	kept, err := filedag.Discover(root, confined)
+	opts.SkipRoots = cfg.DiscoverySkipRoots()
+	opts.ConfineSymlinks = true
+	kept, err := filedag.Discover(root, opts)
 	if err != nil {
-		return nil, fmt.Errorf("find the DAGs of the DAG directory: %w", err)
+		return nil, nil, fmt.Errorf("find the DAGs of the DAG directory: %w", err)
 	}
 	listed := make(map[string]bool, len(kept.Files))
 	for _, file := range kept.Files {
 		listed[file.RelPath] = true
 	}
-	var items []string
 	for _, file := range found.Files {
-		if !listed[file.RelPath] {
-			items = append(items, fmt.Sprintf("%s (leads to %s)",
-				filepath.Join(root, filepath.FromSlash(file.RelPath)), file.ResolvedPath))
+		path := filepath.Join(root, filepath.FromSlash(file.RelPath))
+		under := func(dir string) bool {
+			return dir != "" && (inside(path, dir) || inside(file.ResolvedPath, dir))
+		}
+		switch {
+		case listed[file.RelPath]:
+		case under(cfg.Paths.AltDAGsDir):
+			library = append(library, path)
+		case under(cfg.Paths.ProjectsDir):
+			// A project's own file, which v2 had no project for.
+		default:
+			linked = append(linked, fmt.Sprintf("%s (leads to %s)", path, file.ResolvedPath))
+		}
+	}
+	return linked, library, nil
+}
+
+// labelledLibraryDAGs returns each DAG file of the library, which is
+// paths.alt_dags_dir, whose first document has a workspace label, with the
+// label. On v2 only the users of that workspace saw the DAG; every user can
+// read a library DAG.
+func labelledLibraryDAGs(cfg *config.Config) ([]string, error) {
+	root := cfg.Paths.AltDAGsDir
+	if root == "" {
+		return nil, nil
+	}
+	scan, err := filedag.Discover(root, filedag.DiscoveryOptions{
+		Recursive:       cfg.DAGDiscovery.Recursive,
+		Symlinks:        cfg.DAGDiscovery.Symlinks,
+		SkipDirs:        cfg.DAGDiscovery.SkipDirs,
+		ConfineSymlinks: true,
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the DAGs of the library: %w", err)
+	}
+	var items []string
+	for _, file := range scan.Files {
+		if label := readRawDAG(file.ResolvedPath).label; label != "" {
+			items = append(items, fmt.Sprintf("%s (%s)", filepath.Join(root, filepath.FromSlash(file.RelPath)), label))
 		}
 	}
 	return items, nil

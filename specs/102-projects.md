@@ -1659,7 +1659,9 @@ kinds are, in the order the report lists them:
 | `renamed-workspace` | workspaces whose project has another name |
 | `file-in-place` | files that run in place |
 | `copied-global-setting` | global secrets, profiles, profile defaults, notification routes, and incident policies copied into the projects of workspaces |
+| `library-in-dags-dir` | DAG files under `paths.alt_dags_dir` that v2 listed because it lay inside `<dags_dir>` |
 | `link-out-of-dags-dir` | DAG files that v2 found through a symbolic link out of `<dags_dir>` |
+| `labelled-library-dag` | library DAG files with a `workspace` label |
 | `unsettled-label` | files recorded for an unsettled label, which do not load |
 | `hidden-label` | files recorded for an unsettled label, which some users do not see |
 | `later-document` | later documents whose `workspace` label differs from the first document's |
