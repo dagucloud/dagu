@@ -86,11 +86,14 @@ pub(crate) fn run(hidden: bool) {
                     thread::spawn(move || show(&app));
                 }
             }))
+            .plugin(crate::update::plugin())
             .setup(move |app| {
+                crate::update::setup(app.handle());
                 // Without a tray, nothing but the window shows the app.
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
+                crate::update::start(app.handle());
                 startup::begin(app.handle());
                 #[cfg(unix)]
                 thread::spawn(crate::tools::refresh);

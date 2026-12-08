@@ -34,6 +34,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
+use crate::update::{self, Offer};
 use crate::window::{self, Locator, Report};
 pub(crate) use port::listens;
 use status::{Control, Observation, View};
@@ -62,6 +63,7 @@ const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
+const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
@@ -272,7 +274,17 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     item(DATA_FOLDER, "Open Data Folder", view.data_dir.is_some())?;
     item(LOGS, "Show Logs", true)?;
     separator()?;
-    item(UPDATES, "Check for Updates…", true)?;
+    match &view.update {
+        Offer::Restart(version) => {
+            item(
+                RESTART_TO_UPDATE,
+                &format!("Restart to Update to {version}"),
+                true,
+            )?;
+        }
+        Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
+        Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
+    }
     item(SETTINGS, "Settings…", true)?;
     separator()?;
     let quit = if view.registration == Registration::WhileOpen {
@@ -303,7 +315,9 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
         #[cfg(target_os = "macos")]
         recheck_approval(&tray.registration);
         let registration = *tray.registration.lock().unwrap();
-        let view = observe(&locator, &mut holders, other.as_deref(), registration);
+        let mut view = observe(&locator, &mut holders, other.as_deref(), registration);
+        view.update = update::offer(app);
+        view.notices.extend(update::failure(app));
         show_view(app, view);
         if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
@@ -451,9 +465,11 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
             window::open(service::log_file(&desktop))
                 .map_err(|err| format!("Cannot open the logs: {err}"))?;
         }
+        UPDATES if update::offer(app) == Offer::Check => update::check_now(app),
         UPDATES => {
             window::open(RELEASES).map_err(|err| format!("Cannot open the browser: {err}"))?;
         }
+        RESTART_TO_UPDATE => update::restart(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
