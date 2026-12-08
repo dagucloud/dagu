@@ -646,6 +646,7 @@ dependencies = [
  "libc",
  "objc2-foundation",
  "objc2-service-management",
+ "percent-encoding",
  "rfd",
  "serde",
  "serde_json",

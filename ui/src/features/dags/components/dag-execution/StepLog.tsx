@@ -21,7 +21,7 @@ import { RefreshButton } from '@/components/ui/refresh-button';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
-import { downloadFromUrl } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestProject } from '../../../../contexts/ProjectContext';
@@ -510,7 +510,7 @@ function StepLogContent({
       ? `${dagName}-${dagRunId}-${foreach.stepName}-${foreach.item}-${stepName}`
       : `${dagName}-${dagRunId}-${stepName}`;
     try {
-      await downloadFromUrl(url.toString(), `${fileStem}-${stream}.log`);
+      await downloadFile(url.toString(), `${fileStem}-${stream}.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }

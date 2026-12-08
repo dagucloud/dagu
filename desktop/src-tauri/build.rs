@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// The commands of the app. Each window may call only those that its
-/// capability grants: the window of Dagu those of the stream adapter
-/// (`capabilities/window.json`, RFC 033 §Desktop window), and Settings and
-/// the welcome panel their own (`capabilities/settings.json`,
+/// capability grants: the window of Dagu those of the stream adapter and of
+/// downloads (`capabilities/window.json`, RFC 033 §Desktop window), and
+/// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`). The app has `install_cli` and
 /// `set_up_mcp_client` only on macOS and Linux.
 const COMMANDS: &[&str] = &[
@@ -12,6 +12,10 @@ const COMMANDS: &[&str] = &[
     "open_web_socket",
     "send_web_socket",
     "close_stream",
+    "post_stream",
+    "pull_stream",
+    "save_download",
+    "save_file",
     "read_settings",
     "save_port",
     "save_coordinator",

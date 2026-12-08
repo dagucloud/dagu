@@ -10,6 +10,9 @@ function stubBridge(): DesktopBridge {
   const bridge = {
     openEventSource: vi.fn(() => new EventTarget() as EventSource),
     openWebSocket: vi.fn(() => ({}) as WebSocket),
+    postStream: vi.fn(),
+    saveDownload: vi.fn(),
+    saveFile: vi.fn(),
   };
   vi.stubGlobal('daguDesktop', bridge);
   return bridge;

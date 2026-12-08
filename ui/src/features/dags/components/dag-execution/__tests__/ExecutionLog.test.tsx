@@ -8,7 +8,7 @@ import { ActivityLine } from '../ActivityLine';
 import StepLog from '../StepLog';
 import ExecutionLog from '../ExecutionLog';
 import LogPageSizeSelect from '../LogPageSizeSelect';
-import { downloadFromUrl, downloadFromForm } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { NodeStatus, Status, Stream } from '@/api/v1/schema';
 import type { StepLogSSEResponse } from '@/hooks/useStepLogSSE';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
@@ -41,8 +41,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ apiURL: '/api/v1' }),
 }));
 vi.mock('@/lib/download', () => ({
-  downloadFromUrl: vi.fn(),
-  downloadFromForm: vi.fn(),
+  downloadFile: vi.fn(),
   downloadBlob: vi.fn(),
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
@@ -91,8 +90,7 @@ vi.mock('@/hooks/useStepLogSSE', () => ({
 }));
 
 beforeEach(() => {
-  vi.mocked(downloadFromUrl).mockReset().mockResolvedValue(undefined);
-  vi.mocked(downloadFromForm).mockReset();
+  vi.mocked(downloadFile).mockReset().mockResolvedValue('started');
   showToast.mockReset();
   logs.data = {
     content: 'first output',
@@ -240,8 +238,8 @@ describe('StepLog', () => {
     expect(screen.getByText('first output')).toBeVisible();
 
     fireEvent.click(screen.getByTitle('Download full log'));
-    await vi.waitFor(() => expect(downloadFromUrl).toHaveBeenCalled());
-    const [url, filename] = vi.mocked(downloadFromUrl).mock.calls[0]!;
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
+    const [url, filename] = vi.mocked(downloadFile).mock.calls[0]!;
     expect(url).toContain(
       '/api/v1/dag-runs/example/run/steps/each/foreach/2.inner.0/steps/body/log/download'
     );
@@ -743,22 +741,44 @@ describe('ExecutionLog ZIP download', () => {
     },
   ])(
     'downloads the selected $label from its remote node',
-    ({ dagRun, path }) => {
+    async ({ dagRun, path }) => {
       render(<ExecutionLog name="example" dagRunId="run" dagRun={dagRun} />, {
         wrapper: UserPreferencesProvider,
       });
       fireEvent.click(
         screen.getByRole('button', { name: 'Download step logs (ZIP)' })
       );
-      expect(downloadFromForm).toHaveBeenCalledWith(
-        `${window.location.origin}/api/v1${path}?remoteNode=edge`
+      expect(downloadFile).toHaveBeenCalledWith(
+        `${window.location.origin}/api/v1${path}?remoteNode=edge`,
+        'example-run-steps.zip',
+        'form'
       );
-      expect(showToast).toHaveBeenCalledWith(
-        'Download requested. Check your browser downloads.',
-        { variant: 'info' }
+      await vi.waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith(
+          'Download requested. Check your browser downloads.',
+          { variant: 'info' }
+        )
       );
     }
   );
+
+  // Dagu Desktop asked where to save the file, so no toast points to the
+  // browser's downloads.
+  it('says nothing more once Dagu Desktop saved the file', async () => {
+    vi.mocked(downloadFile).mockResolvedValue('saved');
+    render(<ExecutionLog name="example" dagRunId="run" />, {
+      wrapper: UserPreferencesProvider,
+    });
+    const button = screen.getByRole('button', {
+      name: 'Download step logs (ZIP)',
+    });
+
+    fireEvent.click(button);
+
+    await vi.waitFor(() => expect(button).toBeEnabled());
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalled();
+  });
 });
 
 describe('log pagination controls', () => {
@@ -1023,29 +1043,30 @@ describe('log pagination controls', () => {
 
 describe('ExecutionLog download feedback', () => {
   it.each([false, true])(
-    'releases the button after submitting (failure: %s)',
-    (fail) => {
+    'releases the button after the download (failure: %s)',
+    async (fail) => {
       render(<ExecutionLog name="example" dagRunId="run" />, {
         wrapper: UserPreferencesProvider,
       });
       const button = screen.getByRole('button', {
         name: 'Download step logs (ZIP)',
       });
-      vi.mocked(downloadFromForm).mockImplementation(() => {
+      vi.mocked(downloadFile).mockImplementation(async () => {
         expect(button).toBeDisabled();
         if (fail) {
           throw new Error('Cannot submit');
         }
+        return 'started';
       });
       fireEvent.click(button);
-      expect(button).toBeEnabled();
+      await vi.waitFor(() => expect(button).toBeEnabled());
       if (fail) {
         expect(showToast).toHaveBeenCalledWith('Cannot submit', {
           variant: 'error',
         });
       }
       fireEvent.click(button);
-      expect(downloadFromForm).toHaveBeenCalledTimes(2);
+      expect(downloadFile).toHaveBeenCalledTimes(2);
     }
   );
 });

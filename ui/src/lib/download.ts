@@ -1,11 +1,39 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+/**
+ * The one way the UI saves a file. A browser saves a download itself; in
+ * Dagu Desktop the WebView saves none, so the app saves it to a file that
+ * the user picks.
+ *
+ * @module lib/download
+ */
 import { getSessionHeaders } from './authHeaders';
 import { getAuthToken } from './authSession';
+import { desktopBridge, type SaveOutcome } from './desktopSession';
 
-/** Saves a blob to disk via a temporary object URL. */
-export function downloadBlob(blob: Blob, filename: string): void {
+/**
+ * How a browser downloads a URL: fetched into memory, or, for an archive
+ * too large to hold, submitted as a form so that the browser streams it to
+ * disk. Dagu Desktop streams both to the file.
+ */
+export type DownloadMode = 'fetch' | 'form';
+
+/**
+ * What became of a download: handed to the browser, which saves it as its
+ * settings say, or saved by Dagu Desktop, or cancelled in its dialog.
+ */
+export type DownloadOutcome = 'started' | SaveOutcome;
+
+/** Saves blob, data that the page holds, as a file named filename. */
+export async function downloadBlob(
+  blob: Blob,
+  filename: string
+): Promise<DownloadOutcome> {
+  const bridge = desktopBridge();
+  if (bridge) {
+    return bridge.saveFile(blob, filename);
+  }
   const link = document.createElement('a');
   const objectUrl = URL.createObjectURL(blob);
   link.href = objectUrl;
@@ -14,32 +42,43 @@ export function downloadBlob(blob: Blob, filename: string): void {
   // The URL must outlive the click-initiated navigation; revoking in the
   // same task can abort the download in some browsers.
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  return 'started';
 }
 
 /**
- * Fetches an authenticated download endpoint and saves the response to disk.
- * The filename comes from the Content-Disposition header when present, else
- * `fallbackFilename`. Throws on a non-OK response.
+ * Downloads url, an authenticated download endpoint on the page's origin.
+ * The file is named as the Content-Disposition header says, else
+ * fallbackFilename. Rejects when the server refuses or the save fails. A
+ * form download in a browser reports only that the browser submitted the
+ * form, and rejects only when it cannot.
  */
-export async function downloadFromUrl(
+export async function downloadFile(
   url: string,
-  fallbackFilename: string
-): Promise<void> {
+  fallbackFilename: string,
+  mode: DownloadMode = 'fetch'
+): Promise<DownloadOutcome> {
+  const bridge = desktopBridge();
+  if (bridge) {
+    return bridge.saveDownload(url, getSessionHeaders(), fallbackFilename);
+  }
+  if (mode === 'form') {
+    submitDownloadForm(url);
+    return 'started';
+  }
   const response = await fetch(url, { headers: getSessionHeaders() });
-
   if (!response.ok) {
     throw new Error(`Download failed: ${response.statusText}`);
   }
-
   const blob = await response.blob();
   const filename =
-    response.headers.get('Content-Disposition')?.match(/filename="(.+)"/)?.[1] ||
-    fallbackFilename;
-  downloadBlob(blob, filename);
+    response.headers
+      .get('Content-Disposition')
+      ?.match(/filename="(.+)"/)?.[1] || fallbackFilename;
+  return downloadBlob(blob, filename);
 }
 
 /** Requests a native browser download from a same-origin form endpoint. */
-export function downloadFromForm(url: string): void {
+function submitDownloadForm(url: string): void {
   const action = new URL(url, window.location.origin);
   if (action.origin !== window.location.origin) {
     throw new Error('Download must use the same origin');
