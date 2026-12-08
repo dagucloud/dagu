@@ -843,6 +843,43 @@ mod tests {
         assert!(!versions.join("1.0.0").exists());
     }
 
+    /// A handoff that stopped after the switch of the active version is
+    /// finished: the host of the old copy ends, while a run started from it
+    /// keeps running and keeps the copy.
+    #[test]
+    fn install_ends_the_hosts_of_other_copies() {
+        let dir = TestDir::new();
+        let app = fake_app(&dir.0.join("app"));
+        let desktop = dir.0.join("desktop");
+        let scheduler = FakeScheduler::default();
+        install(&app, &desktop, "1.1.0", &scheduler).unwrap();
+        let old = desktop.join(VERSIONS).join("1.0.0");
+        fs::create_dir_all(&old).unwrap();
+        // A copy of cmd.exe named as the host, and one named as dagu.exe,
+        // stand in for the old copy's host and a run started from it.
+        let cmd = PathBuf::from(std::env::var_os("ComSpec").unwrap());
+        let start = |name: &str| {
+            fs::copy(&cmd, old.join(name)).unwrap();
+            Command::new(old.join(name))
+                .args(["/c", "ping -n 60 127.0.0.1 >nul"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap()
+        };
+        let (mut host, mut run) = (start(HOST), start(DAGU));
+
+        install(&app, &desktop, "1.1.0", &scheduler).unwrap();
+
+        assert!(
+            host.try_wait().unwrap().is_some(),
+            "the old host still runs"
+        );
+        assert!(run.try_wait().unwrap().is_none(), "the run ended");
+        assert!(old.exists(), "the copy of a run was removed");
+        run.kill().unwrap();
+        run.wait().unwrap();
+    }
+
     /// A version whose copy is gone cannot run, so the app runs its own.
     #[test]
     fn install_replaces_an_active_version_without_a_copy() {

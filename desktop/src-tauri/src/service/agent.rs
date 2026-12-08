@@ -243,8 +243,11 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
     // can write the settings file, and stops being active when its copy
     // fails to register, so that a later app registers its own.
     let activates = active.as_deref() != Some(version);
-    if activates {
-        set_active_version(&settings, Some(version))?;
+    if activates && let Err(err) = set_active_version(&settings, Some(version)) {
+        if let Some(kept) = kept.as_deref() {
+            run(kept, REGISTER)?;
+        }
+        return Err(err);
     }
     let status = run(&copy, REGISTER);
     let registered = matches!(

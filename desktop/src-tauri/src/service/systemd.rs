@@ -22,8 +22,9 @@
 //! settings file names the active version, whose copy the link names, so
 //! replacing or deleting the AppImage leaves the service as it is until the
 //! app of another version starts. That app hands the service over: it moves
-//! the link to its own copy and restarts the unit, which ends only the
-//! host, and removes the other copies. Without a user manager, the app
+//! the link to its own copy, restarts the unit, which ends only the host,
+//! and only then makes its version active and removes the other copies, so
+//! a handoff that stops part way is done again by the next start. Without a user manager, the app
 //! starts the host itself, and the host ends with the app. While the package scripts remove
 //! the package, no host of the package starts.
 
@@ -276,9 +277,9 @@ fn register_with(
 }
 
 /// Restarts the unit of the AppImage, whose link names version now in
-/// place of previous, so that its host runs the new image. A restart ends
-/// only the host, so runs keep running. When the restart fails, the
-/// service goes back to previous.
+/// place of previous, so that its host runs the new image, and then makes
+/// version active. A restart ends only the host, so runs keep running. When
+/// the restart fails, the link goes back to previous.
 fn hand_over(
     desktop: &Path,
     manager: &dyn Manager,
@@ -286,13 +287,13 @@ fn hand_over(
     version: &str,
 ) -> Result<(), String> {
     if let Err(err) = manager.systemctl(&["restart", APPIMAGE_UNIT]) {
-        let _ = set_active_version(&settings_file(desktop), Some(previous));
         let _ = link(desktop, previous);
         let _ = manager.systemctl(&["restart", APPIMAGE_UNIT]);
         return Err(err);
     }
-    remove_other_copies(&desktop.join(VERSIONS), version)
-        .map_err(|err| format!("Cannot remove the previous Dagu Desktop: {err}"))
+    set_active_version(&settings_file(desktop), Some(version))
+        .and_then(|()| remove_other_copies(&desktop.join(VERSIONS), version))
+        .map_err(|err| format!("Cannot finish the update of Dagu Desktop: {err}"))
 }
 
 /// Removes the copies in versions other than the copy of version. Runs
@@ -307,11 +308,11 @@ fn remove_other_copies(versions: &Path, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Makes image, of version, the active version: it copies image to
-/// `versions/<version>` unless that copy exists, and points the link in the
-/// Desktop folder desktop at the copy. While the AppImage owns the service,
-/// it returns the version that the service ran before, when that differs
-/// and its copy exists, for the service to restart on the new image.
+/// Points the link in the Desktop folder desktop at image, of version,
+/// copied to `versions/<version>` unless that copy exists. While the
+/// AppImage owns the service and another version whose copy exists is
+/// active, it returns that version, which stays active until the service
+/// restarts on the new image; otherwise version becomes active.
 fn install_image(
     image: &Path,
     desktop: &Path,
@@ -324,7 +325,9 @@ fn install_image(
     let previous = active
         .filter(|previous| previous != version && versions.join(previous).join(IMAGE).is_file());
     copy_image(image, &versions, version)?;
-    set_active_version(&path, Some(version))?;
+    if previous.is_none() {
+        set_active_version(&path, Some(version))?;
+    }
     link(desktop, version)?;
     Ok(previous)
 }
