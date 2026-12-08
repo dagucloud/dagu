@@ -19,10 +19,12 @@ func WithMasking(ctx context.Context, mask func(string) string) context.Context 
 	return WithLogger(ctx, masked(FromContext(ctx), mask))
 }
 
+// masked returns l masking with mask. A logger built by NewLogger masks in
+// its handler, so debug records keep the caller's source location.
 func masked(l Logger, mask func(string) string) Logger {
 	app, ok := l.(*appLogger)
 	if !ok {
-		return l
+		return &maskingLogger{logger: l, mask: mask}
 	}
 	return &appLogger{
 		logger:         slog.New(&maskingHandler{handler: app.logger.Handler(), mask: mask}),
@@ -51,7 +53,7 @@ func (h *maskingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h *maskingHandler) Handle(ctx context.Context, record slog.Record) error {
 	out := slog.NewRecord(record.Time, record.Level, h.mask(record.Message), record.PC)
 	record.Attrs(func(attr slog.Attr) bool {
-		out.AddAttrs(h.maskAttr(attr))
+		out.AddAttrs(maskAttr(attr, h.mask))
 		return true
 	})
 	return h.handler.Handle(ctx, out)
@@ -59,11 +61,7 @@ func (h *maskingHandler) Handle(ctx context.Context, record slog.Record) error {
 
 // WithAttrs implements slog.Handler.
 func (h *maskingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	out := make([]slog.Attr, len(attrs))
-	for i, attr := range attrs {
-		out[i] = h.maskAttr(attr)
-	}
-	return &maskingHandler{handler: h.handler.WithAttrs(out), mask: h.mask}
+	return &maskingHandler{handler: h.handler.WithAttrs(maskAttrs(attrs, h.mask)), mask: h.mask}
 }
 
 // WithGroup implements slog.Handler.
@@ -71,24 +69,76 @@ func (h *maskingHandler) WithGroup(name string) slog.Handler {
 	return &maskingHandler{handler: h.handler.WithGroup(name), mask: h.mask}
 }
 
+// maskingLogger masks what it passes to a logger that NewLogger did not
+// build, such as one that adapts a caller's slog.Logger.
+type maskingLogger struct {
+	logger Logger
+	mask   func(string) string
+}
+
+var _ Logger = (*maskingLogger)(nil)
+
+func (l *maskingLogger) Debug(msg string, tags ...slog.Attr) {
+	l.logger.Debug(l.mask(msg), maskAttrs(tags, l.mask)...)
+}
+
+func (l *maskingLogger) Info(msg string, tags ...slog.Attr) {
+	l.logger.Info(l.mask(msg), maskAttrs(tags, l.mask)...)
+}
+
+func (l *maskingLogger) Warn(msg string, tags ...slog.Attr) {
+	l.logger.Warn(l.mask(msg), maskAttrs(tags, l.mask)...)
+}
+
+func (l *maskingLogger) Error(msg string, tags ...slog.Attr) {
+	l.logger.Error(l.mask(msg), maskAttrs(tags, l.mask)...)
+}
+
+func (l *maskingLogger) Fatal(msg string, tags ...slog.Attr) {
+	l.logger.Fatal(l.mask(msg), maskAttrs(tags, l.mask)...)
+}
+
+func (l *maskingLogger) Debugf(format string, v ...any) { l.Debug(fmt.Sprintf(format, v...)) }
+
+func (l *maskingLogger) Infof(format string, v ...any) { l.Info(fmt.Sprintf(format, v...)) }
+
+func (l *maskingLogger) Warnf(format string, v ...any) { l.Warn(fmt.Sprintf(format, v...)) }
+
+func (l *maskingLogger) Errorf(format string, v ...any) { l.Error(fmt.Sprintf(format, v...)) }
+
+func (l *maskingLogger) Fatalf(format string, v ...any) { l.Fatal(fmt.Sprintf(format, v...)) }
+
+func (l *maskingLogger) With(attrs ...slog.Attr) Logger {
+	return &maskingLogger{logger: l.logger.With(maskAttrs(attrs, l.mask)...), mask: l.mask}
+}
+
+func (l *maskingLogger) WithGroup(name string) Logger {
+	return &maskingLogger{logger: l.logger.WithGroup(name), mask: l.mask}
+}
+
+func (l *maskingLogger) Write(msg string) { l.logger.Write(l.mask(msg)) }
+
+func maskAttrs(attrs []slog.Attr, mask func(string) string) []slog.Attr {
+	out := make([]slog.Attr, len(attrs))
+	for i, attr := range attrs {
+		out[i] = maskAttr(attr, mask)
+	}
+	return out
+}
+
 // maskAttr masks the text of attr. A value of another kind, such as an
 // error, is replaced by its masked text only when masking changes it, so
 // other values keep the form the handler gives them.
-func (h *maskingHandler) maskAttr(attr slog.Attr) slog.Attr {
+func maskAttr(attr slog.Attr, mask func(string) string) slog.Attr {
 	value := attr.Value.Resolve()
 	switch value.Kind() {
 	case slog.KindString:
-		return slog.String(attr.Key, h.mask(value.String()))
+		return slog.String(attr.Key, mask(value.String()))
 	case slog.KindGroup:
-		group := value.Group()
-		out := make([]slog.Attr, len(group))
-		for i, member := range group {
-			out[i] = h.maskAttr(member)
-		}
-		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(out...)}
+		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(maskAttrs(value.Group(), mask)...)}
 	case slog.KindAny:
 		text := fmt.Sprint(value.Any())
-		if maskedText := h.mask(text); maskedText != text {
+		if maskedText := mask(text); maskedText != text {
 			return slog.String(attr.Key, maskedText)
 		}
 	case slog.KindBool, slog.KindDuration, slog.KindFloat64, slog.KindInt64,
