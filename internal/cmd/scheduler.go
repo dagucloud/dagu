@@ -148,9 +148,13 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	server := ctx.serverStores
+	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
+	// Only migration records files that run in place.
+	if p.MigratedFrom != "" {
+		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
+	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers,
-		filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...))
+		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
 		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
