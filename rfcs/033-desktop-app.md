@@ -591,7 +591,9 @@ instruction.
   active version's copy, host and `dagu` together. Only the handoff changes
   it, so a restart before the handoff starts the previous Dagu.
 - **macOS:** the app copies the new service bundle and hands over
-  (unregister the old agent, register the new one). The app bundle itself
+  (unregister the old agent, register the new one), then removes the old
+  copy; when the new one fails to register, the old one is registered
+  again. The app bundle itself
   is replaced by an atomic exchange; where that is unavailable or the
   folder is not writable, the tray offers the DMG instead.
 - **Windows:** host and `dagu.exe` run from
@@ -605,8 +607,9 @@ instruction.
   stops part way is finished by the next one.
 - **AppImage:** each version's image lives in its own folder, and a stable
   link names the active one; the unit and launcher entries run the link.
-  The handoff switches the link, so a new image that cannot run leaves the
-  previous one in use.
+  The handoff switches the link and restarts the unit, which ends only the
+  host, then removes the old copy; when the restart fails, the link goes
+  back to the previous image.
 - **Packages:** the package manager replaces the files, and the package
   scripts restart the unit in each running user manager.
 - **State compatibility:** the live handoff, with old runs still writing,
