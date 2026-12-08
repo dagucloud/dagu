@@ -247,6 +247,11 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 	record.RequestBytes = int64(len(body))
+	if route.Name == routeResponses {
+		if failure := checkBackground(body); failure != nil {
+			return "", failure
+		}
+	}
 	if req.Method == http.MethodPost && req.Connection.Model != nil {
 		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
 			return "", failure

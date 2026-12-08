@@ -64,17 +64,17 @@ Implemented so far:
   consumer, so admission and the editor check its protocol, and the DAG
   uses the consumer `model`. An attempt whose provider is a reference
   declares nothing; its connection is found when the reference resolves.
-  In a local run and on a worker, an attempt of `claude` runs through
-  the relay of its attempt, as the `claude` adapter of
+  In a local run and on a worker, an attempt of `claude` or `codex` runs
+  through the relay of its attempt, as its adapter in
   [Adapters](#adapters) states, and a failure names the connection and
-  the reason of Spec 094. A step
-  that uses a connection on `codex`, `opencode`, or `pi`, whose adapters
-  are not implemented yet, fails before any CLI starts, naming the step
-  and the connection, and so does a step in a run without a gateway; the
-  step uses no other credential. A DAG with an attempt of `claude` on a
-  connection uses the consumer `model.claude`, so such a run goes only to
-  a worker that runs the `claude` adapter. A custom harness passes
-  `connection` as a flag.
+  the reason of Spec 094. A step that uses a connection on `opencode` or
+  `pi`, whose adapters are not implemented yet, fails before any CLI
+  starts, naming the step and the connection, and so does a step in a
+  run without a gateway; the step uses no other credential. A DAG with
+  an attempt of `claude` or `codex` on a connection uses the consumer
+  `model.claude` or `model.codex`, so such a run goes only to a worker
+  that runs that adapter. A custom harness passes `connection` as a
+  flag.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -88,10 +88,10 @@ Implemented so far:
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the runtime of the step keys of `agent.run`
-(Spec 091 checks them and refuses the step), the adapters of `codex`,
-`opencode`, and `pi`, the items 4 to 6 of the
+(Spec 091 checks them and refuses the step), the adapters of `opencode`
+and `pi`, the items 4 to 6 of the
 adapter [Contract](#contract), the rest of [Policy](#policy), the
-gateway of Spec 094 beyond `chat.completion` and `claude`,
+gateway of Spec 094 beyond `chat.completion`, `claude`, and `codex`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
@@ -527,9 +527,9 @@ flowchart TD
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
   have `connection`, since its meaning depends on the provider. When it
-  would inherit `llm.connection`, the policy, protocol, and
-  `option_conflict` checks run after the reference resolves, before the
-  CLI starts.
+  would inherit `llm.connection`, the policy, protocol, model, effort,
+  and `option_conflict` checks run after the reference resolves, before
+  the CLI starts.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
   server, such as `attach` or `managed: true` for `opencode`. Such a step
@@ -604,7 +604,7 @@ conformance test confirms them.
 | CLI | Gateway | Removed | Model | Effort |
 | --- | --- | --- | --- | --- |
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
-| `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key` | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_API_KEY`. A new `CODEX_HOME` | `-m` | `model_reasoning_effort`: the levels the model lists |
+| `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, with the relay `baseURL` and the secret as `{env:<variable>}` | `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, the project config. A new data directory | `-m dagu/<model>` | `--variant` |
 | `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, its `api`, and the secret as `$<variable>` | Project-local files, with `--no-approve`. A new `PI_CODING_AGENT_DIR` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh` |
 

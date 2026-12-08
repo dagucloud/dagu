@@ -42,7 +42,17 @@ const (
 	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
 	// model connection, which its adapter points at the gateway.
 	ConnectionConsumerModelClaude = "model.claude"
+	// ConnectionConsumerModelCodex is an attempt of the codex CLI on a
+	// model connection, which its adapter points at the gateway.
+	ConnectionConsumerModelCodex = "model.codex"
 )
+
+// modelAdapterConsumers maps each CLI whose adapter this build runs to its
+// worker consumer.
+var modelAdapterConsumers = map[string]string{
+	connection.ConsumerClaude: ConnectionConsumerModelClaude,
+	connection.ConsumerCodex:  ConnectionConsumerModelCodex,
+}
 
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
@@ -54,11 +64,12 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
-// claude adapter, so it runs ConnectionConsumerModelClaude.
+// claude and codex adapters, so it runs ConnectionConsumerModelClaude and
+// ConnectionConsumerModelCodex.
 func SupportedConnectionConsumers() []string {
 	return []string{
 		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
-		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerSecret,
+		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex, ConnectionConsumerSecret,
 	}
 }
 
@@ -136,8 +147,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				add(ConnectionConsumerModel)
 			}
 			for _, use := range harnessUses {
-				if use.Provider == connection.ConsumerClaude {
-					add(ConnectionConsumerModelClaude)
+				if consumer, ok := modelAdapterConsumers[use.Provider]; ok {
+					add(consumer)
 				}
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
@@ -486,13 +497,8 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 			add(prefix+"model", missingConnectionModel(use.Name))
 		}
 		if raw, ok := attempt["effort"]; ok {
-			effort, _ := raw.(string)
-			levels, limited := cliEffortLevels[use.Provider]
-			switch {
-			case !slices.Contains(effortLevels, effort):
-				add(prefix+"effort", fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", ")))
-			case limited && !slices.Contains(levels, effort):
-				add(prefix+"effort", effortUnsupported(use.Provider, levels))
+			if err := harnessEffortError(use.Provider, raw); err != nil {
+				add(prefix+"effort", err)
 			}
 		}
 		for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
@@ -504,6 +510,34 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 	}
 	return errs
+}
+
+// HarnessAttemptError returns the error of the model or the effort of
+// attempt, which uses the model connection of use, or nil (Spec 093
+// "Keys"). The load checks them when the attempt's provider is a literal;
+// set-up checks them once a provider that is a reference resolves.
+func HarnessAttemptError(use ir.HarnessModelConnection, attempt map[string]any) error {
+	if use.Model == "" {
+		return missingConnectionModel(use.Name)
+	}
+	if raw, ok := attempt["effort"]; ok {
+		return harnessEffortError(use.Provider, raw)
+	}
+	return nil
+}
+
+// harnessEffortError returns the error of the effort raw of an attempt of
+// provider on a model connection, or nil.
+func harnessEffortError(provider string, raw any) error {
+	effort, _ := raw.(string)
+	levels, limited := cliEffortLevels[provider]
+	switch {
+	case !slices.Contains(effortLevels, effort):
+		return fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", "))
+	case limited && !slices.Contains(levels, effort):
+		return effortUnsupported(provider, levels)
+	}
+	return nil
 }
 
 // harnessAttemptField returns the prefix of the keys of the attempt at

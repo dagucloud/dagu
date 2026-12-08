@@ -10,8 +10,9 @@ Implemented so far:
 - [Local Mode](#local-mode) for `chat.completion`. The process of a local
   run is the gateway, and a chat step sends its requests to it in the
   process, with no relay. The gateway serves the
-  [Allowed Requests](#allowed-requests) of `anthropic-messages` and
-  `openai-chat`, applies [Answers](#answers), the
+  [Allowed Requests](#allowed-requests) of `anthropic-messages`,
+  `openai-chat`, and `openai-responses`, with the `background` rule of
+  `POST /responses`, applies [Answers](#answers), the
   [Failure Reasons](#failure-reasons) with their kinds, the defaults of
   [Configuration](#configuration) as fixed limits: the stream limits
   count every run of the process together, and each run, a child DAG run
@@ -22,7 +23,7 @@ Implemented so far:
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
 - [The RPC](#the-rpc) for `chat.completion` and for an attempt of
-  `claude` in a `harness.run` step on a worker. A step on a
+  `claude` or `codex` in a `harness.run` step on a worker. A step on a
   worker sends each model request over its own `RelayModelRequest` stream
   to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
@@ -38,8 +39,8 @@ Implemented so far:
   the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
-- [The Relay](#the-relay) for an attempt of `claude` in a `harness.run`
-  step: the relay of the attempt, its secret, its checks and refusals,
+- [The Relay](#the-relay) for an attempt of `claude` or `codex` in a
+  `harness.run` step: the relay of the attempt, its secret, its checks and refusals,
   and its end with the attempt, in front of the gateway of the local
   mode in a local run, and of the RPC on a worker.
 - [Version Check](#version-check): a worker reports the consumer `model`,
@@ -48,11 +49,11 @@ Implemented so far:
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  worker reports `model.claude` too, so a DAG with an attempt of `claude`
-  on a model connection goes only to a worker of this release. A
-  `harness.run` step of another CLI that uses a model connection goes to
-  a worker that reports `model`, and fails at set-up there as in a local
-  run.
+  worker reports `model.claude` and `model.codex` too, so a DAG with an
+  attempt of `claude` or `codex` on a model connection goes only to a
+  worker that runs that adapter. A `harness.run` step of another CLI that
+  uses a model connection goes to a worker that reports `model`, and
+  fails at set-up there as in a local run.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
@@ -62,10 +63,9 @@ Implemented so far:
   connection, which the DAG does not declare, and the check 7 takes any
   protocol that the connection serves.
 
-Not implemented yet: the operations of `openai-responses`, the relay for
-a CLI other than `claude`, the `ai.relay` keys of
-[Configuration](#configuration), worker pools in the identity checks, and
-the gateway's use by `agent.run`. The points that are not
+Not implemented yet: the relay for `opencode` and `pi`, the `ai.relay`
+keys of [Configuration](#configuration), worker pools in the identity
+checks, and the gateway's use by `agent.run`. The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
@@ -281,9 +281,10 @@ adapter gives the CLI the relay address as its base URL.
   its own reason, a body that is not a JSON object, whose top-level object
   repeats a key, or that has a key equal to a key the rule reads only when
   letter case is ignored.
-- A `POST /responses` body with a top-level `background` of `true` gets
-  `request_not_allowed`. The provider would keep running and billing the
-  response after its stream ends.
+- A `POST /responses` body with a top-level `background` other than
+  `false` or `null` gets `request_not_allowed`. The provider would keep
+  running and billing the response after its stream ends, and a provider
+  may read a value that is not a boolean as `true`.
 - With a non-empty `allowed_models`, a `POST` body whose top-level `model`
   is not a string in the list, or that has a top-level `models` or
   `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list

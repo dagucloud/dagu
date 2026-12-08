@@ -272,7 +272,7 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 // setting-sources loads can set each of them.
 var harnessConflictOptions = map[string][]string{
 	"claude":   {"settings", "setting-sources"},
-	"codex":    {"config", "profile", "oss", "local-provider"},
+	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env"},
 	"opencode": {"attach", "managed"},
 	"pi":       {"api-key"},
 }
