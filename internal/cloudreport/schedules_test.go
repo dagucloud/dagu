@@ -180,7 +180,7 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		console := newFakeConsole(t)
 		r := newReporter(console.credentials, nil, fixedLevel(level))
 		if events {
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), nil)
 		}
 		r.scheduler = scheduler
 		clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
@@ -243,7 +243,7 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	t.Cleanup(func() { _ = holder.Unlock() })
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	r.scheduler = Scheduler{State: fakeSchedulerState{state: &schedulerstate.State{}}}
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()

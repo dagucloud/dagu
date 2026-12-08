@@ -183,7 +183,9 @@ type readSteps struct {
 // stepReader reads the steps of the runs in progress, reusing a read for
 // activeStepsEvery.
 type stepReader struct {
-	runs RunFinder
+	// runs returns what reads the runs of the project with the given ID, ""
+	// while projects are off, or nil when none does.
+	runs func(projectID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.
 	read map[activeRun]readSteps
@@ -199,12 +201,13 @@ func (s *stepReader) entries(ctx context.Context, runs []activeRun, now time.Tim
 	budget := maxActiveStepsBytes
 	for i, run := range runs {
 		entries[i] = activeEntry{activeRun: run}
-		if s.runs == nil {
+		finder := s.runs(run.Project.ID)
+		if finder == nil {
 			continue
 		}
 		read, ok := s.read[run]
 		if !ok || now.Sub(read.at) >= activeStepsEvery {
-			read = s.readRun(ctx, run, now)
+			read = s.readRun(ctx, finder, run, now)
 		}
 		listed[run] = read
 		if read.size > budget || (len(read.steps.Steps) == 0 && len(read.steps.Handlers) == 0) {
@@ -219,9 +222,9 @@ func (s *stepReader) entries(ctx context.Context, runs []activeRun, now time.Tim
 
 // readRun reads the steps of run's attempt at now: none when its latest
 // attempt is another or cannot be read.
-func (s *stepReader) readRun(ctx context.Context, run activeRun, now time.Time) readSteps {
+func (s *stepReader) readRun(ctx context.Context, finder RunFinder, run activeRun, now time.Time) readSteps {
 	read := readSteps{at: now}
-	attempt, err := s.runs.FindAttempt(ctx, ir.NewDAGRunRef(run.Workflow, run.DAGRunID))
+	attempt, err := finder.FindAttempt(ctx, ir.NewDAGRunRef(run.Workflow, run.DAGRunID))
 	if err != nil {
 		logger.Debug(ctx, "Failed to find a run in progress for its steps in the server report", tag.DAG(run.Workflow), tag.RunID(run.DAGRunID), tag.Error(err))
 		return read

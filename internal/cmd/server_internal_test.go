@@ -136,7 +136,7 @@ func TestStartCloudReport(t *testing.T) {
 	for _, level := range []config.ReportLevel{"", config.ReportOff, config.ReportHealth, config.ReportRuns} {
 		t.Run("level "+string(level), func(t *testing.T) {
 			ctx := newContext(level)
-			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config), cloudreport.Audit{})
+			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config), cloudreport.Audit{}, nil)
 			require.NotNil(t, reporter)
 			reporter.Stop()
 		})
@@ -148,7 +148,7 @@ func TestStartCloudReport(t *testing.T) {
 		monitoring := newCloudReportMonitoring(ctx)
 		require.Nil(t, monitoring)
 		require.Nil(t, newCloudAccess(ctx))
-		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil, cloudreport.Audit{}))
+		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil, cloudreport.Audit{}, nil))
 	})
 }
 

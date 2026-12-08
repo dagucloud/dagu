@@ -492,7 +492,7 @@ func TestReportRunsBacklog(t *testing.T) {
 	console := newFakeConsole(t)
 	// Reports of a few runs show the cap without a backlog of thousands.
 	const perReport = 5
-	feed := newEventFeed(dir.events())
+	feed := newEventFeed(dir.events(), nil)
 	feed.maxRuns = perReport
 	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
 	ids := dir.emitSucceeded(2*perReport + 1)
@@ -518,7 +518,7 @@ func TestReportRunsBacklogInProgress(t *testing.T) {
 	dir := newEventDir(t)
 	console := newFakeConsole(t)
 	const perReport = 5
-	feed := newEventFeed(dir.events())
+	feed := newEventFeed(dir.events(), nil)
 	feed.maxRuns = perReport
 	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
 	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "short", ir.Running))
@@ -652,7 +652,7 @@ func TestReportRunsInProgressCarryTheirSteps(t *testing.T) {
 	events := dir.events()
 	events.Runs = runs
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -759,7 +759,7 @@ func TestReportRunsWarnOfARunKey(t *testing.T) {
 		events := dir.events()
 		events.RunKeySet = runKey
 		r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-		r.events = newEventFeed(events)
+		r.events = newEventFeed(events, nil)
 		clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 		clock.wait()
 		return clock, console, logs
@@ -797,7 +797,7 @@ func TestReportRunsUnreadable(t *testing.T) {
 	events := dir.events()
 	events.Reader = failingReader{}
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, nil)
 	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -906,7 +906,7 @@ func TestReportActiveRebuildInBackground(t *testing.T) {
 	release := dir.statuses.hold()
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	rebuilt := make(chan struct{}, 1)
 	clock := startReporterSpawning(t.Context(), t, r, noJitter, testClockStart, func(fn func()) {
 		go func() {
@@ -947,7 +947,7 @@ func TestReportActiveRebuildRetries(t *testing.T) {
 		logger.WithQuiet(),
 	))
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -971,7 +971,7 @@ func TestReportRunsPaused(t *testing.T) {
 	console := newFakeConsole(t, consoleResponse{status: http.StatusOK, body: `{"runs_paused_until": "2026-10-11T00:00:00Z"}`})
 	m := fixedLevel(config.ReportRuns)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 	nextReport(t, clock, console)
@@ -1131,7 +1131,7 @@ func newEventReporterAt(
 	level config.ReportLevel,
 ) (*Reporter, *fakeClock) {
 	t.Helper()
-	return startFeedReporter(t, credentials, newEventFeed(dir.events()), start, level)
+	return startFeedReporter(t, credentials, newEventFeed(dir.events(), nil), start, level)
 }
 
 // startFeedReporter starts a reporter of feed at level, and returns it and its
