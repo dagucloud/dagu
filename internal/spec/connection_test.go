@@ -778,6 +778,8 @@ steps:
 				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
 			case "codex":
 				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
+			case "opencode":
+				consumers = append(consumers, spec.ConnectionConsumerModelOpenCode)
 			}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},

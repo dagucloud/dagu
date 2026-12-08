@@ -143,7 +143,10 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEn
 	services := dagu.StartWithEnv(env,
 		"start-all",
 		"--host=127.0.0.1",
-		fmt.Sprintf("--port=%d", harness.FreePort(t)),
+		// The test uses no HTTP endpoint. Port 0 lets the system choose
+		// one, which a port from FreePort cannot share with the
+		// coordinator's.
+		"--port=0",
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",

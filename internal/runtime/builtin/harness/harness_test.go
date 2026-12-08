@@ -2277,9 +2277,10 @@ func TestModelConnectionRefused(t *testing.T) {
 		}}, wantErr: noGateway},
 		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
 		{name: "Codex", config: map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{name: "OpenCode", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{
-			name: "NoAdapter", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"},
-			wantErr: `step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`,
+			name: "NoAdapter", config: map[string]any{"provider": "pi", "connection": "anthropic-main", "model": "m"},
+			wantErr: `step "review": connection "anthropic-main": pi: this version of Dagu has no adapter for the CLI yet`,
 		},
 		{
 			// The provider was ${CLI} at load, where attach was a flag of an

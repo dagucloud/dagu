@@ -41,6 +41,11 @@ const (
 	// loads. Only "user", the empty config directory, is passed, so no
 	// project or local settings file sets a variable or a credential.
 	claudeSettingSourcesFlag = "setting-sources"
+	// relayKeyEnv holds the relay secret for a CLI whose config names the
+	// variable of its key, so the secret never appears in the CLI's
+	// arguments or config. An untrusted step gets no variable that starts
+	// with DAGU_.
+	relayKeyEnv = "MODEL_RELAY_API_KEY"
 )
 
 // cliAdapter is the part of an adapter that differs from one CLI to
@@ -57,6 +62,10 @@ type cliAdapter struct {
 	// and secret as its only credential, and configDir as its config
 	// directory.
 	environ func(env []string, baseURL, secret, configDir string) []string
+	// config, when set, returns the variables that hold the CLI's config
+	// for the relay at baseURL, which serves protocol, and flags, the
+	// attempt's options. The CLI's environment gets them after environ.
+	config func(protocol connection.Protocol, baseURL string, flags map[string]any) []string
 }
 
 // cliAdapters are the adapters of this version, by CLI.
@@ -64,6 +73,9 @@ var cliAdapters = map[string]cliAdapter{
 	connection.ConsumerClaude: {configDirPrefix: "dagu-claude-", options: useClaudeConnection, environ: claudeEnvironment},
 	connection.ConsumerCodex: {
 		configDirPrefix: "dagu-codex-", options: useCodexConnection, relayFlags: codexRelayFlags, environ: codexEnvironment,
+	},
+	connection.ConsumerOpenCode: {
+		configDirPrefix: "dagu-opencode-", options: useOpenCodeConnection, environ: openCodeEnvironment, config: openCodeConfig,
 	},
 }
 
@@ -142,6 +154,9 @@ type modelConnection struct {
 	adapter   cliAdapter
 	relay     *aigateway.Relay
 	configDir string
+	// config holds the variables of the CLI's config, from the adapter's
+	// config.
+	config    []string
 	removeDir func() error
 	// stepLog takes the lines of the relay, the gateway, and the CLI's
 	// stderr, which arrive from several goroutines.
@@ -177,8 +192,12 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
+	var config []string
+	if adapter.config != nil {
+		config = adapter.config(protocol, relay.URL(), cfg.flags)
+	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, configDir: configDir, removeDir: removeDir, stepLog: stepLog,
+		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, removeDir: removeDir, stepLog: stepLog,
 	}, nil
 }
 
@@ -194,9 +213,9 @@ func (c *modelConnection) flags(flags map[string]any) map[string]any {
 }
 
 // environ returns env with the relay as the CLI's only route and
-// credential, and the attempt's config directory.
+// credential, and the attempt's config directory and config.
 func (c *modelConnection) environ(env []string) []string {
-	return c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir)
+	return append(c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
 }
 
 // claudeEnvironment returns env with the relay as the only route and
