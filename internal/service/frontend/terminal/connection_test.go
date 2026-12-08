@@ -9,11 +9,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -155,6 +157,23 @@ func TestConnection_ForceKillDoesNotBypassCleanup(t *testing.T) {
 
 	assert.Equal(t, 2, fake.closeNowCalls)
 	assert.True(t, conn.isClosing())
+}
+
+func TestConnection_RunClosesWebSocketWhenShellFailsToStart(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeWebSocketConn{}
+	conn := &Connection{
+		Conn:  fake,
+		Shell: filepath.Join(t.TempDir(), "missing-shell"),
+		User:  &auth.User{},
+	}
+
+	require.Error(t, conn.Run(context.Background(), nil))
+
+	assert.Equal(t, 1, fake.closeCalls)
+	assert.Equal(t, websocket.StatusInternalError, fake.closeStatus)
+	assert.Equal(t, "failed to start shell", fake.closeReason)
 }
 
 func waitForContextDone(t *testing.T, ctx context.Context) {
