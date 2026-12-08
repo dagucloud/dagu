@@ -1230,6 +1230,8 @@ Rules:
   which the admin can change. When the display name has no ASCII letters or
   digits, the admin types the name. The dialog says that the name cannot
   change later.
+- When a create, a change of display name, or a delete fails, its dialog
+  shows the server's error and stays open.
 - The access editor, the base config page, and the pages for secrets,
   profiles, notification routes, and incident policies work on one project.
 - The projects page shows admins:
