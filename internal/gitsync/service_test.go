@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -37,6 +38,19 @@ func newTestService(t *testing.T, cfg *Config) (*serviceImpl, string) {
 	require.NoError(t, os.MkdirAll(dataDir, 0755))
 	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, wikiDir), "", dataDir)
 	return svc.(*serviceImpl), dagsDir
+}
+
+// An auto-sync interval too long for a duration, as a setting saved before
+// the API bounded it may hold, must not crash the server when the sync
+// starts: Start creates the ticker in the loop that Stop waits for.
+func TestService_StartWithOverlongInterval(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: math.MaxInt}}
+	impl, _ := newTestService(t, cfg)
+
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
 }
 
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {
