@@ -15,9 +15,10 @@
 //! ```
 //!
 //! The settings file names the version whose copy is registered. Replacing
-//! the app leaves that copy registered, so launchd keeps starting it until
-//! a handoff moves the service to another version, or until the copy is
-//! gone and the app registers its own.
+//! the app leaves that copy registered until the new app starts and hands
+//! the service over: it unregisters the old copy, which ends its host,
+//! registers its own copy, and removes the old one. Should its copy fail to
+//! register, the old copy is registered again.
 //!
 //! Only the process of a bundle can register the agent of that bundle, so
 //! the app runs the host of a copy with one of the commands below, and the
@@ -151,14 +152,13 @@ fn manage(command: &str) -> Result<AgentStatus, String> {
     }
 }
 
-/// Registers the service of the active version, and returns how launchd
-/// runs it. With none active, it copies the service bundle and `dagu` of
-/// this app to `versions/<version>/`, registers that copy, and makes its
-/// version active. It leaves the service of another active version as it
-/// is while that version's copy exists, and otherwise replaces it with the
-/// service of this app. It registers nothing for an app outside its
-/// bundle, as a development build runs, or once remove succeeded in this
-/// process.
+/// Registers the service of this app's version, and returns how launchd
+/// runs it. It copies the service bundle and `dagu` of this app to
+/// `versions/<version>/` and registers that copy. With another version
+/// active, it first unregisters that version's copy, which ends its host,
+/// and once its own copy registers, it removes the other copies. It
+/// registers nothing for an app outside its bundle, as a development build
+/// runs, or once remove succeeded in this process.
 pub(crate) fn register() -> Result<Registration, String> {
     let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(contents) = app_contents().filter(|_| !*removed) else {
@@ -221,42 +221,61 @@ fn app_contents() -> Option<PathBuf> {
         .then(|| contents.to_owned())
 }
 
-/// Registers the service of the active version for the app whose bundle
-/// holds contents, as register does, with version as the app's version.
+/// Registers the service for the app whose bundle holds contents, as
+/// register does, with version as the app's version.
 fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentStatus> {
     let settings = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
     let active = active_version(&settings)?;
     let other = active.as_deref().filter(|active| *active != version);
-    if let Some(other) = other {
-        let kept = versions.join(other);
-        if kept.join(SERVICE_BUNDLE).join(HOST).is_file() {
-            return run(&kept, STATUS);
-        }
-    }
+    let kept = other
+        .map(|other| versions.join(other))
+        .filter(|kept| kept.join(SERVICE_BUNDLE).join(HOST).is_file());
     let copy = make_copy(contents, &versions, version)?;
-    // launchd keeps the agent of a copy that is gone, and registering
-    // another copy changes nothing while one is registered. A copy signed
-    // like the gone one, as every release is, can unregister it.
+    // Registering another copy changes nothing while one is registered, so
+    // the old copy's agent goes first, which ends its host. launchd keeps
+    // the agent of a copy that is gone, and a copy signed like the gone one,
+    // as every release is, can unregister it.
     if other.is_some() {
-        run(&copy, UNREGISTER)?;
+        run(kept.as_deref().unwrap_or(&copy), UNREGISTER)?;
     }
     // The version becomes active before the host that registering starts
     // can write the settings file, and stops being active when its copy
     // fails to register, so that a later app registers its own.
     let activates = active.as_deref() != Some(version);
-    if activates {
-        set_active_version(&settings, Some(version))?;
+    if activates && let Err(err) = set_active_version(&settings, Some(version)) {
+        if let Some(kept) = kept.as_deref() {
+            run(kept, REGISTER)?;
+        }
+        return Err(err);
     }
     let status = run(&copy, REGISTER);
     let registered = matches!(
         status,
         Ok(AgentStatus::Enabled | AgentStatus::RequiresApproval)
     );
-    if activates && !registered {
+    if registered {
+        remove_other_copies(&versions, version)?;
+    } else if let Some(kept) = kept.as_deref() {
+        // The service stays on the old copy rather than on none.
+        set_active_version(&settings, other)?;
+        run(kept, REGISTER)?;
+    } else if activates {
         set_active_version(&settings, None)?;
     }
     status
+}
+
+/// Removes the copies in versions other than the copy of version. Runs
+/// started from a removed copy keep running.
+fn remove_other_copies(versions: &Path, version: &str) -> io::Result<()> {
+    for entry in fs::read_dir(versions)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.file_name() != version {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn remove_from(desktop: &Path) -> io::Result<()> {
@@ -431,21 +450,41 @@ mod tests {
         assert_eq!(settings_of(&desktop), expected);
     }
 
-    /// An app of a new version leaves the registered copy alone until a
-    /// handoff.
+    /// An app of a new version unregisters the old copy, registers its
+    /// own, and removes the old copy.
     #[test]
-    fn install_keeps_another_active_version() {
+    fn install_hands_the_service_to_a_new_version() {
         let dir = TestDir::new();
-        let contents = fake_app(&dir.0, AgentStatus::Enabled);
+        let old = fake_app(&dir.0.join("1.0.0"), AgentStatus::Enabled);
+        let new = fake_app(&dir.0.join("1.1.0"), AgentStatus::Enabled);
         let desktop = dir.0.join("desktop");
-        install(&contents, &desktop, "1.0.0").unwrap();
+        install(&old, &desktop, "1.0.0").unwrap();
 
-        let status = install(&contents, &desktop, "1.1.0").unwrap();
+        let status = install(&new, &desktop, "1.1.0").unwrap();
 
         assert_eq!(status, AgentStatus::Enabled);
-        assert_eq!(calls(&dir.0), format!("{REGISTER}\n{STATUS}\n"));
-        assert!(!desktop.join(VERSIONS).join("1.1.0").exists());
+        let old_calls = format!("{REGISTER}\n{UNREGISTER}\n");
+        assert_eq!(calls(&dir.0.join("1.0.0")), old_calls);
+        assert_eq!(calls(&dir.0.join("1.1.0")), format!("{REGISTER}\n"));
+        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.1.0");
+        assert!(!desktop.join(VERSIONS).join("1.0.0").exists());
+    }
+
+    /// A new copy that fails to register leaves the service on the old one.
+    #[test]
+    fn install_keeps_the_old_version_when_the_new_one_fails() {
+        let dir = TestDir::new();
+        let old = fake_app(&dir.0.join("1.0.0"), AgentStatus::Enabled);
+        let failing = fake_app(&dir.0.join("1.1.0"), AgentStatus::NotFound);
+        let desktop = dir.0.join("desktop");
+        install(&old, &desktop, "1.0.0").unwrap();
+
+        install(&failing, &desktop, "1.1.0").unwrap();
+
+        let old_calls = format!("{REGISTER}\n{UNREGISTER}\n{REGISTER}\n");
+        assert_eq!(calls(&dir.0.join("1.0.0")), old_calls);
         assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
+        assert!(desktop.join(VERSIONS).join("1.0.0").exists());
     }
 
     /// A copy that fails to register stays inactive, so the app of a
