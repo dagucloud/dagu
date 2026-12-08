@@ -103,6 +103,7 @@ function MarkdownEditor({
           padding: { top: 8, bottom: 8 },
           quickSuggestions: false,
           renderValidationDecorations: 'off',
+          pasteAs: { enabled: false },
         }}
       />
     </div>
