@@ -129,6 +129,9 @@ const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
 const ProjectsPage = React.lazy(() => import('./pages/projects'));
+const MigrationReportPage = React.lazy(
+  () => import('./pages/projects/migration-report')
+);
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -1254,6 +1257,14 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={
                                               <ProjectsAdminElement>
                                                 <ProjectsPage />
+                                              </ProjectsAdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/projects/migration-report"
+                                            element={
+                                              <ProjectsAdminElement>
+                                                <MigrationReportPage />
                                               </ProjectsAdminElement>
                                             }
                                           />

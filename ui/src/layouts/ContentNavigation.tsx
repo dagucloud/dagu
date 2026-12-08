@@ -169,6 +169,15 @@ export function getBreadcrumbItems(
     return items;
   }
 
+  if (normalized === '/projects/migration-report') {
+    items.push(
+      { label: t('navigation.administration'), to: '/administration' },
+      { label: t('navigation.projects'), to: '/projects' },
+      { label: t('navigation.migrationReport'), to: normalized }
+    );
+    return items;
+  }
+
   if (segments[0] === 'connections') {
     // A connection's name is unique only in its workspace.
     const workspace = new URLSearchParams(search).get('workspace');

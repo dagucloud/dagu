@@ -91,6 +91,23 @@ describe('getBreadcrumbItems', () => {
     );
   });
 
+  it('places the migration report under the projects page', () => {
+    expect(
+      getBreadcrumbItems(
+        '/projects/migration-report',
+        undefined,
+        '',
+        false,
+        true
+      )
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Projects', to: '/projects' },
+      { label: 'Migration report', to: '/projects/migration-report' },
+    ]);
+  });
+
   it('shows the projects page as not found while projects are off', () => {
     expect(getBreadcrumbItems('/projects')).toEqual([
       { label: 'Home', to: '/home' },

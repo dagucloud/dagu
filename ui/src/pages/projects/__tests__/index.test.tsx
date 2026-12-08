@@ -37,9 +37,16 @@ function project(
   };
 }
 
-function answer(list: { data?: unknown; error?: unknown }) {
-  useQueryMock.mockReturnValue({ ...list, mutate: vi.fn() });
+type Answer = { data?: unknown; error?: unknown };
+
+function answer(list: Answer, report: Answer) {
+  useQueryMock.mockImplementation((path: string) => ({
+    ...(path === '/projects' ? list : report),
+    mutate: vi.fn(),
+  }));
 }
+
+const NOT_FOUND = { code: 'not_found', message: 'no report' };
 
 function renderPage() {
   const context: ProjectContextValue = {
@@ -70,14 +77,17 @@ describe('ProjectsPage', () => {
   });
 
   it('lists every project and says what a missing one means', () => {
-    answer({
-      data: {
-        projects: [
-          project('default', 'Default'),
-          project('ops', 'Operations', ProjectState.missing),
-        ],
+    answer(
+      {
+        data: {
+          projects: [
+            project('default', 'Default'),
+            project('ops', 'Operations', ProjectState.missing),
+          ],
+        },
       },
-    });
+      { error: NOT_FOUND }
+    );
     renderPage();
 
     const row = screen.getByText('Operations').closest('tr');
@@ -86,10 +96,46 @@ describe('ProjectsPage', () => {
     expect(cells.getByText('ops')).toBeVisible();
     expect(cells.getByText('Missing')).toBeVisible();
     expect(cells.getByText(/Its DAG directory is gone/)).toBeVisible();
+    // An install with no report shows no notice of one.
+    expect(screen.queryByText('Migration report')).toBeNull();
+  });
+
+  it('points to the migration report with what needs attention', () => {
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      {
+        data: {
+          projects: [],
+          moves: [],
+          attention: [
+            {
+              kind: 'cancelled-run',
+              title: 'Runs that migration cancelled',
+              action: 'Retry each run.',
+              items: ['etl/run-1'],
+            },
+          ],
+        },
+      }
+    );
+    renderPage();
+
+    expect(
+      screen.getByText(
+        'Workspaces made into projects: 0. Groups that need your attention: 1.'
+      )
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open report' })).toHaveAttribute(
+      'href',
+      '/projects/migration-report'
+    );
   });
 
   it('offers no delete of the default project', async () => {
-    answer({ data: { projects: [project('default', 'Default')] } });
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      { error: NOT_FOUND }
+    );
     renderPage();
 
     const user = userEvent.setup();
@@ -104,7 +150,10 @@ describe('ProjectsPage', () => {
   });
 
   it('reports a list that fails to load', () => {
-    answer({ error: { code: 'forbidden', message: 'admin role required' } });
+    answer(
+      { error: { code: 'forbidden', message: 'admin role required' } },
+      { error: NOT_FOUND }
+    );
     renderPage();
 
     expect(screen.getByRole('alert')).toHaveTextContent('admin role required');
