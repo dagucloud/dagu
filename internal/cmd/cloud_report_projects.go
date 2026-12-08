@@ -20,9 +20,9 @@ import (
 )
 
 // cloudReportProjects lists the projects for reports to Dagu Console while
-// projects are on: every registered project not marked deleting, with the
-// stores of each one whose stores are open. It returns nil while projects
-// are off.
+// projects are on: every registered project, with the stores of each one
+// whose stores are open and that is not marked deleting. It returns nil
+// while projects are off.
 func cloudReportProjects(ctx *Context, cache *persisfile.ProjectStoreCache) func() ([]cloudreport.Project, bool) {
 	if cache == nil {
 		return nil
@@ -60,11 +60,10 @@ func (p *reportedProjects) list() ([]cloudreport.Project, bool) {
 	listed := make([]cloudreport.Project, 0, len(projects))
 	readers := make(map[string]eventstore.DAGRunReader, len(projects))
 	for _, proj := range projects {
-		if proj.Deleting {
-			continue
-		}
 		entry := cloudreport.Project{ID: proj.ID, Name: proj.Name, DisplayName: proj.DisplayName}
-		if stores, ok := p.cache.Get(proj.ID); ok {
+		// A project marked deleting stays listed without its stores, so a
+		// refused delete resumes where its reports stood.
+		if stores, ok := p.cache.Get(proj.ID); ok && !proj.Deleting {
 			runs := projectRuns{stores: stores}
 			entry.Statuses, entry.Runs = runs, runs
 			if p.events {
