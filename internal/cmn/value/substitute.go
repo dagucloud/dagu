@@ -303,9 +303,10 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 			return powerShellSingleQuotedReplacer.Replace(slotText)
 		case shellDoubleQuoted:
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
-		default:
-			return "'" + powerShellSingleQuotedReplacer.Replace(entry.raw) + "'"
+		case shellUnquoted, shellHereDoc:
+			// Quoted as one word below.
 		}
+		return "'" + powerShellSingleQuotedReplacer.Replace(entry.raw) + "'"
 	}
 
 	switch info.context {
@@ -321,9 +322,10 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 			return slotText
 		}
 		return posixUnquotedHereDocReplacer.Replace(slotText)
-	default:
-		return cmdutil.ShellQuote(entry.raw)
+	case shellUnquoted:
+		// Quoted as one word below.
 	}
+	return cmdutil.ShellQuote(entry.raw)
 }
 
 func buildShellCommandArgsContext(ctx context.Context, shell []string, cmdStr string) *exec.Cmd {
