@@ -207,9 +207,9 @@ func (p *project) uptimeOf(dag string) (float64, bool) {
 	return 0, false
 }
 
-// logState logs the output of the server and of the schedulers, then the runs
-// and the samples of a DAG, so that a poll that times out shows why. The
-// output comes first: the reads fail the test when the server is gone.
+// logState logs the output of the server and of the schedulers, then the runs,
+// the samples, and the activity of a DAG, so that a poll that times out shows
+// why. The output comes first: the reads fail the test when the server is gone.
 func (p *project) logState(dag string) {
 	p.t.Helper()
 	if p.server != nil {
@@ -222,6 +222,8 @@ func (p *project) logState(dag string) {
 	p.t.Logf("runs of %s: %s", dag, body)
 	_, body = p.get("/dags/"+dag+"/run-history/samples", url.Values{"points": {"2000"}})
 	p.t.Logf("samples of %s: %s", dag, body)
+	_, body = p.get("/dag-list-activity", url.Values{"window": {"86400"}, "fileName": {dag}})
+	p.t.Logf("activity of %s: %s", dag, body)
 }
 
 // processState tells whether a process exited, and gives its output.
