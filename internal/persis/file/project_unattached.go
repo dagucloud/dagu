@@ -52,12 +52,16 @@ func RestoreProject(ctx context.Context, cfg *config.Config, registry project.Re
 // project called name, and the state that links migration made in them
 // lead to. It returns an error wrapping project.ErrNotFound when no
 // unattached state directory records a project called name, one wrapping
-// project.ErrDeleteRefused when one of them is or holds a protected path,
-// and project.ErrLifecycleBusy while another create or delete runs.
+// project.ErrDeleteRefused when one of them is or holds a protected path or
+// a registered project has the name, and project.ErrLifecycleBusy while
+// another create or delete runs.
 func DeleteUnattached(ctx context.Context, cfg *config.Config, registry project.Registry, name string) error {
 	return withLifecycleLock(ctx, cfg, func(held func() error) error {
 		dirs, err := unattachedOf(ctx, cfg, registry, name)
 		if err != nil {
+			return err
+		}
+		if err := refuseRegisteredName(ctx, registry, name); err != nil {
 			return err
 		}
 		paths, err := cfg.ProjectPaths(name)
@@ -116,6 +120,23 @@ func unattachedOf(ctx context.Context, cfg *config.Config, registry project.Regi
 		return nil, fmt.Errorf("%w: no unattached state directory records a project called %s", project.ErrNotFound, name)
 	}
 	return dirs, nil
+}
+
+// refuseRegisteredName refuses the delete while a registered project has
+// the name, as after a registry restored from a backup older than the
+// records: that project uses the state directories of the name and the
+// state their links lead to.
+func refuseRegisteredName(ctx context.Context, registry project.Registry, name string) error {
+	existing, err := registry.Get(ctx, name)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: project %s has the name and uses its state directories; delete that project to remove them",
+			project.ErrDeleteRefused, existing.Name)
+	case errors.Is(err, project.ErrNotFound):
+		return nil
+	default:
+		return err
+	}
 }
 
 // recordedIDs returns the project IDs that dirs record, each once.

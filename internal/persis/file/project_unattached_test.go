@@ -71,6 +71,16 @@ func TestDeleteUnattached(t *testing.T) {
 	require.ErrorIs(t, persisfile.DeleteUnattached(ctx, f.cfg, f.registry, "intraday"), project.ErrNotFound)
 	require.ErrorIs(t, persisfile.DeleteUnattached(ctx, f.cfg, f.registry, "weather"), project.ErrNotFound)
 
+	// A registry restored from an older backup can lose the ID that a
+	// registered project's state directory records; the project keeps it.
+	weatherDir := filepath.Join(f.cfg.Paths.DataDir, "projects", "weather")
+	require.NoError(t, os.Remove(filepath.Join(weatherDir, "project.json")))
+	require.NoError(t, projectrecord.Write(weatherDir, projectrecord.Record{ID: "a-lost-id", Name: "weather"}))
+	require.ErrorIs(t, persisfile.DeleteUnattached(ctx, f.cfg, f.registry, "weather"), project.ErrDeleteRefused)
+	assert.FileExists(t, filepath.Join(weatherDir, "project.json"))
+	require.NoError(t, os.Remove(filepath.Join(weatherDir, "project.json")))
+	require.NoError(t, projectrecord.Write(weatherDir, projectrecord.Record{ID: f.weather.ID, Name: "weather"}))
+
 	f.cfg.Paths.Explicit.LogDir = false
 	defaults, err := f.cfg.ProjectPaths(project.DefaultName)
 	require.NoError(t, err)
