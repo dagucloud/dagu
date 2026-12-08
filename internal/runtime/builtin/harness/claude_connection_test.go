@@ -58,6 +58,7 @@ var testCLIs = map[string]testCLI{
 	// opencode keeps its config and its login below XDG_CONFIG_HOME and
 	// XDG_DATA_HOME, which name the same folder of the attempt.
 	"opencode": {protocol: connection.ProtocolOpenAIChat, auth: connection.AuthBearer, configEnv: "XDG_DATA_HOME"},
+	"pi":       {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "PI_CODING_AGENT_DIR"},
 }
 
 // cliRun is a harness.run step of a fake CLI on the model connection
@@ -184,6 +185,7 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 			"OPENCODE_API_KEY="+environmentKey, `OPENCODE_AUTH_CONTENT={"anthropic":{"type":"api","key":"`+environmentKey+`"}}`,
 			"OPENCODE_CONFIG_DIR=/home/user/.opencode", "Opencode_Config_Content={}", `OPENCODE_PERMISSION={"bash":"deny"}`,
 			"XDG_CONFIG_HOME=/home/user/.config", "XDG_DATA_HOME=/home/user/.local/share",
+			"PI_CODING_AGENT_DIR=/home/user/.pi/agent", "Pi_Package_Dir=/opt/pi", "PI_OFFLINE=1",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),

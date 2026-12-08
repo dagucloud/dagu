@@ -780,6 +780,8 @@ steps:
 				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
 			case "opencode":
 				consumers = append(consumers, spec.ConnectionConsumerModelOpenCode)
+			case "pi":
+				consumers = append(consumers, spec.ConnectionConsumerModelPi)
 			}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
@@ -967,6 +969,12 @@ steps:
   - action: harness.run
     with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
 `, wantErr: conflict + ` "managed"`},
+		// Project-local files of pi can register another provider.
+		{name: "PiApprove", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, approve: true, prompt: Review.}
+`, wantErr: conflict + ` "approve"`},
 		{name: "FallbackAttach", yaml: `
 steps:
   - action: harness.run
