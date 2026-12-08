@@ -70,9 +70,12 @@ type cliAdapter struct {
 	config func(protocol connection.Protocol, baseURL string, flags map[string]any) []string
 	// configFile, when set, returns the name and the content of a file of
 	// the CLI's config for the relay at baseURL, which serves protocol, and
-	// flags, the attempt's options. The file goes in the config directory,
-	// where the CLI can read it and cannot write it.
-	configFile func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
+	// flags, the attempt's options. The file is the only one of a new folder
+	// that the CLI can read and cannot write, rename, or replace, and that
+	// configFileEnv names to the CLI. The CLI writes its data in the config
+	// directory.
+	configFile    func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
+	configFileEnv string
 }
 
 // cliAdapters are the adapters of this version, by CLI.
@@ -84,7 +87,9 @@ var cliAdapters = map[string]cliAdapter{
 	connection.ConsumerOpenCode: {
 		configDirPrefix: "dagu-opencode-", options: useOpenCodeConnection, environ: openCodeEnvironment, config: openCodeConfig,
 	},
-	connection.ConsumerPi: {configDirPrefix: "dagu-pi-", options: usePiConnection, environ: piEnvironment, configFile: piModels},
+	connection.ConsumerPi: {
+		configDirPrefix: "dagu-pi-", options: usePiConnection, environ: piEnvironment, configFile: piModels, configFileEnv: piAgentDirEnv,
+	},
 }
 
 // errNoModelGateway refuses a model connection in a run without the model
@@ -190,17 +195,20 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
+	var config []string
 	if adapter.configFile != nil {
-		file, content := adapter.configFile(protocol, relay.URL(), cfg.flags)
-		if err := writeConfigFile(untrustedStep, filepath.Join(configDir, file), content); err != nil {
+		fileDir, removeFileDir, err := writeConfigFile(untrustedStep, adapter, protocol, relay.URL(), cfg.flags)
+		if err != nil {
 			_ = relay.Close()
 			_ = removeDir()
 			return nil, fmt.Errorf("connection %q: write the config of the CLI: %w", name, err)
 		}
+		removeConfigDir := removeDir
+		removeDir = func() error { return errors.Join(removeConfigDir(), removeFileDir()) }
+		config = append(config, adapter.configFileEnv+"="+fileDir)
 	}
-	var config []string
 	if adapter.config != nil {
-		config = adapter.config(protocol, relay.URL(), cfg.flags)
+		config = append(config, adapter.config(protocol, relay.URL(), cfg.flags)...)
 	}
 	return &modelConnection{
 		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, removeDir: removeDir, stepLog: stepLog,
@@ -224,20 +232,27 @@ func (c *modelConnection) environ(env []string) []string {
 	return append(c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
 }
 
-// writeConfigFile makes the file path of the CLI's config with content.
-// The restricted user of an isolated step owns the config directory, so
-// the file is made only where no entry of its name exists, which keeps a
-// link from redirecting the write, and the CLI gets read access only.
-func writeConfigFile(step *untrusted.Step, path string, content []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a file of the attempt's new config directory
+// writeConfigFile writes the config file of adapter in a new folder of step
+// that the CLI can read and cannot write, and returns the folder with the
+// func that removes it. The restricted user of an isolated step owns the
+// config directory, and a process that an earlier attempt left can still
+// replace it, so the file never goes there.
+func writeConfigFile(step *untrusted.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
+	dir, remove, err := step.ReadOnlyDir(adapter.configDirPrefix)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	_, writeErr := file.Write(content)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return err
+	name, content := adapter.configFile(protocol, baseURL, flags)
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		_ = remove()
+		return "", nil, err
 	}
-	return step.ShareReadOnly(path)
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
 }
 
 // claudeEnvironment returns env with the relay as the only route and

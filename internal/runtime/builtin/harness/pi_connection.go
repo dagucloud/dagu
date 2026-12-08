@@ -14,16 +14,19 @@ import (
 
 // The pi adapter of Spec 093 "Adapters": an attempt of pi on a model
 // connection selects the provider dagu of a models.json in a
-// PI_CODING_AGENT_DIR of its own, which holds no login and no settings.
-// The provider points at the relay of the attempt and reads the relay
-// secret from a variable. The CLI loads no project-local files.
+// PI_CODING_AGENT_DIR of its own, which holds no login and no settings and
+// which the CLI cannot write. The provider points at the relay of the
+// attempt and reads the relay secret from a variable. The CLI keeps its
+// sessions in the attempt's config directory and loads no project-local
+// files.
 
 const (
 	// piProvider is the provider of models.json that points at the relay.
 	piProvider = "dagu"
-	// piAgentDirEnv names the folder of pi's login, settings, models, and
-	// sessions.
+	// piAgentDirEnv names the folder of pi's login, settings, and models.
 	piAgentDirEnv = "PI_CODING_AGENT_DIR"
+	// piSessionDirEnv names the folder where pi writes its sessions.
+	piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 	// piPackageDirEnv names the package folder of pi, whose package.json
 	// can rename the variable of the agent folder.
 	piPackageDirEnv = "PI_PACKAGE_DIR"
@@ -99,20 +102,21 @@ func piModels(protocol connection.Protocol, baseURL string, flags map[string]any
 }
 
 // piEnvironment returns env with the relay secret as the only credential
-// of pi and agentDir as its agent folder. It drops PI_CODING_AGENT_DIR and
-// PI_PACKAGE_DIR, in any letter case, as Windows reads them: the first
-// names another login and other settings, and the second can rename the
-// first. The relay's address is in the CLI's models.json.
-func piEnvironment(env []string, _, secret, agentDir string) []string {
+// of pi and sessionDir as its session folder. It drops PI_CODING_AGENT_DIR,
+// PI_CODING_AGENT_SESSION_DIR, and PI_PACKAGE_DIR, in any letter case, as
+// Windows reads them: the first names another login and other settings,
+// and the last can rename the first. The adapter's PI_CODING_AGENT_DIR and
+// the relay's address in its models.json follow.
+func piEnvironment(env []string, _, secret, sessionDir string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if key == piAgentDirEnv || key == piPackageDirEnv || key == relayKeyEnv {
+		if key == piAgentDirEnv || key == piSessionDirEnv || key == piPackageDirEnv || key == relayKeyEnv {
 			continue
 		}
 		out = append(out, entry)
 	}
 	out = loopbackNoProxy(out)
-	return append(out, piAgentDirEnv+"="+agentDir, relayKeyEnv+"="+secret)
+	return append(out, piSessionDirEnv+"="+sessionDir, relayKeyEnv+"="+secret)
 }

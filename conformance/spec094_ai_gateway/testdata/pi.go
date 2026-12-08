@@ -46,7 +46,7 @@ func main() {
 	secret := os.Getenv(keyEnv)
 
 	var report strings.Builder
-	for _, name := range []string{"PI_CODING_AGENT_DIR", "PI_PACKAGE_DIR"} {
+	for _, name := range []string{"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_PACKAGE_DIR"} {
 		fmt.Fprintf(&report, "%s=%s\n", name, os.Getenv(name))
 	}
 	fmt.Fprintf(&report, "providers=%d\napi=%s\nbase_url=%s\nsecret=%s\n", len(config.Providers), dagu.API, dagu.BaseURL, secret)

@@ -46,11 +46,12 @@ func parsePiModels(t *testing.T, content []byte) piProviders {
 
 // An attempt of pi on a model connection selects the provider dagu of the
 // models.json of a PI_CODING_AGENT_DIR of its own, which holds nothing
-// else. dagu points at the relay of the attempt and reads the relay secret
-// from a variable. The attempt gets the model of the DAG's llm block, its
-// effort as the thinking level, no project-local files, and no connection
-// or effort flag. A request with the relay secret reaches the provider with
-// the connection's key, and the relay and the folder end with the attempt
+// else, and keeps its sessions in another empty folder of its own. dagu
+// points at the relay of the attempt and reads the relay secret from a
+// variable. The attempt gets the model of the DAG's llm block, its effort
+// as the thinking level, no project-local files, and no connection or
+// effort flag. A request with the relay secret reaches the provider with
+// the connection's key, and the relay and the folders end with the attempt
 // (Spec 093 "Adapters").
 func TestPiConnection(t *testing.T) {
 	t.Parallel()
@@ -60,6 +61,10 @@ func TestPiConnection(t *testing.T) {
 	agentDir, secret := env["PI_CODING_AGENT_DIR"], env["MODEL_RELAY_API_KEY"]
 	assert.NotEqual(t, "/home/user/.pi/agent", agentDir)
 	assert.Equal(t, "models.json\n", run.file(t, "config"), "the folder holds no login and no settings")
+	sessionDir := env["PI_CODING_AGENT_SESSION_DIR"]
+	assert.NotEqual(t, "/home/user/.pi/sessions", sessionDir)
+	assert.NotEqual(t, agentDir, sessionDir, "the CLI writes no file beside its models.json")
+	assert.DirExists(t, sessionDir)
 	modelsPath := filepath.Join(agentDir, "models.json")
 	info, err := os.Stat(modelsPath)
 	require.NoError(t, err)
@@ -103,6 +108,7 @@ func TestPiConnection(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.True(t, dialFails(baseURL), "the relay ends with the attempt")
 	assert.NoDirExists(t, agentDir)
+	assert.NoDirExists(t, sessionDir)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
 }
 
@@ -155,25 +161,26 @@ func TestPiModels(t *testing.T) {
 }
 
 // The environment of the deployment can name another agent folder of pi,
-// directly or through its package folder, in any letter case. The step
-// drops them.
+// directly or through its package folder, and another session folder, in
+// any letter case. The step drops them.
 func TestPiEnvironment(t *testing.T) {
 	t.Parallel()
 	env := piEnvironment([]string{
 		"PATH=/usr/bin",
 		"PI_CODING_AGENT_DIR=/home/user/.pi/agent",
 		"pi_package_dir=/opt/pi",
+		"Pi_Coding_Agent_Session_Dir=/home/user/.pi/sessions",
 		"PI_OFFLINE=1",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/agent")
+	}, "http://127.0.0.1:4242", "the-secret", "/tmp/sessions")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"PI_OFFLINE=1",
 		"HTTPS_PROXY=http://egress-proxy:3128",
 		"NO_PROXY=127.0.0.1,localhost",
 		"no_proxy=127.0.0.1,localhost",
-		"PI_CODING_AGENT_DIR=/tmp/agent",
+		"PI_CODING_AGENT_SESSION_DIR=/tmp/sessions",
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
 }

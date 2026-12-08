@@ -186,6 +186,7 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 			"OPENCODE_CONFIG_DIR=/home/user/.opencode", "Opencode_Config_Content={}", `OPENCODE_PERMISSION={"bash":"deny"}`,
 			"XDG_CONFIG_HOME=/home/user/.config", "XDG_DATA_HOME=/home/user/.local/share",
 			"PI_CODING_AGENT_DIR=/home/user/.pi/agent", "Pi_Package_Dir=/opt/pi", "PI_OFFLINE=1",
+			"PI_CODING_AGENT_SESSION_DIR=/home/user/.pi/sessions",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
