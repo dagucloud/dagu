@@ -10941,7 +10941,7 @@ export interface components {
         SyncAutoSyncConfig: {
             enabled: boolean;
             onStartup: boolean;
-            /** @description Sync interval in seconds */
+            /** @description Sync interval in seconds, from 0 to 31536000 (one year). 0 pulls on no schedule. An update with another value is refused with 400. */
             interval: number;
         };
         /** @description Commit configuration */

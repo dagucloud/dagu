@@ -1213,7 +1213,9 @@ Rules:
   content at its path, the file becomes a conflict. A local DAG whose
   extension, `.yaml` or `.yml`, differs from the remote's counts as at
   its path: it takes the remote's extension rather than stand beside it.
-- A project's auto sync fetches its repository once per interval.
+- A project's auto sync fetches its repository once per interval. An
+  update of git sync settings takes an interval from 0, which fetches on
+  no schedule, to one year; another value is refused with `400`.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync
   does not refuse its delete: its clone is in the state directory, which
