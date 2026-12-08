@@ -1,0 +1,361 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Downloads of the window's pages, which the core saves to a file that the
+//! user picks (RFC 033 §Desktop window): the custom protocol answers only
+//! with a whole response, and the WebViews save no download without a
+//! handler.
+//!
+//! ```text
+//! page --- save_download ---> core --- GET ---> socket
+//!   |                           |
+//!   +----- save_file: bytes --->+---> save dialog ---> file
+//! ```
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+
+use percent_encoding::percent_decode_str;
+use rfd::AsyncFileDialog;
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, State};
+
+use super::http;
+use super::policy;
+use super::socket::{self, Locator};
+use super::streams::{GENERATION_HEADER, StreamRequest};
+
+/// The routes under the API path whose answers a page saves: the scheduler,
+/// step, and all-step logs of a run and of a sub-run.
+const DOWNLOAD_ROUTES: &[&str] = &[
+    "/dag-runs/*/*/log/download",
+    "/dag-runs/*/*/steps/log/download",
+    "/dag-runs/*/*/steps/*/log/download",
+    "/dag-runs/*/*/steps/*/foreach/*/steps/*/log/download",
+    "/dag-runs/*/*/sub-dag-runs/*/log/download",
+    "/dag-runs/*/*/sub-dag-runs/*/steps/log/download",
+    "/dag-runs/*/*/sub-dag-runs/*/steps/*/log/download",
+    "/dag-runs/*/*/sub-dag-runs/*/steps/*/foreach/*/steps/*/log/download",
+];
+/// The header of save_file that names the file, percent-encoded.
+const FILE_NAME_HEADER: &str = "dagu-file-name";
+/// The parameter of Content-Disposition that names the file.
+const FILENAME_PARAMETER: &str = "filename=";
+
+/// What became of a download.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Saved {
+    /// The file that the user picked holds the data.
+    Saved,
+    /// The user closed the dialog without a file.
+    Cancelled,
+}
+
+/// Saves the response to a GET of url, a log download on the window's
+/// origin, in a file that the user picks. The dialog suggests the name that
+/// the response gives, else filename. A refusal fails with the message of
+/// the server, and a failure leaves no file.
+#[tauri::command]
+pub(super) async fn save_download(
+    app: AppHandle,
+    locator: State<'_, Arc<Locator>>,
+    url: String,
+    headers: HashMap<String, String>,
+    filename: String,
+) -> Result<Saved, String> {
+    let request = StreamRequest::new(&url, &headers)?;
+    let locator = Arc::clone(locator.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        download(&locator, &request, &filename, |name| {
+            choose_file(&app, name)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Saves the bytes of the request in a file that the user picks. The dialog
+/// suggests the name of the `Dagu-File-Name` header. A failure leaves no
+/// file.
+#[tauri::command]
+pub(super) async fn save_file(app: AppHandle, request: Request<'_>) -> Result<Saved, String> {
+    let InvokeBody::Raw(data) = request.body() else {
+        return Err("The file must be sent as bytes".to_owned());
+    };
+    let name = request
+        .headers()
+        .get(FILE_NAME_HEADER)
+        .and_then(|name| name.to_str().ok())
+        .map(|name| percent_decode_str(name).decode_utf8_lossy().into_owned())
+        .unwrap_or_default();
+    let data = data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        save(data.as_slice(), &name, |name| choose_file(&app, name))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// Sends a GET of request, a download route, and saves its body in the file
+/// that choose picks for the name of the response, else for fallback.
+fn download(
+    locator: &Locator,
+    request: &StreamRequest,
+    fallback: &str,
+    choose: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Result<Saved, String> {
+    let connection = locator.connect().map_err(|err| err.0)?;
+    let path = request.target.split('?').next().unwrap_or_default();
+    if !policy::is_api_route(path, &connection.api_path, DOWNLOAD_ROUTES) {
+        return Err(format!("{path} is not a download"));
+    }
+    let socket = connection.socket;
+    let mut headers: Vec<(&str, &[u8])> = Vec::new();
+    if let Some(generation) = &request.generation {
+        headers.push((GENERATION_HEADER, generation.as_bytes()));
+    }
+    let unanswered = |err: io::Error| format!("Dagu did not answer: {err}");
+    http::write_request(&mut &socket, "GET", &request.target, &headers, &[], true)
+        .map_err(unanswered)?;
+    let mut reader = BufReader::new(&socket);
+    let head = http::read_head(&mut reader).map_err(unanswered)?;
+    let body = http::body(reader, &head, "GET").map_err(unanswered)?;
+    // Anything but the file itself, a redirect included, is a refusal.
+    if head.status != 200 {
+        let reply = http::read_limited(body, socket::MAX_ERROR_SIZE).unwrap_or_default();
+        return Err(socket::api_message(&reply, head.status));
+    }
+    let name = head
+        .header("content-disposition")
+        .and_then(attachment_name)
+        .unwrap_or_else(|| fallback.to_owned());
+    save(body, &name, choose)
+}
+
+/// Saves data in the file that choose picks for name.
+fn save(
+    data: impl Read,
+    name: &str,
+    choose: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Result<Saved, String> {
+    let Some(path) = choose(&name.replace(['/', '\\'], "_")) else {
+        return Ok(Saved::Cancelled);
+    };
+    write_file(&path, data).map_err(|err| format!("Cannot save {}: {err}", path.display()))?;
+    Ok(Saved::Saved)
+}
+
+/// Writes data to the file at path, and removes the file when the write
+/// fails, so that no partial file stays.
+fn write_file(path: &Path, mut data: impl Read) -> io::Result<()> {
+    let written = File::create(path).and_then(|mut file| {
+        io::copy(&mut data, &mut file)?;
+        file.sync_all()
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    written
+}
+
+/// Returns the file name that value, a Content-Disposition header, gives.
+fn attachment_name(value: &[u8]) -> Option<String> {
+    let value = String::from_utf8_lossy(value);
+    let start = value.find(FILENAME_PARAMETER)? + FILENAME_PARAMETER.len();
+    let rest = &value[start..];
+    let Some(quoted) = rest.strip_prefix('"') else {
+        let name = rest.split(';').next().unwrap_or_default().trim();
+        return Some(name.to_owned()).filter(|name| !name.is_empty());
+    };
+    let mut name = String::new();
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(name).filter(|name| !name.is_empty()),
+            '\\' => name.push(chars.next()?),
+            c => name.push(c),
+        }
+    }
+    None
+}
+
+/// Asks the user where to save a file, suggesting name, and returns the path
+/// that they picked, or None when they cancel.
+fn choose_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    let (sender, dialog) = mpsc::channel();
+    let name = name.to_owned();
+    // Dialogs start on the main thread, as the OS toolkits require.
+    app.run_on_main_thread(move || {
+        let _ = sender.send(AsyncFileDialog::new().set_file_name(name).save_file());
+    })
+    .ok()?;
+    let file = tauri::async_runtime::block_on(dialog.recv().ok()?)?;
+    Some(file.path().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_routes_are_the_log_downloads() {
+        let allowed = |path: &str| policy::is_api_route(path, "/api/v1", DOWNLOAD_ROUTES);
+
+        for path in [
+            "/api/v1/dag-runs/etl/r1/log/download",
+            "/api/v1/dag-runs/etl/r1/steps/log/download",
+            "/api/v1/dag-runs/etl/r1/steps/load/log/download",
+            "/api/v1/dag-runs/etl/r1/steps/each/foreach/0/steps/load/log/download",
+            "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/log/download",
+            "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/log/download",
+            "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/load/log/download",
+            "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/each/foreach/0/steps/load/log/download",
+        ] {
+            assert!(allowed(path), "{path}");
+        }
+        for path in [
+            "/api/v1/dags/etl/spec",
+            "/api/v1/dag-runs/etl/r1/artifacts/download",
+            "/api/v1/dag-runs/etl/r1/log/download/more",
+            "/api/v1/dag-runs/etl//log/download",
+            "/api/v1/skills-download",
+            "/api/v1/wiki/page/attachment",
+            "/dag-runs/etl/r1/log/download",
+        ] {
+            assert!(!allowed(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn attachment_name_reads_the_filename_parameter() {
+        let name = |value: &str| attachment_name(value.as_bytes());
+
+        assert_eq!(
+            name(r#"attachment; filename="etl-r1.log""#).as_deref(),
+            Some("etl-r1.log")
+        );
+        assert_eq!(
+            name(r#"attachment; filename="a \"b\".zip"; size=3"#).as_deref(),
+            Some(r#"a "b".zip"#)
+        );
+        assert_eq!(
+            name("attachment; filename=plain.log; size=3").as_deref(),
+            Some("plain.log")
+        );
+        assert_eq!(name("attachment"), None);
+        assert_eq!(name(r#"attachment; filename="""#), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod socket_tests {
+    use std::cell::RefCell;
+
+    use super::super::socket::testing::{Desktop, PROFILE, Received};
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    const LOG: &str = "line 1\nline 2\n";
+
+    fn log(_: &Received) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"etl-r1.log\"\r\nContent-Length: {}\r\n\r\n{LOG}",
+            LOG.len()
+        )
+        .into_bytes()
+    }
+
+    fn cut_short(_: &Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly some".to_vec()
+    }
+
+    fn not_found(_: &Received) -> Vec<u8> {
+        let body = r#"{"code":"not_found","message":"no run r9"}"#;
+        format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    fn request(path: &str) -> StreamRequest {
+        let headers = HashMap::from([("Dagu-Desktop-Generation".to_owned(), "g1".to_owned())]);
+        StreamRequest::new(&format!("{}{path}", super::super::ORIGIN), &headers).unwrap()
+    }
+
+    #[test]
+    fn download_saves_the_response_to_the_picked_file() {
+        let desktop = Desktop::new(PROFILE, log);
+        let dir = TestDir::new();
+        let path = dir.0.join("picked.log");
+        let suggested = RefCell::new(String::new());
+
+        let saved = download(
+            &desktop.locator(),
+            &request("/api/v1/dag-runs/etl/r1/log/download?remoteNode=local"),
+            "fallback.log",
+            |name| {
+                suggested.replace(name.to_owned());
+                Some(path.clone())
+            },
+        );
+
+        assert_eq!(saved, Ok(Saved::Saved));
+        assert_eq!(suggested.into_inner(), "etl-r1.log");
+        assert_eq!(fs::read_to_string(&path).unwrap(), LOG);
+        let received = desktop.received.recv().unwrap();
+        assert!(
+            received
+                .head
+                .starts_with("GET /api/v1/dag-runs/etl/r1/log/download?remoteNode=local "),
+            "{}",
+            received.head
+        );
+        assert!(
+            received.head.contains("dagu-desktop-generation: g1\r\n"),
+            "{}",
+            received.head
+        );
+    }
+
+    // A cancel and a failure both leave no file: a cut-short log must not
+    // pass for a whole one.
+    #[test]
+    fn download_leaves_no_file_unless_saved() {
+        let dir = TestDir::new();
+        let path = dir.0.join("picked.log");
+        let target = "/api/v1/dag-runs/etl/r1/log/download";
+
+        let desktop = Desktop::new(PROFILE, log);
+        let saved = download(&desktop.locator(), &request(target), "a.log", |_| None);
+        assert_eq!(saved, Ok(Saved::Cancelled));
+
+        let desktop = Desktop::new(PROFILE, cut_short);
+        let saved = download(&desktop.locator(), &request(target), "a.log", |_| {
+            Some(path.clone())
+        });
+        assert!(saved.is_err(), "{saved:?}");
+
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn download_refuses_other_routes_and_reports_refusals() {
+        let desktop = Desktop::new(PROFILE, not_found);
+        let locator = desktop.locator();
+        let pick = |_: &str| -> Option<PathBuf> { panic!("a refusal asks for no file") };
+
+        let err = download(&locator, &request("/api/v1/dags/etl/spec"), "a", pick).unwrap_err();
+        assert!(err.contains("is not a download"), "{err}");
+        assert!(desktop.received.try_recv().is_err());
+
+        let target = "/api/v1/dag-runs/etl/r9/log/download";
+        let err = download(&locator, &request(target), "a", pick).unwrap_err();
+        assert_eq!(err, "no run r9");
+    }
+}

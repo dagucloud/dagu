@@ -21,7 +21,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest health reply that the check reads.
 const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
-const MAX_ERROR_SIZE: u64 = 64 << 10;
+pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
 /// The profile key, which names the socket, is the start of the profile ID.
@@ -588,7 +588,7 @@ fn is_route_id(id: &str) -> bool {
 
 /// Returns the message of reply, an error reply of the REST API with
 /// status.
-fn api_message(reply: &[u8], status: u16) -> String {
+pub(super) fn api_message(reply: &[u8], status: u16) -> String {
     serde_json::from_slice::<ApiError>(reply)
         .map(|err| err.message)
         .unwrap_or_else(|_| format!("Dagu answered {status}"))
