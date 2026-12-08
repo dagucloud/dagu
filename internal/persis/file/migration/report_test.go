@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/assert"
@@ -73,20 +74,25 @@ func TestPreviewChangesNothing(t *testing.T) {
 	assert.Equal(t, []string{"batch (projects billing, con-2, default)"}, report.Attention[4].Items)
 }
 
-// With paths.dag_runs_dir set in config.yaml, the preview places a project's
-// runs in that directory, apart from its state.
-func TestPreviewRunsDirSetApart(t *testing.T) {
+// With the run, log, artifact, and run work directories set in config.yaml,
+// the preview places a project's runs, logs, artifacts, and run working
+// directories in them, apart from its state.
+func TestPreviewDirsSetApart(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
-	in.cfg.Paths.Explicit.DAGRunsDir = true
+	in.cfg.Paths.Explicit = config.ExplicitPaths{LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true}
 
 	report, err := Preview(context.Background(), in.cfg, nil)
 	require.NoError(t, err)
 
 	require.NotEmpty(t, report.Projects)
 	billing := report.Projects[0]
+	apart := func(root string) string { return filepath.Join(root, ".projects", "billing") }
 	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing"), billing.StateDir)
-	assert.Equal(t, filepath.Join(in.cfg.Paths.DAGRunsDir, ".projects", "billing"), billing.RunsDir)
+	assert.Equal(t, apart(in.cfg.Paths.DAGRunsDir), billing.RunsDir)
+	assert.Equal(t, apart(in.cfg.Paths.LogDir), billing.LogDir)
+	assert.Equal(t, apart(in.cfg.Paths.ArtifactDir), billing.ArtifactDir)
+	assert.Equal(t, apart(in.cfg.Paths.DAGRunWorkDir), billing.RunWorkDir)
 }
 
 // The first start makes the projects that the preview names, from the same

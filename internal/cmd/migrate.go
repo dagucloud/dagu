@@ -197,8 +197,14 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 		} else {
 			writeWrapped(w, "    ", "runs and state: "+p.StateDir)
 		}
-		if apart(p.LogDir) {
-			writeWrapped(w, "    ", "logs: "+p.LogDir)
+		for _, dir := range []struct{ label, path string }{
+			{"logs", p.LogDir},
+			{"artifacts", p.ArtifactDir},
+			{"run working directories", p.RunWorkDir},
+		} {
+			if apart(dir.path) {
+				writeWrapped(w, "    ", dir.label+": "+dir.path)
+			}
 		}
 	}
 
