@@ -134,10 +134,11 @@ func ReadReport(cfg *config.Config) (*Report, bool, error) {
 }
 
 // recordReport records the report of the migration before its first move,
-// so that it describes the install as v2 left it, and keeps the one an
-// interrupted attempt recorded. A migration that resumes after its first
-// move records none. A report that cannot be built is logged and left out,
-// since it does not hold up the migration.
+// so that it describes the install as v2 left it. Each attempt before the
+// first move records it again, keeping the runs that earlier attempts
+// cancelled; one after the first move keeps the recorded report. A report
+// that cannot be built or written is logged and left out, since it does not
+// hold up the migration.
 func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if m.finished >= firstPlanVersion {
 		return nil
@@ -146,15 +147,22 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if err != nil || planned {
 		return err
 	}
+	cancelled := slices.Clone(m.cancelled)
 	var recorded Report
-	if found, err := m.journal.readJSON(reportFileName, &recorded); err != nil || found {
-		return err
+	if _, err := m.journal.readJSON(reportFileName, &recorded); err != nil {
+		logger.Warn(ctx, "Failed to read the report of an earlier migration attempt", tag.Error(err))
 	}
+	for _, group := range recorded.Attention {
+		if group.Kind == attentionCancelledRun {
+			cancelled = append(cancelled, group.Items...)
+		}
+	}
+	slices.Sort(cancelled)
 	report, err := m.report(ctx, AttentionGroup{
 		Kind:   attentionCancelledRun,
 		Title:  "Runs that migration cancelled",
 		Action: "Retry each run that still needs to complete.",
-		Items:  slices.Sorted(slices.Values(m.cancelled)),
+		Items:  slices.Compact(cancelled),
 	})
 	if err != nil {
 		logger.Warn(ctx, "Failed to build the report of the migration to projects", tag.Error(err))
@@ -163,7 +171,10 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if err := held(); err != nil {
 		return err
 	}
-	return m.journal.writeJSON(reportFileName, report)
+	if err := m.journal.writeJSON(reportFileName, report); err != nil {
+		logger.Warn(ctx, "Failed to record the report of the migration to projects", tag.Error(err))
+	}
+	return nil
 }
 
 // logReport logs the report the migration recorded, for an admin who reads

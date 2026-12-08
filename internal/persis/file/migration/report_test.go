@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -143,6 +144,37 @@ func TestPreviewMatchesFirstStart(t *testing.T) {
 
 	_, err = Preview(ctx, in.cfg, nil)
 	require.ErrorContains(t, err, "already migrated")
+}
+
+// An attempt that fails before its first move leaves a report that the next
+// attempt records again from the install as it is then, keeping the runs
+// the failed attempt cancelled.
+func TestRecordReportUntilFirstMove(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/typo.yaml", "labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n")
+	failed := New(in.cfg, &fakeServices{}, StopRuns(func(context.Context) ([]string, []string, error) {
+		return nil, []string{"cleanup:run_1"}, nil
+	}))
+	failed.planMoves = func(context.Context, int) ([]move, error) { return nil, errors.New("plan failed") }
+	require.Error(t, failed.Run(ctx))
+	first, found, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, slices.ContainsFunc(first.Attention, func(g AttentionGroup) bool { return g.Kind == attentionUnsettled }))
+
+	in.writeFile(t, "dags/typo.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	recorded, _, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	kinds := make(map[string][]string)
+	for _, group := range recorded.Attention {
+		kinds[group.Kind] = group.Items
+	}
+	assert.NotContains(t, kinds, attentionUnsettled)
+	assert.Equal(t, []string{"cleanup:run_1"}, kinds[attentionCancelledRun])
 }
 
 // fileState is what a snapshot records of each file and directory.
