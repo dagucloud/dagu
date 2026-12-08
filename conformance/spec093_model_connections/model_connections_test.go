@@ -190,7 +190,7 @@ func TestHarnessConnectionRefused(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			dagu := harness.NewRunner(t)
-			dagu.WriteExecutable("bin/opencode", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
+			dagu.WriteExecutable("bin/pi", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
 			env := append(modelHome(t),
 				"PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"ANTHROPIC_API_KEY=sk-ant-environment-key")
@@ -200,7 +200,7 @@ func TestHarnessConnectionRefused(t *testing.T) {
 			result := dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", file)
 			result.ExpectNonZeroExitCode()
 			require.Contains(t, result.Stdout()+result.Stderr(),
-				`step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`)
+				`step "review": connection "anthropic-main": pi: this version of Dagu has no adapter for the CLI yet`)
 			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
 			dagu.ExpectTextFileContent("executed.txt", "executed\n")
 			dagu.ExpectNoFile("cli-ran.txt")
