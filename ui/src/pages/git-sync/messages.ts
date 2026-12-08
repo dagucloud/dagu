@@ -35,7 +35,7 @@ export const gitSyncMessages = defineMessages({
     'Pull from the repository on a schedule':
       'Pull from the repository on a schedule',
     'Interval in seconds': 'Interval in seconds',
-    'Also pull when the server starts': 'Also pull when the server starts',
+    'Pull when the server starts': 'Pull when the server starts',
     'Node inventory file': 'Node inventory file',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.',
@@ -84,7 +84,7 @@ export const gitSyncMessages = defineMessages({
     'Commit author email': '提交作者邮箱',
     'Pull from the repository on a schedule': '按计划从仓库拉取',
     'Interval in seconds': '间隔（秒）',
-    'Also pull when the server starts': '服务器启动时也拉取',
+    'Pull when the server starts': '服务器启动时拉取',
     'Node inventory file': '节点清单文件',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       '相对于仓库根目录的节点清单 JSON 文件路径，每次拉取都会应用它。留空则不改动清单。',
@@ -134,7 +134,7 @@ export const gitSyncMessages = defineMessages({
     'Commit author email': 'コミット作成者のメールアドレス',
     'Pull from the repository on a schedule': 'リポジトリから定期的にプルする',
     'Interval in seconds': '間隔（秒）',
-    'Also pull when the server starts': 'サーバーの起動時にもプルする',
+    'Pull when the server starts': 'サーバーの起動時にプルする',
     'Node inventory file': 'ノードインベントリファイル',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'リポジトリのルートからの、ノードインベントリの JSON ファイルのパスです。プルのたびに適用されます。空欄ならインベントリは変更しません。',
@@ -188,7 +188,7 @@ export const gitSyncMessages = defineMessages({
     'Pull from the repository on a schedule':
       'Regelmäßig aus dem Repository pullen',
     'Interval in seconds': 'Intervall in Sekunden',
-    'Also pull when the server starts': 'Auch beim Start des Servers pullen',
+    'Pull when the server starts': 'Beim Start des Servers pullen',
     'Node inventory file': 'Datei der Knoteninventare',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Pfad ab dem Stamm des Repositorys zu einer JSON-Datei mit Knoteninventaren, die jeder Pull anwendet. Leer lässt die Inventare unverändert.',
@@ -241,8 +241,7 @@ export const gitSyncMessages = defineMessages({
     'Pull from the repository on a schedule':
       'Récupérer depuis le dépôt à intervalle régulier',
     'Interval in seconds': 'Intervalle en secondes',
-    'Also pull when the server starts':
-      'Récupérer aussi au démarrage du serveur',
+    'Pull when the server starts': 'Récupérer au démarrage du serveur',
     'Node inventory file': 'Fichier d’inventaire des nœuds',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Chemin, depuis la racine du dépôt, d’un fichier JSON d’inventaires de nœuds que chaque récupération applique. Vide, les inventaires restent inchangés.',

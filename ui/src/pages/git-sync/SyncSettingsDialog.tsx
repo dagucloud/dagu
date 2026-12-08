@@ -83,9 +83,10 @@ function formOf(config: SyncConfig): Form {
     token: KEEP,
     sshKey: KEEP,
     sshPassphrase: KEEP,
-    autoSync: config.autoSync?.enabled ?? false,
+    // Auto-sync with no interval pulls on no schedule.
+    autoSync: !!config.autoSync?.enabled && storedInterval(config) > 0,
     onStartup: config.autoSync?.onStartup ?? false,
-    interval: String(config.autoSync?.interval || DEFAULT_INTERVAL_SECONDS),
+    interval: String(storedInterval(config) || DEFAULT_INTERVAL_SECONDS),
     authorName: config.commit?.authorName ?? '',
     authorEmail: config.commit?.authorEmail ?? '',
     inventoryPath: config.inventoryPath ?? '',
@@ -101,6 +102,10 @@ function willHold(secret: Secret, stored: boolean): boolean {
 function secretUpdate(secret: Secret): string | undefined {
   if (secret.remove) return '';
   return secret.value === '' ? undefined : secret.value;
+}
+
+function storedInterval(config: SyncConfig): number {
+  return config.autoSync?.interval ?? 0;
 }
 
 function parseInterval(text: string): number | null {
@@ -126,10 +131,10 @@ function requestOf(form: Form, config: SyncConfig): SyncConfigUpdate {
     autoSync: {
       enabled: form.autoSync,
       onStartup: form.onStartup,
-      // A hidden interval that does not parse keeps the stored one.
-      interval:
-        parseInterval(form.interval) ??
-        (config.autoSync?.interval || DEFAULT_INTERVAL_SECONDS),
+      // Without a schedule, the stored interval stays as it is.
+      interval: form.autoSync
+        ? (parseInterval(form.interval) ?? DEFAULT_INTERVAL_SECONDS)
+        : storedInterval(config),
     },
     commit: {
       authorName: form.authorName.trim(),
@@ -349,7 +354,11 @@ function SettingsForm({
             }
             disabled={saving}
           >
-            <SelectTrigger className="w-full" aria-label={ts('Authentication')}>
+            <SelectTrigger
+              size="sm"
+              className="h-7 w-full"
+              aria-label={ts('Authentication')}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -435,7 +444,7 @@ function SettingsForm({
             onChange={(value) => set('autoSync', value)}
           />
           {form.autoSync && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 pl-11 sm:grid-cols-2">
               <TextField
                 id="sync-interval"
                 label={ts('Interval in seconds')}
@@ -444,16 +453,14 @@ function SettingsForm({
                 problem={shown.interval}
                 inputMode="numeric"
               />
-              <div className="flex items-end pb-2">
-                <ToggleRow
-                  id="sync-on-startup"
-                  label={ts('Also pull when the server starts')}
-                  checked={form.onStartup}
-                  onChange={(value) => set('onStartup', value)}
-                />
-              </div>
             </div>
           )}
+          <ToggleRow
+            id="sync-on-startup"
+            label={ts('Pull when the server starts')}
+            checked={form.onStartup}
+            onChange={(value) => set('onStartup', value)}
+          />
         </fieldset>
 
         <TextField
@@ -591,7 +598,7 @@ function TextField({
         inputMode={inputMode}
         autoComplete="off"
         spellCheck={false}
-        className={mono ? 'h-9 font-mono' : 'h-9'}
+        className={mono ? 'h-8 font-mono' : 'h-8'}
         aria-invalid={problem ? true : undefined}
         aria-describedby={problem || hint ? noteId : undefined}
       />
@@ -688,7 +695,7 @@ function SecretField({
           {...input}
           type="password"
           autoComplete="new-password"
-          className="h-9"
+          className="h-8"
           placeholder={stored ? '••••••••' : undefined}
         />
       )}

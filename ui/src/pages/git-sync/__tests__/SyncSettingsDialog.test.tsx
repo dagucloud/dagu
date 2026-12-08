@@ -106,6 +106,35 @@ describe('SyncSettingsDialog', () => {
     });
   });
 
+  // Auto-sync with no interval pulls only when the server starts; a save of
+  // another setting must not start pulls on a schedule.
+  it('keeps a sync that pulls only at startup off a schedule', async () => {
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog({
+      ...STORED,
+      autoSync: { enabled: true, onStartup: true, interval: 0 },
+    });
+
+    expect(
+      screen.getByRole('switch', {
+        name: 'Pull from the repository on a schedule',
+      })
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole('switch', { name: 'Pull when the server starts' })
+    ).toBeChecked();
+    await user.clear(screen.getByLabelText('Commit author name'));
+    await user.type(screen.getByLabelText('Commit author name'), 'Data');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sentBody().autoSync).toEqual({
+      enabled: false,
+      onStartup: true,
+      interval: 0,
+    });
+  });
+
   it("keeps the dialog open with the server's reason", async () => {
     client.PUT.mockResolvedValue({
       error: { message: 'path weather is already synced by project ops' },
