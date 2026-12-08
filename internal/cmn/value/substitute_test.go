@@ -386,6 +386,37 @@ func TestPowerShellNumberValue(t *testing.T) {
 	}
 }
 
+// cmd.exe has no quoting that keeps every value literal, so only a plain word
+// goes into a command and any other value fails the substitution.
+func TestCmdValue(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{value: `C:\cfg\app-1.ini`, want: `type C:\cfg\app-1.ini`},
+		{value: "a & calc", wantErr: true},
+		{value: "1==1 calc", wantErr: true},
+		{value: "%SECRET%", wantErr: true},
+		{value: "'quoted'", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand("type "+placeholder, "cmd.exe", placeholder, tt.value)
+			if tt.wantErr {
+				require.ErrorIs(t, err, errValueNotCmdWord)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func restoreValueInCommand(command, shell, placeholder, value string) (string, error) {
 	protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
 		{placeholder: placeholder, raw: value, rendered: value},

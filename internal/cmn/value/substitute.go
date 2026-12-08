@@ -172,6 +172,10 @@ type hereDocSlot struct {
 // is inserted into, so that the body lines after it would run as commands.
 var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
 
+// errValueNotCmdWord reports a value that cmd.exe could read as syntax.
+// cmd.exe has no quoting that keeps every value literal.
+var errValueNotCmdWord = errors.New(`cmd.exe takes an inserted value only as one word of letters, digits, and - _ . / \ :`)
+
 // decimalNumberPattern matches a value PowerShell reads as a number literal.
 var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
@@ -194,6 +198,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		return cmdStr, nil
 	}
 
+	isCmd := cmdutil.IsCmdShell(shellName)
 	var b strings.Builder
 	var slots []hereDocSlot
 	pos := 0
@@ -220,13 +225,20 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		}
 
 		b.WriteString(cmdStr[pos:idx])
+		pos = idx + len(matchedKey)
+		if isCmd {
+			if !isCmdWord(matchedEntry.raw) {
+				return "", errValueNotCmdWord
+			}
+			b.WriteString(matchedEntry.slotText())
+			continue
+		}
 		info := shellQuoteInfoAt(cmdStr, idx)
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
 		if info.context == shellHereDoc {
 			slots = append(slots, hereDocSlot{start: start, end: b.Len(), doc: info.hereDoc})
 		}
-		pos = idx + len(matchedKey)
 	}
 	restored := b.String()
 	for _, slot := range slots {
@@ -295,11 +307,21 @@ var (
 	)
 )
 
-func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
-	slotText := entry.raw
-	if entry.quotedRef {
-		slotText = entry.rendered
+// isCmdWord reports whether cmd.exe reads value as one literal word.
+func isCmdWord(value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') ||
+			strings.IndexByte(`-_./\:`, c) >= 0 {
+			continue
+		}
+		return false
 	}
+	return true
+}
+
+func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
+	slotText := entry.slotText()
 
 	if cmdutil.IsPowerShell(shellName) {
 		switch info.context {

@@ -100,6 +100,15 @@ type shieldedValue struct {
 	quotedRef   bool
 }
 
+// slotText is the text written where the reference stood: the re-quoted
+// value for a quoted reference, the value itself otherwise.
+func (v shieldedValue) slotText() string {
+	if v.quotedRef {
+		return v.rendered
+	}
+	return v.raw
+}
+
 // protectedReferences maps the placeholders that stand in for references while
 // a field is evaluated.
 type protectedReferences struct {
