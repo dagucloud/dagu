@@ -132,23 +132,18 @@
     }
   }
 
-  // Returns an event of type whose member carries file, as the page reads
-  // it. Such an event does not cross the OS: the WebView delivers a real
-  // drop only when no native drag handler takes it.
-  function withFile(type, member, Kind, file) {
+  // Offers file to the page editor in an event of type whose member holds
+  // it, as the page reads it, and fails unless the page takes the event.
+  // Such an event does not come from the OS: a native drag handler of the
+  // window would take an OS drop before the page.
+  function offer(type, member, file) {
     const transfer = new DataTransfer();
     transfer.items.add(file);
-    let event = null;
-    try {
-      event = new Kind(type, { bubbles: true, cancelable: true, [member]: transfer });
-    } catch {
-      // The engine does not construct Kind with a transfer.
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, member, { value: transfer });
+    if (find('.monaco-editor')?.dispatchEvent(event) !== false) {
+      throw new Error(`the page editor did not take the ${type}`);
     }
-    if (!event?.[member]?.files?.length) {
-      event = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, member, { value: transfer });
-    }
-    return event;
   }
 
   async function attached(file) {
@@ -283,12 +278,12 @@
   // A file dropped on and pasted into the page editor uploads through the
   // bridge's fetch, and the attachment saves back through save_file.
   async function attachments() {
-    const target = await until('the page editor', () => find('.monaco-editor'));
+    await until('the page editor', () => find('.monaco-editor'));
     const dropped = new File(['dropped into the window probe\n'], 'probe-drop.txt', { type: TEXT });
     const pasted = new File(['pasted into the window probe\n'], 'probe-paste.txt', { type: TEXT });
-    target.dispatchEvent(withFile('drop', 'dataTransfer', DragEvent, dropped));
+    offer('drop', 'dataTransfer', dropped);
     await attached(dropped);
-    target.dispatchEvent(withFile('paste', 'clipboardData', ClipboardEvent, pasted));
+    offer('paste', 'clipboardData', pasted);
     await attached(pasted);
     const preview = await until('the preview button', () => withText('button[aria-pressed]', 'Preview'));
     preview.click();

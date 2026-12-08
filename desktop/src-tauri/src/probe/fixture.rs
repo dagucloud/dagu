@@ -106,8 +106,6 @@ impl Fixture {
             true
         })
         .map_err(|err| failed("write", &settings_file, err))?;
-        service::create_private_dir(&desktop.join("run"))
-            .map_err(|err| failed("create", &desktop.join("run"), err))?;
 
         let key = folder.join("node-key");
         ssh_keygen(&key)?;

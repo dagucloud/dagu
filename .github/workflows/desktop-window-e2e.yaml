@@ -172,12 +172,13 @@ jobs:
 
       # The probe records its fixture profile in the runner's Desktop folder.
       # Linux shows the window on a virtual display, where the DMA-BUF
-      # renderer of WebKitGTK does not work.
+      # renderer of WebKitGTK does not work, with a session bus, without
+      # which WebKitGTK waits for D-Bus calls to time out.
       - name: Run the probe
         working-directory: desktop/src-tauri/target/debug
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a ./dagu-desktop --probe
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- ./dagu-desktop --probe
           else
             ./dagu-desktop --probe
           fi
