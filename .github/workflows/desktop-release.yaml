@@ -211,7 +211,11 @@ jobs:
             config=$(cygpath -w "$config")
           fi
           node -e '
-            const config = {bundle: {createUpdaterArtifacts: Boolean(process.env.DAGU_DESKTOP_UPDATER_KEY)}};
+            const key = process.env.DAGU_DESKTOP_UPDATER_KEY;
+            const config = {bundle: {createUpdaterArtifacts: Boolean(key)}};
+            if (key) {
+              config.plugins = {updater: {pubkey: key}};
+            }
             if (process.env.SIGN_BASH) {
               config.bundle.windows = {signCommand: {cmd: process.env.SIGN_BASH, args: [process.env.SIGN_SCRIPT, "%1"]}};
             }
@@ -251,9 +255,10 @@ jobs:
         if: runner.os == 'Windows' && vars.AZURE_SIGNING_ACCOUNT != ''
         shell: pwsh
         run: |
+          # Tauri signs the app it packs into the installer and restores the
+          # unsigned build output, so the installer is what to check.
           $installer = Get-Item "desktop/src-tauri/target/$env:TARGET/release/bundle/nsis/*-setup.exe"
-          $app = "desktop/src-tauri/target/$env:TARGET/release/dagu-desktop.exe"
-          foreach ($file in @($app, $installer.FullName)) {
+          foreach ($file in @($installer.FullName)) {
             $signature = Get-AuthenticodeSignature -FilePath $file
             Write-Host "${file}: $($signature.Status) $($signature.SignerCertificate.Subject)"
             if ($signature.Status -ne 'Valid') {
@@ -282,18 +287,27 @@ jobs:
           rm -f "$RUNNER_TEMP/packages-signing-key.asc"
 
       # Names the installers as the release names its other assets, and
-      # writes the updater entries of this build: each target's payload
-      # address, signature and SHA-256.
+      # writes the updater entries: each target's payload address, signature
+      # and SHA-256. An attached payload stays (see below), so a rebuild
+      # describes the attached bytes, signed again with the updater key.
       - name: Collect the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           bundle="desktop/src-tauri/target/$TARGET/release/bundle"
           assets=.release/assets
           mkdir -p "$assets" .release/platforms
           name="dagu-desktop_${VERSION}_${PLATFORM}"
+          payload=
           case "$RUNNER_OS" in
             macOS)
               cp "$bundle"/dmg/*.dmg "$assets/$name.dmg"
-              payload="$bundle/macos/Dagu Desktop.app.tar.gz" asset="$name.app.tar.gz"
+              # Tauri makes the macOS updater payload only with the key.
+              if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ]; then
+                payload="$bundle/macos/Dagu Desktop.app.tar.gz" asset="$name.app.tar.gz"
+              fi
               ;;
             Windows)
               payload=$(echo "$bundle"/nsis/*-setup.exe) asset="$name-setup.exe"
@@ -302,7 +316,17 @@ jobs:
               payload=$(echo "$bundle"/appimage/*.AppImage) asset="$name.AppImage"
               ;;
           esac
-          cp "$payload" "$assets/$asset"
+          if [ -n "$payload" ]; then
+            cp "$payload" "$assets/$asset"
+          fi
+          if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ] && [ "$PUBLISH" = true ] &&
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -qxF "$asset"; then
+            mkdir -p .release/attached
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir .release/attached
+            payload=".release/attached/$asset"
+            (cd desktop && pnpm exec tauri signer sign --app-version "$VERSION" "../$payload")
+          fi
           if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ]; then
             export URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${asset}"
             export PAYLOAD="$payload"
@@ -338,11 +362,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # An attached asset stays as it is, since a published manifest names
+      # its bytes; a rebuild attaches only what the release lacks.
       - name: Attach the installers to the release
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$RELEASE_TAG" .release/assets/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          attached=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for file in .release/assets/*; do
+            if printf '%s\n' "$attached" | grep -qxF "$(basename "$file")"; then
+              echo "$(basename "$file") is attached already; it stays."
+              continue
+            fi
+            gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+          done
 
       - name: Remove the signing keychain and the notary key
         if: always() && runner.os == 'macOS'
@@ -444,8 +478,13 @@ jobs:
                 --prerelease --latest=false --title "Dagu Desktop updates ($channel)" \
                 --notes "The updater feed of the $channel channel of Dagu Desktop."
             fi
-            gh release download "$head" --repo "$GITHUB_REPOSITORY" --pattern latest.json \
-              --dir "$current" 2>/dev/null || true
+            # Only a head that lists no manifest is empty; a failed read stops
+            # the run rather than passing for one.
+            manifests=$(gh release view "$head" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '[.assets[] | select(.name == "latest.json")] | length')
+            if [ "$manifests" != 0 ]; then
+              gh release download "$head" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$current"
+            fi
             if ! python3 desktop/packaging/release/feed.py newer "$version" "$current/latest.json"; then
               echo "$head holds a version at or above $version; it stays."
               continue
