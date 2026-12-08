@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
@@ -249,4 +251,133 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	clock.wait()
 
 	assert.Nil(t, decodeSchedules(t, nextReport(t, clock, console)).Schedules)
+}
+
+// While projects are on, every project's schedules are listed in one
+// order, each with its project, up to the limits across projects, and the
+// total counts them all. A project without its stores lists none, and one
+// whose state cannot be read leaves the schedules out.
+func TestSchedulesAcrossProjects(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	next := now.Add(time.Hour)
+	at := func(h, m int) time.Time { return time.Date(2026, 10, 21, h, m, 0, 0, time.UTC) }
+	state := func(dags map[string]schedulerstate.DAGWatermark) fakeSchedulerState {
+		return fakeSchedulerState{state: &schedulerstate.State{LastTick: now, DAGs: dags}}
+	}
+	projects := []Project{
+		{ID: "id-default", Name: "default", DisplayName: "Default", Schedules: state(map[string]schedulerstate.DAGWatermark{
+			"etl": scheduled(next, at(11, 0), schedulerstate.SlotDispatched),
+		})},
+		{ID: "id-sales", Name: "sales", DisplayName: "Sales", Schedules: state(map[string]schedulerstate.DAGWatermark{
+			"etl":  scheduled(next, at(10, 0), schedulerstate.SlotPlanned),
+			"load": scheduled(next, at(11, 30), schedulerstate.SlotDispatched),
+		})},
+		{ID: "id-closed", Name: "closed"},
+	}
+
+	read, ok := readProjectSchedules(ctx, projects, now)
+
+	require.True(t, ok)
+	inDefault := reportedProject{ID: "id-default", Name: "default", DisplayName: "Default"}
+	inSales := reportedProject{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
+	assert.Equal(t, []schedule{
+		{Project: inSales, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T10:00:00Z", LastOutcome: "planned"},
+		{Project: inSales, Workflow: "load", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:30:00Z", LastOutcome: "dispatched"},
+		{Project: inDefault, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:00:00Z", LastOutcome: "dispatched"},
+	}, read.schedules)
+	assert.Equal(t, 3, read.total)
+
+	many := func(n int, outcome schedulerstate.SlotOutcome) fakeSchedulerState {
+		dags := make(map[string]schedulerstate.DAGWatermark, n)
+		for i := range n {
+			dags[fmt.Sprintf("dag-%04d", i)] = scheduled(next, at(11, 0), outcome)
+		}
+		return state(dags)
+	}
+	half := maxSchedules/2 + 50
+	read, ok = readProjectSchedules(ctx, []Project{
+		{ID: "id-a", Name: "a", Schedules: many(half, schedulerstate.SlotDispatched)},
+		{ID: "id-b", Name: "b", Schedules: many(half, schedulerstate.SlotPlanned)},
+	}, now)
+	require.True(t, ok)
+	assert.Len(t, read.schedules, maxSchedules)
+	assert.Equal(t, 2*half, read.total)
+	inB := slices.IndexFunc(read.schedules, func(s schedule) bool { return s.Project.Name != "b" })
+	assert.Equal(t, half, inB, "the unsettled slots of b come first, though a sorts first by name")
+
+	_, ok = readProjectSchedules(ctx, []Project{{ID: "id-a", Name: "a", Schedules: fakeSchedulerState{err: errors.New("unreadable")}}}, now)
+	assert.False(t, ok)
+}
+
+// countedSchedulerState counts how often its state is read.
+type countedSchedulerState struct {
+	fakeSchedulerState
+	loads *int
+}
+
+func (s countedSchedulerState) Load(ctx context.Context) (*schedulerstate.State, error) {
+	*s.loads++
+	return s.fakeSchedulerState.Load(ctx)
+}
+
+// While projects are on, reports sent within a minute of a read of the
+// projects' schedules and queues reuse it.
+func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	loads := 0
+	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
+	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
+	r.projects = listedProjects(Project{ID: "id-sales", Name: "sales", DisplayName: "Sales",
+		Schedules: countedSchedulerState{fakeSchedulerState{state: &schedulerstate.State{}}, &loads}, Queues: queues})
+	r.queues = Queues{Store: &fakeQueueStore{}}
+
+	_, schedules := r.readSchedules(ctx, nil, false, testClockStart)
+	listed, _ := r.readQueues(ctx, testClockStart)
+	r.readSchedules(ctx, nil, false, testClockStart.Add(time.Minute/2))
+	r.readQueues(ctx, testClockStart.Add(time.Minute/2))
+	assert.Equal(t, 0, *schedules)
+	assert.Equal(t, []string{"sales"}, []string{listed[0].Project.Name})
+	assert.Equal(t, 1, loads)
+	assert.Equal(t, 1, queues.reads)
+
+	r.readSchedules(ctx, nil, false, testClockStart.Add(time.Minute))
+	r.readQueues(ctx, testClockStart.Add(time.Minute))
+	assert.Equal(t, 2, loads)
+	assert.Equal(t, 2, queues.reads)
+}
+
+// While projects are off, a report speaks protocol 2 and lists the
+// schedules and queues as before, naming no project.
+func TestReportProjectsOff(t *testing.T) {
+	t.Parallel()
+
+	tick := testClockStart.Add(-time.Minute)
+	console := newFakeConsole(t)
+	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
+	r.events = newEventFeed(newEventDir(t).events(), nil)
+	r.scheduler = Scheduler{State: fakeSchedulerState{state: &schedulerstate.State{LastTick: tick,
+		DAGs: map[string]schedulerstate.DAGWatermark{
+			"etl": scheduled(testClockStart.Add(time.Hour), tick, schedulerstate.SlotDispatched),
+		}}}}
+	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}}
+	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
+	clock.wait()
+
+	var body struct {
+		Protocol  int             `json:"protocol"`
+		Schedules json.RawMessage `json:"schedules"`
+		Health    struct {
+			Queues json.RawMessage `json:"queues"`
+		} `json:"health"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(nextReport(t, clock, console).body), &body))
+	assert.Equal(t, 2, body.Protocol)
+	assert.JSONEq(t, `[{"workflow": "etl", "next_run": "2026-10-10T10:30:00Z", "last_slot": "2026-10-10T09:29:00Z",
+		"last_outcome": "dispatched"}]`, string(body.Schedules))
+	assert.JSONEq(t, `[{"name": "etl", "queued": 3, "running": 0, "max_active": 1,
+		"next_queued_at": "2026-10-10T09:29:00Z"}]`, string(body.Health.Queues))
 }

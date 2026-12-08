@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
@@ -120,6 +121,9 @@ type Reporter struct {
 	// queueRead is the last read of the queues, which reports reuse for
 	// queuesEvery.
 	queueRead queueRead
+	// scheduleRead is the last read of every project's schedules, which
+	// reports reuse for projectSchedulesEvery.
+	scheduleRead scheduleRead
 	// cpuFrom is when the newest CPU sample the last accepted report
 	// averaged was taken, so the next one averages the samples after it;
 	// cpuBuilt is that time for the report in flight.
@@ -815,9 +819,8 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 			}
 		}
 		r.events.fill(ctx, &report)
-		if read && level.ReportsRuns() && r.events.reports() {
-			schedules, total := schedulesOf(state, now)
-			report.Schedules, report.SchedulesTotal = schedules, &total
+		if level.ReportsRuns() && r.events.reports() {
+			report.Schedules, report.SchedulesTotal = r.readSchedules(ctx, state, read, now)
 		}
 		if level.ReportsRuns() && r.events.reports() {
 			report.ServiceDAGs, report.ServiceDAGsTotal = r.events.serviceDAGs(ctx, level == config.ReportErrors, now)
@@ -883,6 +886,35 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 	return &body, nil
 }
 
+// readSchedules lists the scheduled DAGs for a report: those of state, as
+// read, while projects are off, and else those of every project, read at
+// most every projectSchedulesEvery. It returns nil while they cannot be
+// read.
+func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {
+	if r.projects == nil {
+		if !read {
+			return nil, nil
+		}
+		schedules, total := schedulesOf(state, now)
+		return schedules, &total
+	}
+	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= projectSchedulesEvery {
+		projects, ok := r.projects()
+		if !ok {
+			return nil, nil
+		}
+		listed, ok := readProjectSchedules(ctx, projects, now)
+		if !ok {
+			return nil, nil
+		}
+		r.scheduleRead = listed
+	}
+	// The total is copied, so the report sent keeps its own as the next
+	// read replaces this one.
+	total := r.scheduleRead.total
+	return r.scheduleRead.schedules, &total
+}
+
 // readQueues reads the queues for a report, at most every queuesEvery, and
 // returns nil while they cannot be read or are not reported.
 func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth, *int) {
@@ -890,7 +922,9 @@ func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth
 		return nil, nil
 	}
 	if r.queueRead.at.IsZero() || now.Sub(r.queueRead.at) >= queuesEvery {
-		read, ok := r.queues.read(ctx, now, r.queueRead.checks)
+		queues := r.queues
+		queues.projects = r.projects
+		read, ok := queues.read(ctx, now, r.queueRead.checks)
 		if !ok {
 			return nil, nil
 		}
