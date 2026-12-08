@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -289,8 +290,10 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 // A harness.run step whose provider is a reference declares no connection,
 // so a check-only request answers the binding of the model connection that
 // it takes from llm, whose protocol the worker checks once the reference
-// resolves. It gets no token, no binding of another connection, and none
-// of a connection that is not a model connection (Spec 094 "Open Items").
+// resolves. It gets no token and no binding of another connection. A name
+// that is not a model connection, missing or of another provider, gets the
+// denial of an undeclared connection, which tells the two apart by nothing
+// (Spec 094 "Open Items").
 func TestResolveConnectionTokenProviderReference(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -299,8 +302,10 @@ func TestResolveConnectionTokenProviderReference(t *testing.T) {
 	}
 
 	_, err := reference("work", true)
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.ErrorContains(t, err, `connection "work": a model step needs a model connection`)
+	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "an OAuth2 connection")
+	require.NoError(t, run.conns.Delete(context.Background(), connection.Key{Workspace: "ops", Name: "work"}))
+	_, err = reference("work", true)
+	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "a missing connection")
 
 	run.modelWork(t)
 	resp, err := reference("work", true)
@@ -312,13 +317,15 @@ func TestResolveConnectionTokenProviderReference(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
-// modelWork replaces the connection work with a model connection that serves
-// anthropic-messages, and returns its key.
+// modelWork replaces the connection work, if any, with a model connection
+// that serves anthropic-messages, and returns its key.
 func (r connectionRun) modelWork(t *testing.T) connection.Key {
 	t.Helper()
 	ctx := context.Background()
 	key := connection.Key{Workspace: "ops", Name: "work"}
-	require.NoError(t, r.conns.Delete(ctx, key))
+	if err := r.conns.Delete(ctx, key); !errors.Is(err, connection.ErrNotFound) {
+		require.NoError(t, err)
+	}
 	conn, err := r.conns.Create(ctx, &connection.Connection{
 		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{

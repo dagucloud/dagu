@@ -129,11 +129,14 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 	}
 	conn, err := h.connectionStore.Get(ctx, key)
+	// The exception covers model connections alone, so for any other name the
+	// answer is the denial of an undeclared connection, which tells a missing
+	// connection from none of another provider.
+	if byReference && (errors.Is(err, connection.ErrNotFound) || (err == nil && !conn.Provider.HoldsModelKey())) {
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
-	}
-	if byReference && !conn.Provider.HoldsModelKey() {
-		return nil, status.Errorf(codes.InvalidArgument, "connection %q: %v", ref.Name, connection.ErrNotModelConnection)
 	}
 	// A model connection's key stays with the coordinator, so no worker
 	// gets a token or a binding of one. A check that admission passed, for

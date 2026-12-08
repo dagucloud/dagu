@@ -1290,7 +1290,9 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   model connection that a `harness.run` step whose `provider` is a
   reference takes from `llm.connection`, which the snapshot does not
   declare: the step checks it once the reference resolves
-  ([Spec 093](093-model-connections.md#keys)).
+  ([Spec 093](093-model-connections.md#keys)). Any other name that such a
+  step takes, missing or of another provider, is denied as an undeclared
+  connection is.
 - A worker reports a rejected token through the coordinator, which applies
   the broker's rejected-token rule.
 - A run on a worker makes one check-only request per connection that
