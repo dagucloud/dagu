@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -44,6 +45,18 @@ func (a *Agent) statusSecretMasker() *masking.Masker {
 		a.maskedFetched = len(fetched)
 	}
 	return a.secretMasker
+}
+
+// inheritedSecrets returns, as NAME=value, the secrets a child run inherits
+// from the scope of its parent run.
+func inheritedSecrets(entries []cmnvalue.EnvEntry) []string {
+	var secrets []string
+	for _, entry := range entries {
+		if entry.Source == cmnvalue.EnvSourceSecret {
+			secrets = append(secrets, entry.Key+"="+entry.Value)
+		}
+	}
+	return secrets
 }
 
 // newStatusSecretMasker returns a masker for run status. Stored outputs are

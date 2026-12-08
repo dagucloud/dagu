@@ -333,8 +333,8 @@ type Agent struct {
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
 	// starts (Spec 103). statusSecrets are the values that the run resolved
-	// at its start. secretMasker covers them and the first maskedFetched
-	// values of runSecrets.
+	// or inherited at its start. secretMasker covers them and the first
+	// maskedFetched values of runSecrets.
 	runSecrets     *runctx.RunSecrets
 	statusSecrets  []string
 	maskedFetched  int
@@ -809,6 +809,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
 	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
