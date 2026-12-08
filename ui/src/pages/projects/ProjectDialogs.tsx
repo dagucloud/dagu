@@ -216,7 +216,8 @@ export function CreateProjectDialog({
               id="project-name"
               value={name}
               onChange={(e) => changeName(e.target.value)}
-              placeholder="payments-team"
+              // No example while the admin must make up the name.
+              placeholder={needsTypedName ? undefined : 'payments-team'}
               aria-describedby={nameHintId}
               aria-invalid={shownProblem ? true : undefined}
               autoComplete="off"

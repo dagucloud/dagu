@@ -11,8 +11,6 @@ export const projectMessages = defineMessages({
       'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.',
     'New project': 'New project',
     Project: 'Project',
-    'Created project {name}': 'Created project {name}',
-    'Deleted project {name}': 'Deleted project {name}',
     'Change display name': 'Change display name',
     'The default project cannot be deleted':
       'The default project cannot be deleted',
@@ -63,8 +61,6 @@ export const projectMessages = defineMessages({
       '每个项目都有自己的 DAG、运行、设置和访问权限。页面显示其显示名称；链接和 CLI 使用其名称。',
     'New project': '新建项目',
     Project: '项目',
-    'Created project {name}': '已创建项目 {name}',
-    'Deleted project {name}': '已删除项目 {name}',
     'Change display name': '更改显示名称',
     'The default project cannot be deleted': '默认项目无法删除',
     'Finish delete': '完成删除',
@@ -112,8 +108,6 @@ export const projectMessages = defineMessages({
       '各プロジェクトは独自の DAG、実行、設定、アクセス権を持ちます。ページには表示名が、リンクと CLI には名前が使われます。',
     'New project': '新しいプロジェクト',
     Project: 'プロジェクト',
-    'Created project {name}': 'プロジェクト {name} を作成しました',
-    'Deleted project {name}': 'プロジェクト {name} を削除しました',
     'Change display name': '表示名を変更',
     'The default project cannot be deleted':
       'デフォルトプロジェクトは削除できません',
@@ -165,8 +159,6 @@ export const projectMessages = defineMessages({
       'Jedes Projekt hat eigene DAGs, Läufe, Einstellungen und Zugriffe. Seiten zeigen seinen Anzeigenamen; Links und die CLI verwenden seinen Namen.',
     'New project': 'Neues Projekt',
     Project: 'Projekt',
-    'Created project {name}': 'Projekt {name} angelegt',
-    'Deleted project {name}': 'Projekt {name} gelöscht',
     'Change display name': 'Anzeigenamen ändern',
     'The default project cannot be deleted':
       'Das Standardprojekt kann nicht gelöscht werden',
@@ -219,8 +211,6 @@ export const projectMessages = defineMessages({
       'Chaque projet a ses propres DAG, exécutions, paramètres et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
     'New project': 'Nouveau projet',
     Project: 'Projet',
-    'Created project {name}': 'Projet {name} créé',
-    'Deleted project {name}': 'Projet {name} supprimé',
     'Change display name': 'Modifier le nom d’affichage',
     'The default project cannot be deleted':
       'Le projet par défaut ne peut pas être supprimé',

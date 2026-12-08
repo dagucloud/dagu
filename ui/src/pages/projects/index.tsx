@@ -13,7 +13,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useSimpleToast } from '@/components/ui/simple-toast';
 import {
   Table,
   TableBody,
@@ -44,7 +43,6 @@ export default function ProjectsPage(): React.ReactElement {
   const appBar = React.useContext(AppBarContext);
   const remoteNode = appBar.selectedRemoteNode || 'local';
   const { refresh: refreshSelector } = useProjects();
-  const { showToast } = useSimpleToast();
   const [creating, setCreating] = React.useState(false);
   const [renaming, setRenaming] = React.useState<Project | null>(null);
   const [deleting, setDeleting] = React.useState<Project | null>(null);
@@ -129,12 +127,9 @@ export default function ProjectsPage(): React.ReactElement {
         open={creating}
         projects={projects}
         onClose={() => setCreating(false)}
-        onCreated={(project) => {
+        onCreated={() => {
           setCreating(false);
           changed();
-          showToast(
-            ts('Created project {name}', { name: project.displayName })
-          );
         }}
       />
       <DisplayNameDialog
@@ -153,12 +148,9 @@ export default function ProjectsPage(): React.ReactElement {
           // marked deleting, which the list then shows.
           void list.mutate();
         }}
-        onDeleted={(project) => {
+        onDeleted={() => {
           setDeleting(null);
           changed();
-          showToast(
-            ts('Deleted project {name}', { name: project.displayName })
-          );
         }}
       />
     </div>
@@ -186,9 +178,11 @@ function ProjectRow({
             {project.displayName}
           </span>
         </div>
-        <div className="ml-5.5 font-mono text-muted-foreground">
-          {project.name}
-        </div>
+        {project.displayName !== project.name && (
+          <div className="ml-5.5 font-mono text-muted-foreground">
+            {project.name}
+          </div>
+        )}
         <StateNote state={project.state} />
       </TableCell>
       <TableCell>
@@ -213,18 +207,18 @@ function ProjectRow({
           <DropdownMenuContent align="end">
             {!deleting && (
               <DropdownMenuItem onClick={onRename}>
-                <Pencil className="h-4 w-4" />
+                <Pencil className="mr-2 h-4 w-4" />
                 {ts('Change display name')}
               </DropdownMenuItem>
             )}
             {isDefault ? (
               <DropdownMenuItem disabled>
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="mr-2 h-4 w-4" />
                 {ts('The default project cannot be deleted')}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onClick={onDelete} className="text-destructive">
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="mr-2 h-4 w-4" />
                 {deleting ? ts('Finish delete') : ts('Delete')}
               </DropdownMenuItem>
             )}

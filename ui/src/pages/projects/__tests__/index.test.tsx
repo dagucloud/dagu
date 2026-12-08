@@ -21,10 +21,6 @@ vi.mock('@/hooks/api', () => ({
   useClient: () => ({ POST: vi.fn(), PATCH: vi.fn(), DELETE: vi.fn() }),
 }));
 
-vi.mock('@/components/ui/simple-toast', () => ({
-  useSimpleToast: () => ({ showToast: vi.fn() }),
-}));
-
 const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 
 function project(
