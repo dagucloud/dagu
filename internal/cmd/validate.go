@@ -94,8 +94,8 @@ when the arguments are invalid.
 Example:
   dagu validate workflows/
   dagu validate workflows/release.yaml workflows/etl.yaml
-  dagu validate dags/a2a                          # the publishing directory
-  dagu validate dags/a2a/incident-diagnostics.yaml  # one publishing file`,
+  dagu validate <dags_dir>/a2a                    # the publishing directory (default)
+  dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}

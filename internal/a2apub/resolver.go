@@ -5,6 +5,7 @@ package a2apub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -18,6 +19,9 @@ func RepositoryResolver(repo *persis.DAGRepository) Resolver {
 		dag, err := repo.GetDetails(ctx, name, persis.DAGLoadOptions{})
 		if err != nil {
 			return nil, err
+		}
+		if len(dag.Steps) == 0 {
+			return nil, errors.New("DAG has no steps")
 		}
 		if err := dag.Validate(); err != nil {
 			return nil, fmt.Errorf("invalid DAG: %w", err)

@@ -106,3 +106,10 @@ func TestLoad_A2ADirAliasThroughLinkedParent(t *testing.T) {
 	cfg := loadFromYAML(t, "paths:\n  dags_dir: "+filepath.Join(real, "dags")+"\n  a2a_dir: "+filepath.Join(linked, "agents")+"\n")
 	assert.NotEmpty(t, cfg.Paths.A2ADir)
 }
+
+func TestLoad_A2ADirEqualToAltDAGsDir(t *testing.T) {
+	dir := t.TempDir()
+	err := loadWithErrorFromYAML(t, "paths:\n  alt_dags_dir: "+dir+"\n  a2a_dir: "+dir+"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.alt_dags_dir")
+}

@@ -2376,6 +2376,9 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 	if samePath(cfg.Paths.A2ADir, cfg.Paths.DAGsDir) {
 		return fmt.Errorf("paths.a2a_dir must not be paths.dags_dir: publishing files would be read as DAGs")
 	}
+	if cfg.Paths.AltDAGsDir != "" && samePath(cfg.Paths.A2ADir, cfg.Paths.AltDAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.alt_dags_dir: publishing files would be read as DAGs")
+	}
 
 	if cfg.Paths.Executable == "" {
 		if executable, err := os.Executable(); err == nil {
