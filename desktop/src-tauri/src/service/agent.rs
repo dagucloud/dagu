@@ -16,7 +16,8 @@
 //!
 //! The settings file names the version whose copy is registered. Replacing
 //! the app leaves that copy registered, so launchd keeps starting it until
-//! a handoff moves the service to another version.
+//! a handoff moves the service to another version, or until the copy is
+//! gone and the app registers its own.
 //!
 //! Only the process of a bundle can register the agent of that bundle, so
 //! the app runs the host of a copy with one of the commands below, and the
@@ -154,8 +155,10 @@ fn manage(command: &str) -> Result<AgentStatus, String> {
 /// runs it. With none active, it copies the service bundle and `dagu` of
 /// this app to `versions/<version>/`, registers that copy, and makes its
 /// version active. It leaves the service of another active version as it
-/// is. It registers nothing for an app outside its bundle, as a development
-/// build runs, or once remove succeeded in this process.
+/// is while that version's copy exists, and otherwise replaces it with the
+/// service of this app. It registers nothing for an app outside its
+/// bundle, as a development build runs, or once remove succeeded in this
+/// process.
 pub(crate) fn register() -> Result<Registration, String> {
     let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(contents) = app_contents().filter(|_| !*removed) else {
@@ -224,14 +227,25 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
     let settings = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
     let active = active_version(&settings)?;
-    if let Some(active) = active.as_deref().filter(|active| *active != version) {
-        return run(&versions.join(active), STATUS);
+    let other = active.as_deref().filter(|active| *active != version);
+    if let Some(other) = other {
+        let kept = versions.join(other);
+        if kept.join(SERVICE_BUNDLE).join(HOST).is_file() {
+            return run(&kept, STATUS);
+        }
     }
     let copy = make_copy(contents, &versions, version)?;
+    // launchd keeps the agent of a copy that is gone, and registering
+    // another copy changes nothing while one is registered. A copy signed
+    // like the gone one, as every release is, can unregister it.
+    if other.is_some() {
+        run(&copy, UNREGISTER)?;
+    }
     // The version becomes active before the host that registering starts
     // can write the settings file, and stops being active when its copy
     // fails to register, so that a later app registers its own.
-    if active.is_none() {
+    let activates = active.as_deref() != Some(version);
+    if activates {
         set_active_version(&settings, Some(version))?;
     }
     let status = run(&copy, REGISTER);
@@ -239,7 +253,7 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         status,
         Ok(AgentStatus::Enabled | AgentStatus::RequiresApproval)
     );
-    if active.is_none() && !registered {
+    if activates && !registered {
         set_active_version(&settings, None)?;
     }
     status
