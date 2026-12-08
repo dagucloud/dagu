@@ -206,7 +206,7 @@ function LibraryRow({ dag }: { dag: DAGFile }): React.ReactElement {
         {dag.errors.map((error) => (
           <p
             key={error}
-            className="mt-1 whitespace-pre-wrap break-words text-destructive"
+            className="mt-1 whitespace-pre-wrap break-words font-mono text-destructive"
           >
             {error}
           </p>
