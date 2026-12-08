@@ -44,10 +44,10 @@ func TestKeyless(t *testing.T) {
 	}
 }
 
-// A POST /responses body with a top-level background of true, or one that
-// the rule cannot read, is refused with request_not_allowed and never
-// reaches the provider, since a background response runs on, billed, after
-// its stream ends. Any other background value passes (Spec 094, "Allowed
+// A POST /responses body with a top-level background other than false or
+// null, or one that the rule cannot read, is refused with
+// request_not_allowed and never reaches the provider, since a background
+// response runs on, billed, after its stream ends (Spec 094, "Allowed
 // Requests").
 func TestResponsesBackground(t *testing.T) {
 	t.Parallel()
@@ -65,6 +65,10 @@ func TestResponsesBackground(t *testing.T) {
 		"not an object":   `[{"background":true}]`,
 		"two JSON values": `{"model":"gpt-5"}{"background":true}`,
 		"not JSON":        `background=true`,
+		// A provider may read any value but false or null as true.
+		"number": `{"model":"gpt-5","background":1}`,
+		"string": `{"model":"gpt-5","background":"true"}`,
+		"array":  `{"model":"gpt-5","background":[true]}`,
 	}
 	for name, body := range refused {
 		failure := failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{}))

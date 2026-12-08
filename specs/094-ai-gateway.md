@@ -281,9 +281,10 @@ adapter gives the CLI the relay address as its base URL.
   its own reason, a body that is not a JSON object, whose top-level object
   repeats a key, or that has a key equal to a key the rule reads only when
   letter case is ignored.
-- A `POST /responses` body with a top-level `background` of `true` gets
-  `request_not_allowed`. The provider would keep running and billing the
-  response after its stream ends.
+- A `POST /responses` body with a top-level `background` other than
+  `false` or `null` gets `request_not_allowed`. The provider would keep
+  running and billing the response after its stream ends, and a provider
+  may read a value that is not a boolean as `true`.
 - With a non-empty `allowed_models`, a `POST` body whose top-level `model`
   is not a string in the list, or that has a top-level `models` or
   `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list

@@ -57,17 +57,19 @@ func checkModels(conn string, allowed []string, body []byte) *Failure {
 }
 
 // checkBackground applies the background rule of Spec 094, "Allowed
-// Requests", to a POST /responses body: a top-level background of true
-// gets request_not_allowed, since the provider would keep running and
-// billing the response after its stream ends. A body that the rule cannot
-// read is refused too.
+// Requests", to a POST /responses body: a top-level background other than
+// false or null gets request_not_allowed, since the provider would keep
+// running and billing the response after its stream ends. A body that the
+// rule cannot read is refused too.
 func checkBackground(body []byte) *Failure {
 	fields, err := topLevelFields(body, []string{keyBackground})
 	if err != nil {
 		return Fail(ReasonRequestNotAllowed, "%s", err)
 	}
-	var background bool
-	if raw, ok := fields[keyBackground]; ok && json.Unmarshal(raw, &background) == nil && background {
+	// A pointer tells null, which leaves it nil, from false. A value that is
+	// not a boolean fails to decode, and a provider may read it as true.
+	var background *bool
+	if raw, ok := fields[keyBackground]; ok && (json.Unmarshal(raw, &background) != nil || (background != nil && *background)) {
 		return Fail(ReasonRequestNotAllowed, "a background response runs on after its stream ends, which the gateway does not allow")
 	}
 	return nil
