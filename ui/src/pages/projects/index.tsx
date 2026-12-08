@@ -2,9 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
-import { Folders, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  FileText,
+  Folders,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { ProjectState } from '@/api/v1/schema';
-import { LoadErrorState, PageLoading } from '@/components/PageStates';
+import {
+  InlineLoadError,
+  LoadErrorState,
+  PageLoading,
+} from '@/components/PageStates';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,11 +40,14 @@ import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { DEFAULT_PROJECT_NAME, type Project } from '@/lib/project';
+import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   CreateProjectDialog,
   DeleteProjectDialog,
   DisplayNameDialog,
 } from './ProjectDialogs';
+
+const MIGRATION_REPORT_PATH = '/projects/migration-report';
 
 /**
  * Lists every project for admins, with the projects that need their
@@ -86,6 +101,8 @@ export default function ProjectsPage(): React.ReactElement {
           {ts('New project')}
         </Button>
       </div>
+
+      <MigrationReportNotice remoteNode={remoteNode} />
 
       {!list.data && list.error && (
         <LoadErrorState
@@ -259,4 +276,75 @@ function StateNote({
   }
   if (!text) return null;
   return <p className="ml-5.5 mt-1 text-muted-foreground">{text}</p>;
+}
+
+/**
+ * Points to the report of the upgrade to projects, when the install has
+ * one, with what needs attention in it.
+ */
+function MigrationReportNotice({
+  remoteNode,
+}: {
+  remoteNode: string;
+}): React.ReactElement | null {
+  const { t, ts } = useI18n();
+  const report = useQuery(
+    '/projects/migration-report',
+    { params: { query: { remoteNode } } },
+    { shouldRetryOnError: false }
+  );
+  if (report.error && isNotFoundQueryError(report.error)) return null;
+  if (!report.data && !report.error) return null;
+
+  const attention = report.data?.attention ?? [];
+  return (
+    <section
+      aria-labelledby="migration-report-notice"
+      className={
+        attention.length > 0
+          ? 'rounded-md border border-warning/30 bg-warning/10 p-3'
+          : 'rounded-md border border-border bg-card p-3'
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2">
+          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <h2
+              id="migration-report-notice"
+              className="text-sm font-medium text-foreground"
+            >
+              {t('navigation.migrationReport')}
+            </h2>
+            {report.data ? (
+              <p className="text-sm text-muted-foreground">
+                {attention.length > 0
+                  ? ts(
+                      'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.',
+                      {
+                        projects: report.data.projects.length,
+                        groups: attention.length,
+                      }
+                    )
+                  : ts(
+                      'Workspaces made into projects: {projects}. Nothing needs your attention.',
+                      { projects: report.data.projects.length }
+                    )}
+              </p>
+            ) : (
+              <InlineLoadError
+                error={report.error}
+                onRetry={() => void report.mutate()}
+              />
+            )}
+          </div>
+        </div>
+        {report.data && (
+          <Button asChild size="sm" variant="outline" className="h-8">
+            <Link to={MIGRATION_REPORT_PATH}>{ts('Open report')}</Link>
+          </Button>
+        )}
+      </div>
+    </section>
+  );
 }

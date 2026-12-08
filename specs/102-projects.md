@@ -1237,7 +1237,8 @@ Rules:
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete
-  - the migration report
+  - the migration report: what moved, then each group that needs
+    attention, with its title, what to do, and its items
   - each file that runs in place, with a note that moving it changes its
     working directory
   - the warning that `<projects_dir>` and `<dags_dir>` are on different file

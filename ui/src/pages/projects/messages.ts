@@ -20,6 +20,11 @@ export const projectMessages = defineMessages({
       'Its DAG directory is gone, so it is not scheduled. Its runs, settings, and access stay until the directory returns or you delete the project.',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       'A delete is running, or stopped after it began removing files. Delete the project again to finish it.',
+    'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
+      'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.',
+    'Workspaces made into projects: {projects}. Nothing needs your attention.':
+      'Workspaces made into projects: {projects}. Nothing needs your attention.',
+    'Open report': 'Open report',
     'The server did not answer in time. Reload the page to see whether the change was made.':
       'The server did not answer in time. Reload the page to see whether the change was made.',
     'Enter a name.': 'Enter a name.',
@@ -54,6 +59,39 @@ export const projectMessages = defineMessages({
     'Type {name} to confirm.': 'Type {name} to confirm.',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.',
+    'No migration report': 'No migration report',
+    'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.':
+      'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.',
+    'Back to projects': 'Back to projects',
+    "Couldn't load the migration report": "Couldn't load the migration report",
+    'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.':
+      'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.',
+    'What moved': 'What moved',
+    'Nothing needs your attention.': 'Nothing needs your attention.',
+    'Groups that need attention': 'Groups that need attention',
+    'Groups that need your attention: {count}':
+      'Groups that need your attention: {count}',
+    'Projects made from workspaces: {count}':
+      'Projects made from workspaces: {count}',
+    'The install had no workspaces. Its DAGs stay in the default project.':
+      'The install had no workspaces. Its DAGs stay in the default project.',
+    'Files that run in place': 'Files that run in place',
+    'Base config, in the order read': 'Base config, in the order read',
+    'State directory': 'State directory',
+    'From workspace {workspace}': 'From workspace {workspace}',
+    'Read in v2’s order until the project has a base.yaml of its own.':
+      'Read in v2’s order until the project has a base.yaml of its own.',
+    Runs: 'Runs',
+    'Run work directories': 'Run work directories',
+    'State of the default project that moved: {count}':
+      'State of the default project that moved: {count}',
+    'Nothing of the default project’s state needed to move.':
+      'Nothing of the default project’s state needed to move.',
+    'moved to': 'moved to',
+    'Stayed where they were:': 'Stayed where they were:',
+    'Copy the items of {title}': 'Copy the items of {title}',
+    'Show the first {count}': 'Show the first {count}',
+    'Show all {count}': 'Show all {count}',
   },
   'zh-CN': {
     "Couldn't load the projects": '无法加载项目',
@@ -69,6 +107,11 @@ export const projectMessages = defineMessages({
       '其 DAG 目录已不存在，因此不会被调度。其运行、设置和访问权限会保留，直到目录恢复或您删除该项目。',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       '删除正在进行，或在开始移除文件后中断。再次删除该项目以完成删除。',
+    'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
+      '转为项目的工作区：{projects}。需要您处理的分组：{groups}。',
+    'Workspaces made into projects: {projects}. Nothing needs your attention.':
+      '转为项目的工作区：{projects}。没有需要您处理的事项。',
+    'Open report': '打开报告',
     'The server did not answer in time. Reload the page to see whether the change was made.':
       '服务器未及时响应。请重新加载页面，查看更改是否已完成。',
     'Enter a name.': '请输入名称。',
@@ -101,6 +144,37 @@ export const projectMessages = defineMessages({
     'Type {name} to confirm.': '输入 {name} 以确认。',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       '正在等待所有服务器、调度器和协调器释放该项目。最多可能需要一分钟。',
+    'No migration report': '没有迁移报告',
+    'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.':
+      '此安装没有升级到项目的报告。一开始就使用项目的安装没有报告，由不含报告功能的版本升级的安装也没有。',
+    'Back to projects': '返回项目',
+    "Couldn't load the migration report": '无法加载迁移报告',
+    'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.':
+      '首次以项目模式启动时，在移动任何内容之前记录了此报告。它列出了已移动的内容和需要您处理的事项。',
+    'What moved': '已移动的内容',
+    'Nothing needs your attention.': '没有需要您处理的事项。',
+    'Groups that need attention': '需要处理的分组',
+    'Groups that need your attention: {count}': '需要您处理的分组：{count}',
+    'Projects made from workspaces: {count}': '由工作区转成的项目：{count}',
+    'The install had no workspaces. Its DAGs stay in the default project.':
+      '此安装没有工作区。其 DAG 保留在默认项目中。',
+    'Files that run in place': '原地运行的文件',
+    'Base config, in the order read': '基础配置（按读取顺序）',
+    'State directory': '状态目录',
+    'From workspace {workspace}': '来自工作区 {workspace}',
+    'Read in v2’s order until the project has a base.yaml of its own.':
+      '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
+    Runs: '运行',
+    'Run work directories': '运行工作目录',
+    'State of the default project that moved: {count}':
+      '默认项目已移动的状态：{count}',
+    'Nothing of the default project’s state needed to move.':
+      '默认项目的状态无需移动。',
+    'moved to': '移至',
+    'Stayed where they were:': '保留在原处：',
+    'Copy the items of {title}': '复制“{title}”的条目',
+    'Show the first {count}': '只显示前 {count} 项',
+    'Show all {count}': '显示全部 {count} 项',
   },
   ja: {
     "Couldn't load the projects": 'プロジェクトを読み込めませんでした',
@@ -117,6 +191,11 @@ export const projectMessages = defineMessages({
       'DAG ディレクトリがないため、スケジュールされません。実行、設定、アクセス権は、ディレクトリが戻るかプロジェクトを削除するまで残ります。',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       '削除が実行中か、ファイルの削除を始めた後で止まりました。もう一度プロジェクトを削除すると完了します。',
+    'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
+      'プロジェクトになったワークスペース: {projects}。対応が必要なグループ: {groups}。',
+    'Workspaces made into projects: {projects}. Nothing needs your attention.':
+      'プロジェクトになったワークスペース: {projects}。対応が必要なものはありません。',
+    'Open report': 'レポートを開く',
     'The server did not answer in time. Reload the page to see whether the change was made.':
       'サーバーが時間内に応答しませんでした。ページを再読み込みして、変更が行われたか確認してください。',
     'Enter a name.': '名前を入力してください。',
@@ -152,6 +231,38 @@ export const projectMessages = defineMessages({
     'Type {name} to confirm.': '確認のため {name} と入力してください。',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       'すべてのサーバー、スケジューラー、コーディネーターがプロジェクトを解放するのを待っています。最大 1 分かかることがあります。',
+    'No migration report': '移行レポートはありません',
+    'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.':
+      'このインストールにはプロジェクトへのアップグレードのレポートがありません。最初からプロジェクトで始めたインストールや、レポート機能のないリリースでアップグレードしたインストールにはありません。',
+    'Back to projects': 'プロジェクトに戻る',
+    "Couldn't load the migration report": '移行レポートを読み込めませんでした',
+    'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.':
+      'このレポートは、プロジェクトで初めて起動したときに、何かを移動する前に記録されました。移動したものと、対応が必要なものを示します。',
+    'What moved': '移動したもの',
+    'Nothing needs your attention.': '対応が必要なものはありません。',
+    'Groups that need attention': '対応が必要なグループ',
+    'Groups that need your attention: {count}': '対応が必要なグループ: {count}',
+    'Projects made from workspaces: {count}':
+      'ワークスペースから作られたプロジェクト: {count}',
+    'The install had no workspaces. Its DAGs stay in the default project.':
+      'このインストールにはワークスペースがありませんでした。DAG はデフォルトプロジェクトに残ります。',
+    'Files that run in place': 'その場で実行されるファイル',
+    'Base config, in the order read': 'ベース設定（読み込み順）',
+    'State directory': '状態ディレクトリ',
+    'From workspace {workspace}': 'ワークスペース {workspace} から',
+    'Read in v2’s order until the project has a base.yaml of its own.':
+      'プロジェクト自身の base.yaml ができるまで、v2 の順序で読み込みます。',
+    Runs: '実行',
+    'Run work directories': '実行の作業ディレクトリ',
+    'State of the default project that moved: {count}':
+      '移動したデフォルトプロジェクトの状態: {count}',
+    'Nothing of the default project’s state needed to move.':
+      'デフォルトプロジェクトの状態は移動する必要がありませんでした。',
+    'moved to': '移動先',
+    'Stayed where they were:': '元の場所に残ったもの:',
+    'Copy the items of {title}': '「{title}」の項目をコピー',
+    'Show the first {count}': '最初の {count} 件だけ表示',
+    'Show all {count}': '{count} 件すべて表示',
   },
   de: {
     "Couldn't load the projects": 'Die Projekte konnten nicht geladen werden',
@@ -168,6 +279,11 @@ export const projectMessages = defineMessages({
       'Sein DAG-Verzeichnis fehlt, daher wird es nicht geplant. Läufe, Einstellungen und Zugriffe bleiben, bis das Verzeichnis zurückkehrt oder Sie das Projekt löschen.',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       'Ein Löschvorgang läuft oder wurde abgebrochen, nachdem er begonnen hatte, Dateien zu entfernen. Löschen Sie das Projekt erneut, um ihn abzuschließen.',
+    'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
+      'Zu Projekten gewordene Arbeitsbereiche: {projects}. Gruppen, die Ihre Aufmerksamkeit brauchen: {groups}.',
+    'Workspaces made into projects: {projects}. Nothing needs your attention.':
+      'Zu Projekten gewordene Arbeitsbereiche: {projects}. Nichts braucht Ihre Aufmerksamkeit.',
+    'Open report': 'Bericht öffnen',
     'The server did not answer in time. Reload the page to see whether the change was made.':
       'Der Server hat nicht rechtzeitig geantwortet. Laden Sie die Seite neu, um zu sehen, ob die Änderung vorgenommen wurde.',
     'Enter a name.': 'Geben Sie einen Namen ein.',
@@ -204,6 +320,40 @@ export const projectMessages = defineMessages({
     'Type {name} to confirm.': 'Geben Sie zur Bestätigung {name} ein.',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       'Warten, bis jeder Server, Scheduler und Koordinator das Projekt freigibt. Das kann bis zu einer Minute dauern.',
+    'No migration report': 'Kein Migrationsbericht',
+    'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.':
+      'Diese Installation hat keinen Bericht über ein Upgrade auf Projekte. Eine Installation, die mit Projekten begonnen hat, hat keinen, ebenso wenig eine, die ein Release ohne den Bericht aktualisiert hat.',
+    'Back to projects': 'Zurück zu den Projekten',
+    "Couldn't load the migration report":
+      'Der Migrationsbericht konnte nicht geladen werden',
+    'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.':
+      'Der erste Start mit Projekten hat diesen Bericht aufgezeichnet, bevor er etwas verschoben hat. Er zeigt, was verschoben wurde und was Ihre Aufmerksamkeit braucht.',
+    'What moved': 'Was verschoben wurde',
+    'Nothing needs your attention.': 'Nichts braucht Ihre Aufmerksamkeit.',
+    'Groups that need attention': 'Gruppen, die Aufmerksamkeit brauchen',
+    'Groups that need your attention: {count}':
+      'Gruppen, die Ihre Aufmerksamkeit brauchen: {count}',
+    'Projects made from workspaces: {count}':
+      'Aus Arbeitsbereichen angelegte Projekte: {count}',
+    'The install had no workspaces. Its DAGs stay in the default project.':
+      'Die Installation hatte keine Arbeitsbereiche. Ihre DAGs bleiben im Standardprojekt.',
+    'Files that run in place': 'Dateien, die an Ort und Stelle laufen',
+    'Base config, in the order read': 'Grundkonfiguration, in Lesereihenfolge',
+    'State directory': 'Statusverzeichnis',
+    'From workspace {workspace}': 'Aus Arbeitsbereich {workspace}',
+    'Read in v2’s order until the project has a base.yaml of its own.':
+      'Wird in der Reihenfolge von v2 gelesen, bis das Projekt eine eigene base.yaml hat.',
+    Runs: 'Läufe',
+    'Run work directories': 'Arbeitsverzeichnisse der Läufe',
+    'State of the default project that moved: {count}':
+      'Verschobener Status des Standardprojekts: {count}',
+    'Nothing of the default project’s state needed to move.':
+      'Vom Status des Standardprojekts musste nichts verschoben werden.',
+    'moved to': 'verschoben nach',
+    'Stayed where they were:': 'Blieben, wo sie waren:',
+    'Copy the items of {title}': 'Einträge von „{title}“ kopieren',
+    'Show the first {count}': 'Nur die ersten {count} anzeigen',
+    'Show all {count}': 'Alle {count} anzeigen',
   },
   fr: {
     "Couldn't load the projects": 'Impossible de charger les projets',
@@ -220,6 +370,11 @@ export const projectMessages = defineMessages({
       'Son répertoire de DAG a disparu, il n’est donc pas planifié. Ses exécutions, paramètres et accès restent jusqu’au retour du répertoire ou à la suppression du projet.',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       'Une suppression est en cours, ou s’est arrêtée après avoir commencé à retirer des fichiers. Supprimez à nouveau le projet pour la terminer.',
+    'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
+      'Espaces de travail devenus des projets\u00a0: {projects}. Groupes qui demandent votre attention\u00a0: {groups}.',
+    'Workspaces made into projects: {projects}. Nothing needs your attention.':
+      'Espaces de travail devenus des projets\u00a0: {projects}. Rien ne demande votre attention.',
+    'Open report': 'Ouvrir le rapport',
     'The server did not answer in time. Reload the page to see whether the change was made.':
       'Le serveur n’a pas répondu à temps. Rechargez la page pour voir si la modification a été faite.',
     'Enter a name.': 'Saisissez un nom.',
@@ -255,5 +410,40 @@ export const projectMessages = defineMessages({
     'Type {name} to confirm.': 'Saisissez {name} pour confirmer.',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       'Attente que chaque serveur, planificateur et coordinateur libère le projet. Cela peut prendre jusqu’à une minute.',
+    'No migration report': 'Aucun rapport de migration',
+    'This install has no report of an upgrade to projects. An install that started with projects has none, and neither has one that a release without the report upgraded.':
+      'Cette installation n’a pas de rapport de mise à niveau vers les projets. Une installation qui a démarré avec les projets n’en a pas, pas plus qu’une installation mise à niveau par une version sans ce rapport.',
+    'Back to projects': 'Retour aux projets',
+    "Couldn't load the migration report":
+      'Impossible de charger le rapport de migration',
+    'The first start with projects recorded this report before it moved anything. It lists what moved and what needs your attention.':
+      'Le premier démarrage avec les projets a enregistré ce rapport avant de déplacer quoi que ce soit. Il indique ce qui a été déplacé et ce qui demande votre attention.',
+    'What moved': 'Ce qui a été déplacé',
+    'Nothing needs your attention.': 'Rien ne demande votre attention.',
+    'Groups that need attention': 'Groupes qui demandent de l’attention',
+    'Groups that need your attention: {count}':
+      'Groupes qui demandent votre attention\u00a0: {count}',
+    'Projects made from workspaces: {count}':
+      'Projets créés à partir d’espaces de travail\u00a0: {count}',
+    'The install had no workspaces. Its DAGs stay in the default project.':
+      'L’installation n’avait pas d’espaces de travail. Ses DAG restent dans le projet par défaut.',
+    'Files that run in place': 'Fichiers exécutés sur place',
+    'Base config, in the order read':
+      'Configuration de base, dans l’ordre de lecture',
+    'State directory': 'Répertoire d’état',
+    'From workspace {workspace}': 'Issu de l’espace de travail {workspace}',
+    'Read in v2’s order until the project has a base.yaml of its own.':
+      'Lue dans l’ordre de la v2 jusqu’à ce que le projet ait son propre base.yaml.',
+    Runs: 'Exécutions',
+    'Run work directories': 'Répertoires de travail des exécutions',
+    'State of the default project that moved: {count}':
+      'État du projet par défaut déplacé\u00a0: {count}',
+    'Nothing of the default project’s state needed to move.':
+      'Rien de l’état du projet par défaut n’a eu besoin d’être déplacé.',
+    'moved to': 'déplacé vers',
+    'Stayed where they were:': 'Restés à leur place\u00a0:',
+    'Copy the items of {title}': 'Copier les éléments de «\u00a0{title}\u00a0»',
+    'Show the first {count}': 'Afficher les {count} premiers',
+    'Show all {count}': 'Tout afficher ({count})',
   },
 });
