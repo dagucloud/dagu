@@ -510,7 +510,7 @@ Start server + scheduler + optionally coordinator in one process. Coordinator en
 dagu start-all [--host/-s <host>] [--port/-p <port>] [--dags/-d <dir>]
 ```
 
-Also accepts `--coordinator.*` and `--peer.*` flags for distributed setup.
+Also accepts `--coordinator.*` and `--peer.*` flags for distributed setup. `--lifeline=stdin` is hidden and meant only for Dagu Desktop; see Dagu Desktop below.
 
 ### dagu server
 
@@ -559,6 +559,27 @@ Write a peer CA certificate, its key, and a peer token into `<dir>` and print th
 ```sh
 dagu peer init --out <dir>
 ```
+
+## Dagu Desktop
+
+Dagu Desktop runs Dagu as a per-user background service on macOS, Windows, and Linux, with a tray icon and a window that shows the web UI. Its server listens only on `127.0.0.1`, at port 8080 or the port its Settings show, and also on a local socket that only the user's OS account can reach.
+
+- Desktop CLI: the `dagu` that Dagu Desktop installs (`~/.local/bin/dagu`, a link to `bin/dagu` in the Dagu Desktop folder; on Windows `%LOCALAPPDATA%\Dagu Desktop\bin\dagu.exe`) uses the Dagu Desktop profile, the same config file, DAGs, and data as the app. `DAGU_HOME` and the `DAGU_*` path variables do not move it: it prints `<NAME> is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.` and goes on. `--dagu-home` or `--config` selects another profile. A command that would migrate the data exits 1 with `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.` A `start-all` on the profile that Dagu Desktop serves exits 1 with `Another Dagu serves this profile (process <pid>)`.
+- `dagu start-all --lifeline=stdin`: the Dagu Desktop service. It stops when stdin closes: schedules and dequeuing stop, a request that would start a run gets `503` (`admission_closed`, `Dagu is stopping and admits no new runs`), and it exits without signaling runs, which keep running. Hidden `--launch-id` and `--report-pipe` need it. Never start it by hand.
+- `server.local_socket: true` (`DAGU_SERVER_LOCAL_SOCKET`) makes a `start-all` or `server` also serve every route on the local socket and take a lock on its profile. `server.local_socket_user: <username>` (`DAGU_SERVER_LOCAL_SOCKET_USER`) makes a socket request without a credential act as that user under builtin auth, so the Dagu Desktop window opens that server signed in.
+- `dagu upgrade` refuses a `dagu` that Dagu Desktop or the `apt` or `dnf` package installed, and exits 1 with `Installed with Dagu Desktop. Update from Dagu Desktop.`, `Managed by Dagu Desktop. Update from Dagu Desktop.`, `Installed with apt. Update with apt.`, or `Installed with dnf. Update with dnf.`
+
+### dagu mcp
+
+Relay MCP between stdin and stdout and the MCP endpoint of the server that serves the local socket of the resolved profile: Dagu Desktop's service, or a `start-all` or `server` with `server.local_socket: true`. MCP clients run it as a local command; Dagu Desktop writes such an entry, with the full path of its `dagu`, when it sets up Claude Code, Claude Desktop, Cursor, or VS Code.
+
+```sh
+DAGU_MCP_API_KEY=<key> dagu mcp [--dagu-home <dir>] [--config <file>]
+```
+
+- The API key comes only from `DAGU_MCP_API_KEY` and goes only over the socket, never over TCP. Calls act as that key, with its role. Without the variable it exits 1 with `DAGU_MCP_API_KEY is not set`.
+- A request it cannot deliver gets a JSON-RPC error with code `-32000`, such as `Dagu is not running`, `The local socket <path> belongs to another account`, `The local socket <path> belongs to another profile`, or `Dagu answered <status>: <reason>`. The bridge keeps running, so calls work again once Dagu is back, and it renews the client's MCP session itself after the server restarts.
+- It writes only MCP messages to stdout, diagnostics to stderr, and exits 0 when stdin closes.
 
 ## Git Sync
 
