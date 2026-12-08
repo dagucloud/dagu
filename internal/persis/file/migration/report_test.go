@@ -225,8 +225,9 @@ func TestPreviewListsNestedLibraryLabel(t *testing.T) {
 		report.Attention[i].Items)
 }
 
-// The preview lists the calls that v2 ran and that change: a call of a DAG
-// that lands in another project, a call whose target contains a variable,
+// The preview lists the calls that v2 ran and that change: a call of a DAG,
+// from a step or a handler, that lands in another project, a call whose
+// target contains a variable,
 // and a library DAG that a project other than the one whose base config it
 // read on v2 calls. A call of a DAG of the same file or project, or of a
 // library DAG from its own label's project, is not listed.
@@ -244,6 +245,8 @@ func TestPreviewListsCalls(t *testing.T) {
 		"  - id: fanout\n    action: dag.run\n    with:\n      dag: \"${TARGET}\"\n"+
 		"---\nname: child\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("invoices"))
+	in.writeFile(t, "dags/sync.yaml", "labels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
+		"handler_on:\n  failure:\n    action: dag.run\n    with:\n      dag: cleanup\n")
 
 	report, err := Preview(context.Background(), in.cfg, nil)
 	require.NoError(t, err)
@@ -260,6 +263,7 @@ func TestPreviewListsCalls(t *testing.T) {
 	assert.Equal(t, []string{
 		nightlyFile + " (project default) calls " + filepath.Join(dags, "invoices.yaml") + " (project billing)",
 		reportFile + " (project billing) calls " + filepath.Join(dags, "deploy.yaml") + " (project con-2)",
+		filepath.Join(dags, "sync.yaml") + " (project con-2) calls " + filepath.Join(dags, "cleanup.yaml") + " (project default)",
 	}, items[attentionCrossProjectCall])
 	assert.Equal(t, []string{reportFile + ": step fanout calls ${TARGET}"}, items[attentionVariableCall])
 	assert.Equal(t, []string{

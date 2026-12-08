@@ -118,9 +118,10 @@ func (r *stepReader) readSkills(dag scannedDAG, loaded *ir.DAG) {
 	}
 }
 
-// readCalls lists the calls of the DAGs of caller's file whose target
-// contains a variable or lands in another project, and records each
-// library DAG it calls from another project than the library DAG's own.
+// readCalls lists the calls of the DAGs of caller's file, in steps and
+// handlers, whose target contains a variable or lands in another project,
+// and records each library DAG it calls from another project than the
+// library DAG's own.
 func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 	from := r.projectOf(caller.workspace)
 	dags := []*ir.DAG{loaded}
@@ -128,7 +129,16 @@ func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 		dags = append(dags, loaded.LocalDAGs[name])
 	}
 	for _, dag := range dags {
-		for _, step := range dag.Steps {
+		steps := slices.Clone(dag.Steps)
+		for _, handler := range []*ir.Step{
+			dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success,
+			dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait,
+		} {
+			if handler != nil {
+				steps = append(steps, *handler)
+			}
+		}
+		for _, step := range steps {
 			if step.SubDAG == nil || step.SubDAG.Name == "" {
 				continue
 			}
