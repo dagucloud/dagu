@@ -147,7 +147,7 @@ func (ops projectOperations) refusal(routes http.Handler, r *http.Request, param
 	}
 	hint := "this path serves no single project; remove project"
 	if param == libraryParam {
-		hint = "library applies to reading library DAGs and their runs, and to starting, retrying, and stopping those runs; remove library"
+		hint = "library applies to reading library DAGs and their runs, to starting, retrying, and stopping those runs, and to saving a library DAG's spec; remove library"
 	}
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,

@@ -361,19 +361,35 @@ export function useCanManageViews(workspace?: string | null): boolean {
   );
 }
 
+/**
+ * Whether the user can read git sync: while projects are on, with any role
+ * in the selected project; otherwise with access to every workspace.
+ */
 export function useCanAccessGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') return true;
-  return !!user && normalizeAccess(user.workspaceAccess).all;
+  if (!user) return false;
+  if (projectRole !== undefined) return projectRole !== null;
+  return normalizeAccess(user.workspaceAccess).all;
 }
 
+/**
+ * Whether the user can pull and push: while projects are on, as a developer
+ * in the selected project; otherwise as a developer with access to every
+ * workspace.
+ */
 export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!user) return false;
+  if (projectRole !== undefined) {
+    return roleAtLeast(projectRole, UserRole.developer);
+  }
   return (
-    !!user &&
     normalizeAccess(user.workspaceAccess).all &&
     roleAtLeast(user.role, UserRole.developer)
   );

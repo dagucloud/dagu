@@ -20,9 +20,12 @@
 //! take it over. `KillMode=process` limits a stop to the host, which closes
 //! the lifeline, so runs in the unit's cgroup are never signaled. The
 //! settings file names the active version, whose copy the link names, so
-//! replacing or deleting the AppImage leaves the service as it is until a
-//! handoff moves the link. Without a user manager, the app starts the host
-//! itself, and the host ends with the app. While the package scripts remove
+//! replacing or deleting the AppImage leaves the service as it is until the
+//! app of another version starts. That app hands the service over: it moves
+//! the link to its own copy, restarts the unit, which ends only the host,
+//! and only then makes its version active and removes the other copies, so
+//! a handoff that stops part way is done again by the next start. Without a user manager, the app
+//! starts the host itself, and the host ends with the app. While the package scripts remove
 //! the package, no host of the package starts.
 
 use std::fs::{self, File, OpenOptions};
@@ -237,9 +240,10 @@ fn register_with(
     if other_owns && !switching {
         return Ok(Registration::Other(owner));
     }
+    let mut previous = None;
     if let Installation::AppImage(image) = installation {
         let owned = manager.enabled(APPIMAGE_UNIT);
-        install_image(image, &places.desktop, version, owned)
+        previous = install_image(image, &places.desktop, version, owned)
             .map_err(|err| format!("Cannot copy Dagu Desktop: {err}"))?;
         let path = places.units.join(APPIMAGE_UNIT);
         let unit = unit(&places.desktop.join(IMAGE));
@@ -266,26 +270,67 @@ fn register_with(
         }
         return Err(err);
     }
+    if let Some(previous) = previous {
+        hand_over(&places.desktop, manager, &previous, version)?;
+    }
     Ok(Registration::Registered)
 }
 
-/// Points the link in the Desktop folder desktop at the image of the active
-/// version. While the AppImage owns the service, the active version stays
-/// until a handoff; otherwise image, of version, becomes active, copied to
-/// `versions/<version>` unless that copy exists.
-fn install_image(image: &Path, desktop: &Path, version: &str, owned: bool) -> io::Result<()> {
+/// Restarts the unit of the AppImage, whose link names version now in
+/// place of previous, so that its host runs the new image, and then makes
+/// version active. A restart ends only the host, so runs keep running. When
+/// the restart fails, the link goes back to previous.
+fn hand_over(
+    desktop: &Path,
+    manager: &dyn Manager,
+    previous: &str,
+    version: &str,
+) -> Result<(), String> {
+    if let Err(err) = manager.systemctl(&["restart", APPIMAGE_UNIT]) {
+        let _ = link(desktop, previous);
+        let _ = manager.systemctl(&["restart", APPIMAGE_UNIT]);
+        return Err(err);
+    }
+    super::handed_over(previous);
+    set_active_version(&settings_file(desktop), Some(version))
+        .and_then(|()| remove_other_copies(&desktop.join(VERSIONS), version))
+        .map_err(|err| format!("Cannot finish the update of Dagu Desktop: {err}"))
+}
+
+/// Removes the copies in versions other than the copy of version. Runs
+/// started from a removed image keep running.
+fn remove_other_copies(versions: &Path, version: &str) -> io::Result<()> {
+    for entry in fs::read_dir(versions)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.file_name() != version {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Points the link in the Desktop folder desktop at image, of version,
+/// copied to `versions/<version>` unless that copy exists. While the
+/// AppImage owns the service and another version whose copy exists is
+/// active, it returns that version, which stays active until the service
+/// restarts on the new image; otherwise version becomes active.
+fn install_image(
+    image: &Path,
+    desktop: &Path,
+    version: &str,
+    owned: bool,
+) -> io::Result<Option<String>> {
     let path = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
-    let kept = if owned { active_version(&path)? } else { None };
-    let active = match kept.filter(|kept| versions.join(kept).join(IMAGE).is_file()) {
-        Some(kept) => kept,
-        None => {
-            copy_image(image, &versions, version)?;
-            set_active_version(&path, Some(version))?;
-            version.to_owned()
-        }
-    };
-    link(desktop, &active)
+    let active = if owned { active_version(&path)? } else { None };
+    let previous = active
+        .filter(|previous| previous != version && versions.join(previous).join(IMAGE).is_file());
+    copy_image(image, &versions, version)?;
+    if previous.is_none() {
+        set_active_version(&path, Some(version))?;
+    }
+    link(desktop, version)?;
+    Ok(previous)
 }
 
 /// Copies image to `<version>/` in versions, whole or not at all, unless
@@ -529,6 +574,7 @@ mod tests {
                     true
                 }
                 ["daemon-reload"] => true,
+                ["restart", unit] => self.refused != Some(*unit),
                 _ => false,
             };
             done.then_some(()).ok_or_else(|| "failed".to_owned())
@@ -591,19 +637,23 @@ mod tests {
             "{unit}"
         );
 
-        // A later version leaves the owned service on the active copy until
-        // a handoff.
+        // A later version hands the owned service over: the link names its
+        // copy, the unit restarts on it, and the old copy goes.
         let registered = register_with(&appimage, &places, &manager, "1.1.0", false);
 
         assert_eq!(registered, Ok(Registration::Registered));
-        assert!(!places.desktop.join("versions/1.1.0").exists());
         assert_eq!(
-            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
-            "1.0.0"
+            fs::read_link(&link).unwrap(),
+            Path::new("versions/1.1.0").join(IMAGE)
         );
         assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.1.0"
+        );
+        assert!(!places.desktop.join("versions/1.0.0").exists());
+        assert_eq!(
             manager.commands().last().map(String::as_str),
-            Some("enable --now dagu-desktop-appimage.service")
+            Some("restart dagu-desktop-appimage.service")
         );
     }
 

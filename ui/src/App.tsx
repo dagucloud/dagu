@@ -130,6 +130,12 @@ const NotificationsPage = React.lazy(() => import('./pages/notifications'));
 const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
+const ProjectsPage = React.lazy(() => import('./pages/projects'));
+const MigrationReportPage = React.lazy(
+  () => import('./pages/projects/migration-report')
+);
+const LibraryPage = React.lazy(() => import('./pages/library'));
+const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -268,12 +274,40 @@ function AdminElement({
   );
 }
 
-function GitSyncElement({
+/**
+ * Guards the pages that manage projects: admins only, and only while the
+ * selected node serves projects.
+ */
+function ProjectsAdminElement({
   children,
 }: {
   children: React.ReactElement;
 }): React.ReactElement {
+  const { enabled } = useProjects();
+  if (!enabled) return <NotFoundPage />;
+  return <AdminElement>{children}</AdminElement>;
+}
+
+/** Guards the pages that exist only while the selected node serves projects. */
+function ProjectsOnElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { enabled } = useProjects();
+  if (!enabled) return <NotFoundPage />;
+  return children;
+}
+
+function GitSyncElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement | null {
+  const { enabled: projectsOn, loaded } = useProjects();
   const canAccess = useCanAccessGitSync();
+  // The role in the selected project decides once the list answers.
+  if (projectsOn && !loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
 }
@@ -1226,6 +1260,22 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={<DAGRuns />}
                                           />
                                           <Route
+                                            path="/library"
+                                            element={
+                                              <ProjectsOnElement>
+                                                <LibraryPage />
+                                              </ProjectsOnElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/library/:fileName"
+                                            element={
+                                              <ProjectsOnElement>
+                                                <LibraryDAGPage />
+                                              </ProjectsOnElement>
+                                            }
+                                          />
+                                          <Route
                                             path="/artifacts"
                                             element={<ArtifactsPage />}
                                           />
@@ -1275,6 +1325,22 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                               <AdminElement>
                                                 <AdministrationPage />
                                               </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/projects"
+                                            element={
+                                              <ProjectsAdminElement>
+                                                <ProjectsPage />
+                                              </ProjectsAdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/projects/migration-report"
+                                            element={
+                                              <ProjectsAdminElement>
+                                                <MigrationReportPage />
+                                              </ProjectsAdminElement>
                                             }
                                           />
                                           <Route

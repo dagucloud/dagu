@@ -36,8 +36,9 @@ type dagFileSource struct {
 type dagFileSnapshot struct {
 	dag    *ir.DAG
 	exists bool
-	// blocked reports a file that exists but does not load until its
-	// workspace label is settled.
+	// blocked reports a file that does not load here: one that exists but
+	// does not load until its workspace label is settled, or another
+	// project's, as one that runs in place as its.
 	blocked bool
 	// stamp is taken before the file is read, so a write that lands during the
 	// load is still seen as a change by the next full refresh.
@@ -94,6 +95,10 @@ func (s *dagFileSource) snapshot(ctx context.Context, fileName string) (dagFileS
 		// exists, so waiting for it changes nothing. It is left out, and
 		// the full refresh reports it once.
 		if _, ok := errors.AsType[*unsettledError](err); ok {
+			return dagFileSnapshot{blocked: true}, nil
+		}
+		// Another project's file stays its while it is replaced.
+		if lookupErr, ok := errors.AsType[*projectLookupError](err); ok && lookupErr.owned {
 			return dagFileSnapshot{blocked: true}, nil
 		}
 		if attempt >= dagFileSnapshotRetries {

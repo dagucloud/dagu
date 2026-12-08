@@ -32,10 +32,11 @@ func TestV2RunStopperCancelsRunsOnWorkers(t *testing.T) {
 	attempt := writeRunningV2Run(t, cfg)
 	addRunOnWorker(t, cfg)
 
-	live, err := newV2RunStopper(cfg).stop(ctx)
+	live, cancelled, err := newV2RunStopper(cfg).stop(ctx)
 
 	require.NoError(t, err)
 	assert.Empty(t, live)
+	assert.Equal(t, []string{"etl:run-1"}, cancelled)
 	requireAborting(t, attempt)
 }
 
@@ -48,12 +49,14 @@ func TestV2RunStopperRetriesFailedStop(t *testing.T) {
 	addRunOnWorker(t, cfg)
 	stopper := newV2RunStopper(cfg)
 
-	_, err := stopper.stop(ctx)
+	_, cancelled, err := stopper.stop(ctx)
 	require.NoError(t, err)
+	assert.Empty(t, cancelled, "a failed stop cancels no run")
 	attempt := writeRunningV2Run(t, cfg)
-	_, err = stopper.stop(ctx)
+	_, cancelled, err = stopper.stop(ctx)
 
 	require.NoError(t, err)
+	assert.Equal(t, []string{"etl:run-1"}, cancelled)
 	requireAborting(t, attempt)
 }
 
@@ -89,7 +92,7 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 }
 
 // noLiveRuns stops no run: the test's data directory has none.
-var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
+var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
@@ -161,7 +164,7 @@ func TestKeepV2ProxyDefault(t *testing.T) {
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn = true
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess = "none"
 			ctx := context.Background()
-			stopper := migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
+			stopper := migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 			require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), stopper).Run(ctx))
 
 			require.NoError(t, keepV2ProxyDefault(cfg))

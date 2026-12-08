@@ -8,6 +8,9 @@ import skillMessages from '@/features/skills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -3425,6 +3428,9 @@ export const english = {
   ...workerAdminMessages.en,
   ...inventoryMessages.en,
   ...connectionMessages.en,
+  ...projectMessages.en,
+  ...libraryMessages.en,
+  ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;
 

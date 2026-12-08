@@ -2674,13 +2674,14 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update DAG spec"
-      description: "Modifies the YAML specification of a DAG definition"
+      description: "Modifies the YAML specification of a DAG definition. With library=true, it saves the library DAG of the name, which only an admin may, even where the project has a DAG of that name, and answers 404 when the library has none."
       operationId: "updateDAGSpec"
       tags:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -16874,7 +16875,7 @@ paths:
   /projects:
     get:
       summary: "List projects"
-      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
+      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
       operationId: "listProjects"
       tags:
         - "projects"
@@ -16940,6 +16941,127 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "A project of that name exists in any case, a state directory of that name records another project, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/migration-report:
+    get:
+      summary: "Get the report of the migration to projects"
+      description: "Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it."
+      operationId: "getProjectsMigrationReport"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The report of the migration"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationReport"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Projects are off, or the install has no report"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}/restore:
+    post:
+      summary: "Restore the project of unattached state directories"
+      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off."
+      operationId: "restoreUnattachedProject"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The project as registered"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "The recorded name breaks the rules of a project name; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}:
+    delete:
+      summary: "Delete unattached state directories"
+      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off."
+      operationId: "deleteUnattachedStateDirs"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "The state directories were removed"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed"
           content:
             application/json:
               schema:
@@ -17421,6 +17543,14 @@ components:
       in: query
       description: "The session handle that starting the session returned."
       required: true
+      schema:
+        type: string
+
+    UnattachedProjectName:
+      name: unattachedProjectName
+      in: path
+      required: true
+      description: "Name of the project that unattached state directories record, as the list of projects gives it"
       schema:
         type: string
 
@@ -26808,7 +26938,7 @@ components:
           type: boolean
         interval:
           type: integer
-          description: "Sync interval in seconds"
+          description: "Sync interval in seconds, from 0 to 31536000 (one year). 0 pulls on no schedule. An update with another value is refused with 400."
       required:
         - enabled
         - onStartup
@@ -29268,10 +29398,15 @@ components:
           $ref: "#/components/schemas/ProjectState"
         role:
           $ref: "#/components/schemas/UserRole"
+        inPlaceFiles:
+          type: array
+          description: "The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only"
+          items:
+            type: string
 
     UnattachedStateDir:
       type: object
-      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it"
+      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them"
       required:
         - path
         - name
@@ -29296,6 +29431,141 @@ components:
           description: "Listed for admins only"
           items:
             $ref: "#/components/schemas/UnattachedStateDir"
+        warnings:
+          type: array
+          description: "The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only"
+          items:
+            type: string
+
+    MigrationReport:
+      type: object
+      description: "What the migration to projects made of the install, recorded before its first move"
+      required:
+        - projects
+        - moves
+        - attention
+      properties:
+        projects:
+          type: array
+          description: "The projects made from v2 workspaces, by name"
+          items:
+            $ref: "#/components/schemas/MigrationReportProject"
+        moves:
+          type: array
+          description: "The paths of the default project's state that moved"
+          items:
+            $ref: "#/components/schemas/MigrationReportMove"
+        attention:
+          type: array
+          description: "The groups of items that need an admin's attention, in the order of their kinds"
+          items:
+            $ref: "#/components/schemas/MigrationAttentionGroup"
+
+    MigrationReportProject:
+      type: object
+      required:
+        - name
+        - displayName
+        - files
+        - baseConfig
+        - baseConfigV2Order
+        - stateDir
+        - runsDir
+        - logDir
+        - artifactDir
+        - runWorkDir
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+          description: "The name of the workspace the project was made from"
+        files:
+          type: array
+          description: "The workspace's DAG files, which run in place as the project's"
+          items:
+            type: string
+        baseConfig:
+          type: array
+          description: "The base config files the project reads, in order"
+          items:
+            type: string
+        baseConfigV2Order:
+          type: boolean
+          description: "The project reads its base config in v2's order until its own base.yaml exists"
+        stateDir:
+          type: string
+          description: "The directory of the project's state"
+        runsDir:
+          type: string
+          description: "The directory of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        logDir:
+          type: string
+          description: "The directory of the logs of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        artifactDir:
+          type: string
+          description: "The directory of the artifacts of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        runWorkDir:
+          type: string
+          description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+
+    MigrationReportMove:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        stays:
+          type: array
+          description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
+          items:
+            type: string
+
+    MigrationAttentionGroup:
+      type: object
+      required:
+        - kind
+        - title
+        - action
+        - items
+      properties:
+        kind:
+          type: string
+          description: "Identifies the group; its values do not change between releases"
+          enum:
+            - path-overlap
+            - cancelled-run
+            - renamed-workspace
+            - file-in-place
+            - copied-global-setting
+            - library-in-dags-dir
+            - link-out-of-dags-dir
+            - labelled-library-dag
+            - unsettled-label
+            - hidden-label
+            - later-document
+            - shadowed-in-place
+            - missing-skill
+            - cross-project-call
+            - variable-call-target
+            - library-base-config
+            - shared-dag-name
+            - shared-dag-file-name
+            - shared-queue
+        title:
+          type: string
+          description: "The group's title, as text for people"
+        action:
+          type: string
+          description: "What to do about the items, as text for people"
+        items:
+          type: array
+          items:
+            type: string
 
     WorkspaceDeprecationResponse:
       type: object

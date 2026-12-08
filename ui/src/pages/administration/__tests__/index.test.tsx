@@ -7,6 +7,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectProvider,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import AdministrationPage from '..';
 
 const config = {
@@ -14,14 +18,28 @@ const config = {
   terminalEnabled: true,
 } as Config;
 
-function renderPage(configOverride: Partial<Config> = {}) {
+function renderPage(
+  configOverride: Partial<Config> = {},
+  projectsEnabled = false
+) {
   const setTitle = vi.fn();
+  const projects = {
+    enabled: projectsEnabled,
+    projects: [],
+    loaded: true,
+    error: null,
+    project: projectsEnabled ? 'default' : '',
+    selectProject: vi.fn(),
+    refresh: vi.fn(),
+  } satisfies ProjectContextValue;
 
   render(
     <MemoryRouter>
       <ConfigContext.Provider value={{ ...config, ...configOverride }}>
         <AppBarContext.Provider value={{ setTitle } as never}>
-          <AdministrationPage />
+          <ProjectProvider value={projects}>
+            <AdministrationPage />
+          </ProjectProvider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -63,5 +81,18 @@ describe('AdministrationPage', () => {
       )
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Administration');
+  });
+
+  it('links the projects page only while projects are on', () => {
+    renderPage({}, true);
+    expect(screen.getByRole('link', { name: /^projects/i })).toHaveAttribute(
+      'href',
+      '/projects'
+    );
+  });
+
+  it('leaves the projects page out while projects are off', () => {
+    renderPage();
+    expect(screen.queryByRole('link', { name: /^projects/i })).toBeNull();
   });
 });

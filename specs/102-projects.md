@@ -564,6 +564,8 @@ Rules:
   [unattached state directories](#changed-on-disk). See
   [Lifecycle](#lifecycle) for create, display name changes, and delete,
   which only admins make.
+- `/projects/migration-report` returns the [migration report](#report) to
+  admins, and `404` when the install has none.
 - While projects are off, `/projects` answers `404` to every request.
 
 #### MCP
@@ -801,7 +803,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   where the project has a DAG of the same name. It also starts a library
   DAG, which the next rule refuses in a project with a DAG of the same
   name. A path that queues runs or changes runs or DAGs takes no
-  `library` and refuses it with `400`. A library run that would go to a
+  `library` and refuses it with `400`, except a save of a DAG's spec: with
+  `library=true` it saves the library DAG, which only an admin may, even
+  where the project has a DAG of that name. A library run that would go to a
   worker or through a queue is refused with `400`, since library runs run
   only on the server that starts them.
 - While no library is configured, `library=true` gets `404`, and the error
@@ -953,6 +957,13 @@ Rules:
   `.projects/` folder of a path set apart that records a project the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a project by its name.
+- A restore registers the project again under the ID its state directories
+  record, with its name as display name, so its runs, settings, and the
+  grants made to it return. What migration recorded only in the lost
+  registry entry does not return: a restored migrated project has no v2
+  workspace, so neither its files that ran in place nor grants that name
+  that workspace apply to it. While another project has the name, the
+  restore is refused and names that project.
 
 #### The Default Project
 
@@ -1202,7 +1213,9 @@ Rules:
   content at its path, the file becomes a conflict. A local DAG whose
   extension, `.yaml` or `.yml`, differs from the remote's counts as at
   its path: it takes the remote's extension rather than stand beside it.
-- A project's auto sync fetches its repository once per interval.
+- A project's auto sync fetches its repository once per interval. An
+  update of git sync settings takes an interval from 0, which fetches on
+  no schedule, to one year; another value is refused with `400`.
 - The server runs each project's git sync. It stops a project's git sync
   before it releases the project for a delete. A project's own git sync
   does not refuse its delete: its clone is in the state directory, which
@@ -1228,12 +1241,15 @@ Rules:
   which the admin can change. When the display name has no ASCII letters or
   digits, the admin types the name. The dialog says that the name cannot
   change later.
+- When a create, a change of display name, or a delete fails, its dialog
+  shows the server's error and stays open.
 - The access editor, the base config page, and the pages for secrets,
   profiles, notification routes, and incident policies work on one project.
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete
-  - the migration report
+  - the migration report: what moved, then each group that needs
+    attention, with its title, what to do, and its items
   - each file that runs in place, with a note that moving it changes its
     working directory
   - the warning that `<projects_dir>` and `<dags_dir>` are on different file
@@ -1341,6 +1357,10 @@ Rules:
   stays in the default project when they name none, as v2 showed the run
   to that workspace's users. The rest of the name's state stays in the
   default project, and the report lists the name.
+- The runs of a name that a DAG file that fails to load has, or a file
+  recorded for an unsettled `workspace` label, move by their labels in the
+  same way, since such a file's label may not be the one its runs had.
+  The rest of the name's state goes as for any other name.
 - v2 keeps a DAG's suspend flag, DAG settings, notification routes,
   incident policies, scheduler record, and webhook by its file's name, so
   they move with the file to its project.
@@ -1390,6 +1410,9 @@ Rules:
 - While both files exist, the file in `<projects_dir>/X/` wins and the
   record ends. This also holds when the file in `<projects_dir>/X/` exists
   before migration runs.
+- A DAG of the same name is a DAG file that discovery finds anywhere in
+  `X`'s DAG directory with the recorded file's name, or a DAG with the
+  recorded DAG's name.
 - A record stays while its file is absent, as during a `git pull` or an
   editor's save that replaces the file. While the file is absent, the DAG
   is not listed or scheduled. When the file returns to the recorded path,
@@ -1606,9 +1629,10 @@ base config. A file belongs to one project, so on v3.0:
 
 #### Report
 
-When migration finishes, the server logs a report, and the projects page
-shows it to admins. The report lists what moved and each item that needs
-attention:
+Migration records a report before its first move, so the report describes
+the install as v2 left it. When migration finishes, the server logs the
+report, and the projects page shows it to admins. The report lists what
+moved and each item that needs attention:
 
 - each run that migration cancelled
 - each project's files that run in place, and whether the project reads its
@@ -1638,6 +1662,32 @@ attention:
   other than its runs stays in the default project
 - each DAG file name that files of more than one project share
 
+The report groups the items that need attention by kind. A kind does not
+change between releases; the title and the text of what to do may. The
+kinds are, in the order the report lists them:
+
+| Kind | Items |
+|------|-------|
+| `path-overlap` | overlaps of paths that stop v3.0 from starting |
+| `cancelled-run` | runs that migration cancelled |
+| `renamed-workspace` | workspaces whose project has another name |
+| `file-in-place` | files that run in place |
+| `copied-global-setting` | global secrets, profiles, profile defaults, notification routes, and incident policies copied into the projects of workspaces |
+| `library-in-dags-dir` | DAG files under `paths.alt_dags_dir` that v2 listed because it lay inside `<dags_dir>` |
+| `link-out-of-dags-dir` | DAG files that v2 found through a symbolic link out of `<dags_dir>` |
+| `labelled-library-dag` | library DAG files with a `workspace` label, in subdirectories too |
+| `unsettled-label` | files recorded for an unsettled label, which do not load |
+| `hidden-label` | files recorded for an unsettled label, which some users do not see |
+| `later-document` | later documents with a `workspace` label that differs from the first document's |
+| `shadowed-in-place` | workspace DAG files that a DAG in `<projects_dir>/X/` replaces |
+| `missing-skill` | skills that a DAG of a migrated project names and the project lacks |
+| `cross-project-call` | calls, such as `dag.run`, whose target lands in another project |
+| `variable-call-target` | calls whose target contains a variable |
+| `library-base-config` | library DAGs that a project other than the one whose base config they read on v2 calls, with those callers |
+| `shared-dag-name` | DAG names that DAGs of more than one project share |
+| `shared-dag-file-name` | DAG file names that files of more than one project share |
+| `shared-queue` | queues not defined in `config.yaml` that DAGs of more than one project share |
+
 The text of the report is not part of this contract. For example:
 
 ```text
@@ -1653,8 +1703,20 @@ needs attention:
 #### Preview
 
 - `dagu migrate workspaces` prints what the first start would do and
-  changes nothing on disk. It can run against a live v2 install, or a copy
-  of one.
+  changes nothing on disk: it takes no lock and creates no file or
+  directory. It can run against a live v2 install, or a copy of one.
+- It decides the names, the files that run in place, and the records of
+  unsettled labels with the same planning as the first start, so it shows
+  what the first start makes of the install as it is when it runs.
+- It exits `0` whether or not items need attention, and non-zero only when
+  it cannot read the install.
+- Once migration has finished, it prints the report that migration
+  recorded, or says that the install is migrated when it has none, and
+  changes nothing. While a migration that has moved state has not
+  finished, it refuses, since the next start finishes that migration.
+- While projects are off, the command does not exist.
+- Like every local command, it refuses a context other than the local one,
+  whether `--context` or the current context selects it.
 - It shows the names and display names of the projects, the moves, each
   path that moves, and every item the report would list as needing
   attention. In place of cancelled runs, it lists the runs that are live

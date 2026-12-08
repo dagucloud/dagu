@@ -226,6 +226,8 @@ type v2RunStopper struct {
 	remote    dispatch.ActiveDistributedRunStore
 	manager   runtime.Manager
 	requested map[string]struct{}
+	// cancelled names the runs whose stop request succeeded.
+	cancelled []string
 	// failures counts, by run, the stop requests that failed.
 	failures map[string]int
 }
@@ -250,23 +252,13 @@ func newV2RunStopper(cfg *config.Config) *v2RunStopper {
 }
 
 // stop requests the stop of each run whose stop was not requested yet, and
-// returns the runs whose process is still live. A run on a worker has no
-// local process. A failed request is made again on a later call, up to
-// maxStopAttempts times.
-func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
-	live, err := liveRoots(ctx, s.procs)
+// returns the runs whose process is still live and every run it has
+// cancelled. A run on a worker has no local process. A failed request is
+// made again on a later call, up to maxStopAttempts times.
+func (s *v2RunStopper) stop(ctx context.Context) (live, cancelled []string, err error) {
+	local, stop, err := s.running(ctx)
 	if err != nil {
-		return nil, err
-	}
-	stop := slices.Clone(live)
-	remote, err := s.remote.ListAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list runs on workers: %w", err)
-	}
-	for _, run := range remote {
-		if run.Status == ir.Running {
-			stop = append(stop, cmp.Or(run.Root, run.DAGRun))
-		}
+		return nil, nil, err
 	}
 	for _, ref := range stop {
 		key := ref.String()
@@ -276,6 +268,7 @@ func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
 		err := s.stopRun(ctx, ref)
 		if err == nil {
 			s.requested[key] = struct{}{}
+			s.cancelled = append(s.cancelled, key)
 			continue
 		}
 		s.failures[key]++
@@ -292,7 +285,27 @@ func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
 			"process exits or its heartbeat goes stale",
 			tag.Error(err))
 	}
-	return runNames(live), nil
+	return runNames(local), slices.Clone(s.cancelled), nil
+}
+
+// running returns the root of each run whose process is live, and of those
+// and each running run on a worker, which stop cancels.
+func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, err error) {
+	live, err = liveRoots(ctx, s.procs)
+	if err != nil {
+		return nil, nil, err
+	}
+	all = slices.Clone(live)
+	remote, err := s.remote.ListAll(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list runs on workers: %w", err)
+	}
+	for _, run := range remote {
+		if run.Status == ir.Running {
+			all = append(all, cmp.Or(run.Root, run.DAGRun))
+		}
+	}
+	return live, all, nil
 }
 
 // migrationRuns returns how the migration of cfg's state makes sure that no

@@ -81,6 +81,57 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  it('places the projects page under administration', () => {
+    expect(getBreadcrumbItems('/projects', undefined, '', false, true)).toEqual(
+      [
+        { label: 'Home', to: '/home' },
+        { label: 'Administration', to: '/administration' },
+        { label: 'Projects', to: '/projects' },
+      ]
+    );
+  });
+
+  it('places the migration report under the projects page', () => {
+    expect(
+      getBreadcrumbItems(
+        '/projects/migration-report',
+        undefined,
+        '',
+        false,
+        true
+      )
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Projects', to: '/projects' },
+      { label: 'Migration report', to: '/projects/migration-report' },
+    ]);
+  });
+
+  it('shows the projects page as not found while projects are off', () => {
+    expect(getBreadcrumbItems('/projects')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/projects' },
+    ]);
+  });
+
+  it('places a library DAG under the library', () => {
+    expect(
+      getBreadcrumbItems('/library/daily%20etl', undefined, '', false, true)
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Library', to: '/library' },
+      { label: 'daily etl', to: '/library/daily%20etl' },
+    ]);
+  });
+
+  it('shows the library as not found while projects are off', () => {
+    expect(getBreadcrumbItems('/library/etl')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/library/etl' },
+    ]);
+  });
+
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

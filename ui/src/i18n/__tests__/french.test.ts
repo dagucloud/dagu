@@ -7,8 +7,11 @@ import { workspaceModules } from '@/features/workflow-workspace/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { findFrenchTextProblems } from '@/testing/frenchText';
 import { messages } from '../messages';
 import { baseStaticMessages, staticMessages } from '../staticMessages';
@@ -34,6 +37,9 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   inventories: inventoryMessages,
   workerAdmin: workerAdminMessages,
   connections: connectionMessages,
+  projects: projectMessages,
+  library: libraryMessages,
+  gitSync: gitSyncMessages,
 };
 
 function sameKeys(a: Catalog, b: Catalog): boolean {

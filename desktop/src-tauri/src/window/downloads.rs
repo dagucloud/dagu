@@ -204,6 +204,11 @@ fn attachment_name(value: &[u8]) -> Option<String> {
 /// Asks the user where to save a file, in a dialog over window that suggests
 /// name, and returns the path that they picked, or None when they cancel.
 fn choose_file(window: &Window, name: &str) -> Option<PathBuf> {
+    // The probe of a test build picks the file in place of the user.
+    #[cfg(feature = "probe")]
+    if let Some(path) = crate::probe::save_path(window, name) {
+        return Some(path);
+    }
     let (sender, dialog) = mpsc::channel();
     let name = name.to_owned();
     let parent = window.clone();

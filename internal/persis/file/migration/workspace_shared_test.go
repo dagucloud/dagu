@@ -6,7 +6,6 @@ package migration
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,8 +78,7 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 	assert.FileExists(t, filepath.Join(state, "default", "state", "suspend", "report-default.suspend"))
 	assert.DirExists(t, filepath.Join(state, "billing", "runs", "dup"))
 
-	assert.Equal(t, []attentionItem{{Kind: attentionSharedName, DAG: "report", Projects: []string{"billing", "default"}}},
-		readAttention(t, in))
+	assert.Equal(t, []string{"report (projects billing, default)"}, readAttention(t, in, attentionSharedName))
 }
 
 // A workspace DAG takes only the runs labelled with its workspace from a
@@ -133,6 +131,40 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 	}
 }
 
+// A file that does not build, or whose label placed it in no workspace,
+// may not be the file its name's runs ran from, so it claims none of them:
+// each run moves to the project of the workspace its labels name, or stays
+// in the default project. The rest of the name's state goes with the name's
+// only file.
+func TestRunSplitsRunsOfUnsureFiles(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/report.yaml", "labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/audit.yaml", "labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
+	conRun := in.writeRun(t, runs, "report", "run_c", []string{"workspace=con"}, 1)
+	defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+	auditRun := in.writeRun(t, runs, "audit", "run_a", []string{"workspace=billing"}, 1)
+	slots := filepath.Join("slot-index", hex.EncodeToString([]byte("report")), "2026-01-02.jsonl")
+	writeFile(t, filepath.Join(in.root, "data", slots))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+	runDir := func(project, name, run string) string {
+		return filepath.Join(state, project, "runs", name, "dag-runs", "2026", "01", "02", run)
+	}
+	assert.DirExists(t, runDir("billing", "report", billingRun))
+	assert.DirExists(t, runDir("con-2", "report", conRun))
+	assert.DirExists(t, runDir("default", "report", defaultRun))
+	assert.NoDirExists(t, runDir("billing", "report", defaultRun))
+	assert.DirExists(t, runDir("billing", "audit", auditRun))
+	assert.FileExists(t, filepath.Join(state, "billing", "state", slots))
+	assert.Empty(t, readAttention(t, in, attentionSharedName))
+	assert.Empty(t, readAttention(t, in, attentionSharedFileName))
+}
+
 // Files of one name in two projects, which recursive discovery finds, keep
 // the state v2 keeps by that name in the default project, where v2's
 // webhook URL of the name keeps reaching a DAG. The suspend flag is copied,
@@ -155,8 +187,7 @@ func TestRunKeepsSharedFileNameState(t *testing.T) {
 	billing, err := projectregistry.New(in.cfg.Paths.DataDir).Get(context.Background(), "billing")
 	require.NoError(t, err)
 	assert.NotContains(t, billing.MigratedDAGs, "job")
-	assert.Contains(t, readAttention(t, in),
-		attentionItem{Kind: attentionSharedFileName, DAG: "job", Projects: []string{"billing", "default"}})
+	assert.Contains(t, readAttention(t, in, attentionSharedFileName), "job (projects billing, default)")
 }
 
 // A directory that a released version named for two DAGs, or that holds the
@@ -227,13 +258,19 @@ func TestRunKeepsWorkspaceLogsOnLinkedDisk(t *testing.T) {
 	}
 }
 
-func readAttention(t *testing.T, in *workspaceInstall) []attentionItem {
+// readAttention returns the items of the group of kind in the report that
+// the migration of in recorded.
+func readAttention(t *testing.T, in *workspaceInstall, kind string) []string {
 	t.Helper()
-	var attention attentionFile
-	data, err := os.ReadFile(filepath.Join(in.cfg.Paths.DataDir, dirName, attentionFileName))
+	report, found, err := ReadReport(in.cfg)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(data, &attention))
-	return attention.Items
+	require.True(t, found)
+	for _, group := range report.Attention {
+		if group.Kind == kind {
+			return group.Items
+		}
+	}
+	return nil
 }
 
 func (in *workspaceInstall) writeFile(t *testing.T, rel, content string) {

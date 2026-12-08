@@ -41,6 +41,23 @@ type ProjectLifecycle interface {
 	// Unattached returns the state directories that record a project the
 	// registry lacks.
 	Unattached(ctx context.Context) ([]api.UnattachedStateDir, error)
+	// RestoreUnattached registers again the project called name that
+	// unattached state directories record, under the ID they record. It
+	// refuses with an error wrapping project.ErrNotFound when no unattached
+	// state directory records that name, one wrapping project.ErrNameTaken
+	// that names the project with the name, one wrapping
+	// project.ErrStateDirTaken when the directories record different
+	// projects, and the errors of Create.
+	RestoreUnattached(ctx context.Context, name string) (project.Project, error)
+	// DeleteUnattached removes the unattached state directories that record
+	// a project called name. It refuses with an error wrapping
+	// project.ErrNotFound, project.ErrDeleteRefused, or
+	// project.ErrLifecycleBusy.
+	DeleteUnattached(ctx context.Context, name string) error
+	// InPlaceFilesOf returns the files that run in place as each project
+	// called one of names, keyed by the name as given, from one read of the
+	// registry. A project with no such file has no entry.
+	InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error)
 }
 
 // WithProjectLifecycle sets what creates and deletes projects. The
@@ -74,11 +91,26 @@ func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject)
 		resp.Projects = append(resp.Projects, p)
 	}
 	if caller.Role.IsAdmin() {
+		names := make([]string, 0, len(resp.Projects))
+		for _, p := range resp.Projects {
+			names = append(names, p.Name)
+		}
+		inPlace, err := a.projectLifecycle.InPlaceFilesOf(ctx, names)
+		if err != nil {
+			return nil, fmt.Errorf("list the files that run in place: %w", err)
+		}
+		for i := range resp.Projects {
+			if files, ok := inPlace[resp.Projects[i].Name]; ok {
+				resp.Projects[i].InPlaceFiles = &files
+			}
+		}
 		unattached, err := a.projectLifecycle.Unattached(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("list unattached state directories: %w", err)
 		}
 		resp.UnattachedStateDirs = &unattached
+		warnings := append([]string{}, a.config.ProjectWarnings()...)
+		resp.Warnings = &warnings
 	}
 	return resp, nil
 }
@@ -154,6 +186,43 @@ func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectReques
 		"project":    deleted.Name,
 	})
 	return api.DeleteProject204Response{}, nil
+}
+
+// RestoreUnattachedProject registers again the project that unattached
+// state directories record.
+func (a *API) RestoreUnattachedProject(ctx context.Context, request api.RestoreUnattachedProjectRequestObject) (api.RestoreUnattachedProjectResponseObject, error) {
+	caller, err := a.projectsAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	restored, err := a.projectLifecycle.RestoreUnattached(ctx, request.UnattachedProjectName)
+	if err != nil {
+		return nil, projectError(err)
+	}
+	a.logAudit(ctx, audit.CategorySystem, "project_restore", map[string]string{
+		"project_id": restored.ID,
+		"project":    restored.Name,
+	})
+	p, err := a.toAPIProject(ctx, projectaccess.Access{Project: restored, Role: caller.Role})
+	if err != nil {
+		return nil, err
+	}
+	return api.RestoreUnattachedProject200JSONResponse(p), nil
+}
+
+// DeleteUnattachedStateDirs removes the unattached state directories that
+// record a project of the name.
+func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteUnattachedStateDirsRequestObject) (api.DeleteUnattachedStateDirsResponseObject, error) {
+	if _, err := a.projectsAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if err := a.projectLifecycle.DeleteUnattached(ctx, request.UnattachedProjectName); err != nil {
+		return nil, projectError(err)
+	}
+	a.logAudit(ctx, audit.CategorySystem, "project_state_delete", map[string]string{
+		"project": request.UnattachedProjectName,
+	})
+	return api.DeleteUnattachedStateDirs204Response{}, nil
 }
 
 // projectsCaller returns the user whose access the /projects paths check:

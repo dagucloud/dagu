@@ -37,7 +37,7 @@ use std::thread;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    App, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
 };
 
 use crate::{startup, tray};
@@ -77,18 +77,40 @@ static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
+    let app = build(
+        tauri::Builder::default()
+            // A second start of the app shows the window of the first.
+            .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+                if !args.iter().any(|arg| arg == tray::HIDDEN) {
+                    let app = app.clone();
+                    thread::spawn(move || show(&app));
+                }
+            }))
+            .plugin(crate::update::plugin())
+            .setup(move |app| {
+                crate::update::setup(app.handle());
+                // Without a tray, nothing but the window shows the app.
+                if !tray::setup(app.handle()) || !hidden {
+                    show(app.handle());
+                }
+                crate::update::start(app.handle());
+                startup::begin(app.handle());
+                #[cfg(unix)]
+                thread::spawn(crate::tools::refresh);
+                Ok(())
+            }),
+    );
+    app.run(tray::on_run_event);
+}
+
+/// Builds the app from builder, with the custom protocol and the commands
+/// of the window and the app, and the closing of each page's streams.
+pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
     let locator = Arc::new(Locator::open());
     let open_streams = Arc::new(Streams::default());
     let protocol_locator = Arc::clone(&locator);
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
-    let app = tauri::Builder::default()
-        // A second start of the app shows the window of the first.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if !args.iter().any(|arg| arg == tray::HIDDEN) {
-                let app = app.clone();
-                thread::spawn(move || show(&app));
-            }
-        }))
+    builder
         .manage(locator)
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
@@ -118,6 +140,8 @@ pub(crate) fn run(hidden: bool) {
             crate::tools::cli::install_cli,
             #[cfg(unix)]
             crate::tools::mcp::set_up_mcp_client,
+            #[cfg(feature = "probe")]
+            crate::probe::probe,
         ])
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
@@ -129,19 +153,8 @@ pub(crate) fn run(hidden: bool) {
                 closing.close_page(window.label());
             }
         })
-        .setup(move |app| {
-            // Without a tray, nothing but the window shows the app.
-            if !tray::setup(app.handle()) || !hidden {
-                show(app.handle());
-            }
-            startup::begin(app.handle());
-            #[cfg(unix)]
-            thread::spawn(crate::tools::refresh);
-            Ok(())
-        })
         .build(tauri::generate_context!())
-        .expect("Dagu Desktop failed to start");
-    app.run(tray::on_run_event);
+        .expect("Dagu Desktop failed to start")
 }
 
 /// Shows the window of Dagu, and opens one when none is open.
@@ -245,6 +258,9 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
             }
             NewWindowResponse::Deny
         });
+    // The probe of a test build runs its scenario in each page.
+    #[cfg(feature = "probe")]
+    let builder = builder.initialization_script(crate::probe::SCRIPT);
     #[cfg(windows)]
     let builder = shared_settings(builder);
     let window = builder.build()?;

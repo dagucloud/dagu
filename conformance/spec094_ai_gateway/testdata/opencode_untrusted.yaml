@@ -1,0 +1,14 @@
+working_dir: .
+labels: [workspace=ops]
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+steps:
+  - name: review
+    action: harness.run
+    untrusted: true
+    stdout: answer.txt
+    with:
+      provider: opencode
+      effort: high
+      prompt: Review the change.
