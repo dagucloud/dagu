@@ -81,7 +81,6 @@ export const projectMessages = defineMessages({
     'From workspace {workspace}': 'From workspace {workspace}',
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Read in v2’s order until the project has a base.yaml of its own.',
-    Runs: 'Runs',
     'Run work directories': 'Run work directories',
     'State of the default project that moved: {count}':
       'State of the default project that moved: {count}',
@@ -164,7 +163,6 @@ export const projectMessages = defineMessages({
     'From workspace {workspace}': '来自工作区 {workspace}',
     'Read in v2’s order until the project has a base.yaml of its own.':
       '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
-    Runs: '运行',
     'Run work directories': '运行工作目录',
     'State of the default project that moved: {count}':
       '默认项目已移动的状态：{count}',
@@ -252,7 +250,6 @@ export const projectMessages = defineMessages({
     'From workspace {workspace}': 'ワークスペース {workspace} から',
     'Read in v2’s order until the project has a base.yaml of its own.':
       'プロジェクト自身の base.yaml ができるまで、v2 の順序で読み込みます。',
-    Runs: '実行',
     'Run work directories': '実行の作業ディレクトリ',
     'State of the default project that moved: {count}':
       '移動したデフォルトプロジェクトの状態: {count}',
@@ -343,7 +340,6 @@ export const projectMessages = defineMessages({
     'From workspace {workspace}': 'Aus Arbeitsbereich {workspace}',
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Wird in der Reihenfolge von v2 gelesen, bis das Projekt eine eigene base.yaml hat.',
-    Runs: 'Läufe',
     'Run work directories': 'Arbeitsverzeichnisse der Läufe',
     'State of the default project that moved: {count}':
       'Verschobener Status des Standardprojekts: {count}',
@@ -434,7 +430,6 @@ export const projectMessages = defineMessages({
     'From workspace {workspace}': 'Issu de l’espace de travail {workspace}',
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Lue dans l’ordre de la v2 jusqu’à ce que le projet ait son propre base.yaml.',
-    Runs: 'Exécutions',
     'Run work directories': 'Répertoires de travail des exécutions',
     'State of the default project that moved: {count}':
       'État du projet par défaut déplacé\u00a0: {count}',
