@@ -45,45 +45,61 @@ type a2aAdmissions struct {
 }
 
 type a2aHold struct {
-	lock    sync.Mutex
+	slot    chan struct{}
 	waiters int
 }
 
-func (m *a2aAdmissions) acquire(key string) func() {
+// acquire waits for the admission of the same message in this process to end,
+// for at most a2aAdmissionWait and while ctx lives.
+func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error) {
 	m.mu.Lock()
 	hold := m.held[key]
 	if hold == nil {
-		hold = &a2aHold{}
+		hold = &a2aHold{slot: make(chan struct{}, 1)}
 		m.held[key] = hold
 	}
 	hold.waiters++
 	m.mu.Unlock()
-	hold.lock.Lock()
-	return func() {
-		hold.lock.Unlock()
+	leave := func() {
 		m.mu.Lock()
 		if hold.waiters--; hold.waiters == 0 {
 			delete(m.held, key)
 		}
 		m.mu.Unlock()
 	}
+	timeout := time.NewTimer(a2aAdmissionWait)
+	defer timeout.Stop()
+	select {
+	case hold.slot <- struct{}{}:
+		return func() {
+			<-hold.slot
+			leave()
+		}, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	case <-timeout.C:
+		leave()
+		return nil, errors.New("timed out waiting for the admission of the same message")
+	}
 }
 
 // scoped gives ctx the caller's access to the default project while projects
-// are on, as the REST routes do, so project grants decide the checks below.
-func (b a2aBackend) scoped(ctx context.Context) context.Context {
+// are on, as the REST routes do, so project grants decide the checks below. A
+// caller with no access to that project gets no scope and is refused.
+func (b a2aBackend) scoped(ctx context.Context) (context.Context, bool) {
 	a := b.api
 	if a.projectRequests == nil {
-		return ctx
+		return ctx, true
 	}
 	if _, ok := projectScopeFrom(ctx); ok {
-		return ctx
+		return ctx, true
 	}
 	access, err := a.projectAccessFor(ctx, project.DefaultName)
 	if err != nil {
-		return ctx
+		return ctx, false
 	}
-	return withProjectScope(ctx, access)
+	return withProjectScope(ctx, access), true
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -95,8 +111,8 @@ func triggerSubject(s a2ainbound.Subject) *ir.TriggerSubject {
 }
 
 func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
-	ctx = b.scoped(ctx)
-	if b.api.isAllowed(config.PermissionRunDAGs) != nil {
+	ctx, ok := b.scoped(ctx)
+	if !ok || b.api.isAllowed(config.PermissionRunDAGs) != nil {
 		return false
 	}
 	return b.api.requireExecuteForWorkspace(ctx, dagWorkspaceName(entry.Target)) == nil
@@ -104,18 +120,22 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 
 func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
 	a := b.api
-	ctx = b.scoped(ctx)
-	if !b.MayRun(ctx, entry) {
+	ctx, scoped := b.scoped(ctx)
+	if !scoped || !b.MayRun(ctx, entry) {
 		return a2ainbound.ErrAgentNotFound
 	}
-	defer b.admitting.acquire(entry.Target.Name + "/" + adm.RunID)()
+	release, err := b.admitting.acquire(ctx, entry.Target.Name+"/"+adm.RunID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	// The registry loaded the target for this request, as a REST enqueue does.
 	dag := entry.Target
 	if err := a.checkProjectDAGRun(ctx, entry.DAG, dag); err != nil {
 		return err
 	}
 	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
-	_, err := a.dagRunRepository.FindAttempt(ctx, ref)
+	_, err = a.dagRunRepository.FindAttempt(ctx, ref)
 	switch {
 	case err == nil, errors.Is(err, dagrun.ErrNoStatusData):
 		return b.replay(ctx, dag, ref, adm)
@@ -129,7 +149,10 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 		return err
 	}
 	if err := a.checkServiceRun(ctx, dag, adm.RunID); err != nil {
-		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, "the DAG of the agent is a service that already runs")
+		return fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
+	}
+	if !a.config.Queues.Enabled {
+		return fmt.Errorf("%w: queues are disabled in configuration", a2ainbound.ErrBusy)
 	}
 	err = b.enqueue(ctx, entry, dag, adm)
 	if errors.Is(err, dagrun.ErrDAGRunAlreadyExists) {
@@ -221,16 +244,22 @@ func (b a2aBackend) admittedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.D
 
 func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, access a2ainbound.Access) (*a2ainbound.Run, error) {
 	a := b.api
-	ctx = b.scoped(ctx)
+	ctx, scoped := b.scoped(ctx)
 	subject, ok := a2ainbound.SubjectFrom(ctx)
-	if !ok || ir.ValidateDAGRunID(runID) != nil {
+	if !scoped || !ok || ir.ValidateDAGRunID(runID) != nil {
 		return nil, a2ainbound.ErrTaskNotFound
 	}
 	ref := ir.NewDAGRunRef(entry.Target.Name, runID)
-	status, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 		return nil, a2ainbound.ErrTaskNotFound
 	}
+	if err != nil {
+		return nil, err
+	}
+	// The stored status decides ownership and access; only an authorized read
+	// of an active run may repair a stale status.
+	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +274,14 @@ func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, a
 	if err != nil {
 		return nil, a2ainbound.ErrTaskNotFound
 	}
+	if status.Status == ir.Running {
+		if status, err = a.dagRunMgr.GetSavedStatus(ctx, ref); err != nil {
+			return nil, err
+		}
+	}
 	run := &a2ainbound.Run{Status: status}
 	if !status.Status.IsSuccess() {
 		return run, nil
-	}
-	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
-	if err != nil {
-		return nil, err
 	}
 	if run.DAG, err = attempt.ReadDAG(ctx); err != nil {
 		return nil, fmt.Errorf("read DAG of run %s: %w", runID, err)
@@ -261,7 +291,10 @@ func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, a
 
 func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string) error {
 	a := b.api
-	ctx = b.scoped(ctx)
+	ctx, scoped := b.scoped(ctx)
+	if !scoped {
+		return a2ainbound.ErrTaskNotFound
+	}
 	run, err := b.Run(ctx, entry, runID, a2ainbound.AccessExecute)
 	if err != nil {
 		return err
@@ -270,24 +303,26 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 		return a2ainbound.ErrNotCancelable
 	}
 	name := entry.Target.Name
-	if run.Status.Status == ir.NotStarted || run.Status.Status == ir.Queued {
-		_, err = a.DequeueDAGRun(ctx, api.DequeueDAGRunRequestObject{Name: name, DagRunId: runID})
-	} else {
-		_, err = a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
+	stop := func(status ir.Status) error {
+		if status == ir.NotStarted || status == ir.Queued {
+			_, err := a.DequeueDAGRun(ctx, api.DequeueDAGRunRequestObject{Name: name, DagRunId: runID})
+			return err
+		}
+		_, err := a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
+		return err
 	}
+	err = stop(run.Status.Status)
 	if err == nil {
 		return nil
 	}
-	// The run can have ended, or a queued run can have started, while the
-	// cancel was on its way.
+	// The run can have ended, started, or resumed while the cancel was on its
+	// way; a run in another active state is cancelled as that state asks.
 	if again, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil {
 		if again.Status.Status.IsTerminal() {
 			return a2ainbound.ErrNotCancelable
 		}
-		if again.Status.Status != ir.NotStarted && again.Status.Status != ir.Queued &&
-			(run.Status.Status == ir.NotStarted || run.Status.Status == ir.Queued) {
-			_, err = a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
-			if err == nil {
+		if again.Status.Status != run.Status.Status {
+			if err = stop(again.Status.Status); err == nil {
 				return nil
 			}
 		}

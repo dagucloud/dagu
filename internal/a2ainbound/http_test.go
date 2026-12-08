@@ -35,11 +35,10 @@ type fakeBackend struct {
 	admitted int
 	status   ir.Status
 	audits   []string
-	// flipAfter, when set, makes Run answer the status only from that call on
-	// and Queued before.
-	flipAfter int
-	calls     int
-	busy      bool
+	// flipAt, when set, makes Run answer the status only from that time on and
+	// Queued before.
+	flipAt time.Time
+	busy   bool
 }
 
 type fakeRun struct {
@@ -85,8 +84,7 @@ func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access
 	if !ok || run.subject != subject || (access == AccessExecute && !b.mayRun) {
 		return nil, ErrTaskNotFound
 	}
-	b.calls++
-	if b.flipAfter > 0 && b.calls < b.flipAfter {
+	if time.Now().Before(b.flipAt) {
 		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: ir.Queued}}, nil
 	}
 	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status}}, nil
@@ -267,9 +265,11 @@ func TestBlockingWaitIsBounded(t *testing.T) {
 // The answer at the limit reads the run once more, so a run that ended since
 // the last poll is not reported as queued.
 func TestBlockingWaitRefreshesAtLimit(t *testing.T) {
-	g := newRig(t, 150*time.Millisecond)
+	// Polls fall at 0, 0.1, 0.3, and 0.7 s; the run ends at 0.85 s and the limit
+	// is 1 s, so only the read at the limit sees it.
+	g := newRig(t, time.Second)
 	g.backend.status = ir.Succeeded
-	g.backend.flipAfter = 3
+	g.backend.flipAt = time.Now().Add(850 * time.Millisecond)
 	_, state := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, false)))
 	assert.Equal(t, "TASK_STATE_COMPLETED", state)
 }
@@ -439,12 +439,14 @@ func TestAgentCard(t *testing.T) {
 
 func TestCardVersionChangesWithContract(t *testing.T) {
 	g := newRig(t, time.Second)
-	_, before := g.card(t, "incident")
+	code, before := g.card(t, "incident")
+	require.Equal(t, http.StatusOK, code)
 	path := filepath.Join(g.dir, "incident.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("dag: incident\ntext_param: PROMPT\ndescription: changed\n"), 0o600))
 	old := time.Now().Add(-time.Minute)
 	require.NoError(t, os.Chtimes(path, old, old))
-	_, after := g.card(t, "incident")
+	code, after := g.card(t, "incident")
+	require.Equal(t, http.StatusOK, code)
 	assert.NotEqual(t, before.Version, after.Version)
 }
 

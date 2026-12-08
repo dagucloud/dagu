@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCancelErrorMapping(t *testing.T) {
@@ -46,18 +48,36 @@ func TestCancelErrorMapping(t *testing.T) {
 
 func TestA2AAdmissionsSerializeAndRelease(t *testing.T) {
 	m := &a2aAdmissions{held: map[string]*a2aHold{}}
-	release := m.acquire("dag/run")
+	ctx := t.Context()
+	release, err := m.acquire(ctx, "dag/run")
+	require.NoError(t, err)
+
 	entered := make(chan struct{})
 	go func() {
 		defer close(entered)
-		m.acquire("dag/run")()
+		if again, err := m.acquire(ctx, "dag/run"); err == nil {
+			again()
+		}
+	}()
+	other := make(chan struct{})
+	go func() {
+		defer close(other)
+		if free, err := m.acquire(ctx, "dag/other"); err == nil {
+			free()
+		}
 	}()
 	select {
+	case <-other:
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("an admission of another message waited for an unrelated one")
+	}
+	select {
 	case <-entered:
+		release()
 		t.Fatal("a second admission of the same message entered while the first holds it")
 	case <-time.After(100 * time.Millisecond):
 	}
-	m.acquire("dag/other")()
 	release()
 	select {
 	case <-entered:
@@ -67,4 +87,24 @@ func TestA2AAdmissionsSerializeAndRelease(t *testing.T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	assert.Empty(t, m.held, "released keys leave no entry behind")
+}
+
+func TestA2AAdmissionsStopWaitingWithTheContext(t *testing.T) {
+	m := &a2aAdmissions{held: map[string]*a2aHold{}}
+	release, err := m.acquire(t.Context(), "dag/run")
+	require.NoError(t, err)
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.acquire(ctx, "dag/run")
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a canceled waiter kept waiting")
+	}
 }

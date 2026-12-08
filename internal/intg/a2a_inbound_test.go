@@ -139,6 +139,21 @@ func (e *a2aEnv) get(t *testing.T, path, token string, status int) *test.Respons
 	return req.Send(t)
 }
 
+// waitState polls GetTask in the test goroutine until the task has the state,
+// and returns it. A JSON-RPC error or a timeout fails the test at once.
+func (e *a2aEnv) waitState(t *testing.T, agent string, key a2aKey, id, state string) a2aTask {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		task := taskFrom(t, e.rpc(t, agent, key.secret, "GetTask", map[string]any{"id": id}))
+		if task.Status.State == state {
+			return task
+		}
+		require.True(t, time.Now().Before(deadline), "task %s stayed %s, want %s", id, task.Status.State, state)
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 type a2aReply struct {
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
@@ -292,9 +307,7 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	requireRPCError(t, env.rpc(t, "hello", bob.secret, "CancelTask", map[string]any{"id": first.ID}), codeTaskNotFound)
 
 	test.ProcessQueuedInlineRun(t, env.server, "hello")
-	require.Eventually(t, func() bool {
-		return taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": first.ID})).Status.State == "TASK_STATE_COMPLETED"
-	}, 30*time.Second, 200*time.Millisecond)
+	env.waitState(t, "hello", alice, first.ID, "TASK_STATE_COMPLETED")
 
 	done := taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": first.ID}))
 	require.Len(t, done.Artifacts, 1)
@@ -368,11 +381,7 @@ func TestA2AFailedTaskExposesNothing(t *testing.T) {
 	task := taskFrom(t, env.rpc(t, "boom", alice.secret, "SendMessage", a2aMessage("f1", map[string]any{"PROMPT": "x"}, nil)))
 	test.ProcessQueuedInlineRun(t, env.server, "boom")
 
-	var got a2aTask
-	require.Eventually(t, func() bool {
-		got = taskFrom(t, env.rpc(t, "boom", alice.secret, "GetTask", map[string]any{"id": task.ID}))
-		return got.Status.State == "TASK_STATE_FAILED"
-	}, 30*time.Second, 200*time.Millisecond)
+	got := env.waitState(t, "boom", alice, task.ID, "TASK_STATE_FAILED")
 	assert.Empty(t, got.Artifacts)
 	// The raw answer, metadata included, holds nothing of the failure.
 	raw := string(env.rpc(t, "boom", alice.secret, "GetTask", map[string]any{"id": task.ID}).Result)
@@ -456,13 +465,9 @@ func TestA2ACancelActiveRun(t *testing.T) {
 	task := taskFrom(t, env.rpc(t, "hold", alice.secret, "SendMessage", a2aMessage("h1", map[string]any{"PROMPT": "x"}, nil)))
 	test.ProcessQueuedInlineRun(t, env.server, "hold")
 
-	require.Eventually(t, func() bool {
-		return taskFrom(t, env.rpc(t, "hold", alice.secret, "GetTask", map[string]any{"id": task.ID})).Status.State == "TASK_STATE_WORKING"
-	}, 30*time.Second, 200*time.Millisecond)
+	env.waitState(t, "hold", alice, task.ID, "TASK_STATE_WORKING")
 	taskFrom(t, env.rpc(t, "hold", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
-	require.Eventually(t, func() bool {
-		return taskFrom(t, env.rpc(t, "hold", alice.secret, "GetTask", map[string]any{"id": task.ID})).Status.State == "TASK_STATE_CANCELED"
-	}, 30*time.Second, 200*time.Millisecond)
+	env.waitState(t, "hold", alice, task.ID, "TASK_STATE_CANCELED")
 }
 
 func TestA2ABlockingWaitReturnsCurrentTaskAtLimit(t *testing.T) {

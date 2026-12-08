@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package a2ainbound serves published DAGs as A2A 1.0 agents (RFC 023,
-// Spec 107). A task is one ordinary DAG run: the package keeps no task state
+// Spec 111). A task is one ordinary DAG run: the package keeps no task state
 // and reaches runs through Backend.
 package a2ainbound
 
@@ -51,7 +51,8 @@ var (
 	// ErrAgentNotFound means the caller may not run the agent, which answers
 	// as an agent that does not exist.
 	ErrAgentNotFound = errors.New("agent not found")
-	// ErrBusy means the agent's DAG is a service that already runs.
+	// ErrBusy means the agent cannot take a new message now. The error text
+	// is safe for the client.
 	ErrBusy = errors.New("agent is busy")
 	// ErrNotCancelable means the run is terminal.
 	ErrNotCancelable = errors.New("task is terminal")

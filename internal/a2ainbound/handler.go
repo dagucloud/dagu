@@ -73,7 +73,7 @@ func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	case errors.Is(err, ErrAgentNotFound):
 		return nil, fmt.Errorf("%w: agent not found", a2a.ErrInvalidRequest)
 	case errors.Is(err, ErrBusy):
-		return nil, fmt.Errorf("%w: the agent is a service that already runs", a2a.ErrUnsupportedOperation)
+		return nil, fmt.Errorf("%w: %s", a2a.ErrUnsupportedOperation, strings.TrimPrefix(err.Error(), ErrBusy.Error()+": "))
 	case errors.Is(err, ErrRetired):
 		return nil, fmt.Errorf("%w: the agent is retired and accepts no new message", a2a.ErrUnsupportedOperation)
 	case errors.Is(err, ErrParamsConflict):

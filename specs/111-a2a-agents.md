@@ -59,7 +59,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### SendMessage
 
-Admission rules: A message of a DAG that is a service (`restart_policy`) while it already runs answers `UnsupportedOperationError`, as REST enqueue answers 409. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
+Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, and while `queues.enabled` is false. A caller with no access to the default project is refused as without permission. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
 
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
@@ -86,7 +86,7 @@ Admission rules: A message of a DAG that is a service (`restart_policy`) while i
 - A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted, and when none is left the completed task has no artifact. JSON and string types are kept.
 - When the encoded result is larger than the DAG's `max_output_size`, the artifact is omitted and the status message says so.
 - Failed, canceled, and rejected tasks carry no artifact and a fixed status message. No step, path, log, or error text is exposed.
-- Cost: a blocking `SendMessage` holds one connection and one goroutine for at most `a2a.max_wait`. It reads the status every 100 ms, doubling to 2 s: about a dozen reads in the default 30 s, and one more every 2 s beyond that, so a long `a2a.max_wait` raises the reads in proportion. Concurrent blocking calls multiply both, and `a2a.max_wait` is the only bound; the server adds no cap or per-key limit.
+- Cost: a blocking `SendMessage` holds one connection and one goroutine for at most `a2a.max_wait`. It reads the status every 100 ms, doubling to 2 s: about twenty reads in the default 30 s, the one at the limit included, and one more every 2 s beyond that, so a long `a2a.max_wait` raises the reads in proportion. Concurrent blocking calls multiply both, and `a2a.max_wait` is the only bound; the server adds no cap or per-key limit.
 - A task's availability and the deduplication window last as long as the run is retained.
 
 ### CancelTask
@@ -102,7 +102,7 @@ Admission rules: A message of a DAG that is a service (`restart_policy`) while i
 
 ### Audit
 
-`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
+`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
 
 ## Failure Answers
 
