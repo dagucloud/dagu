@@ -77,9 +77,14 @@ func TestCodexConnection(t *testing.T) {
 	resp := respond(t, baseURL, secret, "claude-sonnet-4-6")
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), "done")
-	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
+	select {
+	case key := <-run.keys:
+		assert.Equal(t, connectionKey, key, "the provider gets the connection's key")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider got no request")
+	}
 
 	run.exit(t, "0")
 	require.NoError(t, <-done)
