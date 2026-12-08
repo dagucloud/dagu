@@ -28,6 +28,8 @@ func TestPreviewChangesNothing(t *testing.T) {
 	in.writeFile(t, "dags/nightly.yaml", "labels:\n  - workspace: billing\nqueue: batch\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "dags/backup.yaml", "queue: batch\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "dags/shared.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "logs/admin/audit/audit.jsonl", "{}\n")
+	in.writeFile(t, "dags/workspaces/con/base.yaml", "queue: batch\n")
 	before := snapshot(t, in.root)
 
 	report, err := Preview(context.Background(), in.cfg, []string{"cleanup:run_1"})
@@ -47,6 +49,10 @@ func TestPreviewChangesNothing(t *testing.T) {
 		From: filepath.Join(in.root, "data", "dag-runs"),
 		To:   filepath.Join(in.cfg.Paths.DataDir, "projects", "default", "runs"),
 	})
+	// The run logs move out of the log directory; the admin logs stay.
+	logs := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return mv.From == in.cfg.Paths.LogDir })
+	require.GreaterOrEqual(t, logs, 0)
+	assert.Equal(t, []string{in.cfg.Paths.AdminLogsDir}, report.Moves[logs].Stays)
 
 	kinds := make([]string, 0, len(report.Attention))
 	for _, group := range report.Attention {
@@ -62,8 +68,9 @@ func TestPreviewChangesNothing(t *testing.T) {
 		report.Attention[1].Items)
 	require.Len(t, report.Attention[3].Items, 1)
 	assert.Contains(t, report.Attention[3].Items[0], "typo.yaml (workspace=nowhere)")
-	// The queue that config.yaml defines stays one queue.
-	assert.Equal(t, []string{"batch (projects billing, default)"}, report.Attention[4].Items)
+	// The queue that config.yaml defines stays one queue. The DAG of con
+	// sets no queue and takes the one of its workspace's base config.
+	assert.Equal(t, []string{"batch (projects billing, con-2, default)"}, report.Attention[4].Items)
 }
 
 // The first start makes the projects that the preview names, from the same

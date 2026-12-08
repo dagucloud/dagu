@@ -4,6 +4,7 @@
 package migration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -51,6 +53,9 @@ type ReportProject struct {
 type ReportMove struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Stays lists the directories in From that stay where they are, such as
+	// the admin logs in the log directory.
+	Stays []string `json:"stays,omitempty"`
 }
 
 // AttentionGroup is a kind of item that needs an admin's attention. Kind
@@ -81,29 +86,51 @@ const (
 // process is live now, which the first start cancels. It fails once a
 // migration has made moves, as when one is done or was interrupted.
 func Preview(ctx context.Context, cfg *config.Config, liveRuns []string) (*Report, error) {
-	j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
-	status, found, err := j.readStatus()
-	if err != nil {
+	if err := refuseStarted(cfg); err != nil {
 		return nil, err
 	}
-	_, planned, err := j.readPlan()
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case found && status.done():
-		return nil, fmt.Errorf("the state in %s is already migrated to projects", cfg.Paths.DataDir)
-	case planned || status.Version >= firstPlanVersion:
-		return nil, fmt.Errorf("a migration to projects started in %s and has not finished; "+
-			"the next start with projects on finishes it", cfg.Paths.DataDir)
-	}
-	return buildReport(ctx, cfg, AttentionGroup{
+	report, err := buildReport(ctx, cfg, AttentionGroup{
 		Kind:  attentionLiveRun,
 		Title: "Runs that are running now",
 		Action: "The first start cancels each run that is still running, as dagu stop does. " +
 			"Let these finish before the upgrade, or retry them after it.",
 		Items: slices.Clone(liveRuns),
 	})
+	if err != nil {
+		return nil, err
+	}
+	// A first start that began while the report was built may have moved
+	// what it lists.
+	if err := refuseStarted(cfg); err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+// refuseStarted fails when a migration of the install of cfg has made moves
+// or may have: it is done, or its plan or a finished step from the first
+// planned version on is recorded.
+func refuseStarted(cfg *config.Config) error {
+	j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
+	// The plan is read first: a migration records a finished version in the
+	// status before it removes that version's plan, so one of the two shows
+	// it.
+	_, planned, err := j.readPlan()
+	if err != nil {
+		return err
+	}
+	status, found, err := j.readStatus()
+	if err != nil {
+		return err
+	}
+	switch {
+	case found && status.done():
+		return fmt.Errorf("the state in %s is already migrated to projects", cfg.Paths.DataDir)
+	case planned || status.Version >= firstPlanVersion:
+		return fmt.Errorf("a migration to projects started in %s and has not finished; "+
+			"the next start with projects on finishes it", cfg.Paths.DataDir)
+	}
+	return nil
 }
 
 // buildReport decides what the migration of the install of cfg does, with
@@ -197,19 +224,46 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 }
 
 // stateMoves returns each path of v2's state of the default project that
-// exists, with where it moves.
+// exists, with where it moves and, as the moves of its entries one by one
+// leave them, the directories in it that stay.
 func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 	moves := []ReportMove{}
-	for _, dir := range persisfile.DefaultProjectV2StateDirs(cfg) {
-		switch _, err := os.Lstat(dir.V2); {
+	dirs := persisfile.DefaultProjectV2StateDirs(cfg)
+	for i, dir := range dirs {
+		info, err := os.Lstat(dir.V2)
+		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
 			return nil, err
 		}
-		moves = append(moves, ReportMove{From: dir.V2, To: dir.Dir})
+		mv := ReportMove{From: dir.V2, To: dir.Dir}
+		kept := keptPaths(cfg, dirs, i)
+		if !info.Mode().IsRegular() && (dir.Holds != nil || holdsAny(dir.V2, kept)) {
+			entries, err := os.ReadDir(dir.V2)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range entries {
+				path := filepath.Join(dir.V2, entry.Name())
+				// A file that stays is a lock file or moves on its own, and a
+				// lock directory holds no state. The project's own directory
+				// in a path set apart is where the state goes.
+				if entry.IsDir() && !isLockDir(entry.Name()) &&
+					stays(dir, kept, path, entry) && !isOrHolds(path, []string{dir.Dir}) {
+					mv.Stays = append(mv.Stays, path)
+				}
+			}
+		}
+		moves = append(moves, mv)
 	}
 	return moves, nil
+}
+
+// isLockDir reports whether name names a directory that locks a file beside
+// it, as a monitor's state file has, or a store's lock metadata.
+func isLockDir(name string) bool {
+	return strings.HasSuffix(name, ".lock") || dirlock.IsLockDirectoryName(name)
 }
 
 // reportProjects returns the project of each workspace of plan, by name.
@@ -290,12 +344,10 @@ func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
 	if !cfg.Queues.Enabled {
 		return nil
 	}
+	inherited := inheritedQueues(cfg, plan.workspaces)
 	owners := make(map[string][]string)
 	for _, dag := range plan.dags {
-		queue := dag.queue
-		if queue == "" {
-			queue = dag.name
-		}
+		queue := cmp.Or(dag.queue, inherited[dag.workspace], dag.name)
 		if queue == "" || slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == queue }) {
 			continue
 		}
@@ -315,4 +367,24 @@ func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
 		}
 	}
 	return shared
+}
+
+// inheritedQueues returns the queue that v2's base config gives a DAG that
+// sets none, by workspace, "" for the DAGs of no workspace. A workspace's
+// base config overrides the global one.
+func inheritedQueues(cfg *config.Config, workspaces []string) map[string]string {
+	global := baseQueue(cfg.Paths.BaseConfig)
+	queues := map[string]string{"": global}
+	for _, ws := range workspaces {
+		queues[ws] = cmp.Or(baseQueue(workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)), global)
+	}
+	return queues
+}
+
+// baseQueue returns the queue the base config at path sets, or "".
+func baseQueue(path string) string {
+	if path == "" {
+		return ""
+	}
+	return readRawDAG(path).queue
 }

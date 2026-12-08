@@ -11,7 +11,10 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/spf13/cobra"
 )
 
@@ -106,7 +109,7 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 			cfg.Paths.DataDir)
 		return err
 	}
-	_, live, err := newV2RunStopper(cfg).running(ctx)
+	_, live, err := previewRunStopper(cfg).running(ctx)
 	if err != nil {
 		return err
 	}
@@ -117,6 +120,23 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 	w := bufio.NewWriter(out)
 	writeMigrationPreview(w, cfg, report)
 	return w.Flush()
+}
+
+// previewRunStopper returns the run stopper whose listing of live runs the
+// preview reads. Its store of the runs on workers reads through a bare
+// collection, so its listing leaves a stale corrupt record in place, where
+// the store would remove it.
+func previewRunStopper(cfg *config.Config) *v2RunStopper {
+	stopper := newV2RunStopper(cfg)
+	col := file.NewBackend(cfg.Paths).Collection(persis.CollectionActiveDistributedRuns)
+	stopper.remote = store.NewActiveDistributedRunStore(bareCollection{col})
+	return stopper
+}
+
+// bareCollection offers only the methods of persis.Collection, and none of
+// the extensions a file collection has, such as removing a corrupt record.
+type bareCollection struct {
+	persis.Collection
 }
 
 // writeMigrationPreview writes report for an admin about to upgrade: what the
@@ -155,6 +175,9 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 	}
 	for _, mv := range report.Moves {
 		_, _ = fmt.Fprintf(w, "  %s\n    -> %s\n", mv.From, mv.To)
+		for _, path := range mv.Stays {
+			_, _ = fmt.Fprintf(w, "    stays where it is: %s\n", path)
+		}
 	}
 
 	if len(report.Attention) == 0 {
