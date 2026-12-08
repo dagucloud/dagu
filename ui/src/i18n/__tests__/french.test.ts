@@ -8,6 +8,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { projectMessages } from '@/pages/projects/messages';
@@ -38,6 +39,7 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   connections: connectionMessages,
   projects: projectMessages,
   library: libraryMessages,
+  gitSync: gitSyncMessages,
 };
 
 function sameKeys(a: Catalog, b: Catalog): boolean {

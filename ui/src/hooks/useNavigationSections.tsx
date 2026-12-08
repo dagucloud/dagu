@@ -200,8 +200,9 @@ export function useNavigationSections(): {
           text: t('navigation.webhooks'),
           icon: <Webhook size={16} />,
         },
+        // While projects are on, each project can set up its own sync.
         canAccessGitSync &&
-          config.gitSyncEnabled && {
+          (config.gitSyncEnabled || projectsOn) && {
             to: '/git-sync',
             text: t('navigation.gitSync'),
             icon: <GitBranch size={16} />,
