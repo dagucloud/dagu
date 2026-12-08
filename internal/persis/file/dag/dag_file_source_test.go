@@ -39,26 +39,36 @@ func TestDAGFileSourceSnapshotRetriesTemporaryAbsence(t *testing.T) {
 	assert.Equal(t, 2, attempts)
 }
 
-// A file that does not load until its workspace label is settled is left
-// out at once, without the retries that wait for a missing file.
+// A file that does not load until its workspace label is settled, or that
+// another project owns, as one that runs in place as its, is left out at
+// once, without the retries that wait for a missing file.
 func TestDAGFileSourceSnapshotSkipsUnsettled(t *testing.T) {
 	t.Parallel()
 
-	attempts := 0
-	source := &dagFileSource{
-		dir: t.TempDir(),
-		load: func(context.Context, string) (*ir.DAG, error) {
-			attempts++
-			return nil, fmt.Errorf("locate: %w", unsettledLoadError("typo", "workspace=nowhere"))
-		},
+	scope := &projectScope{name: "default", owners: &Owners{}}
+	for name, loadErr := range map[string]error{
+		"Unsettled":    unsettledLoadError("typo", "workspace=nowhere"),
+		"OtherProject": scope.lookupError("typo", Owner{Project: "billing"}, false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			attempts := 0
+			source := &dagFileSource{
+				dir: t.TempDir(),
+				load: func(context.Context, string) (*ir.DAG, error) {
+					attempts++
+					return nil, fmt.Errorf("locate: %w", loadErr)
+				},
+			}
+
+			snapshot, err := source.snapshot(context.Background(), "typo.yaml")
+
+			require.NoError(t, err)
+			assert.False(t, snapshot.exists)
+			assert.True(t, snapshot.blocked)
+			assert.Equal(t, 1, attempts)
+		})
 	}
-
-	snapshot, err := source.snapshot(context.Background(), "typo.yaml")
-
-	require.NoError(t, err)
-	assert.False(t, snapshot.exists)
-	assert.True(t, snapshot.blocked)
-	assert.Equal(t, 1, attempts)
 }
 
 // TestDAGFileSourceSnapshotReturnsNonAbsenceError verifies parse/load errors are not treated as deletion.

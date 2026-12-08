@@ -1390,6 +1390,9 @@ Rules:
 - While both files exist, the file in `<projects_dir>/X/` wins and the
   record ends. This also holds when the file in `<projects_dir>/X/` exists
   before migration runs.
+- A DAG of the same name is a DAG file that discovery finds anywhere in
+  `X`'s DAG directory with the recorded file's name, or a DAG with the
+  recorded DAG's name.
 - A record stays while its file is absent, as during a `git pull` or an
   editor's save that replaces the file. While the file is absent, the DAG
   is not listed or scheduled. When the file returns to the recorded path,

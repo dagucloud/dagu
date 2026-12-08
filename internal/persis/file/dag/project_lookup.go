@@ -26,6 +26,8 @@ type projectScope struct {
 // callers treat it as any DAG they cannot find.
 type projectLookupError struct {
 	msg string
+	// owned reports a target that another project owns.
+	owned bool
 }
 
 func (e *projectLookupError) Error() string { return e.msg }
@@ -251,5 +253,5 @@ func (scope *projectScope) lookupError(target string, other Owner, linkOut bool)
 	if linkOut {
 		msg += "; a project never follows a symbolic link out of its DAG directory"
 	}
-	return &projectLookupError{msg: msg}
+	return &projectLookupError{msg: msg, owned: other.Project != ""}
 }

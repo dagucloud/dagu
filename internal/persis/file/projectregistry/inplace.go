@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,8 +25,9 @@ import (
 // projectsDir is paths.projects_dir, which holds the DAG directory of each
 // project other than the default one. A record ends, and is removed from
 // the registry, once the project's DAG directory gets a DAG of the same
-// name. These records see only part of that: a DAG file of the recorded
-// file's name at the top of the directory.
+// name. These records see only part of that, a DAG file of the recorded
+// file's name at the top of the directory, and the project's DAG store
+// ends the rest with EndInPlace.
 func (r *Registry) InPlace(projectsDir string) project.InPlaceRecords {
 	return &inPlaceRecords{registry: r, projectsDir: projectsDir}
 }
@@ -123,6 +125,27 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 		}
 	}
 	return found, nil
+}
+
+func (rec *inPlaceRecords) EndInPlace(ctx context.Context, name string, paths []string) error {
+	entries, err := rec.load()
+	if err != nil {
+		return err
+	}
+	i := indexByName(entries, name)
+	if i < 0 {
+		return nil
+	}
+	var ended []string
+	for _, file := range entries[i].inPlace {
+		if slices.ContainsFunc(paths, func(path string) bool { return samePath(path, file) }) {
+			ended = append(ended, file)
+		}
+	}
+	if len(ended) == 0 {
+		return nil
+	}
+	return rec.registry.endInPlace(ctx, entries[i].ID, ended)
 }
 
 func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {

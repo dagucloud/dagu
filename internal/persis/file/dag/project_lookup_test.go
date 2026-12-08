@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -80,6 +81,11 @@ func (f *inPlaceFixture) InPlaceOwner(_ context.Context, path string) (string, e
 
 func (f *inPlaceFixture) InPlaceFiles(_ context.Context, name string) ([]string, error) {
 	return f.files[name], nil
+}
+
+func (f *inPlaceFixture) EndInPlace(_ context.Context, name string, paths []string) error {
+	f.files[name] = slices.DeleteFunc(f.files[name], func(file string) bool { return slices.Contains(paths, file) })
+	return nil
 }
 
 func (f *inPlaceFixture) InPlaceFilesOf(_ context.Context, names []string) (map[string][]string, error) {
@@ -298,6 +304,53 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 	require.NoError(t, os.Remove(invoices))
 	_, err := weather.Get(t.Context(), "invoices")
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+}
+
+// A project lists the files that run in place as its, also while its DAG
+// directory does not exist, and the default project, whose directory holds
+// them, neither lists them nor reports them. A file found anywhere in the
+// project's DAG directory with the file name or DAG name of a file that
+// runs in place ends that file's record, and the project lists its own
+// file alone.
+func TestProjectCatalogInPlaceFiles(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	invoices := writeDAG(t, filepath.Join(l.dags, "invoices.yaml"))
+	reports := writeDAG(t, filepath.Join(l.dags, "reports.yaml"))
+	audit := writeDAG(t, filepath.Join(l.dags, "audit.yaml"))
+	writeDAG(t, filepath.Join(l.dags, "cleanup.yaml"))
+	// The registry records each file with its links resolved.
+	l.inPlace.files["weather"] = []string{sameAs(t, invoices), sameAs(t, reports), sameAs(t, audit)}
+	require.NoError(t, os.RemoveAll(l.dir("weather")))
+	weather := l.store("weather", WithRecursiveDiscovery(true))
+	listed := func(store *Store) map[string]string {
+		t.Helper()
+		catalog, err := store.Catalog(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, catalog.Issues)
+		names := make(map[string]string)
+		for _, item := range catalog.Items {
+			names[item.DAG.Name] = sameAs(t, item.DAG.Location)
+		}
+		return names
+	}
+
+	assert.Equal(t, map[string]string{
+		"invoices": sameAs(t, invoices), "reports": sameAs(t, reports), "audit": sameAs(t, audit),
+	}, listed(weather))
+	for _, recursive := range []bool{false, true} {
+		assert.Equal(t, map[string]string{"cleanup": sameAs(t, filepath.Join(l.dags, "cleanup.yaml"))},
+			listed(l.store(project.DefaultName, WithRecursiveDiscovery(recursive))))
+	}
+
+	ownReports := writeDAG(t, filepath.Join(l.dir("weather"), "nested", "reports.yaml"))
+	checks := filepath.Join(l.dir("weather"), "checks.yaml")
+	require.NoError(t, os.WriteFile(checks, []byte("name: audit\n"+projectDAG), 0o600))
+	assert.Equal(t, map[string]string{
+		"invoices": sameAs(t, invoices), "reports": sameAs(t, ownReports), "audit": sameAs(t, checks),
+	}, listed(weather))
+	assert.Equal(t, []string{sameAs(t, invoices)}, l.inPlace.files["weather"])
 }
 
 // A default-project file that migration recorded for an unsettled
