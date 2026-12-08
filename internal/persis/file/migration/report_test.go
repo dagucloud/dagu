@@ -20,6 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	// The build of a DAG reads the skills of a step only for the actions
+	// that the built-in executors register.
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -151,8 +154,9 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 // that every user reads although its label named a workspace;
 // a file reached through a link out of the DAG directory, which discovery
 // no longer follows; a later document whose label differs from its file's
-// first document; and a workspace's file that a file in its project's
-// directory replaces.
+// first document; a workspace's file that a file in its project's
+// directory replaces; and a workspace's file that names a skill its
+// project lacks.
 func TestPreviewListsChangedFiles(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
@@ -162,6 +166,9 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
 		"---\nname: child\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
+	in.writeFile(t, "dags/ask.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: ask\n"+
+		"    action: chat.completion\n    with:\n      provider: local\n      model: m\n"+
+		"      base_url: http://localhost:1\n      prompt: hi\n      skills: [tone]\n")
 	var linked string
 	if runtime.GOOS != "windows" {
 		in.cfg.DAGDiscovery.Symlinks = true
@@ -182,6 +189,8 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	assert.Equal(t, []string{
 		filepath.Join(dags, "multi.yaml") + ": document child (no workspace label) reads the base config of project billing",
 	}, items[attentionLaterDocument])
+	assert.Equal(t, []string{filepath.Join(dags, "ask.yaml") + " (project billing) names skill tone"},
+		items[attentionMissingSkill])
 	assert.Equal(t, []string{
 		filepath.Join(dags, "invoices.yaml") + " (project billing): " +
 			filepath.Join(in.cfg.Paths.ProjectsDir, "billing", "invoices.yaml") + " runs in its place",

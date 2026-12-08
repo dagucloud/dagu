@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -96,6 +97,7 @@ const (
 	attentionHidden           = "hidden-label"
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
+	attentionMissingSkill     = "missing-skill"
 	attentionSharedName       = "shared-dag-name"
 	attentionSharedFileName   = "shared-dag-file-name"
 	attentionSharedQueue      = "shared-queue"
@@ -332,8 +334,8 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		hidden)
 	add(attentionLaterDocument, "Later documents whose base config changes",
 		"A later document of a file runs in the project of the file's first document, with that project's "+
-			"base config, and its own workspace label is an ordinary label. To keep its base config, move it "+
-			"into a file of its own in that project.",
+			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
+			"it into a file of its own in the project its label names.",
 		laterDocuments(plan))
 	shadowed, err := shadowedFiles(cfg, plan)
 	if err != nil {
@@ -343,6 +345,11 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"The project's DAG directory already has a DAG of the same file name or name, which runs in place of "+
 			"the workspace's file. Remove or rename one of the two to keep both.",
 		shadowed)
+	add(attentionMissingSkill, "Skills that a project lacks",
+		"The skills of "+filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)+" stay the default project's, so "+
+			"each DAG fails validation until its project has the skill. Copy the skill folder to "+
+			filepath.Join(projectDir, spec.SkillsDirName)+string(filepath.Separator)+".",
+		missingSkills(ctx, cfg, plan))
 	var sharedNames, sharedFileNames []string
 	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
 		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))

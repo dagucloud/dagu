@@ -1666,6 +1666,7 @@ kinds are, in the order the report lists them:
 | `hidden-label` | files recorded for an unsettled label, which some users do not see |
 | `later-document` | later documents whose `workspace` label differs from the first document's |
 | `shadowed-in-place` | workspace DAG files that a DAG in `<projects_dir>/X/` replaces |
+| `missing-skill` | skills that a DAG of a migrated project names and the project lacks |
 | `shared-dag-name` | DAG names that DAGs of more than one project share |
 | `shared-dag-file-name` | DAG file names that files of more than one project share |
 | `shared-queue` | queues not defined in `config.yaml` that DAGs of more than one project share |
