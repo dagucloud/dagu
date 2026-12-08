@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -256,10 +257,7 @@ func TestProjectsCursorSize(t *testing.T) {
 	token := state.token()
 
 	moved := state
-	moved.Projects = make(map[string]stream, len(state.Projects))
-	for id, s := range state.Projects {
-		moved.Projects[id] = s
-	}
+	moved.Projects = maps.Clone(state.Projects)
 	moved.Projects["project-0999"] = stream{}
 
 	assert.LessOrEqual(t, len(token), 4096)
