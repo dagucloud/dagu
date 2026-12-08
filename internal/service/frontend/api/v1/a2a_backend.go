@@ -115,6 +115,10 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 	if !ok || b.api.isAllowed(config.PermissionRunDAGs) != nil {
 		return false
 	}
+	// A library DAG cannot be queued, so its agent is not offered.
+	if b.api.checkProjectDAGRun(ctx, entry.DAG, entry.Target) != nil {
+		return false
+	}
 	return b.api.requireExecuteForWorkspace(ctx, dagWorkspaceName(entry.Target)) == nil
 }
 
@@ -214,12 +218,24 @@ func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, a
 		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
-		return fmt.Errorf("%w: %s", a2ainbound.ErrInvalidParams, err.Error())
+		return fmt.Errorf("%w: the parameters of the message no longer resolve", a2ainbound.ErrInvalidParams)
 	}
-	if !slices.Equal(resolved.Params, status.ParamsList) {
+	if !slices.Equal(withoutDeferred(resolved.Params, resolved.DeferredParams), withoutDeferred(status.ParamsList, resolved.DeferredParams)) {
 		return a2ainbound.ErrParamsConflict
 	}
 	return nil
+}
+
+// withoutDeferred drops the params whose value the run computes as it starts,
+// such as ${context.run.id} or dates, which a later resolution cannot repeat.
+func withoutDeferred(params, deferred []string) []string {
+	if len(deferred) == 0 {
+		return params
+	}
+	return slices.DeleteFunc(slices.Clone(params), func(param string) bool {
+		name, _, _ := strings.Cut(param, "=")
+		return slices.Contains(deferred, name)
+	})
 }
 
 // admittedStatus reads the status of a run another request is still admitting:

@@ -52,35 +52,35 @@ func TestA2AAdmissionsSerializeAndRelease(t *testing.T) {
 	release, err := m.acquire(ctx, "dag/run")
 	require.NoError(t, err)
 
-	entered := make(chan struct{})
-	go func() {
-		defer close(entered)
-		if again, err := m.acquire(ctx, "dag/run"); err == nil {
-			again()
-		}
-	}()
-	other := make(chan struct{})
-	go func() {
-		defer close(other)
-		if free, err := m.acquire(ctx, "dag/other"); err == nil {
-			free()
-		}
-	}()
+	contend := func(key string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			free, err := m.acquire(ctx, key)
+			if err == nil {
+				free()
+			}
+			done <- err
+		}()
+		return done
+	}
+	same, other := contend("dag/run"), contend("dag/other")
 	select {
-	case <-other:
+	case err := <-other:
+		require.NoError(t, err, "an unrelated message is admitted while another is held")
 	case <-time.After(5 * time.Second):
 		release()
 		t.Fatal("an admission of another message waited for an unrelated one")
 	}
 	select {
-	case <-entered:
+	case err := <-same:
 		release()
-		t.Fatal("a second admission of the same message entered while the first holds it")
+		t.Fatalf("a second admission of the same message finished (%v) while the first holds it", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()
 	select {
-	case <-entered:
+	case err := <-same:
+		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the second admission never entered after the first released")
 	}
@@ -107,4 +107,11 @@ func TestA2AAdmissionsStopWaitingWithTheContext(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a canceled waiter kept waiting")
 	}
+}
+
+func TestWithoutDeferredLeavesOnlyComparableParams(t *testing.T) {
+	params := []string{"PROMPT=hi", "RUN=${context.run.id}", "DAY=2026-12-08"}
+	assert.Equal(t, []string{"PROMPT=hi"}, withoutDeferred(params, []string{"RUN", "DAY"}))
+	assert.Equal(t, params, withoutDeferred(params, nil))
+	assert.Equal(t, []string{"PROMPT=hi", "RUN=${context.run.id}", "DAY=2026-12-08"}, params, "the input is not modified")
 }

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -152,6 +153,29 @@ func (e *a2aEnv) waitState(t *testing.T, agent string, key a2aKey, id, state str
 		require.True(t, time.Now().Before(deadline), "task %s stayed %s, want %s", id, task.Status.State, state)
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// rpcRaw is rpc without test assertions, for use off the test goroutine.
+func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return nil, err
+	}
+	url := fmt.Sprintf("http://%s:%d/a2a/agents/%s", e.server.Config.Server.Host, e.server.Config.Server.Port, agent)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
 }
 
 type a2aReply struct {
@@ -431,25 +455,26 @@ func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 
 	const n = 8
-	ids := make([]string, n)
+	bodies := make([][]byte, n)
+	errs := make([]error, n)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := range ids {
+	for i := range bodies {
 		wg.Go(func() {
 			<-start
-			var out a2aReply
-			env.server.Client().Post("/a2a/agents/hello", map[string]any{
-				"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
-				"params": a2aMessage("same", map[string]any{"PROMPT": "x"}, nil),
-			}).WithBearerToken(alice.secret).Send(t).Unmarshal(t, &out)
-			ids[i] = taskFrom(t, out).ID
+			bodies[i], errs[i] = env.rpcRaw(alice.secret, "hello", "SendMessage", a2aMessage("same", map[string]any{"PROMPT": "x"}, nil))
 		})
 	}
 	close(start)
 	wg.Wait()
 
-	for _, id := range ids {
-		assert.Equal(t, ids[0], id)
+	ids := make([]string, n)
+	for i := range bodies {
+		require.NoError(t, errs[i])
+		var out a2aReply
+		require.NoError(t, json.Unmarshal(bodies[i], &out))
+		ids[i] = taskFrom(t, out).ID
+		assert.Equal(t, ids[0], ids[i])
 	}
 	assert.NotEmpty(t, ids[0])
 	items, err := env.server.QueueStore.List(env.server.Context, "hello")

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -163,14 +164,32 @@ type rpcResponse struct {
 
 func (g *rig) call(t *testing.T, agent, subject, method string, params any) rpcResponse {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	out, err := g.callErr(agent, subject, method, params)
 	require.NoError(t, err)
-	resp := g.post(t, agent, subject, body)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var out rpcResponse
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	return out
+}
+
+// callErr is call without test assertions, for use off the test goroutine.
+func (g *rig) callErr(agent, subject, method string, params any) (rpcResponse, error) {
+	var out rpcResponse
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return out, err
+	}
+	req, err := http.NewRequest(http.MethodPost, g.srv.URL+"/a2a/agents/"+agent, bytes.NewReader(body))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("X-Test-Subject", subject)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return out, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return out, json.NewDecoder(resp.Body).Decode(&out)
 }
 
 func (g *rig) post(t *testing.T, agent, subject string, body []byte) *http.Response {
@@ -293,19 +312,23 @@ func TestBlockingWaitEndsOnTerminal(t *testing.T) {
 func TestConcurrentDuplicatesAdmitOnce(t *testing.T) {
 	g := newRig(t, time.Second)
 	var wg sync.WaitGroup
-	ids := make([]string, 8)
+	replies := make([]rpcResponse, 8)
+	errs := make([]error, 8)
 	start := make(chan struct{})
-	for i := range ids {
+	for i := range replies {
 		wg.Go(func() {
 			<-start
-			ids[i], _ = taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+			replies[i], errs[i] = g.callErr("incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true))
 		})
 	}
 	close(start)
 	wg.Wait()
 	assert.Equal(t, 1, g.backend.admitted)
-	for _, id := range ids {
-		assert.Equal(t, ids[0], id)
+	first, _ := taskOf(t, replies[0])
+	for i := range replies {
+		require.NoError(t, errs[i])
+		id, _ := taskOf(t, replies[i])
+		assert.Equal(t, first, id)
 	}
 }
 
