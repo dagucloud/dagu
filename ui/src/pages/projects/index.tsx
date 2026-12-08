@@ -63,19 +63,6 @@ export default function ProjectsPage(): React.ReactElement {
     refreshSelector();
   };
 
-  if (!list.data) {
-    if (list.error) {
-      return (
-        <LoadErrorState
-          title={ts("Couldn't load the projects")}
-          error={list.error}
-          onRetry={() => void list.mutate()}
-        />
-      );
-    }
-    return <PageLoading />;
-  }
-
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
@@ -87,10 +74,12 @@ export default function ProjectsPage(): React.ReactElement {
             )}
           </p>
         </div>
+        {/* The dialog checks a new name against the loaded list. */}
         <Button
           size="sm"
           variant="primary"
           className="h-8"
+          disabled={!list.data}
           onClick={() => setCreating(true)}
         >
           <Plus className="h-4 w-4" />
@@ -98,30 +87,40 @@ export default function ProjectsPage(): React.ReactElement {
         </Button>
       </div>
 
-      <div className="card-obsidian overflow-auto">
-        <Table className="text-xs">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{ts('Project')}</TableHead>
-              <TableHead className="w-[120px]">{ts('State')}</TableHead>
-              <TableHead className="w-[160px]">{ts('Created')}</TableHead>
-              <TableHead className="w-[60px]">
-                <span className="sr-only">{ts('Actions')}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {projects.map((project) => (
-              <ProjectRow
-                key={project.name}
-                project={project}
-                onRename={() => setRenaming(project)}
-                onDelete={() => setDeleting(project)}
-              />
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      {!list.data && list.error && (
+        <LoadErrorState
+          title={ts("Couldn't load the projects")}
+          error={list.error}
+          onRetry={() => void list.mutate()}
+        />
+      )}
+      {!list.data && !list.error && <PageLoading />}
+      {list.data && (
+        <div className="card-obsidian overflow-auto">
+          <Table className="text-xs">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{ts('Project')}</TableHead>
+                <TableHead className="w-[120px]">{ts('State')}</TableHead>
+                <TableHead className="w-[160px]">{ts('Created')}</TableHead>
+                <TableHead className="w-[60px]">
+                  <span className="sr-only">{ts('Actions')}</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {projects.map((project) => (
+                <ProjectRow
+                  key={project.name}
+                  project={project}
+                  onRename={() => setRenaming(project)}
+                  onDelete={() => setDeleting(project)}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       <CreateProjectDialog
         open={creating}

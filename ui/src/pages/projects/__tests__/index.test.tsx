@@ -108,5 +108,8 @@ describe('ProjectsPage', () => {
     renderPage();
 
     expect(screen.getByRole('alert')).toHaveTextContent('admin role required');
+    // The page keeps its heading; only a loaded list allows a new project.
+    expect(screen.getByRole('heading', { name: 'Projects' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New project' })).toBeDisabled();
   });
 });
