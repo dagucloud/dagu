@@ -7,6 +7,9 @@ import { stackEnv, workerCount } from './e2e/helpers/stacks';
 
 const repoRoot = path.resolve(__dirname, '..');
 const fullyParallel = process.env.PLAYWRIGHT_FULLY_PARALLEL === 'true';
+// DAGU_E2E_WEBKIT=true adds the webkit project. A run without it, such as
+// the E2E job of ci.yaml, needs Chromium alone.
+const webkit = process.env.DAGU_E2E_WEBKIT === 'true';
 
 export default defineConfig({
   testDir: './e2e',
@@ -52,6 +55,21 @@ export default defineConfig({
         viewport: { width: 390, height: 844 },
       },
     },
+    // The main flows, tagged @webkit, in WebKit: the engine of the Dagu
+    // Desktop window on macOS and Linux.
+    ...(webkit
+      ? [
+          {
+            name: 'webkit',
+            grep: /@webkit/,
+            use: {
+              ...devices['Desktop Safari'],
+              browserName: 'webkit' as const,
+              viewport: { width: 1440, height: 900 },
+            },
+          },
+        ]
+      : []),
   ],
   webServer: Array.from({ length: workerCount }, (_, index) => {
     const env = stackEnv(index);

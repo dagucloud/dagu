@@ -25,7 +25,7 @@ test.describe('DAG CRUD operations', () => {
   });
 
   // An invalid name keeps the dialog open; a valid one creates the file.
-  test('creates a new DAG from the UI and rejects an invalid name', async ({
+  test('creates a new DAG from the UI and rejects an invalid name @webkit', async ({
     page,
   }) => {
     const dagName = uniqueName('e2e-create');

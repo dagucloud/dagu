@@ -221,6 +221,10 @@ Add these only when they apply, and omit the heading otherwise:
 - The heavy checks run only on a pull request with the `full-ci` label:
   Windows tests, the conformance suite, browser and desktop E2E, and the dev
   image browser test. Pushes to `main` run every check their changes cover.
+- The Desktop Window E2E workflow tests the UI in the engines of the Dagu
+  Desktop window. It runs on `main` and on demand, not under `full-ci`. A
+  pull request that touches the window can start it on its branch with
+  `gh workflow run desktop-window-e2e.yaml --ref <branch>`.
 - The Windows tests also run on a pull request that changes Go code built
   only for Windows, a `*_windows.go` file or one whose build constraint names
   windows. On a pull request, with or without `full-ci`, they test only the

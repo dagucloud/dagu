@@ -78,7 +78,7 @@ async function serveFreshInstall(page: Page) {
   );
 }
 
-test('guides a fresh install through its first steps', async ({
+test('guides a fresh install through its first steps @webkit', async ({
   page,
 }, testInfo) => {
   const stack = await loadStack();
