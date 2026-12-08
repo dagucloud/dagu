@@ -22,7 +22,7 @@ use percent_encoding::percent_decode_str;
 use rfd::AsyncFileDialog;
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, State};
+use tauri::{State, Window};
 
 use super::http;
 use super::policy;
@@ -45,6 +45,8 @@ const DOWNLOAD_ROUTES: &[&str] = &[
 const FILE_NAME_HEADER: &str = "dagu-file-name";
 /// The parameter of Content-Disposition that names the file.
 const FILENAME_PARAMETER: &str = "filename=";
+/// The suffix of the file that holds a download until it is whole.
+const PARTIAL_SUFFIX: &str = ".part";
 
 /// What became of a download.
 #[derive(Debug, PartialEq, Serialize)]
@@ -62,7 +64,7 @@ pub(super) enum Saved {
 /// the server, and a failure leaves no file.
 #[tauri::command]
 pub(super) async fn save_download(
-    app: AppHandle,
+    window: Window,
     locator: State<'_, Arc<Locator>>,
     url: String,
     headers: HashMap<String, String>,
@@ -72,7 +74,7 @@ pub(super) async fn save_download(
     let locator = Arc::clone(locator.inner());
     tauri::async_runtime::spawn_blocking(move || {
         download(&locator, &request, &filename, |name| {
-            choose_file(&app, name)
+            choose_file(&window, name)
         })
     })
     .await
@@ -83,9 +85,12 @@ pub(super) async fn save_download(
 /// suggests the name of the `Dagu-File-Name` header. A failure leaves no
 /// file.
 #[tauri::command]
-pub(super) async fn save_file(app: AppHandle, request: Request<'_>) -> Result<Saved, String> {
-    let InvokeBody::Raw(data) = request.body() else {
-        return Err("The file must be sent as bytes".to_owned());
+pub(super) async fn save_file(window: Window, request: Request<'_>) -> Result<Saved, String> {
+    let data: Vec<u8> = match request.body() {
+        InvokeBody::Raw(data) => data.clone(),
+        // Tauri's postMessage fallback sends the bytes as a JSON array.
+        InvokeBody::Json(value) => serde_json::from_value(value.clone())
+            .map_err(|_| "The file must be sent as bytes".to_owned())?,
     };
     let name = request
         .headers()
@@ -93,9 +98,8 @@ pub(super) async fn save_file(app: AppHandle, request: Request<'_>) -> Result<Sa
         .and_then(|name| name.to_str().ok())
         .map(|name| percent_decode_str(name).decode_utf8_lossy().into_owned())
         .unwrap_or_default();
-    let data = data.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        save(data.as_slice(), &name, |name| choose_file(&app, name))
+        save(data.as_slice(), &name, |name| choose_file(&window, name))
     })
     .await
     .map_err(|err| err.to_string())?
@@ -150,15 +154,20 @@ fn save(
     Ok(Saved::Saved)
 }
 
-/// Writes data to the file at path, and removes the file when the write
-/// fails, so that no partial file stays.
+/// Writes data to the file at path through a file beside it, so that a
+/// failed write leaves neither a partial file nor a lost one that path held.
 fn write_file(path: &Path, mut data: impl Read) -> io::Result<()> {
-    let written = File::create(path).and_then(|mut file| {
-        io::copy(&mut data, &mut file)?;
-        file.sync_all()
-    });
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(PARTIAL_SUFFIX);
+    let partial = PathBuf::from(partial);
+    let written = File::create(&partial)
+        .and_then(|mut file| {
+            io::copy(&mut data, &mut file)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&partial, path));
     if written.is_err() {
-        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(&partial);
     }
     written
 }
@@ -184,16 +193,22 @@ fn attachment_name(value: &[u8]) -> Option<String> {
     None
 }
 
-/// Asks the user where to save a file, suggesting name, and returns the path
-/// that they picked, or None when they cancel.
-fn choose_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+/// Asks the user where to save a file, in a dialog over window that suggests
+/// name, and returns the path that they picked, or None when they cancel.
+fn choose_file(window: &Window, name: &str) -> Option<PathBuf> {
     let (sender, dialog) = mpsc::channel();
     let name = name.to_owned();
+    let parent = window.clone();
     // Dialogs start on the main thread, as the OS toolkits require.
-    app.run_on_main_thread(move || {
-        let _ = sender.send(AsyncFileDialog::new().set_file_name(name).save_file());
-    })
-    .ok()?;
+    window
+        .run_on_main_thread(move || {
+            let file = AsyncFileDialog::new()
+                .set_parent(&parent)
+                .set_file_name(name)
+                .save_file();
+            let _ = sender.send(file);
+        })
+        .ok()?;
     let file = tauri::async_runtime::block_on(dialog.recv().ok()?)?;
     Some(file.path().to_owned())
 }
@@ -323,25 +338,33 @@ mod socket_tests {
         );
     }
 
-    // A cancel and a failure both leave no file: a cut-short log must not
-    // pass for a whole one.
+    // A cancel and a failure leave the folder as it was: a cut-short log
+    // must neither pass for a whole one nor replace the file that the user
+    // picked.
     #[test]
     fn download_leaves_no_file_unless_saved() {
         let dir = TestDir::new();
         let path = dir.0.join("picked.log");
         let target = "/api/v1/dag-runs/etl/r1/log/download";
+        let cut = || {
+            let desktop = Desktop::new(PROFILE, cut_short);
+            download(&desktop.locator(), &request(target), "a.log", |_| {
+                Some(path.clone())
+            })
+        };
 
         let desktop = Desktop::new(PROFILE, log);
         let saved = download(&desktop.locator(), &request(target), "a.log", |_| None);
         assert_eq!(saved, Ok(Saved::Cancelled));
-
-        let desktop = Desktop::new(PROFILE, cut_short);
-        let saved = download(&desktop.locator(), &request(target), "a.log", |_| {
-            Some(path.clone())
-        });
+        let saved = cut();
         assert!(saved.is_err(), "{saved:?}");
-
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+
+        fs::write(&path, "kept").unwrap();
+        let saved = cut();
+        assert!(saved.is_err(), "{saved:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
 
     #[test]

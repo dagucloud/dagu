@@ -18,7 +18,7 @@
   }
 
   const internals = () => window.__TAURI_INTERNALS__;
-  const invoke = (command, args) => internals().invoke(command, args);
+  const invoke = (command, args, options) => internals().invoke(command, args, options);
 
   // Returns the argument that passes a Tauri channel to a command. The app
   // numbers its messages, and the last one carries end.
@@ -224,7 +224,9 @@
       if (done) {
         return;
       }
-      if (message instanceof ArrayBuffer) {
+      // A chunk is bytes; Tauri's postMessage fallback sends large ones as
+      // an array of them.
+      if (message instanceof ArrayBuffer || Array.isArray(message)) {
         controller.enqueue(new Uint8Array(message));
         resume();
       } else if (message.kind === 'head') {
@@ -256,11 +258,17 @@
     return response;
   }
 
+  // Rejects with an Error, as fetch does, where a command rejects with its
+  // message.
+  const failWithError = (error) => {
+    throw new Error(String(error));
+  };
+
   // Saves the answer to a GET of url in a file that the user picks. It
   // resolves with saved or cancelled, and rejects with the server's message.
   function saveDownload(url, headers, filename) {
     const target = new URL(url, document.baseURI).toString();
-    return invoke('save_download', { url: target, headers, filename });
+    return invoke('save_download', { url: target, headers, filename }).catch(failWithError);
   }
 
   // Saves data, a Blob of the page, in a file that the user picks. It
@@ -268,7 +276,7 @@
   async function saveFile(data, filename) {
     const bytes = await data.arrayBuffer();
     const headers = { 'Dagu-File-Name': encodeURIComponent(filename) };
-    return invoke('save_file', bytes, { headers });
+    return invoke('save_file', bytes, { headers }).catch(failWithError);
   }
 
   const states = [
