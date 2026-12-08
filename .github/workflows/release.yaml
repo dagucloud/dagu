@@ -347,3 +347,17 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/linux-packages.yaml
+
+  # Builds Dagu Desktop around the published binaries, attaches its
+  # installers, and moves the updater feed, see desktop-release.yaml. It runs
+  # apart from the jobs above, so a failed desktop build leaves the release
+  # whole.
+  desktop:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/desktop-release.yaml
+    with:
+      tag: ${{ github.ref_name }}
