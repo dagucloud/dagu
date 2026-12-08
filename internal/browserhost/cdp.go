@@ -345,7 +345,7 @@ func call(ctx context.Context, cdpURL, method string, params, result any) error 
 		return err
 	}
 	c.conn = conn
-	replied, err = callOn(ctx, c.conn, method, params, result)
+	_, err = callOn(ctx, c.conn, method, params, result)
 	if err != nil {
 		_ = c.conn.CloseNow()
 		c.conn = nil
