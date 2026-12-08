@@ -131,7 +131,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithRecursiveDiscovery(cfg.DAGDiscovery.Recursive),
 		filedag.WithSymlinks(options.Symlinks),
 		filedag.WithSkipDirs(cfg.DAGDiscovery.SkipDirs),
-		filedag.WithSkipRoots(cfg.DiscoverySkipRoots()),
+		filedag.WithSkipRoots(cfg.DiscoverySkipRootsFor(src.paths.DAGsDir)),
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
 		filedag.WithDAGRecords(src.records),
 		filedag.WithProject(src.project, src.owners),

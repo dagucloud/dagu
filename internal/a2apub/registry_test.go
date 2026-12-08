@@ -307,3 +307,43 @@ func TestSymlinkTargetEditRefreshesCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, entries[0].Retired)
 }
+
+func TestScalarTypesAreNotCoerced(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "num.yaml", "dag: incident\nname: 123\n")
+	write(t, dir, "tags.yaml", "dag: incident\ntags: [true]\n")
+	write(t, dir, "retired.yaml", "dag: incident\nretired: \"yes\"\n")
+	write(t, dir, "quoted.yaml", "dag: other\nname: \"123\"\ntags: [\"true\", ops]\n")
+	res, err := New(dir, fakeResolver).Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"num", "retired", "tags"}, problemIDs(res))
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "123", res.Entries[0].Name)
+}
+
+func TestReadBoundedRejectsOversizeContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", maxFileSize+1)), 0o600))
+	_, err := readBounded(path)
+	require.ErrorContains(t, err, "exceeds")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", maxFileSize)), 0o600))
+	_, err = readBounded(path)
+	require.NoError(t, err)
+}
+
+func TestLoadAndGetAgreeOnConflictingExtensions(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "foo.yaml", "dag: incident\n")
+	write(t, dir, "foo.yml", "dag: incident\n")
+	write(t, dir, "bar.yaml", "dag: other\n")
+	reg := New(dir, fakeResolver)
+	res, err := reg.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"foo", "foo"}, problemIDs(res))
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "bar", res.Entries[0].ID)
+	_, err = reg.Get(t.Context(), "foo")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = reg.Get(t.Context(), "bar")
+	require.NoError(t, err)
+}

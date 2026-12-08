@@ -2292,3 +2292,38 @@ func TestPullSyncsA2APublishing(t *testing.T) {
 	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["a2a/nested/x"].Kind)
 	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["workflow"].Kind)
 }
+
+// A DAG whose local file would be a publishing file's is not synced, so the
+// two items never write the same file.
+func TestPullSkipsDAGInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yaml", "dag: workflow\n", "agent")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "team/agents/ops.yaml", "steps: []\n", "colliding DAG")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "team/other.yaml", "steps: []\n", "DAG")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	a2aDir := filepath.Join(dagsDir, "team", "agents")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, gitsync.WithA2ADir(a2aDir))
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Equal(t, "dag: workflow\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops.yaml")))
+
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.NotContains(t, status.Items, "team/agents/ops")
+	assert.Contains(t, status.Items, "team/other")
+}

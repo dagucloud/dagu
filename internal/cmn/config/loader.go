@@ -637,6 +637,12 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		}
 	}
 
+	// Only explicit input can make the wait non-positive, since it defaults
+	// to 30s; a Config built by hand may leave it zero.
+	if l.requires(SectionServer) && cfg.Server.A2A.MaxWait <= 0 {
+		return nil, fmt.Errorf("a2a.max_wait must be > 0")
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -1623,12 +1629,13 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	if def.A2A != nil && def.A2A.Enabled != nil {
 		cfg.Server.A2A.Enabled = *def.A2A.Enabled
 	}
-	cfg.Server.A2A.MaxWait = l.v.GetDuration("a2a.max_wait")
-	if def.A2A != nil && def.A2A.MaxWait != nil {
-		cfg.Server.A2A.MaxWait = l.parseDuration("a2a.max_wait", *def.A2A.MaxWait)
-	}
-	if cfg.Server.A2A.MaxWait == 0 {
-		cfg.Server.A2A.MaxWait = 30 * time.Second
+	cfg.Server.A2A.MaxWait = 30 * time.Second
+	if raw := l.v.GetString("a2a.max_wait"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			cfg.Server.A2A.MaxWait = d
+		} else {
+			l.warnings = append(l.warnings, fmt.Sprintf("Invalid a2a.max_wait value: %s", raw))
+		}
 	}
 
 	cfg.Server.Audit.Enabled = true
@@ -2365,6 +2372,9 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 
 	if cfg.Paths.A2ADir == "" {
 		cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+	}
+	if filepath.Clean(cfg.Paths.A2ADir) == filepath.Clean(cfg.Paths.DAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.dags_dir: publishing files would be read as DAGs")
 	}
 
 	if cfg.Paths.Executable == "" {

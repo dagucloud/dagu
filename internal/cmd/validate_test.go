@@ -871,6 +871,21 @@ func TestValidatePublishing(t *testing.T) {
 		assert.Contains(t, stderr, "DAGs: 2 valid")
 	})
 
+	t.Run("DirectoryThenItsFileIsReportedOnce", func(t *testing.T) {
+		bad := put("a-first.yaml", "dag: nonexistent\n")
+		defer func() { require.NoError(t, os.Remove(bad)) }()
+		stderr, err := runValidateCommand(t, th, agents, bad)
+		require.Error(t, err)
+		assert.Equal(t, 1, strings.Count(stderr, "ERROR  "+bad+": "))
+		assert.Contains(t, stderr, "DAGs: 1 valid, 1 invalid")
+	})
+
+	t.Run("MissingPathIsNotAPublishingFile", func(t *testing.T) {
+		_, err := runValidateCommand(t, th, filepath.Join(agents, "missing.yaml"))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "publishing file")
+	})
+
 	t.Run("EmptyDirectory", func(t *testing.T) {
 		require.NoError(t, os.Remove(good))
 		defer put("incident-diagnostics.yaml", "dag: incident\n")

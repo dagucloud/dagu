@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -205,7 +206,43 @@ func (r *Registry) scan() ([]parsedFile, []Problem, error) {
 		parsed = append(parsed, parsedFile{id: id, path: path, fields: f})
 	}
 	r.prune(seen)
-	return parsed, problems, nil
+	return claimIDs(parsed, problems)
+}
+
+// claimIDs turns a parsed file whose ID another file also has, such as a
+// foo.yml beside foo.yaml, into a problem, so that Load and Get agree.
+func claimIDs(parsed []parsedFile, problems []Problem) ([]parsedFile, []Problem, error) {
+	taken := map[string]bool{}
+	for _, p := range problems {
+		taken[p.ID] = true
+	}
+	kept := parsed[:0]
+	for _, pf := range parsed {
+		if !taken[pf.id] {
+			kept = append(kept, pf)
+			continue
+		}
+		problems = append(problems, Problem{File: pf.path, ID: pf.id, Err: errors.New("agent ID is used by more than one file")})
+	}
+	return kept, problems, nil
+}
+
+// readBounded reads a file, failing when it holds more than maxFileSize
+// bytes, whatever its size was when it was last stat'ed.
+func readBounded(path string) ([]byte, error) {
+	f, err := fileutil.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf("file exceeds %d bytes", maxFileSize)
+	}
+	return data, nil
 }
 
 func entryOf(pf parsedFile, target *ir.DAG) Entry {
@@ -256,7 +293,7 @@ func (r *Registry) read(path, id string) (fields, error) {
 		return c.parsed, nil
 	}
 
-	data, err := fileutil.ReadFile(target)
+	data, err := readBounded(target)
 	if err != nil {
 		return fields{}, err
 	}
@@ -292,16 +329,8 @@ func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Resu
 		target *ir.DAG
 	}
 	var ok []resolved
-	byID := map[string]int{}
-	for _, pf := range files {
-		byID[pf.id]++
-	}
 	byDAG := map[string]int{}
 	for _, pf := range files {
-		if byID[pf.id] > 1 {
-			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: errors.New("agent ID is used by more than one file")})
-			continue
-		}
 		target, err := r.resolve(ctx, pf.fields.DAG)
 		if err != nil {
 			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})

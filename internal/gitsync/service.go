@@ -777,12 +777,23 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindA2APublishing, extension: extension}, true
 	}
 	if extension == dagYAMLExtension || extension == dagYMLExtension {
-		if isBaseConfigID(baseID) {
+		if isBaseConfigID(baseID) || s.inA2ADir(baseID) {
 			return repoSyncItem{}, false
 		}
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindDAG, extension: extension}, true
 	}
 	return repoSyncItem{id: relPath, repoPath: repoPath, kind: SyncItemKindFile, executable: file.Executable}, true
+}
+
+// inA2ADir reports whether a DAG item ID names a file that lies in the
+// publishing directory, where a publishing item of the same name would
+// write the same local file. Such a DAG is not synced.
+func (s *serviceImpl) inA2ADir(dagID string) bool {
+	rel, err := filepath.Rel(s.dagsDir, s.a2aDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return path.Dir(dagID) == filepath.ToSlash(rel)
 }
 
 func (s *serviceImpl) trackedItemRepoPaths() (map[string][]string, error) {

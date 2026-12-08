@@ -47,10 +47,31 @@ func TestLoad_A2A(t *testing.T) {
 		assert.Contains(t, err.Error(), "a2a.enabled requires public_url")
 	})
 
+	t.Run("ZeroMaxWaitFromEnvironment", func(t *testing.T) {
+		t.Setenv("DAGU_A2A_MAX_WAIT", "0s")
+		require.Error(t, testLoadWithError(t))
+	})
+
 	t.Run("InvalidMaxWait", func(t *testing.T) {
 		require.Error(t, loadWithErrorFromYAML(t, "a2a:\n  max_wait: -1s\n"))
+		err := loadWithErrorFromYAML(t, "a2a:\n  max_wait: 0s\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "a2a.max_wait must be > 0")
 		cfg := loadFromYAML(t, "a2a:\n  max_wait: soon\n")
 		assert.Equal(t, 30*time.Second, cfg.Server.A2A.MaxWait)
 		assert.Contains(t, cfg.Warnings, "Invalid a2a.max_wait value: soon")
 	})
+}
+
+func TestLoad_A2ADirEqualToDAGsDir(t *testing.T) {
+	dir := t.TempDir()
+	err := loadWithErrorFromYAML(t, "paths:\n  dags_dir: "+dir+"\n  a2a_dir: "+dir+"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.dags_dir")
+}
+
+func TestDiscoverySkipRootsForProject(t *testing.T) {
+	cfg := &Config{Paths: PathsConfig{DAGsDir: "/srv/dags", A2ADir: "/srv/agents"}}
+	assert.Equal(t, []string{"/srv/agents"}, cfg.DiscoverySkipRootsFor("/srv/dags"))
+	assert.Equal(t, []string{"/srv/agents", filepath.Join("/srv/projects/x", "a2a")}, cfg.DiscoverySkipRootsFor("/srv/projects/x"))
 }

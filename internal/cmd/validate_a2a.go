@@ -37,6 +37,10 @@ func inA2ADir(a2aDir os.FileInfo, arg string) bool {
 	if info, err := os.Stat(arg); err == nil && info.IsDir() {
 		return os.SameFile(a2aDir, info)
 	}
+	// A name that is no existing path stays a DAG name.
+	if _, err := os.Stat(arg); err != nil {
+		return false
+	}
 	parent, err := os.Stat(filepath.Dir(arg))
 	return err == nil && os.SameFile(a2aDir, parent)
 }
@@ -79,6 +83,7 @@ func validatePublishing(ctx *Context, report *validateReport, args []string) (in
 		}
 		selected = append(selected, all[i])
 	}
+	slices.SortFunc(selected, func(a, b item) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) })
 	selected = slices.CompactFunc(selected, func(a, b item) bool { return a.file == b.file })
 
 	var errs []error

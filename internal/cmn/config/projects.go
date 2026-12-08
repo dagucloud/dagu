@@ -291,6 +291,17 @@ func (c *Config) DiscoverySkipRoots() []string {
 	return roots
 }
 
+// DiscoverySkipRootsFor returns DiscoverySkipRoots for a scan of dagsDir. A
+// project's DAG directory is not paths.dags_dir, and its Git sync writes
+// publishing files to <dir>/a2a, so that folder is skipped too.
+func (c *Config) DiscoverySkipRootsFor(dagsDir string) []string {
+	roots := c.DiscoverySkipRoots()
+	if dagsDir == "" || filepath.Clean(dagsDir) == filepath.Clean(c.Paths.DAGsDir) {
+		return roots
+	}
+	return append(roots, filepath.Join(dagsDir, "a2a"))
+}
+
 // ProjectWarnings returns the warnings that a process serving projects logs
 // at startup. It is empty while projects are off.
 func (c *Config) ProjectWarnings() []string {

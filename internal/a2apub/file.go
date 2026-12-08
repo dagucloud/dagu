@@ -66,8 +66,34 @@ func parse(data []byte) (fields, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return fields{}, errors.New("a publishing file holds one YAML document")
 	}
+	if err := checkTypes(data); err != nil {
+		return fields{}, err
+	}
 	if strings.TrimSpace(f.DAG) == "" {
 		return fields{}, errors.New("dag is required")
 	}
 	return f, nil
+}
+
+// checkTypes rejects what strict decoding coerces into a string field: a
+// number or boolean where text is expected, and a non-string tag.
+func checkTypes(data []byte) error {
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, key := range []string{"dag", "name", "description", "text_param"} {
+		if v, ok := raw[key]; ok && v != nil {
+			if _, isString := v.(string); !isString {
+				return fmt.Errorf("%s must be a string", key)
+			}
+		}
+	}
+	tags, _ := raw["tags"].([]any)
+	for _, tag := range tags {
+		if _, isString := tag.(string); !isString {
+			return errors.New("tags must be strings")
+		}
+	}
+	return nil
 }
