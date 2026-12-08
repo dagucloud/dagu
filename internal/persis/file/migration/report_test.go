@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -143,6 +144,46 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 		"notification routes (projects billing)",
 		"incident policies (projects billing, con-2)",
 	}, report.Attention[i].Items)
+}
+
+// The preview lists the DAG files whose DAGs change: a file reached through
+// a link out of the DAG directory, which discovery no longer follows; a
+// later document whose label differs from its file's first document; and a
+// workspace's file that a file in its project's directory replaces.
+func TestPreviewListsChangedFiles(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
+		"---\nname: child\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
+	var linked string
+	if runtime.GOOS != "windows" {
+		in.cfg.DAGDiscovery.Symlinks = true
+		in.writeFile(t, "elsewhere/outside.yaml", "steps:\n  - run: echo\n")
+		linked = filepath.Join(in.root, "dags", "outside.yaml")
+		require.NoError(t, os.Symlink(filepath.Join(in.root, "elsewhere", "outside.yaml"), linked))
+	}
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	items := make(map[string][]string)
+	for _, group := range report.Attention {
+		items[group.Kind] = group.Items
+	}
+	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(dags, "multi.yaml") + ": document child (no workspace label) reads the base config of project billing",
+	}, items[attentionLaterDocument])
+	assert.Equal(t, []string{
+		filepath.Join(dags, "invoices.yaml") + " (project billing): " +
+			filepath.Join(in.cfg.Paths.ProjectsDir, "billing", "invoices.yaml") + " runs in its place",
+	}, items[attentionShadowed])
+	if linked != "" {
+		require.Len(t, items[attentionLinkOut], 1)
+		assert.Contains(t, items[attentionLinkOut][0], linked+" (leads to ")
+	}
 }
 
 // With the run, log, artifact, and run work directories set in config.yaml,

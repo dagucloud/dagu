@@ -28598,8 +28598,11 @@ components:
             - renamed-workspace
             - file-in-place
             - copied-global-setting
+            - link-out-of-dags-dir
             - unsettled-label
             - hidden-label
+            - later-document
+            - shadowed-in-place
             - shared-dag-name
             - shared-dag-file-name
             - shared-queue

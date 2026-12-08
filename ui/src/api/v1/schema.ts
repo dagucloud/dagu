@@ -33478,8 +33478,11 @@ export enum MigrationAttentionGroupKind {
     renamed_workspace = "renamed-workspace",
     file_in_place = "file-in-place",
     copied_global_setting = "copied-global-setting",
+    link_out_of_dags_dir = "link-out-of-dags-dir",
     unsettled_label = "unsettled-label",
     hidden_label = "hidden-label",
+    later_document = "later-document",
+    shadowed_in_place = "shadowed-in-place",
     shared_dag_name = "shared-dag-name",
     shared_dag_file_name = "shared-dag-file-name",
     shared_queue = "shared-queue"

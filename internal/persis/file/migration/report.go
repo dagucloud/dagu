@@ -89,8 +89,11 @@ const (
 	attentionRenamed        = "renamed-workspace"
 	attentionInPlace        = "file-in-place"
 	attentionCopiedSetting  = "copied-global-setting"
+	attentionLinkOut        = "link-out-of-dags-dir"
 	attentionUnsettled      = "unsettled-label"
 	attentionHidden         = "hidden-label"
+	attentionLaterDocument  = "later-document"
+	attentionShadowed       = "shadowed-in-place"
 	attentionSharedName     = "shared-dag-name"
 	attentionSharedFileName = "shared-dag-file-name"
 	attentionSharedQueue    = "shared-queue"
@@ -285,6 +288,14 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"A change to the default project's setting no longer reaches the other projects. "+
 			"Remove each copy that a project does not need.",
 		copied)
+	linked, err := linksOutOfDAGsDir(cfg)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionLinkOut, "DAGs reached through a link out of the DAG directory",
+		"Discovery no longer follows a symbolic link out of "+cfg.Paths.DAGsDir+", so these DAGs are not listed "+
+			"or scheduled. To keep one, move its file into a DAG directory.",
+		linked)
 	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
@@ -304,6 +315,19 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"As on v2, users whose only role in the default project is the viewer role given to users limited to "+
 			"workspaces do not see these files. To show them, "+settle+".",
 		hidden)
+	add(attentionLaterDocument, "Later documents whose base config changes",
+		"A later document of a file runs in the project of the file's first document, with that project's "+
+			"base config, and its own workspace label is an ordinary label. To keep its base config, move it "+
+			"into a file of its own in that project.",
+		laterDocuments(plan))
+	shadowed, err := shadowedFiles(cfg, plan)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionShadowed, "Workspace DAGs that a project's own file replaces",
+		"The project's DAG directory already has a DAG of the same file name or name, which runs in place of "+
+			"the workspace's file. Remove or rename one of the two to keep both.",
+		shadowed)
 	var sharedNames, sharedFileNames []string
 	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
 		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))

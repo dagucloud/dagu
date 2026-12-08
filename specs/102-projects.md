@@ -1659,8 +1659,11 @@ kinds are, in the order the report lists them:
 | `renamed-workspace` | workspaces whose project has another name |
 | `file-in-place` | files that run in place |
 | `copied-global-setting` | global secrets, profiles, profile defaults, notification routes, and incident policies copied into the projects of workspaces |
+| `link-out-of-dags-dir` | DAG files that v2 found through a symbolic link out of `<dags_dir>` |
 | `unsettled-label` | files recorded for an unsettled label, which do not load |
 | `hidden-label` | files recorded for an unsettled label, which some users do not see |
+| `later-document` | later documents whose `workspace` label differs from the first document's |
+| `shadowed-in-place` | workspace DAG files that a DAG in `<projects_dir>/X/` replaces |
 | `shared-dag-name` | DAG names that DAGs of more than one project share |
 | `shared-dag-file-name` | DAG file names that files of more than one project share |
 | `shared-queue` | queues not defined in `config.yaml` that DAGs of more than one project share |
