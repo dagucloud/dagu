@@ -255,6 +255,38 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
 }
 
+// With library=true, a save reaches the library DAG of the name, also in a
+// project with a DAG of that name, and only an admin's save does.
+func TestProjectParam_LibrarySave(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupLibraryServer(t)
+	const saved = "steps:\n  - id: saved\n    run: echo saved\n"
+	put := func(token, path string) *test.Response {
+		return server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{Spec: saved}).WithBearerToken(token).Send(t)
+	}
+
+	resp := put(adminToken, "/api/v1/dags/etl/spec?project=infra&library=true")
+	require.Equal(t, http.StatusOK, resp.Response.StatusCode(), errorMessage(t, resp))
+	library, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, saved, string(library))
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	own, err := os.ReadFile(filepath.Join(paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, projectTestDAG, string(own))
+
+	// A name the library lacks is not found, though the project has it.
+	resp = put(adminToken, "/api/v1/dags/report/spec?project=infra&library=true")
+	assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), errorMessage(t, resp))
+
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+	resp = put(developer.Key, "/api/v1/dags/etl/spec?project=infra&library=true")
+	require.Equal(t, http.StatusForbidden, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "only an admin changes it")
+}
+
 // Without paths.alt_dags_dir, library=true answers 404 and says how to set
 // the library up.
 func TestProjectParam_NoLibrary(t *testing.T) {
