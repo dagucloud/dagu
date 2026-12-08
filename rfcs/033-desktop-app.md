@@ -666,8 +666,10 @@ instruction.
   processes do not count. If one remains, removal fails and names the
   user. The marker is cleared when the package manager finishes either
   way. Upgrades never touch it.
-- The release publishes signed apt and yum repositories with `stable` and
-  `preview` components.
+- The release publishes the packages to the apt and yum repositories at
+  https://pkg.dagu.sh, beside the `dagu` server package and signed with
+  the same key, once the desktop job attached them. A stable release goes
+  to the `stable` component and a prerelease to `preview`.
 
 ### Packaging, build and release
 
@@ -813,6 +815,5 @@ instruction.
 
 ## Open questions
 
-- Where the apt and yum repositories and the updater feed are hosted.
 - Whether Linux offers "Keep Dagu running after logout" through
   `loginctl enable-linger`.
