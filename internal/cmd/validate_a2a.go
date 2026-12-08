@@ -38,7 +38,7 @@ func inA2ADir(a2aDir os.FileInfo, arg string) bool {
 		return os.SameFile(a2aDir, info)
 	}
 	// A name that is no existing path stays a DAG name.
-	if _, err := os.Stat(arg); err != nil {
+	if _, err := os.Lstat(arg); err != nil {
 		return false
 	}
 	parent, err := os.Stat(filepath.Dir(arg))

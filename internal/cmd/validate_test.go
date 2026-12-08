@@ -886,6 +886,19 @@ func TestValidatePublishing(t *testing.T) {
 		assert.NotContains(t, err.Error(), "publishing file")
 	})
 
+	t.Run("DanglingLinkIsAnInvalidPublishingFile", func(t *testing.T) {
+		link := filepath.Join(agents, "dangling.yaml")
+		if err := os.Symlink(filepath.Join(agents, "nowhere"), link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		defer func() { require.NoError(t, os.Remove(link)) }()
+		stderr, err := runValidateCommand(t, th, link)
+		require.Error(t, err)
+		var exit interface{ ExitStatus() int }
+		assert.False(t, errors.As(err, &exit), "an invalid file exits 1, not 2")
+		assert.Contains(t, stderr, "ERROR  "+link+": ")
+	})
+
 	t.Run("EmptyDirectory", func(t *testing.T) {
 		require.NoError(t, os.Remove(good))
 		defer put("incident-diagnostics.yaml", "dag: incident\n")
