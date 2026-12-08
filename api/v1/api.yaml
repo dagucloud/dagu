@@ -16134,6 +16134,41 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects/migration-report:
+    get:
+      summary: "Get the report of the migration to projects"
+      description: "Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it."
+      operationId: "getProjectsMigrationReport"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The report of the migration"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationReport"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Projects are off, or the install has no report"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /projects/{projectName}:
     patch:
       summary: "Change a project's display name"
@@ -28457,6 +28492,126 @@ components:
           description: "Listed for admins only"
           items:
             $ref: "#/components/schemas/UnattachedStateDir"
+
+    MigrationReport:
+      type: object
+      description: "What the migration to projects made of the install, recorded before its first move"
+      required:
+        - projects
+        - moves
+        - attention
+      properties:
+        projects:
+          type: array
+          description: "The projects made from v2 workspaces, by name"
+          items:
+            $ref: "#/components/schemas/MigrationReportProject"
+        moves:
+          type: array
+          description: "The paths of the default project's state that moved"
+          items:
+            $ref: "#/components/schemas/MigrationReportMove"
+        attention:
+          type: array
+          description: "The groups of items that need an admin's attention, in the order of their kinds"
+          items:
+            $ref: "#/components/schemas/MigrationAttentionGroup"
+
+    MigrationReportProject:
+      type: object
+      required:
+        - name
+        - displayName
+        - files
+        - baseConfig
+        - baseConfigV2Order
+        - stateDir
+        - runsDir
+        - logDir
+        - artifactDir
+        - runWorkDir
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+          description: "The name of the workspace the project was made from"
+        files:
+          type: array
+          description: "The workspace's DAG files, which run in place as the project's"
+          items:
+            type: string
+        baseConfig:
+          type: array
+          description: "The base config files the project reads, in order"
+          items:
+            type: string
+        baseConfigV2Order:
+          type: boolean
+          description: "The project reads its base config in v2's order until its own base.yaml exists"
+        stateDir:
+          type: string
+          description: "The directory of the project's state"
+        runsDir:
+          type: string
+          description: "The directory of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        logDir:
+          type: string
+          description: "The directory of the logs of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        artifactDir:
+          type: string
+          description: "The directory of the artifacts of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        runWorkDir:
+          type: string
+          description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+
+    MigrationReportMove:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        stays:
+          type: array
+          description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
+          items:
+            type: string
+
+    MigrationAttentionGroup:
+      type: object
+      required:
+        - kind
+        - title
+        - action
+        - items
+      properties:
+        kind:
+          type: string
+          description: "Identifies the group; its values do not change between releases"
+          enum:
+            - path-overlap
+            - cancelled-run
+            - renamed-workspace
+            - file-in-place
+            - unsettled-label
+            - hidden-label
+            - shared-dag-name
+            - shared-dag-file-name
+            - shared-queue
+        title:
+          type: string
+          description: "The group's title, as text for people"
+        action:
+          type: string
+          description: "What to do about the items, as text for people"
+        items:
+          type: array
+          items:
+            type: string
 
     WorkspaceDeprecationResponse:
       type: object

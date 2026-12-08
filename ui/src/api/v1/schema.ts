@@ -5960,6 +5960,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/migration-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the report of the migration to projects
+         * @description Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it.
+         */
+        get: operations["getProjectsMigrationReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{projectName}": {
         parameters: {
             query?: never;
@@ -12064,6 +12084,54 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** @description Listed for admins only */
             unattachedStateDirs?: components["schemas"]["UnattachedStateDir"][];
+        };
+        /** @description What the migration to projects made of the install, recorded before its first move */
+        MigrationReport: {
+            /** @description The projects made from v2 workspaces, by name */
+            projects: components["schemas"]["MigrationReportProject"][];
+            /** @description The paths of the default project's state that moved */
+            moves: components["schemas"]["MigrationReportMove"][];
+            /** @description The groups of items that need an admin's attention, in the order of their kinds */
+            attention: components["schemas"]["MigrationAttentionGroup"][];
+        };
+        MigrationReportProject: {
+            name: string;
+            /** @description The name of the workspace the project was made from */
+            displayName: string;
+            /** @description The workspace's DAG files, which run in place as the project's */
+            files: string[];
+            /** @description The base config files the project reads, in order */
+            baseConfig: string[];
+            /** @description The project reads its base config in v2's order until its own base.yaml exists */
+            baseConfigV2Order: boolean;
+            /** @description The directory of the project's state */
+            stateDir: string;
+            /** @description The directory of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            runsDir: string;
+            /** @description The directory of the logs of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            logDir: string;
+            /** @description The directory of the artifacts of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            artifactDir: string;
+            /** @description The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            runWorkDir: string;
+        };
+        MigrationReportMove: {
+            from: string;
+            to: string;
+            /** @description The directories in from that stayed where they were, such as the admin logs in the log directory */
+            stays?: string[];
+        };
+        MigrationAttentionGroup: {
+            /**
+             * @description Identifies the group; its values do not change between releases
+             * @enum {string}
+             */
+            kind: MigrationAttentionGroupKind;
+            /** @description The group's title, as text for people */
+            title: string;
+            /** @description What to do about the items, as text for people */
+            action: string;
+            items: string[];
         };
         WorkspaceDeprecationResponse: {
             /** @description Workspace settings in use, ordered by kind and name */
@@ -32305,6 +32373,56 @@ export interface operations {
             };
         };
     };
+    getProjectsMigrationReport: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report of the migration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationReport"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Projects are off, or the install has no report */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     deleteProject: {
         parameters: {
             query?: {
@@ -33353,6 +33471,17 @@ export enum ProjectState {
     active = "active",
     missing = "missing",
     deleting = "deleting"
+}
+export enum MigrationAttentionGroupKind {
+    path_overlap = "path-overlap",
+    cancelled_run = "cancelled-run",
+    renamed_workspace = "renamed-workspace",
+    file_in_place = "file-in-place",
+    unsettled_label = "unsettled-label",
+    hidden_label = "hidden-label",
+    shared_dag_name = "shared-dag-name",
+    shared_dag_file_name = "shared-dag-file-name",
+    shared_queue = "shared-queue"
 }
 export enum WorkspaceDeprecationItemKind {
     baseConfig = "baseConfig",
