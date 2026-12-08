@@ -23,36 +23,45 @@ import (
 // on a model connection never uses.
 const environmentKey = "sk-ant-environment-key"
 
-// fakeClaude is the fake CLI that testdata/claude.go builds once for every
-// test that uses it.
-var fakeClaude = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "spec094-claude-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = fileutil.RemoveAll(dir) }()
-	path := filepath.Join(dir, "claude")
-	output, err := exec.Command("go", "build", "-o", path, "testdata/claude.go").CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("build the fake claude: %w\n%s", err, output)
-	}
-	return fileutil.ReadFile(path)
-})
+// fakeCLI returns the build of the fake CLI testdata/<name>.go, which it
+// builds once for every test that uses it.
+func fakeCLI(name string) func() ([]byte, error) {
+	return sync.OnceValues(func() ([]byte, error) {
+		dir, err := os.MkdirTemp("", "spec094-"+name+"-")
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = fileutil.RemoveAll(dir) }()
+		path := filepath.Join(dir, name)
+		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("build the fake %s: %w\n%s", name, err, output)
+		}
+		return fileutil.ReadFile(path)
+	})
+}
 
-// claudeEnv puts the fake claude first in the PATH of dagu, beside a
-// provider key and a login token of the environment.
-func claudeEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
+var fakeClaude = fakeCLI("claude")
+
+// installCLI puts the fake CLI name, built by build, first in the PATH of
+// dagu.
+func installCLI(t *testing.T, dagu *harness.Runner, env []string, name string, build func() ([]byte, error)) []string {
 	t.Helper()
-	data, err := fakeClaude()
+	data, err := build()
 	require.NoError(t, err)
-	name := "claude"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
 	require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
-	return append(env,
-		"PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+	return append(env, "PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// claudeEnv puts the fake claude first in the PATH of dagu, beside a
+// provider key and a login token of the environment.
+func claudeEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
+	t.Helper()
+	return append(installCLI(t, dagu, env, "claude", fakeClaude),
 		"ANTHROPIC_API_KEY="+environmentKey, "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-environment")
 }
 

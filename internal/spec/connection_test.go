@@ -305,6 +305,18 @@ steps:
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
 `, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+		// A DAG with codex on a model connection goes only to a worker that
+		// runs the codex adapter.
+		{name: "CodexAndClaude", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: codex
+      connection: openai-team
+      model: gpt-5
+      prompt: Review.
+      fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
+`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -761,8 +773,11 @@ steps:
 				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
 			}, dag.Connections)
 			consumers := []string{spec.ConnectionConsumerModel}
-			if tt.want.Provider == "claude" {
+			switch tt.want.Provider {
+			case "claude":
 				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
+			case "codex":
+				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
 			}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
@@ -934,6 +949,17 @@ steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: m, local_provider: ollama, prompt: Review.}
 `, wantErr: conflict},
+		// An app server of codex has a provider and a credential of its own.
+		{name: "CodexRemote", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, remote: "ws://host:4500", prompt: Review.}
+`, wantErr: conflict + ` "remote"`},
+		{name: "CodexRemoteAuthTokenEnv", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, remote_auth_token_env: TOKEN, prompt: Review.}
+`, wantErr: conflict + ` "remote_auth_token_env"`},
 		{name: "OpenCodeManaged", yaml: `
 steps:
   - action: harness.run

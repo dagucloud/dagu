@@ -44,9 +44,10 @@ func TestWorkerChat(t *testing.T) {
 	expectNoKey(t, workerHome, coordinatorHome)
 }
 
-// claudeWorkerDAG is a harness.run step of claude on a model connection
-// that runs on the worker of startDistributed, in the directory %s.
-const claudeWorkerDAG = `working_dir: %q
+// cliWorkerDAG is a harness.run step that runs on the worker of
+// startDistributed, in the directory %s, with the CLI %s on the model
+// connection %s and the model %s.
+const cliWorkerDAG = `working_dir: %q
 labels: [workspace=ops]
 worker_selector:
   spec094: "true"
@@ -54,9 +55,10 @@ steps:
   - name: review
     action: harness.run
     with:
-      provider: claude
-      connection: anthropic-main
-      model: claude-sonnet-4-6
+      provider: %s
+      connection: %s
+      model: %s
+      effort: high
       prompt: Review the change.
 `
 
@@ -71,7 +73,7 @@ func TestWorkerClaude(t *testing.T) {
 	env, _, _ := gatewayHome(t, startOn(t, fake, outboundIP(t)))
 	dagu := harness.NewRunner(t)
 	workerHome := startDistributed(t, dagu, env, claudeEnv(t, dagu, nil)...)
-	dagu.WriteFile("claude_worker.yaml", fmt.Sprintf(claudeWorkerDAG, dagu.ProjectPath(".")))
+	dagu.WriteFile("claude_worker.yaml", fmt.Sprintf(cliWorkerDAG, dagu.ProjectPath("."), "claude", "anthropic-main", "claude-sonnet-4-6"))
 
 	const runID = "spec094-worker-claude"
 	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "claude_worker.yaml").ExpectExitCode(0)
@@ -82,6 +84,31 @@ func TestWorkerClaude(t *testing.T) {
 	require.True(t, strings.HasPrefix(cli["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), cli["ANTHROPIC_BASE_URL"])
 	require.Len(t, cli["ANTHROPIC_API_KEY"], 43, "the relay secret, not a key of the environment")
 	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
+		"the coordinator keeps the step's masked answer")
+	expectNoKey(t, workerHome, coordinatorHome, dagu.ProjectPath("."))
+}
+
+// A harness.run step of codex on a model connection runs on a worker that
+// has no key: codex sends its Responses request to the relay of its
+// attempt, the relay sends it over the coordinator's relay, the provider
+// gets the key, and neither the CLI nor any file of the worker or of the
+// run holds it (Spec 094 §The Relay, §The RPC).
+func TestWorkerCodex(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env := codexHome(t, startOn(t, fake, outboundIP(t)))
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, env, codexEnv(t, dagu, nil)...)
+	dagu.WriteFile("codex_worker.yaml", fmt.Sprintf(cliWorkerDAG, dagu.ProjectPath("."), "codex", "openai-team", "gpt-5"))
+
+	const runID = "spec094-worker-codex"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "codex_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "codex_worker.yaml", "Succeeded")
+
+	require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
+	expectCodexCLI(t, dagu)
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
 		"the coordinator keeps the step's masked answer")

@@ -62,7 +62,8 @@ type providerConfig struct {
 	required   bool
 	modeReason string
 	skillAgent string
-	// connection is the model connection of an attempt of claude, or "".
+	// connection is the model connection of an attempt of a CLI with an
+	// adapter, or "".
 	connection string
 }
 
@@ -500,15 +501,16 @@ func rootContainerConfigured(ctx context.Context) bool {
 // relay of the attempt.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	stderr := e.stderrWriter()
-	var conn *claudeConnection
+	var conn *modelConnection
 	if cfg.connection != "" {
 		var err error
-		if conn, err = e.startClaudeConnection(ctx, cfg.connection); err != nil {
+		if conn, err = e.startModelConnection(ctx, cfg); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
 		defer conn.close(ctx)
 		stderr = conn.stepLog
+		cfg.flags = conn.flags(cfg.flags)
 	}
 
 	e.mu.Lock()
@@ -1181,7 +1183,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
 	for _, use := range uses {
-		useClaudeConnection(&configs[use.Attempt], use)
+		cliAdapters[use.Provider].options(&configs[use.Attempt], use)
 	}
 
 	prompt := extractPrompt(step)
