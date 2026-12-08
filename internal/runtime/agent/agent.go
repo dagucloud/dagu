@@ -718,6 +718,9 @@ func workspaceNameFromDAG(dag *ir.DAG) string {
 
 // Run setups the runner and runs the DAG.
 func (a *Agent) Run(ctx context.Context) (runErr error) {
+	// The caller logs the error or stores it as the error of a parent step,
+	// so it is masked as the stored status is. Registered first, it runs last.
+	defer func() { runErr = a.maskRunError(runErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()

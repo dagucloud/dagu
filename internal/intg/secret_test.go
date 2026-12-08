@@ -529,4 +529,45 @@ steps:
 		require.NotContains(t, string(statusJSON), secretValue)
 	})
 
+	// The error a failed local child run hands back to its parent masks the
+	// secrets of the child, which the parent run does not hold.
+	t.Run("ChildSecretMaskedInParentStatus", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses POSIX shell commands")
+		}
+		t.Parallel()
+
+		th := test.Setup(t)
+
+		secretValue := "child-secret-4b8e1d"
+		secretFile := th.TempFile(t, "child-secret.txt", []byte(secretValue))
+
+		dag := th.DAG(t, `
+steps:
+  - name: call-child
+    action: dag.run
+    with:
+      dag: owns_secret
+---
+name: owns_secret
+secrets:
+  - name: CHILD_TOKEN
+    provider: file
+    key: `+secretFile+`
+steps:
+  - name: connect
+    run: |
+      echo "postgres://app:${CHILD_TOKEN}@db" >&2
+      exit 1
+`)
+		dag.Agent().RunError(t)
+
+		parent, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Contains(t, parent.Nodes[0].Error, "postgres://app:*******@db")
+
+		statusJSON, err := json.Marshal(parent)
+		require.NoError(t, err)
+		require.NotContains(t, string(statusJSON), secretValue)
+	})
 }

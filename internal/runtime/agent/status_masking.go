@@ -47,6 +47,34 @@ func (a *Agent) statusSecretMasker() *masking.Masker {
 	return a.secretMasker
 }
 
+// maskRunError returns err with each secret of the status masked in its
+// text. The result unwraps to err, so errors.Is and errors.As still match.
+func (a *Agent) maskRunError(err error) error {
+	if err == nil {
+		return nil
+	}
+	masker := a.statusSecretMasker()
+	if masker == nil {
+		return err
+	}
+	text := err.Error()
+	masked := masker.MaskString(text)
+	if masked == text {
+		return err
+	}
+	return &maskedError{err: err, text: masked}
+}
+
+// maskedError is an error whose text holds each secret only masked.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+
+func (e *maskedError) Unwrap() error { return e.err }
+
 // inheritedSecrets returns, as NAME=value, the secrets a child run inherits
 // from the scope of its parent run.
 func inheritedSecrets(entries []cmnvalue.EnvEntry) []string {
