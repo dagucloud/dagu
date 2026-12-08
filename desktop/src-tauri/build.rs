@@ -31,7 +31,12 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
-    let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
+    let mut commands = COMMANDS.to_vec();
+    // The probe of a test build (feature probe) adds its own.
+    if std::env::var_os("CARGO_FEATURE_PROBE").is_some() {
+        commands.push("probe");
+    }
+    let manifest = tauri_build::AppManifest::new().commands(commands.leak());
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run the Tauri build script");
 }
