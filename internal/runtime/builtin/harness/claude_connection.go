@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // The adapters of Spec 093 "Adapters": an attempt of a CLI on a model
@@ -77,11 +78,12 @@ var (
 
 // checkModelConnections returns the model connections that the attempts of
 // step use. It fails the step before any CLI starts when an attempt has an
-// option that conflicts with its connection, runs in a container, has a CLI
-// with no adapter yet, or when the run has no model gateway, so that no
-// attempt runs with the CLI's own sign-in or another credential. The step's
-// provider has resolved, so the checks of an attempt whose provider was a
-// reference run here.
+// option that conflicts with its connection, runs in a container, has no
+// model or an effort its CLI does not accept, has a CLI with no adapter
+// yet, or when the run has no model gateway, so that no attempt runs with
+// the CLI's own sign-in or another credential. The step's provider has
+// resolved, so the checks of an attempt whose provider was a reference run
+// here.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
 	var defs ir.HarnessDefinitions
 	var llm *ir.LLMConfig
@@ -101,6 +103,9 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 		}
 		if inContainer {
 			return nil, fmt.Errorf("step %q: %w", step.Name, ir.HarnessContainerConflict(use))
+		}
+		if err := spec.HarnessAttemptError(use, attempts[use.Attempt]); err != nil {
+			return nil, fmt.Errorf("step %q: %w", step.Name, err)
 		}
 	}
 	for _, use := range uses {

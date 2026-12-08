@@ -527,9 +527,9 @@ flowchart TD
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
   have `connection`, since its meaning depends on the provider. When it
-  would inherit `llm.connection`, the policy, protocol, and
-  `option_conflict` checks run after the reference resolves, before the
-  CLI starts.
+  would inherit `llm.connection`, the policy, protocol, model, effort,
+  and `option_conflict` checks run after the reference resolves, before
+  the CLI starts.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
   server, such as `attach` or `managed: true` for `opencode`. Such a step

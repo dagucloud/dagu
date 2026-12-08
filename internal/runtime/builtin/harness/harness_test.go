@@ -2267,7 +2267,9 @@ func TestModelConnectionRefused(t *testing.T) {
 		name      string
 		config    map[string]any
 		untrusted bool
-		wantErr   string
+		// llm replaces the DAG's llm block when set.
+		llm     *ir.LLMConfig
+		wantErr string
 	}{
 		{name: "Own", config: map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{name: "Fallback", config: map[string]any{"provider": "copilot", "fallback": []any{
@@ -2285,6 +2287,21 @@ func TestModelConnectionRefused(t *testing.T) {
 			name: "ResolvedOptionConflict", config: map[string]any{"provider": "opencode", "attach": "http://127.0.0.1:4096"},
 			untrusted: true, wantErr: `step "review": option_conflict: option "attach" changes the provider, base URL, credential, or server of opencode`,
 		},
+		// The provider was ${CLI} at load, which checks neither the model
+		// nor the effort of the attempt it resolves to.
+		{
+			name: "ResolvedNoModel", config: map[string]any{"provider": "codex"}, untrusted: true,
+			llm:     &ir.LLMConfig{Connection: "anthropic-main"},
+			wantErr: `step "review": connection "anthropic-main" needs a model`,
+		},
+		{
+			name: "ResolvedEffort", config: map[string]any{"provider": "codex", "effort": "extreme"}, untrusted: true,
+			wantErr: `step "review": effort must be one of low, medium, high, xhigh, max`,
+		},
+		{
+			name: "ResolvedEffortUnsupported", config: map[string]any{"provider": "pi", "effort": "max"}, untrusted: true,
+			wantErr: `step "review": effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`,
+		},
 		{name: "Trusted", config: map[string]any{"provider": "claude"}},
 	}
 	for _, tt := range tests {
@@ -2292,7 +2309,7 @@ func TestModelConnectionRefused(t *testing.T) {
 			binDir := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "cli-ran")
 			script := "#!/bin/sh\necho \"$ANTHROPIC_API_KEY\" > " + marker + "\n"
-			for _, name := range []string{"claude", "codex", "copilot", "opencode"} {
+			for _, name := range []string{"claude", "codex", "copilot", "opencode", "pi"} {
 				require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
 			}
 			step := ir.Step{
@@ -2302,6 +2319,9 @@ func TestModelConnectionRefused(t *testing.T) {
 				ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tt.config},
 			}
 			llm := &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+			if tt.llm != nil {
+				llm = tt.llm
+			}
 			ctx := newHarnessTestContext(t, &ir.DAG{LLM: llm}, step,
 				"PATH="+binDir+":/usr/bin:/bin", "ANTHROPIC_API_KEY=sk-ant-environment-key")
 
