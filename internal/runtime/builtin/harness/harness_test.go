@@ -2274,6 +2274,7 @@ func TestModelConnectionRefused(t *testing.T) {
 			map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"},
 		}}, wantErr: noGateway},
 		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
+		{name: "Codex", config: map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{
 			name: "NoAdapter", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"},
 			wantErr: `step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`,
@@ -2291,7 +2292,7 @@ func TestModelConnectionRefused(t *testing.T) {
 			binDir := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "cli-ran")
 			script := "#!/bin/sh\necho \"$ANTHROPIC_API_KEY\" > " + marker + "\n"
-			for _, name := range []string{"claude", "copilot", "opencode"} {
+			for _, name := range []string{"claude", "codex", "copilot", "opencode"} {
 				require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
 			}
 			step := ir.Step{

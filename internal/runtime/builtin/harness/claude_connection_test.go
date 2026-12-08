@@ -33,20 +33,33 @@ const (
 	environmentKey = "sk-ant-environment-key"
 )
 
-// fakeClaude is a claude CLI that writes its arguments, the listing of its
-// config directory, and its environment to $OUT, then waits until $OUT/exit
-// holds its exit code.
-const fakeClaude = `#!/bin/sh
+// fakeCLI is a CLI that writes its arguments, the listing of the config
+// directory that $CONFIG_ENV names, and its environment to $OUT, then waits
+// until $OUT/exit holds its exit code.
+const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
-ls -A "$CLAUDE_CONFIG_DIR" > "$OUT/config"
+eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 exit "$(cat "$OUT/exit")"
 `
 
-// claudeRun is a harness.run step of the fake claude on the model
-// connection anthropic-main, whose provider records the key of each request.
-type claudeRun struct {
+// testCLI is what a test of a CLI's adapter needs: the protocol and auth of
+// its connection, and the variable of its config directory.
+type testCLI struct {
+	protocol  connection.Protocol
+	auth      connection.Auth
+	configEnv string
+}
+
+var testCLIs = map[string]testCLI{
+	"claude": {protocol: connection.ProtocolAnthropicMessages, auth: connection.AuthXAPIKey, configEnv: "CLAUDE_CONFIG_DIR"},
+	"codex":  {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "CODEX_HOME"},
+}
+
+// cliRun is a harness.run step of a fake CLI on the model connection
+// anthropic-main, whose provider records the key of each request.
+type cliRun struct {
 	ctx    context.Context
 	out    string
 	exec   executor.Executor
@@ -88,12 +101,16 @@ func (c modelConnections) Connection(_ context.Context, name string) (*connectio
 	return c.conn, nil
 }
 
-// modelKeys holds the key of anthropic-main and its base URL.
-type modelKeys struct{ baseURL string }
+// modelKeys holds the key of anthropic-main and its endpoint for the
+// protocol of cli.
+type modelKeys struct {
+	baseURL string
+	cli     testCLI
+}
 
 func (k modelKeys) ModelKey(context.Context, *connection.Connection) (broker.ModelKey, error) {
 	return broker.ModelKey{Credential: connection.ModelCredential{Key: connectionKey, Endpoints: map[connection.Protocol]connection.ModelEndpoint{
-		connection.ProtocolAnthropicMessages: {BaseURL: k.baseURL, Auth: connection.AuthXAPIKey},
+		k.cli.protocol: {BaseURL: k.baseURL, Auth: k.cli.auth},
 	}}}, nil
 }
 
@@ -109,38 +126,43 @@ func (g localGateway) Transport(step string, conn *connection.Connection, protoc
 // newClaudeRun prepares the step with config in a run whose environment
 // holds a provider key, other credentials of the CLI, and a config
 // directory of the user. allowedModels bounds the connection.
-func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) *claudeRun {
+func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) *cliRun {
 	t.Helper()
-	run, err := setUpClaude(t, config, allowedModels)
+	run, err := setUpCLI(t, "claude", config, allowedModels)
 	require.NoError(t, err)
 	return run
 }
 
-// setUpClaude is newClaudeRun in a run with opts, and returns the error of
-// the step's set-up.
-func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, opts ...runtime.ContextOption) (*claudeRun, error) {
+// setUpCLI is newClaudeRun for the fake of cli, in a run with opts, and
+// returns the error of the step's set-up.
+func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
 	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
-	run := &claudeRun{out: t.TempDir(), keys: make(chan string, 8)}
+	cli := testCLIs[name]
+	run := &cliRun{out: t.TempDir(), keys: make(chan string, 8)}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		run.keys <- r.Header.Get("X-Api-Key")
+		key := r.Header.Get("X-Api-Key")
+		if cli.auth == connection.AuthBearer {
+			key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		}
+		run.keys <- key
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}]}`)
 	}))
 	t.Cleanup(provider.Close)
 
-	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: provider.URL}})
+	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: provider.URL, cli: cli}})
 	require.NoError(t, err)
 	conn := &connection.Connection{
 		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
-			connection.ProtocolAnthropicMessages: {Origin: provider.URL, Auth: connection.AuthXAPIKey},
+			cli.protocol: {Origin: provider.URL, Auth: cli.auth},
 		}},
 	}
 	binDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "claude"), []byte(fakeClaude), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(fakeCLI), 0o755))
 
 	step := ir.Step{
 		Name:           "review",
@@ -150,10 +172,12 @@ func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, op
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
-			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out,
+			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out, "CONFIG_ENV="+cli.configEnv,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
 			"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_OAUTH_TOKEN=oauth", "CLAUDE_CONFIG_DIR=/home/user/.claude",
 			"NO_PROXY=example.org", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=",
+			"OPENAI_API_KEY="+environmentKey, "OPENAI_BASE_URL=https://proxy.example", "CODEX_API_KEY="+environmentKey,
+			"Openai_Org_Id=org", "CODEX_HOME=/home/user/.codex", "DAGU_RELAY_API_KEY=stale",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
@@ -176,7 +200,7 @@ func setUpClaude(t *testing.T, config map[string]any, allowedModels []string, op
 
 // start runs the step in ctx, a context of the run, until the CLI waits,
 // and returns the CLI's environment and the channel of the step's result.
-func (r *claudeRun) start(t *testing.T, ctx context.Context) (map[string]string, <-chan error) {
+func (r *cliRun) start(t *testing.T, ctx context.Context) (map[string]string, <-chan error) {
 	t.Helper()
 	// The step, its CLI, and its relay end with the test on every exit.
 	ctx, cancel := context.WithCancel(ctx)
@@ -206,14 +230,14 @@ func (r *claudeRun) start(t *testing.T, ctx context.Context) (map[string]string,
 
 // exit makes the CLI exit with code. The file appears whole, so the CLI
 // never reads it half written.
-func (r *claudeRun) exit(t *testing.T, code string) {
+func (r *cliRun) exit(t *testing.T, code string) {
 	t.Helper()
 	tmp := filepath.Join(r.out, "exit.tmp")
 	require.NoError(t, os.WriteFile(tmp, []byte(code), 0o600))
 	require.NoError(t, os.Rename(tmp, filepath.Join(r.out, "exit")))
 }
 
-func (r *claudeRun) file(t *testing.T, name string) string {
+func (r *cliRun) file(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(r.out, name))
 	require.NoError(t, err)

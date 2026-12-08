@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,10 +22,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
-// The claude adapter of Spec 093 "Adapters": an attempt of claude on a model
+// The adapters of Spec 093 "Adapters": an attempt of a CLI on a model
 // connection talks to a loopback relay of Spec 094 with the relay secret as
 // its key, and loads no login and no settings but those of an empty config
-// directory of its own.
+// directory of its own. This file holds the lifecycle that every adapter
+// shares, and the claude adapter.
 
 const (
 	// claudeConfigDirEnv names the config directory of Claude Code, which
@@ -39,6 +41,30 @@ const (
 	// project or local settings file sets a variable or a credential.
 	claudeSettingSourcesFlag = "setting-sources"
 )
+
+// cliAdapter is the part of an adapter that differs from one CLI to
+// another.
+type cliAdapter struct {
+	// configDirPrefix starts the name of the attempt's config directory.
+	configDirPrefix string
+	// options sets the options of an attempt on the model connection of use.
+	options func(cfg *providerConfig, use ir.HarnessModelConnection)
+	// relayFlags, when set, adds to flags, the attempt's own copy, the
+	// options that point the CLI at the relay at baseURL.
+	relayFlags func(flags map[string]any, baseURL string)
+	// environ returns env with the relay at baseURL as the CLI's only route
+	// and secret as its only credential, and configDir as its config
+	// directory.
+	environ func(env []string, baseURL, secret, configDir string) []string
+}
+
+// cliAdapters are the adapters of this version, by CLI.
+var cliAdapters = map[string]cliAdapter{
+	connection.ConsumerClaude: {configDirPrefix: "dagu-claude-", options: useClaudeConnection, environ: claudeEnvironment},
+	connection.ConsumerCodex: {
+		configDirPrefix: "dagu-codex-", options: useCodexConnection, relayFlags: codexRelayFlags, environ: codexEnvironment,
+	},
+}
 
 var (
 	// errNoModelGateway refuses a model connection in a run without the model
@@ -78,7 +104,7 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 		}
 	}
 	for _, use := range uses {
-		if use.Provider != connection.ConsumerClaude {
+		if _, ok := cliAdapters[use.Provider]; !ok {
 			return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, use.Name, use.Provider, errNoAdapter)
 		}
 	}
@@ -104,10 +130,11 @@ func useClaudeConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
 	cfg.flags[claudeSettingSourcesFlag] = "user"
 }
 
-// claudeConnection is the relay and the config directory of one attempt of
-// claude on a model connection.
-type claudeConnection struct {
+// modelConnection is the relay and the config directory of one attempt of
+// a CLI on a model connection.
+type modelConnection struct {
 	name      string
+	adapter   cliAdapter
 	relay     *aigateway.Relay
 	configDir string
 	removeDir func() error
@@ -116,16 +143,17 @@ type claudeConnection struct {
 	stepLog io.Writer
 }
 
-// startClaudeConnection starts the relay of an attempt on the model
-// connection name, makes the step's logs mask its secret, and makes the
+// startModelConnection starts the relay of cfg, an attempt on a model
+// connection, makes the step's logs mask its secret, and makes the
 // attempt's empty config directory. The relay ends with ctx.
-func (e *harnessExecutor) startClaudeConnection(ctx context.Context, name string) (*claudeConnection, error) {
+func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig) (*modelConnection, error) {
+	name, adapter := cfg.connection, cliAdapters[cfg.name]
 	rCtx := runtime.GetDAGContext(ctx)
 	conn, err := rCtx.Connections.Connection(ctx, name)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	protocol, err := conn.ProtocolFor(connection.ConsumerClaude)
+	protocol, err := conn.ProtocolFor(cfg.name)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
@@ -139,29 +167,48 @@ func (e *harnessExecutor) startClaudeConnection(ctx context.Context, name string
 	if e.maskSecrets != nil {
 		e.maskSecrets(relay.Secret())
 	}
-	configDir, removeDir, err := untrusted.FromContext(ctx).TempDir("dagu-claude-")
+	configDir, removeDir, err := untrusted.FromContext(ctx).TempDir(adapter.configDirPrefix)
 	if err != nil {
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
-	return &claudeConnection{name: name, relay: relay, configDir: configDir, removeDir: removeDir, stepLog: stepLog}, nil
+	return &modelConnection{
+		name: name, adapter: adapter, relay: relay, configDir: configDir, removeDir: removeDir, stepLog: stepLog,
+	}, nil
+}
+
+// flags returns the options of the attempt that point its CLI at the
+// relay. flags stays as it is, since the step's later attempts read it.
+func (c *modelConnection) flags(flags map[string]any) map[string]any {
+	if c.adapter.relayFlags == nil {
+		return flags
+	}
+	flags = maps.Clone(flags)
+	c.adapter.relayFlags(flags, c.relay.URL())
+	return flags
 }
 
 // environ returns env with the relay as the CLI's only route and
-// credential, routing that no settings file overrides, and the attempt's
-// config directory.
-func (c *claudeConnection) environ(env []string) []string {
-	env = slices.DeleteFunc(relayEnvironment(env, c.relay.URL(), c.relay.Secret()), func(entry string) bool {
+// credential, and the attempt's config directory.
+func (c *modelConnection) environ(env []string) []string {
+	return c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir)
+}
+
+// claudeEnvironment returns env with the relay as the only route and
+// credential of claude, routing that no settings file overrides, and
+// configDir as its config directory.
+func claudeEnvironment(env []string, baseURL, secret, configDir string) []string {
+	env = slices.DeleteFunc(relayEnvironment(env, baseURL, secret), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
 	})
-	return append(env, claudeConfigDirEnv+"="+c.configDir, claudeHostRoutingEnv+"=1")
+	return append(env, claudeConfigDirEnv+"="+configDir, claudeHostRoutingEnv+"=1")
 }
 
 // failed returns err of the attempt with the connection and the reason that
 // the gateway gave the attempt's latest request. The CLI has exited, so the
 // relay closes first, which settles the reason of each open request.
-func (c *claudeConnection) failed(err error) error {
+func (c *modelConnection) failed(err error) error {
 	_ = c.relay.Close()
 	if reason := c.relay.Failure(); reason != nil {
 		return fmt.Errorf("connection %q: %w: %w", c.name, reason, err)
@@ -171,7 +218,7 @@ func (c *claudeConnection) failed(err error) error {
 
 // close stops the relay and removes the config directory. A directory
 // that stays is named in the step log.
-func (c *claudeConnection) close(ctx context.Context) {
+func (c *modelConnection) close(ctx context.Context) {
 	if err := c.relay.Close(); err != nil {
 		logger.Warn(ctx, "Model relay did not close", tag.Error(err))
 	}
