@@ -81,6 +81,9 @@ type ProjectStores struct {
 	libraryState dagrun.StateStore
 	// project is the project's stores in Library, and nil in the project's.
 	project *ProjectStores
+	// ownQueues holds the project's own queues. QueueStore adds the shared
+	// ones to them while projects are on.
+	ownQueues *store.QueueStore
 }
 
 // ProjectStoreOptions configures NewProjectStores. The caches are keyed by
@@ -192,15 +195,20 @@ func NewProjectStores(
 // the server-wide ones that every project shares while projects are on. A
 // run of the default project records no project.
 func (s *ProjectStores) shareQueues(cfg *config.Config, server *ServerStores, p project.Project) {
-	local, ok := s.QueueStore.(*store.QueueStore)
-	if !ok || server.QueueStore == nil {
+	if server.QueueStore == nil {
 		return
 	}
 	id := p.ID
 	if strings.EqualFold(p.Name, project.DefaultName) {
 		id = ""
 	}
-	s.QueueStore = server.QueueStore.ForProject(id, local, serverQueueNames(cfg))
+	s.QueueStore = server.QueueStore.ForProject(id, s.ownQueues, serverQueueNames(cfg))
+}
+
+// OwnQueueStore returns the project's own queues. While projects are on, it
+// leaves out the queues config.yaml defines, which every project shares.
+func (s *ProjectStores) OwnQueueStore() *store.QueueStore {
+	return s.ownQueues
 }
 
 // serverQueueNames names the queues defined in config.yaml, which every
@@ -237,7 +245,8 @@ func (s *ProjectStores) openRuns(
 	s.DAGRunRepository = newDAGRunRepository(cfg, paths, ephemeralDir, runPaths, dagRunOpts...)
 	s.ArtifactRepository = newArtifactRepository(paths.ArtifactDir, runPaths, artifactOpts...)
 	s.ProcRepository = newProcRepository(cfg, paths.ProcDir)
-	s.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.ownQueues = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.QueueStore = s.ownQueues
 	s.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 }
 
