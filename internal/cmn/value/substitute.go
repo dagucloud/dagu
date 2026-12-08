@@ -320,7 +320,7 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 		if info.hereDoc.quoted {
 			return slotText
 		}
-		return posixUnquotedHereDocReplacer.Replace(entry.raw)
+		return posixUnquotedHereDocReplacer.Replace(slotText)
 	default:
 		return cmdutil.ShellQuote(entry.raw)
 	}

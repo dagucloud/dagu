@@ -329,7 +329,8 @@ func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 }
 
 // A value inserted into a here-document body must not end the body early,
-// since the lines after it would then run as commands.
+// since the lines after it would then run as commands. A quoted reference in
+// the body keeps its JSON quoting and stays data.
 func TestDynamicEvalHereDocValue(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -339,12 +340,14 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "heredoc.marker")
 	touch := fmt.Sprintf("touch %q", marker)
 	multiLine := "{\n  \"body\": \"`printf hi` $(printf hi)\"\n}"
+	quoted := fmt.Sprintf(`he said "hi" $(%s) `+"`%s`", touch, touch)
 	scope := value.NewEnvScope(nil, false).
 		WithEntry("ENDS_BODY", "x\nEOF\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
 		WithEntry("ENDS_TAB_BODY", "x\n\tEOF\n"+touch+"\ncat <<-EOF", value.EnvSourceDAGEnv).
 		WithEntry("HEAD", "x\nEO", value.EnvSourceDAGEnv).
 		WithEntry("TAIL", "F\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
-		WithEntry("MULTI_LINE", multiLine, value.EnvSourceDAGEnv)
+		WithEntry("MULTI_LINE", multiLine, value.EnvSourceDAGEnv).
+		WithEntry("QUOTED", quoted, value.EnvSourceDAGEnv)
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
 
 	cases := []struct {
@@ -358,6 +361,7 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 		{name: "adjacent values", raw: "`cat <<EOF\n$HEAD$TAIL\nEOF\n`"},
 		{name: "multi-line data", raw: "`cat <<EOF\n$MULTI_LINE\nEOF\n`", want: multiLine},
 		{name: "quoted multi-line data", raw: "`cat <<'EOF'\n$MULTI_LINE\nEOF\n`", want: multiLine},
+		{name: "quoted reference", raw: "`cat <<EOF\n{\"body\": \"${QUOTED}\"}\nEOF\n`", want: fmt.Sprintf(`{"body": %q}`, quoted)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
