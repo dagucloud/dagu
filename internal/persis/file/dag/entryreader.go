@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math"
@@ -69,6 +70,12 @@ type entryReaderImpl struct {
 	// rewatch makes the next refresh add every watch again, after the
 	// watcher dropped events.
 	rewatch bool
+	// inPlace makes the reader read the files that run in place as its
+	// project's too. inPlaceDirs holds, sorted, the directories of those
+	// it has listed, which it watches until it stops, so a file that
+	// returns to its recorded path is seen at once.
+	inPlace     bool
+	inPlaceDirs []string
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -99,6 +106,18 @@ func withSymlinkPollInterval(interval time.Duration) EntryReaderOption {
 func CheckBaseConfigFallback(files ...string) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.baseConfigFallback = files
+	}
+}
+
+// IncludeFilesInPlace makes the reader also read the files that run in
+// place as its project's, which its DAG repository lists outside the DAG
+// directory, and watch the directories that hold them. The reader then
+// reads every change through that listing, and reads those files alone
+// while its DAG directory does not exist; it does not watch for the
+// directory to appear.
+func IncludeFilesInPlace() EntryReaderOption {
+	return func(er *entryReaderImpl) {
+		er.inPlace = true
 	}
 }
 
@@ -228,6 +247,9 @@ type registryState struct {
 	dags   map[string]*ir.DAG
 	loads  map[string]dagFileLoad
 	issues []string
+	// inPlaceDirs holds the directories of the files that run in place
+	// among dags, sorted.
+	inPlaceDirs []string
 }
 
 // NewFileEntryReader creates a filesystem DAG entry reader.
@@ -271,8 +293,8 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 	// Read the marker before loading so a change made while loading is seen by
 	// the next poll.
 	er.markerSeen, _ = er.marker.poll(ctx, nil)
-	if er.recursive {
-		return er.initRecursive(ctx)
+	if er.recursive || er.inPlace {
+		return er.initListed(ctx)
 	}
 
 	er.lock.Lock()
@@ -445,11 +467,11 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				continue
 			}
 			switch {
-			case er.isBaseConfigEvent(event):
+			case er.isBaseConfigEvent(event), er.isInPlaceEvent(event):
 				scheduleRefresh()
 			case !pathWithin(event.Name, er.targetDir), pathWithin(event.Name, er.workspaceBaseConfigDir):
 				continue
-			case er.recursive:
+			case er.recursive || er.inPlace:
 				if needsRecursiveRefresh(event) {
 					scheduleRefresh()
 				}
@@ -596,7 +618,10 @@ func (er *entryReaderImpl) removeDAGFile(ctx context.Context, fileName string) {
 	delete(er.loads, fileName)
 	er.lock.Unlock()
 
-	if existed && dag != nil {
+	if !existed {
+		return
+	}
+	if dag != nil {
 		er.sendEvent(ctx, persis.DAGChangeEvent{
 			Type: persis.DAGChangeDeleted,
 			DAGEntry: persis.DAGEntry{
@@ -694,18 +719,20 @@ func definitionIDForFile(fileName string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
+// initListed loads the registry from the DAG repository's listing, as each
+// full refresh does.
+func (er *entryReaderImpl) initListed(ctx context.Context) error {
 	// Stop reads the watcher under lock, so it never closes the watcher
 	// while the watches are being added.
 	er.lock.Lock()
 	er.watcher = er.openWatcher()
 
 	scannedAt := time.Now()
-	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: true, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
+	scan, err := er.discover()
 	if err != nil {
 		_ = er.watcher.Close()
 		er.lock.Unlock()
-		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
+		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
 	if err := er.addInitialWatches(ctx, scan.Dirs); err != nil {
 		_ = er.watcher.Close()
@@ -718,15 +745,41 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 	state, err := er.loadRegistry(ctx, scan, scannedAt)
 	if err != nil {
 		_ = er.watcher.Close()
-		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
+		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
 	er.reportIssues(ctx, state.issues)
 
 	er.lock.Lock()
 	er.registry = state.dags
 	er.loads = state.loads
+	er.inPlaceDirs = state.inPlaceDirs
+	err = er.addInitialWatches(ctx, state.inPlaceDirs)
 	er.lock.Unlock()
-	return nil
+	if err != nil {
+		_ = er.watcher.Close()
+	}
+	return err
+}
+
+// discover lists the DAG files of the DAG directory. A reader of the files
+// that run in place finds none while the directory does not exist.
+func (er *entryReaderImpl) discover() (DiscoveryResult, error) {
+	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: er.recursive, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
+	if er.inPlace && errors.Is(err, fs.ErrNotExist) {
+		return DiscoveryResult{}, nil
+	}
+	return scan, err
+}
+
+// isInPlaceEvent reports whether event names a DAG file in a directory that
+// holds a file that runs in place as the reader's project's. Any such file
+// may be one that returns to its recorded path.
+func (er *entryReaderImpl) isInPlaceEvent(event fsnotify.Event) bool {
+	if len(er.inPlaceDirs) == 0 || !isDAGFile(event.Name) || pathWithin(event.Name, er.targetDir) {
+		return false
+	}
+	_, found := slices.BinarySearch(er.inPlaceDirs, filepath.Dir(event.Name))
+	return found
 }
 
 func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
@@ -744,14 +797,14 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: er.recursive, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
+	scan, err := er.discover()
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	er.syncWatches(ctx, scan.Dirs)
+	er.syncWatches(ctx, slices.Concat(scan.Dirs, er.inPlaceDirs))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -761,6 +814,11 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 		return err
 	}
 	er.reportIssues(ctx, state.issues)
+	dirs := slices.Compact(slices.Sorted(slices.Values(slices.Concat(er.inPlaceDirs, state.inPlaceDirs))))
+	if !slices.Equal(dirs, er.inPlaceDirs) {
+		er.inPlaceDirs = dirs
+		er.syncWatches(ctx, slices.Concat(scan.Dirs, er.inPlaceDirs))
+	}
 
 	events := er.replaceRegistry(state)
 	er.symlinkTargets = symlinkTargets
@@ -905,6 +963,7 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 
 	dags := make(map[string]*ir.DAG, len(result.Items))
 	loads := make(map[string]dagFileLoad, len(result.Items))
+	inPlaceDirs := make(map[string]struct{})
 	for _, listedDAG := range result.Items {
 		// A canceled load, as when the reader stops, reads no more DAGs.
 		if err := ctx.Err(); err != nil {
@@ -913,14 +972,20 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 		if er.isBaseConfigEvent(fsnotify.Event{Name: listedDAG.Location}) {
 			continue
 		}
+		relPath, err := filepath.Rel(er.targetDir, listedDAG.Location)
+		outside := err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator))
+		if outside && er.inPlace {
+			// The repository lists no file outside the DAG directory but
+			// one that runs in place. Its directory is watched also while
+			// it fails to load, so a fix to it is seen.
+			inPlaceDirs[filepath.Dir(listedDAG.Location)] = struct{}{}
+		}
 		if len(listedDAG.BuildErrors) > 0 {
 			issues = append(issues,
 				fmt.Sprintf("reading %s failed: %s", listedDAG.FileName(), errors.Join(listedDAG.BuildErrors...)))
 			continue
 		}
-
-		relPath, err := filepath.Rel(er.targetDir, listedDAG.Location)
-		if err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		if outside && !er.inPlace {
 			issues = append(issues,
 				fmt.Sprintf("DAG path is outside the discovery directory: %s", listedDAG.Location))
 			continue
@@ -929,6 +994,10 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 		locator := key
 		if !strings.Contains(locator, "/") {
 			locator = "./" + locator
+		}
+		if outside {
+			// A file that runs in place is read by its path.
+			key, locator = filepath.ToSlash(listedDAG.Location), listedDAG.Location
 		}
 		// The stamp is always taken before loading: a write that lands in
 		// between must still look like a change to the next refresh.
@@ -951,6 +1020,15 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 				continue
 			}
 			load.stamp = dagFileStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
+			// A file that runs in place lies where its record names it,
+			// with its links resolved.
+			if outside {
+				if dag, prev, ok := er.reusableDAG(key, listedDAG.Location, load); ok {
+					dags[key] = dag
+					loads[key] = prev
+					continue
+				}
+			}
 		}
 		dag, err := er.dagRepository.GetMetadata(ctx, locator)
 		if err != nil {
@@ -967,9 +1045,10 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 	}
 	sort.Strings(issues)
 	return registryState{
-		dags:   dags,
-		loads:  loads,
-		issues: issues,
+		dags:        dags,
+		loads:       loads,
+		issues:      issues,
+		inPlaceDirs: slices.Sorted(maps.Keys(inPlaceDirs)),
 	}, nil
 }
 

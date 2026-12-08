@@ -81,6 +81,7 @@ func init() {
 	rootCmd.AddCommand(cmd.ContextCommand())
 	rootCmd.AddCommand(cmd.Profile())
 	rootCmd.AddCommand(cmd.Project())
+	rootCmd.AddCommand(cmd.Migrate())
 	rootCmd.AddCommand(cmd.Nodes())
 	rootCmd.AddCommand(cmd.Connection())
 	rootCmd.AddCommand(cmd.HumanTask())

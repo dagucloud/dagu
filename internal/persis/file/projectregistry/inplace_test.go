@@ -257,6 +257,38 @@ func TestRegisterMigrated(t *testing.T) {
 	require.ErrorIs(t, err, project.ErrNameTaken)
 }
 
+// EndInPlace ends the records of the files it names for the project it
+// names, and leaves the registry unwritten when no record ends.
+func TestEndInPlace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	data, projects := filepath.Join(root, "data"), filepath.Join(root, "projects")
+	invoices, reports := filepath.Join(root, "dags", "invoices.yaml"), filepath.Join(root, "dags", "reports.yaml")
+	reg := projectregistry.New(data)
+	_, err := reg.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{invoices, reports}})
+	require.NoError(t, err)
+	_, err = reg.Create(ctx, project.CreateInput{Name: "sales", MigratedFrom: "sales"})
+	require.NoError(t, err)
+	records := reg.InPlace(projects)
+	stored := filepath.Join(data, "projects.json")
+	before, err := os.Stat(stored)
+	require.NoError(t, err)
+
+	require.NoError(t, records.EndInPlace(ctx, "sales", []string{invoices}))
+	require.NoError(t, records.EndInPlace(ctx, "billing", []string{filepath.Join(root, "dags", "other.yaml")}))
+	require.NoError(t, records.EndInPlace(ctx, "unknown", []string{invoices}))
+	after, err := os.Stat(stored)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after) && before.ModTime().Equal(after.ModTime()),
+		"no record ended, so the registry is not written")
+
+	require.NoError(t, records.EndInPlace(ctx, "BILLING", []string{reports}))
+	files, err := reg.InPlace(projects).InPlaceFiles(ctx, "billing")
+	require.NoError(t, err)
+	require.Equal(t, []string{invoices}, files)
+}
+
 // A lookup that cannot store the end of a record still treats the record
 // as ended, and a later lookup stores it.
 func TestInPlaceEndRetried(t *testing.T) {

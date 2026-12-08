@@ -60,6 +60,16 @@ type scannedDAG struct {
 	// label is the workspace label of the file's first document as written,
 	// such as "workspace=ops", or "" when it has none.
 	label string
+	// broken reports a file that does not build, placed by what its first
+	// document says read as YAML alone.
+	broken bool
+}
+
+// unsure reports whether the file may not be the one its name's runs ran
+// from: it does not build, or its label placed it in no workspace, so it
+// does not load until that label is settled.
+func (dag scannedDAG) unsure() bool {
+	return dag.broken || (dag.label != "" && dag.workspace == "")
 }
 
 // workspaceLabel is the key of the label that placed a DAG in a v2
@@ -85,35 +95,70 @@ func workspaceMovePlanner(
 	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), held func() error,
 ) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		workspaces, err := v2Workspaces(ctx, cfg)
+		plan, err := planWorkspaces(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
-		nested, err := unlistedLabels(cfg)
-		if err != nil {
+		if len(plan.workspaces) == 0 {
+			return nil, recordUnsettled(ctx, cfg, nil, plan.hidden, held)
+		}
+		if err := registerWorkspaces(ctx, cfg, plan); err != nil {
 			return nil, err
 		}
-		if len(workspaces) == 0 {
-			dags, err := scanDAGs(ctx, cfg, nil)
-			if err != nil {
-				return nil, err
-			}
-			maps.Copy(nested, unsettledFiles(dags))
-			return nil, recordUnsettled(ctx, cfg, nil, nested, held)
-		}
-		dags, err := scanDAGs(ctx, cfg, workspaces)
-		if err != nil {
+		if err := recordUnsettled(ctx, cfg, plan.blocked, plan.hidden, held); err != nil {
 			return nil, err
 		}
-		names, err := registerWorkspaces(ctx, cfg, workspaces, dags)
-		if err != nil {
-			return nil, err
-		}
-		if err := recordUnsettled(ctx, cfg, unsettledFiles(dags), nested, held); err != nil {
-			return nil, err
-		}
-		return planWorkspaceMoves(ctx, cfg, names, dags, sameFileSystem)
+		return planWorkspaceMoves(ctx, cfg, plan.names, plan.dags, sameFileSystem)
 	}
+}
+
+// workspacePlan is what the migration of the v2 workspaces decides before it
+// writes anything. The first start applies it, and the preview reports it.
+type workspacePlan struct {
+	// workspaces are the names of the v2 workspaces, sorted.
+	workspaces []string
+	// dags are the DAG files in paths.dags_dir, sorted by path.
+	dags []scannedDAG
+	// names gives the name of each workspace's project.
+	names map[string]string
+	// blocked and hidden hold, by path, the label of each file recorded for
+	// an unsettled workspace label: one of blocked does not load, and one of
+	// hidden loads hidden from users whose only role in the default project
+	// is the Fallback grant.
+	blocked, hidden map[string]string
+}
+
+// planWorkspaces decides what the migration of the v2 workspaces does,
+// reading the workspaces, the DAG files, and the registry, and changes
+// nothing.
+func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, error) {
+	workspaces, err := v2Workspaces(ctx, cfg)
+	if err != nil {
+		return workspacePlan{}, err
+	}
+	nested, err := unlistedLabels(cfg)
+	if err != nil {
+		return workspacePlan{}, err
+	}
+	dags, err := scanDAGs(ctx, cfg, workspaces)
+	if err != nil {
+		return workspacePlan{}, err
+	}
+	if len(workspaces) == 0 {
+		maps.Copy(nested, unsettledFiles(dags))
+		return workspacePlan{dags: dags, hidden: nested}, nil
+	}
+	registered, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+	if err != nil {
+		return workspacePlan{}, err
+	}
+	names, err := projectNames(cfg, workspaces, registered)
+	if err != nil {
+		return workspacePlan{}, err
+	}
+	return workspacePlan{
+		workspaces: workspaces, dags: dags, names: names, blocked: unsettledFiles(dags), hidden: nested,
+	}, nil
 }
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
@@ -387,8 +432,8 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
 			// from: a workspace's file runs in place as its project's,
-			// and any other label is recorded. Labelled or not, it owns
-			// its name's runs as any other DAG does.
+			// and any other label is recorded. Its name's runs go by
+			// their own labels; see planWorkspaceMoves.
 			raw := readRawDAG(file.ResolvedPath)
 			// A name the loader rejects, as one with a path separator,
 			// keys no state; the file's name does, as when it has none.
@@ -398,7 +443,7 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			}
 			scanned := scannedDAG{
 				name: cmp.Or(name, fileName), fileName: fileName, path: path,
-				queue: raw.queue, label: raw.label,
+				queue: raw.queue, label: raw.label, broken: true,
 			}
 			// As the loader does, a valid label value names the workspace
 			// of exactly that value.
@@ -545,25 +590,15 @@ func rawLabels(raw any) [][2]string {
 	return labels
 }
 
-// registerWorkspaces registers a project for each workspace, with the
-// records of its DAGs and files, records it in each of its state
-// directories, and returns the name of each workspace's project.
-func registerWorkspaces(
-	ctx context.Context, cfg *config.Config, workspaces []string, dags []scannedDAG,
-) (map[string]string, error) {
+// registerWorkspaces registers the project of plan for each workspace, with
+// the records of its DAGs and files, and records it in each of its state
+// directories.
+func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspacePlan) error {
 	registry := projectregistry.New(cfg.Paths.DataDir)
-	registered, err := registry.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	names, err := projectNames(cfg, workspaces, registered)
-	if err != nil {
-		return nil, err
-	}
-	fileOwner := fileStateOwners(dags)
-	for _, ws := range workspaces {
-		in := project.CreateInput{Name: names[ws], DisplayName: ws, MigratedFrom: ws}
-		for _, dag := range dags {
+	fileOwner := fileStateOwners(plan.dags)
+	for _, ws := range plan.workspaces {
+		in := project.CreateInput{Name: plan.names[ws], DisplayName: ws, MigratedFrom: ws}
+		for _, dag := range plan.dags {
 			if dag.workspace != ws {
 				continue
 			}
@@ -576,19 +611,19 @@ func registerWorkspaces(
 		}
 		p, err := registry.RegisterMigrated(ctx, in)
 		if err != nil {
-			return nil, fmt.Errorf("register workspace %s as project %s: %w", ws, in.Name, err)
+			return fmt.Errorf("register workspace %s as project %s: %w", ws, in.Name, err)
 		}
 		paths, err := cfg.ProjectPaths(p.Name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, dir := range paths.RecordDirs {
 			if err := projectrecord.Write(dir, projectrecord.Record{ID: p.ID, Name: p.Name}); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return names, nil
+	return nil
 }
 
 // projectNames returns the name of each workspace's project: the one an

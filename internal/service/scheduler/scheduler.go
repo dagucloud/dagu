@@ -179,7 +179,7 @@ type Scheduler struct {
 	// retries of a unit that is still starting.
 	stopRetries <-chan struct{}
 	// dirless reports a unit built for a project found with no DAG
-	// directory, which therefore reads no DAG.
+	// directory, which reads only the files that run in place as its.
 	dirless bool
 	// standby is set while the scheduler waits for the scheduler lock that
 	// another scheduler holds.

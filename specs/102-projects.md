@@ -1341,6 +1341,10 @@ Rules:
   stays in the default project when they name none, as v2 showed the run
   to that workspace's users. The rest of the name's state stays in the
   default project, and the report lists the name.
+- The runs of a name that a DAG file that fails to load has, or a file
+  recorded for an unsettled `workspace` label, move by their labels in the
+  same way, since such a file's label may not be the one its runs had.
+  The rest of the name's state goes as for any other name.
 - v2 keeps a DAG's suspend flag, DAG settings, notification routes,
   incident policies, scheduler record, and webhook by its file's name, so
   they move with the file to its project.
@@ -1390,6 +1394,9 @@ Rules:
 - While both files exist, the file in `<projects_dir>/X/` wins and the
   record ends. This also holds when the file in `<projects_dir>/X/` exists
   before migration runs.
+- A DAG of the same name is a DAG file that discovery finds anywhere in
+  `X`'s DAG directory with the recorded file's name, or a DAG with the
+  recorded DAG's name.
 - A record stays while its file is absent, as during a `git pull` or an
   editor's save that replaces the file. While the file is absent, the DAG
   is not listed or scheduled. When the file returns to the recorded path,
@@ -1653,8 +1660,19 @@ needs attention:
 #### Preview
 
 - `dagu migrate workspaces` prints what the first start would do and
-  changes nothing on disk. It can run against a live v2 install, or a copy
-  of one.
+  changes nothing on disk: it takes no lock and creates no file or
+  directory. It can run against a live v2 install, or a copy of one.
+- It decides the names, the files that run in place, and the records of
+  unsettled labels with the same planning as the first start, so it shows
+  what the first start makes of the install as it is when it runs.
+- It exits `0` whether or not items need attention, and non-zero only when
+  it cannot read the install.
+- Once migration has finished, it says so and changes nothing. While a
+  migration that has moved state has not finished, it refuses, since the
+  next start finishes that migration.
+- While projects are off, the command does not exist.
+- Like every local command, it refuses a context other than the local one,
+  whether `--context` or the current context selects it.
 - It shows the names and display names of the projects, the moves, each
   path that moves, and every item the report would list as needing
   attention. In place of cancelled runs, it lists the runs that are live

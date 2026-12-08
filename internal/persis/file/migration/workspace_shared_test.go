@@ -133,6 +133,39 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 	}
 }
 
+// A file that does not build, or whose label placed it in no workspace,
+// may not be the file its name's runs ran from, so it claims none of them:
+// each run moves to the project of the workspace its labels name, or stays
+// in the default project. The rest of the name's state goes with the name's
+// only file.
+func TestRunSplitsRunsOfUnsureFiles(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/report.yaml", "labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/audit.yaml", "labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	billingRun := in.writeRun(t, runs, "report", "run_b", []string{"workspace=billing"}, 1)
+	conRun := in.writeRun(t, runs, "report", "run_c", []string{"workspace=con"}, 1)
+	defaultRun := in.writeRun(t, runs, "report", "run_d", nil, 1)
+	auditRun := in.writeRun(t, runs, "audit", "run_a", []string{"workspace=billing"}, 1)
+	slots := filepath.Join("slot-index", hex.EncodeToString([]byte("report")), "2026-01-02.jsonl")
+	writeFile(t, filepath.Join(in.root, "data", slots))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+	runDir := func(project, name, run string) string {
+		return filepath.Join(state, project, "runs", name, "dag-runs", "2026", "01", "02", run)
+	}
+	assert.DirExists(t, runDir("billing", "report", billingRun))
+	assert.DirExists(t, runDir("con-2", "report", conRun))
+	assert.DirExists(t, runDir("default", "report", defaultRun))
+	assert.NoDirExists(t, runDir("billing", "report", defaultRun))
+	assert.DirExists(t, runDir("billing", "audit", auditRun))
+	assert.FileExists(t, filepath.Join(state, "billing", "state", slots))
+	assert.Empty(t, readAttention(t, in))
+}
+
 // Files of one name in two projects, which recursive discovery finds, keep
 // the state v2 keeps by that name in the default project, where v2's
 // webhook URL of the name keeps reaching a DAG. The suspend flag is copied,
