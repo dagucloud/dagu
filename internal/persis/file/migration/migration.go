@@ -156,7 +156,7 @@ type Migrator struct {
 	// report builds the report of the migration from the install as it is;
 	// runs lists the runs that the migration cancelled.
 	report func(ctx context.Context, runs AttentionGroup) (*Report, error)
-	// cancelled names the runs whose stop the migration requested. Only the
+	// cancelled names the runs that the migration cancelled. Only the
 	// process that holds the lock sets it.
 	cancelled []string
 
@@ -167,8 +167,9 @@ type Migrator struct {
 // Runs is how a Migrator makes sure that no run's process is live before it
 // moves state.
 type Runs struct {
-	// live returns the runs whose process is live.
-	live  func(context.Context) ([]string, error)
+	// check returns the runs whose process is live, and the runs cancelled
+	// so far.
+	check func(context.Context) (live, cancelled []string, err error)
 	phase Phase
 	// waiting is logged whenever the runs waited for change.
 	waiting string
@@ -176,10 +177,11 @@ type Runs struct {
 
 // StopRuns cancels each run whose process is live and waits for those
 // processes to exit. stop cancels each such run, once per run, as dagu stop
-// does, and returns the runs whose process has not exited yet.
-func StopRuns(stop func(context.Context) ([]string, error)) Runs {
+// does, and returns the runs whose process has not exited yet and every run
+// it has cancelled so far, those on workers included.
+func StopRuns(stop func(context.Context) (live, cancelled []string, err error)) Runs {
 	return Runs{
-		live:    stop,
+		check:   stop,
 		phase:   phaseStoppingRuns,
 		waiting: "Waiting for cancelled runs to exit before migrating state to projects",
 	}
@@ -189,7 +191,10 @@ func StopRuns(stop func(context.Context) ([]string, error)) Runs {
 // whose process is live, returns none.
 func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
 	return Runs{
-		live:    live,
+		check: func(ctx context.Context) ([]string, []string, error) {
+			runs, err := live(ctx)
+			return runs, nil, err
+		},
 		phase:   phaseWaitingForRuns,
 		waiting: "Waiting for runs to finish before migrating state to projects",
 	}
@@ -566,17 +571,11 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		if err := held(); err != nil {
 			return err
 		}
-		live, err := m.runs.live(ctx)
+		live, cancelled, err := m.runs.check(ctx)
 		if err != nil {
 			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
-		if m.runs.phase == phaseStoppingRuns {
-			for _, run := range live {
-				if !slices.Contains(m.cancelled, run) {
-					m.cancelled = append(m.cancelled, run)
-				}
-			}
-		}
+		m.cancelled = cancelled
 		if len(live) == 0 {
 			return ctx.Err()
 		}

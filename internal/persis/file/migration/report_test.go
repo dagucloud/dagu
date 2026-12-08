@@ -111,13 +111,7 @@ func TestPreviewMatchesFirstStart(t *testing.T) {
 	require.NoError(t, err)
 
 	// The first start cancels the run the preview lists as live.
-	stops := 0
-	runs := StopRuns(func(context.Context) ([]string, error) {
-		if stops++; stops == 1 {
-			return live, nil
-		}
-		return nil, nil
-	})
+	runs := StopRuns(func(context.Context) ([]string, []string, error) { return nil, live, nil })
 	require.NoError(t, New(in.cfg, &fakeServices{}, runs).Run(ctx))
 
 	// The report the first start recorded is the preview's, with the runs
