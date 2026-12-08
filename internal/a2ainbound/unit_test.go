@@ -154,3 +154,17 @@ func TestBuildTaskContextID(t *testing.T) {
 	run.Status.A2AContextID = "ctx-1"
 	assert.Equal(t, "ctx-1", BuildTask(run).ContextID)
 }
+
+// A result that secret masking changed is never shown in the artifact.
+func TestBuildTaskOmitsMaskedOutputs(t *testing.T) {
+	for _, masked := range []*ir.MaskedOutputs{{Published: []string{"summary"}}, {AllPublished: true}} {
+		run := outputRun(ir.Succeeded, `"hunter2"`, 0)
+		run.Status.Nodes[0].MaskedOutputs = masked
+		task := BuildTask(run)
+		assert.Equal(t, a2a.TaskStateCompleted, task.Status.State)
+		raw, err := json.Marshal(task)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "hunter2")
+		assert.Empty(t, task.Artifacts)
+	}
+}

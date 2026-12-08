@@ -251,13 +251,23 @@ func withoutDeferred(params, deferred []string) []string {
 	})
 }
 
+func (b a2aBackend) storedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	attempt, err := b.api.dagRunRepository.FindAttempt(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return attempt.ReadStatus(ctx)
+}
+
 // admittedStatus reads the status of a run another request is still admitting:
 // its attempt exists a moment before its queued status does.
 func (b a2aBackend) admittedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.DAGRunStatus, error) {
 	timeout := time.NewTimer(a2aAdmissionWait)
 	defer timeout.Stop()
 	for {
-		status, err := b.api.dagRunMgr.GetSavedStatus(ctx, ref)
+		// The stored status is read as it is: nothing is repaired before the
+		// caller is known to own the run.
+		status, err := b.storedStatus(ctx, ref)
 		if !errors.Is(err, dagrun.ErrNoStatusData) {
 			return status, err
 		}
@@ -342,6 +352,12 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 	}
 	err = stop(run.Status.Status)
 	if err == nil {
+		// A run that ended on its own while the stop was on its way is not a
+		// canceled one.
+		if after, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil &&
+			after.Status.Status.IsTerminal() && after.Status.Status != ir.Aborted {
+			return a2ainbound.ErrNotCancelable
+		}
 		return nil
 	}
 	// The run can have ended, started, or resumed while the cancel was on its
