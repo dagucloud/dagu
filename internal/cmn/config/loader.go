@@ -3175,13 +3175,26 @@ func samePath(a, b string) bool {
 }
 
 // resolveExisting cleans p and resolves the links of its longest existing
-// prefix.
+// prefix. A link to a missing target is followed too, so a link and the
+// directory it will create compare as one.
 func resolveExisting(p string) string {
+	return resolveExistingDepth(p, 0)
+}
+
+func resolveExistingDepth(p string, depth int) string {
 	p = filepath.Clean(p)
 	rest := ""
 	for current := p; ; {
 		if resolved, err := filepath.EvalSymlinks(current); err == nil {
 			return filepath.Join(resolved, rest)
+		}
+		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 && depth < 16 {
+			if target, err := os.Readlink(current); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(current), target)
+				}
+				return filepath.Join(resolveExistingDepth(target, depth+1), rest)
+			}
 		}
 		parent := filepath.Dir(current)
 		if parent == current {

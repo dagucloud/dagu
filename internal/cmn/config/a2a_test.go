@@ -113,3 +113,16 @@ func TestLoad_A2ADirEqualToAltDAGsDir(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.alt_dags_dir")
 }
+
+func TestLoad_A2ADirDanglingLinkToDAGsDir(t *testing.T) {
+	root := t.TempDir()
+	dags := filepath.Join(root, "dags")
+	alias := filepath.Join(root, "agents")
+	if err := os.Symlink(dags, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// dags does not exist yet, so the link dangles.
+	err := loadWithErrorFromYAML(t, "paths:\n  dags_dir: "+dags+"\n  a2a_dir: "+alias+"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.dags_dir")
+}
