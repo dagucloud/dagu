@@ -77,6 +77,16 @@ func TestResponsesBackground(t *testing.T) {
 	}
 	assert.Zero(t, calls.Load(), "no refused request reaches the provider")
 
+	// A refusal never echoes a key that the client chose, which can be of
+	// any size and hold any text.
+	long := strings.Repeat("k", 4096)
+	for _, body := range []string{`{"` + long + `":1,"` + long + `":2}`, `{"BACKGROUND` + long + `":1,"bAckground":true}`} {
+		failure := failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{}))
+		require.NotNil(t, failure)
+		assert.NotContains(t, failure.Error(), "kkkk")
+		assert.NotContains(t, failure.Error(), "bAckground")
+	}
+
 	for _, body := range []string{`{"model":"gpt-5"}`, `{"model":"gpt-5","background":false}`, `{"model":"gpt-5","background":null}`} {
 		require.Nil(t, failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{})), body)
 	}
