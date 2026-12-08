@@ -55,9 +55,10 @@ func (d hereDoc) ends(line string) bool {
 }
 
 type shellQuoteInfo struct {
-	context shellContext
-	ansic   bool
-	hereDoc hereDoc // the enclosing here-document when context is shellHereDoc
+	context    shellContext
+	ansic      bool
+	arithmetic bool    // inside $(( )) or (( )), which expands its text again
+	hereDoc    hereDoc // the enclosing here-document when context is shellHereDoc
 }
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
@@ -201,6 +202,7 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 }
 
 func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
+	arithmetic := false
 	for _, frame := range slices.Backward(stack) {
 		switch frame {
 		case frameSingle:
@@ -208,14 +210,16 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 		case frameANSIC:
 			return shellQuoteInfo{context: shellSingleQuoted, ansic: true}
 		case frameDouble:
-			return shellQuoteInfo{context: shellDoubleQuoted}
-		case frameBrace, frameBraceInDouble, frameArithmetic, frameArithParen:
+			return shellQuoteInfo{context: shellDoubleQuoted, arithmetic: arithmetic}
+		case frameArithmetic, frameArithParen:
+			arithmetic = true
+		case frameBrace, frameBraceInDouble:
 			continue
 		case frameUnquoted, frameSubstitution, frameSubshell, frameBackquote:
-			return shellQuoteInfo{context: shellUnquoted}
+			return shellQuoteInfo{context: shellUnquoted, arithmetic: arithmetic}
 		}
 	}
-	return shellQuoteInfo{context: shellUnquoted}
+	return shellQuoteInfo{context: shellUnquoted, arithmetic: arithmetic}
 }
 
 func next(input string, i int) byte {

@@ -176,7 +176,11 @@ var errValueEndsHereDoc = errors.New("an inserted value would end a here-documen
 // cmd.exe has no quoting that keeps every value literal.
 var errValueNotCmdWord = errors.New(`cmd.exe takes an inserted value only as one word of ASCII letters, digits, and - _ . / \ : characters`)
 
-// decimalNumberPattern matches a value PowerShell reads as a number literal.
+// errValueNotArithmeticNumber reports a value inside shell arithmetic. The
+// shell expands arithmetic text again, so $(...) runs there even when quoted.
+var errValueNotArithmeticNumber = errors.New("shell arithmetic takes an inserted value only as a plain decimal number")
+
+// decimalNumberPattern matches a plain decimal number.
 var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) (string, error) {
@@ -234,6 +238,9 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			continue
 		}
 		info := shellQuoteInfoAt(cmdStr, idx)
+		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
+			return "", errValueNotArithmeticNumber
+		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
 		if info.context == shellHereDoc {

@@ -72,6 +72,9 @@ Rules:
   number literal.
 - A command substitution fails when an inserted value would end the
   here-document that contains it.
+- POSIX shells expand arithmetic text again. A command substitution fails
+  when an inserted value inside `$(( ))` or `(( ))` is not a plain decimal
+  number.
 - cmd.exe has no quoting that keeps every value literal. With cmd.exe, a
   command substitution fails unless each inserted value is one word of ASCII
   letters, digits, and `-`, `_`, `.`, `/`, `\`, `:`.
