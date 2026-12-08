@@ -269,14 +269,25 @@ var (
 		"\r", `\r`,
 		"\t", `\t`,
 	)
+	// PowerShell reads the typographic quotes as quotes too.
 	powerShellDoubleQuotedReplacer = strings.NewReplacer(
 		"`", "``",
 		`"`, `""`,
+		"\u201C", "`\u201C",
+		"\u201D", "`\u201D",
+		"\u201E", "`\u201E",
 		`$`, "`$",
 		"\n", "`n",
 		"\r", "`r",
 		"\t", "`t",
 		"\x00", "`0",
+	)
+	powerShellSingleQuotedReplacer = strings.NewReplacer(
+		"'", "''",
+		"\u2018", "\u2018\u2018",
+		"\u2019", "\u2019\u2019",
+		"\u201A", "\u201A\u201A",
+		"\u201B", "\u201B\u201B",
 	)
 )
 
@@ -289,11 +300,11 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 	if cmdutil.IsPowerShell(shellName) {
 		switch info.context {
 		case shellSingleQuoted:
-			return strings.ReplaceAll(slotText, "'", "''")
+			return powerShellSingleQuotedReplacer.Replace(slotText)
 		case shellDoubleQuoted:
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
 		default:
-			return "'" + strings.ReplaceAll(entry.raw, "'", "''") + "'"
+			return "'" + powerShellSingleQuotedReplacer.Replace(entry.raw) + "'"
 		}
 	}
 

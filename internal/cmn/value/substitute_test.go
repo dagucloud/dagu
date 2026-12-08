@@ -320,3 +320,47 @@ func TestShellCommandFromContext(t *testing.T) {
 		assert.Equal(t, "/usr/bin/bash", shellCommandFromContext(ctx))
 	})
 }
+
+// PowerShell also reads the typographic quotes ‘ ’ ‚ ‛ and “ ” „ as quotes,
+// so an inserted value must escape them to stay inside its string.
+func TestPowerShellLiteralQuotes(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		name    string
+		value   string
+		command string
+		want    string
+	}{
+		{
+			name:    "single-quoted",
+			value:   "a’; calc; ‘b",
+			command: "Write-Output 'x" + placeholder + "'",
+			want:    "Write-Output 'xa’’; calc; ‘‘b'",
+		},
+		{
+			name:    "unquoted",
+			value:   "a‚; calc; ‛b",
+			command: "Write-Output " + placeholder,
+			want:    "Write-Output 'a‚‚; calc; ‛‛b'",
+		},
+		{
+			name:    "double-quoted",
+			value:   "a”; calc; “b„",
+			command: `Write-Output "x` + placeholder + `"`,
+			want:    "Write-Output \"xa`”; calc; `“b`„\"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
+				{placeholder: placeholder, raw: tt.value, rendered: tt.value},
+			})
+			got, err := restoreProtectedCommandArguments(tt.command, "pwsh", protected)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
