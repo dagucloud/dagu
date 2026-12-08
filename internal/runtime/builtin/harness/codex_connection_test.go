@@ -54,12 +54,12 @@ func TestCodexConnection(t *testing.T) {
 	args := run.file(t, "args")
 	match := codexBaseURL.FindStringSubmatch(args)
 	require.NotNil(t, match, args)
-	baseURL, secret := match[1], env["DAGU_RELAY_API_KEY"]
+	baseURL, secret := match[1], env["MODEL_RELAY_API_KEY"]
 	assert.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), baseURL)
 	assert.Equal(t, "exec\nReview.\n"+
 		"--config\nmodel_reasoning_effort=\"high\"\n"+
 		"--config\nmodel_provider=\"dagu\"\n"+
-		"--config\nmodel_providers.dagu={name=\"dagu\",base_url=\""+baseURL+"\",env_key=\"DAGU_RELAY_API_KEY\",wire_api=\"responses\"}\n"+
+		"--config\nmodel_providers.dagu={name=\"dagu\",base_url=\""+baseURL+"\",env_key=\"MODEL_RELAY_API_KEY\",wire_api=\"responses\"}\n"+
 		"--model\nclaude-sonnet-4-6\n--skip-git-repo-check\n", args)
 	assert.Len(t, secret, 43, "32 random bytes")
 	assert.NotContains(t, args, secret)
@@ -98,7 +98,7 @@ func TestCodexConnectionFailure(t *testing.T) {
 
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"gpt-5","background":true}`))
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+env["DAGU_RELAY_API_KEY"])
+	req.Header.Set("Authorization", "Bearer "+env["MODEL_RELAY_API_KEY"])
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
@@ -121,7 +121,7 @@ func TestCodexEnvironment(t *testing.T) {
 		"CODEX_API_KEY=key",
 		"CODEX_HOME=/home/user/.codex",
 		"openai_api_key=key",
-		"Dagu_Relay_Api_Key=stale",
+		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
 	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
@@ -130,6 +130,6 @@ func TestCodexEnvironment(t *testing.T) {
 		"NO_PROXY=127.0.0.1,localhost",
 		"no_proxy=127.0.0.1,localhost",
 		"CODEX_HOME=/tmp/home",
-		"DAGU_RELAY_API_KEY=the-secret",
+		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
 }

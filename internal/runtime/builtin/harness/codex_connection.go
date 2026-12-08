@@ -22,8 +22,9 @@ const (
 	// login, and its state.
 	codexHomeEnv = "CODEX_HOME"
 	// codexRelayKeyEnv holds the relay secret. The env_key of the provider
-	// dagu names it, so the secret never appears in the CLI's arguments.
-	codexRelayKeyEnv = "DAGU_RELAY_API_KEY"
+	// dagu names it, so the secret never appears in the CLI's arguments. An
+	// untrusted step gets no variable that starts with DAGU_.
+	codexRelayKeyEnv = "MODEL_RELAY_API_KEY"
 	// codexConfigFlag takes a config value of Codex as key=value, where the
 	// value is TOML. It is an option_conflict for a step on a connection,
 	// so only the adapter sets it.

@@ -177,7 +177,7 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 			"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_OAUTH_TOKEN=oauth", "CLAUDE_CONFIG_DIR=/home/user/.claude",
 			"NO_PROXY=example.org", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=",
 			"OPENAI_API_KEY="+environmentKey, "OPENAI_BASE_URL=https://proxy.example", "CODEX_API_KEY="+environmentKey,
-			"Openai_Org_Id=org", "CODEX_HOME=/home/user/.codex", "DAGU_RELAY_API_KEY=stale",
+			"Openai_Org_Id=org", "CODEX_HOME=/home/user/.codex", "MODEL_RELAY_API_KEY=stale",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
