@@ -60,6 +60,16 @@ type scannedDAG struct {
 	// label is the workspace label of the file's first document as written,
 	// such as "workspace=ops", or "" when it has none.
 	label string
+	// broken reports a file that does not build, placed by what its first
+	// document says read as YAML alone.
+	broken bool
+}
+
+// unsure reports whether the file may not be the one its name's runs ran
+// from: it does not build, or its label placed it in no workspace, so it
+// does not load until that label is settled.
+func (dag scannedDAG) unsure() bool {
+	return dag.broken || (dag.label != "" && dag.workspace == "")
 }
 
 // workspaceLabel is the key of the label that placed a DAG in a v2
@@ -387,8 +397,8 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
 			// from: a workspace's file runs in place as its project's,
-			// and any other label is recorded. Labelled or not, it owns
-			// its name's runs as any other DAG does.
+			// and any other label is recorded. Its name's runs go by
+			// their own labels; see planWorkspaceMoves.
 			raw := readRawDAG(file.ResolvedPath)
 			// A name the loader rejects, as one with a path separator,
 			// keys no state; the file's name does, as when it has none.
@@ -398,7 +408,7 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			}
 			scanned := scannedDAG{
 				name: cmp.Or(name, fileName), fileName: fileName, path: path,
-				queue: raw.queue, label: raw.label,
+				queue: raw.queue, label: raw.label, broken: true,
 			}
 			// As the loader does, a valid label value names the workspace
 			// of exactly that value.
