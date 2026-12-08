@@ -61,8 +61,12 @@ const (
 // local DAG child, use the model connection anthropic-main, whose provider
 // is fake; its step plain uses no connection, its step other uses the model
 // connection elsewhere of workspace eng, and its step oauth uses work, an
-// OAuth2 connection. The attempt was dispatched with the claim token claim-1
-// and accepted with the worker certificate cert-a.
+// OAuth2 connection. Its harness.run steps use anthropic-main and
+// openai-team, which serves openai-chat and openai-responses at the same
+// provider: review with claude, and pi in its fallback; draft with opencode;
+// and reference, whose provider is a reference, takes openai-team from the
+// DAG's llm. The attempt was dispatched with the claim token claim-1 and
+// accepted with the worker certificate cert-a.
 type relayRun struct {
 	handler  *coordinator.Handler
 	relays   coordinator.ModelRelayClient
@@ -166,10 +170,18 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
 	conns, err := stores.ConnectionStore()
 	require.NoError(t, err)
-	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+	anthropic := map[connection.Protocol]connection.ModelEndpoint{
 		connection.ProtocolAnthropicMessages: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
 	}
-	for _, key := range []connection.Key{{Workspace: "ops", Name: "anthropic-main"}, {Workspace: "eng", Name: "elsewhere"}} {
+	openAI := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIChat:      {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
+		connection.ProtocolOpenAIResponses: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
+	}
+	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
+		{Workspace: "ops", Name: "anthropic-main"}: anthropic,
+		{Workspace: "eng", Name: "elsewhere"}:      anthropic,
+		{Workspace: "ops", Name: "openai-team"}:    openAI,
+	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
 			Workspace: key.Workspace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
@@ -199,11 +211,23 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	chat := func(name, conn string) ir.Step {
 		return ir.Step{Name: name, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}, LLM: &ir.LLMConfig{Connection: conn, Model: "claude-sonnet-4-6"}}
 	}
+	harness := func(name string, untrusted bool, config map[string]any) ir.Step {
+		return ir.Step{Name: name, Untrusted: untrusted, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
+	}
 	ops := ir.NewLabels([]string{"workspace=ops"})
 	dag := &ir.DAG{
 		Name:   "chat-dag",
 		Labels: ops,
-		Steps:  []ir.Step{chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work")},
+		LLM:    &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
+		Steps: []ir.Step{
+			chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work"),
+			harness("review", false, map[string]any{
+				"provider": "claude", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
+				"fallback": []any{map[string]any{"provider": "pi", "connection": "openai-team", "model": "gpt-5"}},
+			}),
+			harness("draft", false, map[string]any{"provider": "opencode", "connection": "openai-team", "model": "gpt-5"}),
+			harness("reference", true, map[string]any{"provider": "${CLI}"}),
+		},
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
 		},
@@ -331,14 +355,16 @@ type relayCall struct {
 	step        string
 	connection  string
 	protocol    connection.Protocol
-	header      http.Header
-	body        string
+	// path is the path of the request, an operation of protocol.
+	path   string
+	header http.Header
+	body   string
 }
 
 func (r *relayRun) call() relayCall {
 	return relayCall{
 		run: r.run, claimToken: "claim-1", dag: "chat-dag", step: "ask", connection: "anthropic-main",
-		protocol: connection.ProtocolAnthropicMessages, header: http.Header{"X-Api-Key": {"placeholder"}},
+		protocol: connection.ProtocolAnthropicMessages, path: "/v1/messages", header: http.Header{"X-Api-Key": {"placeholder"}},
 		body: `{"model":"claude-sonnet-4-6","messages":[]}`,
 	}
 }
@@ -409,7 +435,7 @@ func (r *relayRun) worker(c relayCall) relayClient {
 // the caller closes.
 func (c relayClient) post(t *testing.T, ctx context.Context, call relayCall) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://model-gateway.invalid/v1/messages", strings.NewReader(call.body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://model-gateway.invalid"+call.path, strings.NewReader(call.body))
 	require.NoError(t, err)
 	req.Header = call.header.Clone()
 	req.Header.Set("Content-Type", "application/json")
@@ -588,6 +614,68 @@ func TestModelRelayIdentity(t *testing.T) {
 			require.ErrorIs(t, failure, &aigateway.Failure{Reason: tt.reason})
 			assert.Contains(t, failure.Error(), tt.message)
 			assert.Contains(t, client.stepLog.String(), "model request POST /v1/messages: "+string(tt.reason))
+			assert.Empty(t, run.provider.requests())
+		})
+	}
+}
+
+// A harness.run step passes the checks 5 and 7 with the connection of each
+// of its attempts, own or of a fallback entry, in the protocol that the CLI
+// of that attempt chooses, and an attempt whose provider is a reference
+// with the connection it takes from llm in any protocol that the
+// connection serves (Spec 094 "Identity Checks", "Open Items").
+func TestModelRelayHarness(t *testing.T) {
+	t.Parallel()
+	anthropic, openAIChat := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat
+	tests := map[string]struct {
+		step, connection string
+		protocol         connection.Protocol
+		reason           aigateway.Reason // empty passes
+		message          string
+	}{
+		"claude": {step: "review", connection: "anthropic-main", protocol: anthropic},
+		"claude in a protocol it does not use": {
+			step: "review", connection: "anthropic-main", protocol: openAIChat,
+			reason: aigateway.ReasonProtocolMismatch, message: `the step "review" does not use connection "anthropic-main" in openai-chat`,
+		},
+		// pi chooses openai-responses on openai-team, where chat.completion
+		// would choose openai-chat.
+		"fallback in the protocol of another consumer": {
+			step: "review", connection: "openai-team", protocol: openAIChat,
+			reason: aigateway.ReasonProtocolMismatch, message: `the step "review" does not use connection "openai-team" in openai-chat`,
+		},
+		"opencode":  {step: "draft", connection: "openai-team", protocol: openAIChat},
+		"reference": {step: "reference", connection: "openai-team", protocol: openAIChat},
+		"reference in a protocol the connection does not serve": {
+			step: "reference", connection: "openai-team", protocol: anthropic,
+			reason: aigateway.ReasonProtocolMismatch, message: `the step "reference" does not use connection "openai-team" in anthropic-messages`,
+		},
+		"reference with a connection it does not take": {
+			step: "reference", connection: "anthropic-main", protocol: anthropic,
+			reason: aigateway.ReasonConnectionForbidden, message: `the step "reference" does not name the connection "anthropic-main"`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newRelayRun(t, relayOptions{})
+			call := run.call()
+			call.step, call.connection, call.protocol = tt.step, tt.connection, tt.protocol
+			if tt.protocol == openAIChat {
+				call.path = "/chat/completions"
+			}
+			client := run.worker(call)
+			resp := client.post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
+			if tt.reason == "" {
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, []string{"POST " + call.path + " " + relayKey}, run.provider.requests())
+				return
+			}
+			assert.Equal(t, tt.reason.Status(), resp.StatusCode)
+			failure := client.transport.Failure()
+			require.ErrorIs(t, failure, &aigateway.Failure{Reason: tt.reason})
+			assert.Contains(t, failure.Error(), tt.message)
 			assert.Empty(t, run.provider.requests())
 		})
 	}

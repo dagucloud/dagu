@@ -147,11 +147,6 @@ type relayGateway struct {
 	dagName string
 }
 
-var _ runtime.RemoteModelGateway = relayGateway{}
-
-// Remote marks the gateway as the coordinator's.
-func (relayGateway) Remote() {}
-
 func (g relayGateway) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) runtime.ModelTransport {
 	return aigateway.NewTransport(g.relay, aigateway.Subject{
 		DAGName: g.dagName, StepName: step, WorkerID: g.run.WorkerID, AttemptKey: g.run.AttemptKey,

@@ -294,8 +294,8 @@ steps:
   - action: chat.completion
     with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
 `, want: []string{spec.ConnectionConsumerModel}},
-		// No worker runs the claude adapter yet, so a DAG with a fallback to
-		// claude on a model connection needs a consumer that no worker reports.
+		// A DAG with a fallback to claude on a model connection goes only to
+		// a worker that runs the claude adapter.
 		{name: "ClaudeFallback", yaml: `
 steps:
   - action: harness.run
@@ -379,12 +379,15 @@ steps:
 }
 
 // A step name names the connection when each step of that name, in the
-// steps, the foreach bodies, and the handlers, uses it (Spec 094 "Identity
-// Checks").
+// steps, the foreach bodies, and the handlers, uses it, and the consumers
+// are those of the steps' uses: chat.completion, or the CLI of each
+// harness.run attempt, own, of a fallback entry, or taken from llm, with ""
+// for a provider that is a reference (Spec 094 "Identity Checks").
 func TestModelConnectionStep(t *testing.T) {
 	t.Parallel()
 
 	dag, err := spec.LoadYAML(context.Background(), []byte(`
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
 steps:
   - id: ask
     action: chat.completion
@@ -400,6 +403,25 @@ steps:
             model:
               - {provider: openai, name: gpt-4o}
               - {connection: anthropic-main, name: claude-sonnet-4-6}
+  - id: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5}]
+  - id: inherited
+    action: harness.run
+    untrusted: true
+    with: {provider: claude, prompt: Review.}
+  - id: reference
+    action: harness.run
+    untrusted: true
+    with: {provider: "${CLI}", prompt: Review.}
+  - id: signed_in
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
 handler_on:
   exit:
     action: chat.completion
@@ -407,18 +429,25 @@ handler_on:
 `))
 	require.NoError(t, err)
 	for _, tt := range []struct {
-		step, conn  string
-		found, uses bool
+		step, conn string
+		found      bool
+		consumers  []string
 	}{
-		{step: "ask", conn: "anthropic-main", found: true, uses: true},
-		{step: "inner", conn: "anthropic-main", found: true, uses: true},
+		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
+		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
 		{step: "ask", conn: "openai-team", found: true},
 		{step: "onExit", conn: "anthropic-main", found: true},
 		{step: "missing", conn: "anthropic-main"},
+		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
+		{step: "inherited", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "reference", conn: "anthropic-main", found: true, consumers: []string{""}},
+		// A trusted step uses the CLI's own sign-in, not llm.connection.
+		{step: "signed_in", conn: "anthropic-main", found: true},
 	} {
-		found, uses := spec.ModelConnectionStep(dag, tt.step, tt.conn)
+		found, consumers := spec.ModelConnectionStep(dag, tt.step, tt.conn)
 		assert.Equal(t, tt.found, found, tt.step)
-		assert.Equal(t, tt.uses, uses, tt.step)
+		assert.Equal(t, tt.consumers, consumers, tt.step+" "+tt.conn)
 	}
 }
 
@@ -743,6 +772,8 @@ steps:
 	assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
 	assert.Equal(t, []ir.HarnessModelConnection{{Name: "openai-team", Model: "gpt-5", Inherited: true}},
 		ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+	assert.True(t, spec.ReferenceModelConnection(dag, "openai-team"))
+	assert.False(t, spec.ReferenceModelConnection(dag, "anthropic-main"))
 }
 
 // A trusted step uses the CLI's own sign-in without its own connection, a

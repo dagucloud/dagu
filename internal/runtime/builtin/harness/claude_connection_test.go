@@ -324,21 +324,6 @@ func TestClaudeConnectionModelID(t *testing.T) {
 	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
 }
 
-// remoteGateway is the gateway of a run on a worker.
-type remoteGateway struct{ localGateway }
-
-func (remoteGateway) Remote() {}
-
-// A step on a worker, where a provider reference resolved to claude, fails
-// at set-up, whatever the worker's ID: no worker runs the adapter yet (Spec
-// 094 "Version Check").
-func TestClaudeConnectionOnWorker(t *testing.T) {
-	t.Parallel()
-	_, err := setUpClaude(t, map[string]any{"provider": "claude", "connection": "anthropic-main"}, nil,
-		runtime.WithWorkerID("local"), runtime.WithModelGateway(remoteGateway{}))
-	require.ErrorContains(t, err, `step "review": connection "anthropic-main": claude: this version of Dagu runs the adapter of the CLI only in a local run`)
-}
-
 // The environment of the deployment can carry a model route of the egress proxy
 // and a credential. The step replaces them (Spec 094, "Client settings").
 func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
