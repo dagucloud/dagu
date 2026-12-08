@@ -13,9 +13,11 @@
 //! ```
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 
 use percent_encoding::percent_decode_str;
@@ -47,6 +49,9 @@ const FILE_NAME_HEADER: &str = "dagu-file-name";
 const FILENAME_PARAMETER: &str = "filename=";
 /// The suffix of the file that holds a download until it is whole.
 const PARTIAL_SUFFIX: &str = ".part";
+
+/// Numbers the partial files of the process, so that no two saves share one.
+static PARTIALS: AtomicU32 = AtomicU32::new(0);
 
 /// What became of a download.
 #[derive(Debug, PartialEq, Serialize)]
@@ -158,14 +163,17 @@ fn save(
 /// failed write leaves neither a partial file nor a lost one that path held.
 fn write_file(path: &Path, mut data: impl Read) -> io::Result<()> {
     let mut partial = path.as_os_str().to_owned();
-    partial.push(PARTIAL_SUFFIX);
+    let number = PARTIALS.fetch_add(1, Ordering::Relaxed);
+    partial.push(format!(".{}-{number}{PARTIAL_SUFFIX}", process::id()));
     let partial = PathBuf::from(partial);
-    let written = File::create(&partial)
-        .and_then(|mut file| {
-            io::copy(&mut data, &mut file)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&partial, path));
+    // Only a new file: a link planted at the name must not take the write.
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)?;
+    let copied = io::copy(&mut data, &mut file).and_then(|_| file.sync_all());
+    drop(file);
+    let written = copied.and_then(|()| fs::rename(&partial, path));
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
