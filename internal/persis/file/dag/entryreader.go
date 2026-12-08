@@ -32,6 +32,7 @@ import (
 // entryReaderImpl manages DAGs on local filesystem.
 type entryReaderImpl struct {
 	baseConfigPath         string
+	baseConfigFallback     []string // Checked on each refresh, not watched
 	workspaceBaseConfigDir string
 	calendarsDir           string
 	baseConfigState        string
@@ -88,6 +89,16 @@ func withResyncInterval(interval time.Duration) EntryReaderOption {
 func withSymlinkPollInterval(interval time.Duration) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.symlinkPollInterval = interval
+	}
+}
+
+// CheckBaseConfigFallback makes the reader load its DAGs again when one of
+// the base config files that apply while the base config file does not
+// exist changes. The reader does not watch them: it checks them on each
+// event and each full re-read.
+func CheckBaseConfigFallback(files ...string) EntryReaderOption {
+	return func(er *entryReaderImpl) {
+		er.baseConfigFallback = files
 	}
 }
 
@@ -965,7 +976,8 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 // describeInputState describes the base configs and calendar files the
 // loaded DAGs depend on.
 func (er *entryReaderImpl) describeInputState() string {
-	return describeDefinitionInputState(er.baseConfigPath, er.workspaceBaseConfigDir, er.calendarsDir)
+	return describeDefinitionInputState(er.baseConfigPath, er.workspaceBaseConfigDir, er.calendarsDir) +
+		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
 }
 
 // scheduleCalendarDigests identifies the calendars bound to a DAG's start

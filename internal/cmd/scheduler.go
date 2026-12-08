@@ -149,7 +149,8 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	baseConfig, workspaceDir := stores.BaseConfig()
 	server := ctx.serverStores
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers)
+		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers,
+		filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...))
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
 		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
@@ -289,13 +290,13 @@ func unitEventDedupeBytes(ctx *Context) int {
 // newEntryReader returns the reader of the DAG files in dagsDir that the
 // scheduler schedules. A non-nil watchers gives it a share of that file
 // watcher rather than one of its own.
-func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared) scheduler.EntryReader {
-	opts := []filedag.EntryReaderOption{
+func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
+	opts := append([]filedag.EntryReaderOption{
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
 		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
-	}
+	}, extra...)
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
 	}
