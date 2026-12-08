@@ -16244,7 +16244,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "A state directory is or holds a protected path, or another create or delete of a project is running; nothing was removed"
+          description: "A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed"
           content:
             application/json:
               schema:

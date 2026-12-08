@@ -32582,7 +32582,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A state directory is or holds a protected path, or another create or delete of a project is running; nothing was removed */
+            /** @description A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed */
             409: {
                 headers: {
                     [name: string]: unknown;
