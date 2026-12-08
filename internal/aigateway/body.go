@@ -20,6 +20,10 @@ const (
 	keyFallbacks = "fallbacks"
 )
 
+// keyBackground is the top-level key of a Responses body that asks for a
+// response that runs on after its stream ends.
+const keyBackground = "background"
+
 // modelKeys are the keys that the allowed_models rule reads.
 var modelKeys = []string{keyModel, keyModels, keyFallbacks}
 
@@ -48,6 +52,23 @@ func checkModels(conn string, allowed []string, body []byte) *Failure {
 	}
 	if !slices.Contains(allowed, model) {
 		return Fail(ReasonModelNotAllowed, "model %q is not in allowed_models of connection %q", model, conn)
+	}
+	return nil
+}
+
+// checkBackground applies the background rule of Spec 094, "Allowed
+// Requests", to a POST /responses body: a top-level background of true
+// gets request_not_allowed, since the provider would keep running and
+// billing the response after its stream ends. A body that the rule cannot
+// read is refused too.
+func checkBackground(body []byte) *Failure {
+	fields, err := topLevelFields(body, []string{keyBackground})
+	if err != nil {
+		return Fail(ReasonRequestNotAllowed, "%s", err)
+	}
+	var background bool
+	if raw, ok := fields[keyBackground]; ok && json.Unmarshal(raw, &background) == nil && background {
+		return Fail(ReasonRequestNotAllowed, "a background response runs on after its stream ends, which the gateway does not allow")
 	}
 	return nil
 }

@@ -44,6 +44,41 @@ func TestKeyless(t *testing.T) {
 	}
 }
 
+// A POST /responses body with a top-level background of true, or one that
+// the rule cannot read, is refused with request_not_allowed and never
+// reaches the provider, since a background response runs on, billed, after
+// its stream ends. Any other background value passes (Spec 094, "Allowed
+// Requests").
+func TestResponsesBackground(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { calls.Add(1) }))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL, connection.ProtocolOpenAIResponses, connection.AuthBearer)
+	g := newGateway(t, src, testLimits(), nil)
+
+	refused := map[string]string{
+		"background":      `{"model":"gpt-5","background":true}`,
+		"spaced":          `{"model":"gpt-5","background": true }`,
+		"repeated key":    `{"background":false,"background":true}`,
+		"letter case":     `{"Background":true}`,
+		"not an object":   `[{"background":true}]`,
+		"two JSON values": `{"model":"gpt-5"}{"background":true}`,
+		"not JSON":        `background=true`,
+	}
+	for name, body := range refused {
+		failure := failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{}))
+		require.NotNil(t, failure, name)
+		assert.Equal(t, aigateway.ReasonRequestNotAllowed, failure.Reason, name)
+	}
+	assert.Zero(t, calls.Load(), "no refused request reaches the provider")
+
+	for _, body := range []string{`{"model":"gpt-5"}`, `{"model":"gpt-5","background":false}`, `{"model":"gpt-5","background":null}`} {
+		require.Nil(t, failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{})), body)
+	}
+	assert.Equal(t, int32(3), calls.Load())
+}
+
 // writeSlowly writes text one byte per flush, so each copy of a secret spans
 // many chunks.
 func writeSlowly(w http.ResponseWriter, text string) {

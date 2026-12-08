@@ -16,6 +16,7 @@ const (
 	RouteMessages        = routeMessages
 	RouteCountTokens     = routeCountTokens
 	RouteChatCompletions = routeChatCompletions
+	RouteResponses       = routeResponses
 	RouteModels          = routeModels
 )
 
