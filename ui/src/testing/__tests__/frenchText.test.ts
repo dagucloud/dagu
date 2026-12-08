@@ -43,11 +43,13 @@ describe('findFrenchTextProblems', () => {
           'Définissez mode: fast: puis redémarrez.',
         'Clear peer.insecure: true. Note: restart.':
           'Retirez peer.insecure: true. Remarque : redémarrez.',
+        'Set worker.maxActiveRuns: 1.': 'Définissez worker.maxActiveRuns: 10.',
       })
     ).toEqual([
       't08: no no-break space before ":" in "Set mode: fast: then restart."',
       't08: no no-break space before ":" in "Set mode: fast: then restart."',
       't08: no no-break space before ":" in "Clear peer.insecure: true. Note: restart."',
+      't08: no no-break space before ":" in "Set worker.maxActiveRuns: 1."',
     ]);
   });
 

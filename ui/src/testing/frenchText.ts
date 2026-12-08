@@ -181,11 +181,10 @@ const CODE_SETTING = /\b[a-z][a-z0-9_]*(?:[.A-Z][a-z0-9_]*)+: \w+(?:\.\w+)*/g;
 // The French text without the code settings that the English text also
 // shows, whose colon stays as in the code.
 function withoutCodeSettings(value: string, english: string): string {
-  let rest = value;
-  for (const [setting] of english.matchAll(CODE_SETTING)) {
-    rest = rest.split(setting).join(' ');
-  }
-  return rest;
+  const settings = new Set(english.match(CODE_SETTING));
+  return value.replace(CODE_SETTING, (setting) =>
+    settings.has(setting) ? ' ' : setting
+  );
 }
 
 function findPunctuationProblems(
