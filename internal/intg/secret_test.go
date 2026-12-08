@@ -574,8 +574,9 @@ steps:
 	})
 }
 
-// The run log holds the errors of failed step attempts and of the run, and
-// masks the secrets of the run as its stored status does.
+// The run log holds startup warnings, such as a tracer endpoint that a
+// secret expands into, the errors of failed step attempts, and the error of
+// the run. It masks the secrets of the run as its stored status does.
 func TestSecretMaskedInRunLog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell commands")
@@ -591,6 +592,9 @@ secrets:
   - name: DB_TOKEN
     provider: file
     key: `+secretFile+`
+otel:
+  enabled: true
+  endpoint: ftp://u:${DB_TOKEN}@host/v1/traces
 steps:
   - name: connect
     retry_policy:
@@ -608,6 +612,7 @@ steps:
 
 	// The harness sends the run log to LoggingOutput.
 	runLog := th.LoggingOutput.String()
+	require.Contains(t, runLog, "Failed to initialize OpenTelemetry tracer")
 	require.Contains(t, runLog, "Step execution failed; retrying")
 	require.Contains(t, runLog, "Failed to execute dag-run")
 	require.Contains(t, runLog, "postgres://app:*******@db")

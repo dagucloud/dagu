@@ -823,6 +823,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -1074,6 +1076,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	defer closeSubDAGRunSchedulerLog()
 
 	if replacedLogger {
+		ctx = logger.WithMasking(ctx, a.maskSecrets)
 		ctx = logger.WithValues(ctx, centralLogFields...)
 	}
 	if a.isSubDAGRun.Load() {
@@ -1082,8 +1085,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			slog.String("parent", a.parentDAGRun.String()),
 		)
 	}
-	// The run log is run output, so it holds each secret only masked.
-	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	attemptBoundaryLogger := logger.FromContext(ctx)
 	if a.dagRunAttemptID != "" {
 		ctx = logger.WithValues(ctx, tag.AttemptID(a.dagRunAttemptID))
