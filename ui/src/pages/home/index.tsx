@@ -8,6 +8,7 @@ import {
   useCanManageWebhooks,
   useCanViewAuditLogs,
   useCanViewEventLogs,
+  useCanWriteGitSync,
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -77,6 +78,7 @@ export default function HomePage(): React.ReactElement {
   const canManageWebhooks = useCanManageWebhooks();
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
+  const canWriteGitSync = useCanWriteGitSync();
 
   React.useEffect(() => {
     setTitle(t('navigation.home'));
@@ -130,7 +132,7 @@ export default function HomePage(): React.ReactElement {
               },
             ]
           : []),
-        ...(canWrite && (config.gitSyncEnabled || projectsOn)
+        ...(canWriteGitSync && (config.gitSyncEnabled || projectsOn)
           ? [
               {
                 to: '/git-sync',

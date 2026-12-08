@@ -299,7 +299,10 @@ function GitSyncElement({
 }: {
   children: React.ReactElement;
 }): React.ReactElement {
+  const { enabled: projectsOn, loaded } = useProjects();
   const canAccess = useCanAccessGitSync();
+  // The role in the selected project decides once the list answers.
+  if (projectsOn && !loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
 }
