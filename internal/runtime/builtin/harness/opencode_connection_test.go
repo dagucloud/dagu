@@ -192,3 +192,18 @@ func TestOpenCodeEnvironment(t *testing.T) {
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
 }
+
+// opencode replaces {env:...} and {file:...} in the text of its config. A
+// model ID that a run sets, such as from a parameter, reaches the CLI as
+// written, so it cannot read a variable or a file of the CLI into a
+// request or the step's error.
+func TestOpenCodeConfigModelID(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{"{env:HOME}", "{file:/etc/passwd}", "a}b{"} {
+		env := openCodeConfig(connection.ProtocolAnthropicMessages, "http://127.0.0.1:4242", map[string]any{"model": "dagu/" + model})
+		content := strings.TrimPrefix(env[0], "OPENCODE_CONFIG_CONTENT=")
+		assert.NotContains(t, content, model)
+		assert.Equal(t, 1, strings.Count(content, "{env:"), "only the adapter's own apiKey is a reference")
+		assert.Equal(t, map[string]map[string]any{model: {}}, parseOpenCodeContent(t, content).Provider["dagu"].Models)
+	}
+}

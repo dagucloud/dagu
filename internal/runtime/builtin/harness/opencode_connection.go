@@ -45,6 +45,11 @@ const (
 // and keeps its login. Each holds an opencode folder of its own.
 var openCodeHomeEnvs = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"}
 
+// openCodeBraces escapes the braces of a JSON string. opencode replaces
+// {env:...} and {file:...} anywhere in the text of its config, but not
+// escaped braces, which JSON then reads as braces.
+var openCodeBraces = strings.NewReplacer("{", `\u007b`, "}", `\u007d`)
+
 // openCodePackage is the AI SDK package of opencode that speaks a protocol,
 // and the path that the package appends its operations to.
 type openCodePackage struct {
@@ -81,14 +86,18 @@ func useOpenCodeConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
 // sends the requests of the model of flags to the relay at baseURL in
 // protocol, with the secret of relayKeyEnv as its key. The model reasons
 // when flags select a variant, since opencode applies a variant only to a
-// model that reasons.
+// model that reasons. The model ID, which a run can set, reaches the CLI as
+// written: its braces are escaped, so opencode reads no variable or file
+// into it.
 func openCodeConfig(protocol connection.Protocol, baseURL string, flags map[string]any) []string {
 	model, _ := flags[openCodeModelFlag].(string)
 	model = strings.TrimPrefix(model, openCodeProvider+"/")
-	settings := map[string]any{}
+	settings := "{}"
 	if _, ok := flags[openCodeVariantFlag]; ok {
-		settings["reasoning"] = true
+		settings = `{"reasoning":true}`
 	}
+	key, _ := json.Marshal(model)
+	models := json.RawMessage("{" + openCodeBraces.Replace(string(key)) + ":" + settings + "}")
 	pkg := openCodePackages[protocol]
 	content, _ := json.Marshal(map[string]any{
 		"enabled_providers": []string{openCodeProvider},
@@ -98,7 +107,7 @@ func openCodeConfig(protocol connection.Protocol, baseURL string, flags map[stri
 				"baseURL": baseURL + pkg.path,
 				"apiKey":  "{env:" + relayKeyEnv + "}",
 			},
-			"models": map[string]any{model: settings},
+			"models": models,
 		}},
 	})
 	return []string{openCodeConfigContentEnv + "=" + string(content)}
