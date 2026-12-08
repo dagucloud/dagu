@@ -730,8 +730,6 @@ func (iso *isolation) writeRestrictedFile(path string, data []byte, mode fs.File
 	return nil
 }
 
-// prepare applies the isolation to cmd. The caller calls release once the
-// start of cmd returns.
 // readOnlyDir makes a new folder in the private folder of the step, which
 // the restricted user can pass and cannot write, so it cannot rename or
 // replace the folder. The folder keeps the user of the worker as owner and
@@ -753,6 +751,8 @@ func (iso *isolation) readOnlyDir(pattern string) (string, func() error, error) 
 	return dir, func() error { return os.RemoveAll(dir) }, nil
 }
 
+// prepare applies the isolation to cmd. The caller calls release once the
+// start of cmd returns.
 func (iso *isolation) prepare(cmd *exec.Cmd, env []string) (release func(), err error) {
 	if iso.ended.Load() {
 		return nil, fmt.Errorf("untrusted step %q: the step ended", iso.step)
