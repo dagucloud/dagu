@@ -149,6 +149,12 @@ pub(crate) fn check_now(app: &AppHandle) {
 /// that cannot be installed is dropped, so the next check downloads it
 /// again.
 pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
+    // One install at a time: a check during an install may offer another
+    // update. The guard holds until the app restarts or the install fails.
+    static INSTALLING: Mutex<()> = Mutex::new(());
+    let Ok(_installing) = INSTALLING.try_lock() else {
+        return Ok(());
+    };
     let taken = app
         .state::<Updates>()
         .ready
