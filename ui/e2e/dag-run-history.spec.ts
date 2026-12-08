@@ -25,7 +25,7 @@ async function openNewestRunFromLane(page: Page, dagName: string) {
 // A row of the run list or of the Activity lanes opens the run on its workflow
 // page: no overlay and no side panel. The run list has no Grouped view.
 for (const view of ['list', 'activity'] as const) {
-  test(`opens a run on its workflow page from the ${view} view`, async ({
+  test(`opens a run on its workflow page from the ${view} view @webkit`, async ({
     page,
     request,
   }) => {
@@ -100,7 +100,10 @@ steps:
 // `dagu start --name` stores a run under a name that no file has, and only the
 // URL holds it. The page stays on that run through what it writes to the URL,
 // and does not fall back to another run of the file.
-test('keeps a run started under another name', async ({ page, request }) => {
+test('keeps a run started under another name @webkit', async ({
+  page,
+  request,
+}) => {
   const stack = await loadStack();
   const token = await loginViaAPI(
     request,

@@ -64,15 +64,16 @@ Implemented so far:
   consumer, so admission and the editor check its protocol, and the DAG
   uses the consumer `model`. An attempt whose provider is a reference
   declares nothing; its connection is found when the reference resolves.
-  In a local run, an attempt of `claude` runs through the relay of its
-  attempt, as the `claude` adapter of [Adapters](#adapters) states, and
-  a failure names the connection and the reason of Spec 094. A step
+  In a local run and on a worker, an attempt of `claude` runs through
+  the relay of its attempt, as the `claude` adapter of
+  [Adapters](#adapters) states, and a failure names the connection and
+  the reason of Spec 094. A step
   that uses a connection on `codex`, `opencode`, or `pi`, whose adapters
   are not implemented yet, fails before any CLI starts, naming the step
   and the connection, and so does a step in a run without a gateway; the
   step uses no other credential. A DAG with an attempt of `claude` on a
-  connection uses the consumer `model.claude`, which no worker reports
-  yet, so such a run never goes to a worker. A custom harness passes
+  connection uses the consumer `model.claude`, so such a run goes only to
+  a worker that runs the `claude` adapter. A custom harness passes
   `connection` as a flag.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
@@ -88,7 +89,7 @@ Implemented so far:
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the runtime of the step keys of `agent.run`
 (Spec 091 checks them and refuses the step), the adapters of `codex`,
-`opencode`, and `pi`, an adapter on a worker, the items 4 to 6 of the
+`opencode`, and `pi`, the items 4 to 6 of the
 adapter [Contract](#contract), the rest of [Policy](#policy), the
 gateway of Spec 094 beyond `chat.completion` and `claude`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the

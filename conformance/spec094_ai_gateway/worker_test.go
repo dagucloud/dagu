@@ -44,6 +44,50 @@ func TestWorkerChat(t *testing.T) {
 	expectNoKey(t, workerHome, coordinatorHome)
 }
 
+// claudeWorkerDAG is a harness.run step of claude on a model connection
+// that runs on the worker of startDistributed, in the directory %s.
+const claudeWorkerDAG = `working_dir: %q
+labels: [workspace=ops]
+worker_selector:
+  spec094: "true"
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.
+`
+
+// A harness.run step of claude on a model connection runs on a worker that
+// has no key: the CLI talks to the relay of its attempt with the relay
+// secret, the relay sends each request over the coordinator's relay, the
+// provider gets the key, and neither the CLI nor any file of the worker or
+// of the run holds it (Spec 094 §The Relay, §The RPC).
+func TestWorkerClaude(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, startOn(t, fake, outboundIP(t)))
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, env, claudeEnv(t, dagu, nil)...)
+	dagu.WriteFile("claude_worker.yaml", fmt.Sprintf(claudeWorkerDAG, dagu.ProjectPath(".")))
+
+	const runID = "spec094-worker-claude"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "claude_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "claude_worker.yaml", "Succeeded")
+
+	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	cli := cliValues(t, dagu)
+	require.True(t, strings.HasPrefix(cli["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), cli["ANTHROPIC_BASE_URL"])
+	require.Len(t, cli["ANTHROPIC_API_KEY"], 43, "the relay secret, not a key of the environment")
+	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
+		"the coordinator keeps the step's masked answer")
+	expectNoKey(t, workerHome, coordinatorHome, dagu.ProjectPath("."))
+}
+
 // A run on a worker fails admission with a connection whose base URL is
 // local to the host that dials it, and the provider gets no request (Spec
 // 093 §Binding).
@@ -63,9 +107,9 @@ func TestWorkerLoopback(t *testing.T) {
 }
 
 // startDistributed starts the services with a coordinator in env's home and
-// a worker with the label spec094=true in a Dagu home of its own, which it
-// returns.
-func startDistributed(t *testing.T, dagu *harness.Runner, env []string) string {
+// a worker with the label spec094=true and workerEnv in a Dagu home of its
+// own, which it returns.
+func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEnv ...string) string {
 	t.Helper()
 	env = append(env, "DAGU_PEER_TOKEN="+peerToken)
 	coordinatorPort := harness.FreePort(t)
@@ -83,9 +127,9 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string) string {
 	waitForListener(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
 
 	workerHome := t.TempDir()
-	worker := dagu.StartWithEnv([]string{
+	worker := dagu.StartWithEnv(append([]string{
 		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
-	},
+	}, workerEnv...),
 		"worker",
 		"--worker.id=spec094-worker",
 		"--worker.health-port=0",

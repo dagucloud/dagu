@@ -510,8 +510,9 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 }
 
 // A run of a DAG with an attempt of claude on a model connection waits while
-// only workers that do not run the claude adapter are ready, and goes only to
-// a worker that reports model.claude (Spec 094 "Version Check").
+// only workers that do not run the claude adapter are ready, such as those of
+// the release before it, and goes only to a worker that reports model.claude
+// (Spec 094 "Version Check").
 func TestQueueProcessorClaudeConnectionRun(t *testing.T) {
 	t.Parallel()
 
@@ -526,7 +527,11 @@ func TestQueueProcessorClaudeConnectionRun(t *testing.T) {
 	f.enqueueRun("waiting-run", nil)
 	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
-		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		ConnectionTokens: true,
+		ConnectionConsumers: []string{
+			spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP,
+			spec.ConnectionConsumerModel, spec.ConnectionConsumerSecret,
+		},
 	}))
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
@@ -538,7 +543,7 @@ func TestQueueProcessorClaudeConnectionRun(t *testing.T) {
 
 	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
-		ConnectionTokens: true, ConnectionConsumers: append(spec.SupportedConnectionConsumers(), spec.ConnectionConsumerModelClaude),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	require.Equal(t, int32(1), dispatcher.callCount.Load())
