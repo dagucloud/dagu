@@ -5,7 +5,6 @@ package migration
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -98,35 +96,6 @@ func labelledLibraryDAGs(cfg *config.Config) ([]string, error) {
 		}
 	}
 	return items, nil
-}
-
-// missingSkills returns each skill of paths.dags_dir that a workspace DAG
-// file of plan names and that its project's skills directory lacks. The
-// skills of paths.dags_dir stay the default project's, so the DAG fails
-// validation until its project has the skill.
-func missingSkills(ctx context.Context, cfg *config.Config, plan workspacePlan) []string {
-	v2Skills := filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)
-	var items []string
-	for _, dag := range plan.dags {
-		if dag.workspace == "" || dag.broken {
-			continue
-		}
-		loaded, err := spec.Load(ctx, dag.path, spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation())
-		if err != nil {
-			continue
-		}
-		name := plan.names[dag.workspace]
-		skills := filepath.Join(cfg.Paths.ProjectsDir, name, spec.SkillsDirName)
-		for _, entry := range ir.SkillEntries(loaded) {
-			if had, err := exists(filepath.Join(v2Skills, entry.Name)); err != nil || !had {
-				continue
-			}
-			if found, err := exists(filepath.Join(skills, entry.Name)); err == nil && !found {
-				items = append(items, fmt.Sprintf("%s (project %s) names skill %s", dag.path, name, entry.Name))
-			}
-		}
-	}
-	return items
 }
 
 // laterDocuments returns each later document of a DAG file of plan with a

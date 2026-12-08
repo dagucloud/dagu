@@ -98,6 +98,9 @@ const (
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
 	attentionMissingSkill     = "missing-skill"
+	attentionCrossProjectCall = "cross-project-call"
+	attentionVariableCall     = "variable-call-target"
+	attentionLibraryCaller    = "library-base-config"
 	attentionSharedName       = "shared-dag-name"
 	attentionSharedFileName   = "shared-dag-file-name"
 	attentionSharedQueue      = "shared-queue"
@@ -345,11 +348,27 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"The project's DAG directory already has a DAG of the same file name or name, which runs in place of "+
 			"the workspace's file. Remove or rename one of the two to keep both.",
 		shadowed)
+	steps := readSteps(ctx, cfg, plan)
 	add(attentionMissingSkill, "Skills that a project lacks",
 		"The skills of "+filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)+" stay the default project's, so "+
 			"each DAG fails validation until its project has the skill. Copy the skill folder to "+
 			filepath.Join(projectDir, spec.SkillsDirName)+string(filepath.Separator)+".",
-		missingSkills(ctx, cfg, plan))
+		steps.skills)
+	libraryDir := cmp.Or(cfg.Paths.AltDAGsDir, "paths.alt_dags_dir")
+	add(attentionCrossProjectCall, "Calls of a DAG in another project",
+		"A DAG calls only DAGs of its own project and of the library, so each of these steps fails with an "+
+			"error that names both projects. To keep the call, move the called DAG's file to "+libraryDir+".",
+		steps.crossProject)
+	add(attentionVariableCall, "Calls whose target contains a variable",
+		"Migration cannot tell where these calls lead. A target found in neither the caller's project nor "+
+			"the library fails the step with an error that names both. Check that each target lies in one "+
+			"of them.",
+		steps.variable)
+	add(attentionLibraryCaller, "Library DAGs whose base config changes",
+		"On v2 a library DAG read the base config of its own workspace label, or the global one without "+
+			"a label. It now reads the base config of the calling DAG's project. Check that each listed "+
+			"project's base config suits the DAG.",
+		steps.library)
 	var sharedNames, sharedFileNames []string
 	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
 		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))

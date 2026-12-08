@@ -1667,6 +1667,9 @@ kinds are, in the order the report lists them:
 | `later-document` | later documents with a `workspace` label that differs from the first document's |
 | `shadowed-in-place` | workspace DAG files that a DAG in `<projects_dir>/X/` replaces |
 | `missing-skill` | skills that a DAG of a migrated project names and the project lacks |
+| `cross-project-call` | calls, such as `dag.run`, whose target lands in another project |
+| `variable-call-target` | calls whose target contains a variable |
+| `library-base-config` | library DAGs that a project other than the one whose base config they read on v2 calls, with those callers |
 | `shared-dag-name` | DAG names that DAGs of more than one project share |
 | `shared-dag-file-name` | DAG file names that files of more than one project share |
 | `shared-queue` | queues not defined in `config.yaml` that DAGs of more than one project share |

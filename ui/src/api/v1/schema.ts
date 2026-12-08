@@ -33486,6 +33486,9 @@ export enum MigrationAttentionGroupKind {
     later_document = "later-document",
     shadowed_in_place = "shadowed-in-place",
     missing_skill = "missing-skill",
+    cross_project_call = "cross-project-call",
+    variable_call_target = "variable-call-target",
+    library_base_config = "library-base-config",
     shared_dag_name = "shared-dag-name",
     shared_dag_file_name = "shared-dag-file-name",
     shared_queue = "shared-queue"

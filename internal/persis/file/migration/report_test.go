@@ -225,6 +225,49 @@ func TestPreviewListsNestedLibraryLabel(t *testing.T) {
 		report.Attention[i].Items)
 }
 
+// The preview lists the calls that v2 ran and that change: a call of a DAG
+// that lands in another project, a call whose target contains a variable,
+// and a library DAG that a project other than the one whose base config it
+// read on v2 calls. A call of a DAG of the same file or project, or of a
+// library DAG from its own label's project, is not listed.
+func TestPreviewListsCalls(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.Paths.AltDAGsDir = filepath.Join(in.root, "lib")
+	in.writeFile(t, "lib/score.yaml", "steps:\n  - run: echo\n")
+	in.writeFile(t, "lib/private.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	call := func(target string) string {
+		return "  - action: dag.run\n    with:\n      dag: " + target + "\n"
+	}
+	in.writeFile(t, "dags/report.yaml", "labels:\n  - workspace: billing\nsteps:\n"+
+		call("deploy")+call("invoices")+call("score")+call("private")+call("child")+
+		"  - id: fanout\n    action: dag.run\n    with:\n      dag: \"${TARGET}\"\n"+
+		"---\nname: child\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("invoices"))
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	items := make(map[string][]string)
+	for _, group := range report.Attention {
+		items[group.Kind] = group.Items
+	}
+	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
+	require.NoError(t, err)
+	lib, err := filepath.EvalSymlinks(in.cfg.Paths.AltDAGsDir)
+	require.NoError(t, err)
+	reportFile, nightlyFile := filepath.Join(dags, "report.yaml"), filepath.Join(dags, "nightly.yaml")
+	assert.Equal(t, []string{
+		nightlyFile + " (project default) calls " + filepath.Join(dags, "invoices.yaml") + " (project billing)",
+		reportFile + " (project billing) calls " + filepath.Join(dags, "deploy.yaml") + " (project con-2)",
+	}, items[attentionCrossProjectCall])
+	assert.Equal(t, []string{reportFile + ": step fanout calls ${TARGET}"}, items[attentionVariableCall])
+	assert.Equal(t, []string{
+		filepath.Join(lib, "private.yaml") + " (called by default/nightly)",
+		filepath.Join(lib, "score.yaml") + " (called by billing/report)",
+	}, items[attentionLibraryCaller])
+}
+
 // With the run, log, artifact, and run work directories set in config.yaml,
 // the preview places a project's runs, logs, artifacts, and run working
 // directories in them, apart from its state.
