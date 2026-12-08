@@ -77,9 +77,11 @@ impl Fixture {
         let desktop = service::desktop_folder().map_err(|err| err.to_string())?;
         let dagu = service::bundled_dagu()?;
         let folder = std::env::temp_dir().join(format!("dagu-probe-{}", process::id()));
+        // A folder that exists already may hold links that another user put.
+        fs::create_dir(&folder).map_err(|err| failed("create", &folder, err))?;
         let (home, saves) = (folder.join("home"), folder.join("saves"));
         for dir in [&home, &saves] {
-            fs::create_dir_all(dir).map_err(|err| failed("create", dir, err))?;
+            fs::create_dir(dir).map_err(|err| failed("create", dir, err))?;
         }
         write(&home.join("config.yaml"), CONFIG)?;
 
