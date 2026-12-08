@@ -56,33 +56,55 @@ const REFUSED_ROUTES: &[&str] = &[
 ];
 const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue tokens. Open Dagu in your browser for this.";
 
+/// The response to a request of a page of the window, with what the window
+/// shows when the request loads a document.
+pub(super) struct Answer {
+    pub(super) response: Response<Vec<u8>>,
+    /// None for a request that loads no document, such as an API call.
+    pub(super) shows: Option<Shown>,
+}
+
+/// What a document that the window loads shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Dagu,
+    /// The page that says Dagu is not available.
+    Unavailable,
+}
+
 /// Answers request, a request of a page of the window.
-pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let mut response = respond(locator, request);
+pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Answer {
+    let (mut response, shown) = match respond(locator, request) {
+        Ok(response) => (response, Shown::Dagu),
+        Err(reason) => (unavailable(request, &reason), Shown::Unavailable),
+    };
     response.headers_mut().insert(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(policy::CONTENT_SECURITY_POLICY),
     );
-    response
+    Answer {
+        response,
+        shows: loads_document(request).then_some(shown),
+    }
 }
 
-/// Returns the response to request, before the policy headers.
-fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let connection = match locator.connect() {
-        Ok(connection) => connection,
-        Err(err) => return unavailable(request, &err),
-    };
+/// Returns the response to request, before the policy headers, or why Dagu
+/// cannot answer it.
+fn respond(
+    locator: &Locator,
+    request: &Request<Vec<u8>>,
+) -> Result<Response<Vec<u8>>, Unavailable> {
+    let connection = locator.connect()?;
     let path = request.uri().path();
     let base_path = connection.base_path.trim_end_matches('/');
     if request.method() == Method::GET && path == "/" && !base_path.is_empty() {
-        return to_base_path(base_path);
+        return Ok(to_base_path(base_path));
     }
     if is_refused(request.method(), path, &connection.api_path) {
-        return json_error(StatusCode::FORBIDDEN, "forbidden", REFUSED);
+        return Ok(json_error(StatusCode::FORBIDDEN, "forbidden", REFUSED));
     }
-    forward(connection.socket, request).unwrap_or_else(|err| {
-        unavailable(request, &Unavailable(format!("Dagu did not answer: {err}")))
-    })
+    forward(connection.socket, request)
+        .map_err(|err| Unavailable(format!("Dagu did not answer: {err}")))
 }
 
 /// Sends request to the server on socket and returns the whole response.
@@ -139,12 +161,7 @@ fn is_refused(method: &Method, path: &str, api_path: &str) -> bool {
 /// Answers a request that cannot reach Dagu: a page that says why, or an
 /// API error for a request that is not for a page.
 fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec<u8>> {
-    let wants_page = request
-        .headers()
-        .get(ACCEPT)
-        .and_then(|accept| accept.to_str().ok())
-        .is_some_and(|accept| accept.contains("text/html"));
-    if !wants_page {
+    if !loads_document(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
     let page = format!(
@@ -158,6 +175,16 @@ fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec
         escape(&reason.0)
     );
     html(StatusCode::BAD_GATEWAY, page)
+}
+
+/// Reports whether request loads a document into the window, as a
+/// navigation does, rather than data for the page.
+fn loads_document(request: &Request<Vec<u8>>) -> bool {
+    request
+        .headers()
+        .get(ACCEPT)
+        .and_then(|accept| accept.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"))
 }
 
 /// Answers the root of the origin, where the window opens, with a page that
@@ -238,7 +265,7 @@ mod tests {
     fn answer_forwards_requests() {
         let desktop = Desktop::new(PROFILE, echo);
 
-        let response = answer(&desktop.locator(), &post("/api/v1/dags?x=1", b"{}"));
+        let response = answer(&desktop.locator(), &post("/api/v1/dags?x=1", b"{}")).response;
 
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()["x-test"], "1");
@@ -281,7 +308,7 @@ mod tests {
             "/api/v1/users/7f3a91e0/reset-password",
             "/api/v1/api-keys",
         ] {
-            let response = answer(&locator, &post(path, br#"{"password": "secret"}"#));
+            let response = answer(&locator, &post(path, br#"{"password": "secret"}"#)).response;
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
             assert!(
                 desktop.received.try_recv().is_err(),
@@ -294,14 +321,17 @@ mod tests {
             "/api/v1/api-keys/k1/rotate",
             "/api/v1/dags",
         ] {
-            let response = answer(&locator, &post(path, b"{}"));
+            let response = answer(&locator, &post(path, b"{}")).response;
             assert_eq!(response.status(), StatusCode::CREATED, "{path}");
             assert!(desktop.received.try_recv().is_ok(), "{path}");
         }
         let list = Request::get(format!("{}/api/v1/users", super::super::ORIGIN))
             .body(Vec::new())
             .unwrap();
-        assert_eq!(answer(&locator, &list).status(), StatusCode::CREATED);
+        assert_eq!(
+            answer(&locator, &list).response.status(),
+            StatusCode::CREATED
+        );
     }
 
     #[test]
@@ -313,13 +343,15 @@ mod tests {
             .body(Vec::new())
             .unwrap();
 
-        let response = answer(&desktop.locator(), &page);
+        let answered = answer(&desktop.locator(), &page);
 
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        let body = String::from_utf8(response.body().clone()).unwrap();
+        assert_eq!(answered.shows, Some(Shown::Unavailable));
+        assert_eq!(answered.response.status(), StatusCode::BAD_GATEWAY);
+        let body = String::from_utf8(answered.response.body().clone()).unwrap();
         assert!(body.contains("Dagu is not running."), "{body}");
-        let response = answer(&desktop.locator(), &post("/api/v1/dags", b"{}"));
-        let error: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+        let answered = answer(&desktop.locator(), &post("/api/v1/dags", b"{}"));
+        assert_eq!(answered.shows, None);
+        let error: serde_json::Value = serde_json::from_slice(answered.response.body()).unwrap();
         assert_eq!(error["code"], "bad_gateway");
     }
 
@@ -329,19 +361,22 @@ mod tests {
         let locator = desktop.locator();
         let get = |path: &str| {
             Request::get(format!("{}{path}", super::super::ORIGIN))
+                .header("Accept", "text/html")
                 .body(Vec::new())
                 .unwrap()
         };
 
-        let response = answer(&locator, &get("/"));
+        let answered = answer(&locator, &get("/"));
 
+        assert_eq!(answered.shows, Some(Shown::Dagu));
+        let response = answered.response;
         assert_eq!(response.status(), StatusCode::OK);
         let page = String::from_utf8(response.body().clone()).unwrap();
         assert!(page.contains("url=/dagu\""), "{page}");
         assert!(desktop.received.try_recv().is_err());
         // The page goes where the server serves the UI.
         assert_eq!(
-            answer(&locator, &get("/dagu")).status(),
+            answer(&locator, &get("/dagu")).response.status(),
             StatusCode::CREATED
         );
         let received = desktop.received.try_recv().unwrap();
