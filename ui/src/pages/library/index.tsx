@@ -71,6 +71,16 @@ export default function LibraryPage(): React.ReactElement {
   const dags = list.data?.dags ?? [];
   const noLibrary = !!list.error && isNotFoundQueryError(list.error);
   const searchable = !!list.data && (dags.length > 0 || name !== '');
+  // Files that the library could not read show here, also when no DAG did.
+  const listErrors = list.data?.errors?.map((error) => (
+    <p
+      key={error}
+      role="status"
+      className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm"
+    >
+      {error}
+    </p>
+  ));
 
   let content: React.ReactNode;
   if (!local) {
@@ -102,27 +112,22 @@ export default function LibraryPage(): React.ReactElement {
     content = <PageLoading />;
   } else if (dags.length === 0 && name === '') {
     content = (
-      <EmptyState
-        icon={<Library />}
-        title={ts('The library has no DAGs')}
-        description={ts(
-          'Add DAG files to the directory of the library. Every project can then call them.'
-        )}
-      />
+      <>
+        {listErrors}
+        <EmptyState
+          icon={<Library />}
+          title={ts('The library has no DAGs')}
+          description={ts(
+            'Add DAG files to the directory of the library. Every project can then call them.'
+          )}
+        />
+      </>
     );
   } else {
     const totalPages = list.data.pagination?.totalPages ?? 1;
     content = (
       <>
-        {list.data.errors?.map((error) => (
-          <p
-            key={error}
-            role="status"
-            className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm"
-          >
-            {error}
-          </p>
-        ))}
+        {listErrors}
         <div className="card-obsidian overflow-auto">
           <Table className="text-xs">
             <TableHeader>

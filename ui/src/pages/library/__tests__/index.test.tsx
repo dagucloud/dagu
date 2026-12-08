@@ -112,6 +112,20 @@ describe('LibraryPage', () => {
     expect(screen.queryByLabelText('Search by name...')).toBeNull();
   });
 
+  it('says why a library that has files lists no DAG', () => {
+    answer({
+      data: {
+        dags: [],
+        errors: ['skip /library/shared: permission denied'],
+        pagination: {},
+      },
+    });
+    renderPage();
+
+    expect(screen.getByRole('status')).toHaveTextContent('permission denied');
+    expect(screen.getByText('The library has no DAGs')).toBeVisible();
+  });
+
   it('reports a list that fails to load', () => {
     answer({ error: { message: 'disk unavailable' } });
     renderPage();
