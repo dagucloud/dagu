@@ -2946,6 +2946,8 @@ export const baseGerman = {
   'Not reporting': 'Meldet nicht',
   'Not reporting since {time}': 'Meldet nicht seit {time}',
   'Run history paused until {time}': 'Laufverlauf pausiert bis {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console hat die um {time} gesendete Meldung abgelehnt: {reason}',
   '{level}, last report {time}': '{level}, letzte Meldung {time}',
   Server: 'Server',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':

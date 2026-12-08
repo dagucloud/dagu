@@ -10515,6 +10515,13 @@ export interface components {
              * @description When Dagu Console stores this server's finished runs again, after its workspace reached the daily limit; absent when the last accepted report was not told of a pause
              */
             runsPausedUntil?: string;
+            /** @description Why Dagu Console refused the last report this server sent, as it answered, with the HTTP status; absent before a refusal and once Dagu Console accepts a report */
+            lastRefusal?: string;
+            /**
+             * Format: date-time
+             * @description When Dagu Console refused the last report; absent with lastRefusal
+             */
+            lastRefusalAt?: string;
         };
         /**
          * @description The highest role calls from Dagu Cloud get on this server: off refuses them, viewer reads DAGs, runs, and logs, operator also starts, enqueues, retries, and stops runs of existing DAGs, and developer also changes DAG definitions and runs inline specs
