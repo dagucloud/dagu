@@ -63,6 +63,7 @@ const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
+const PREVIOUS_RELEASE: &str = "previous-release";
 const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
@@ -257,6 +258,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         item(RETRY, "Retry", true)?;
         item(OTHER_PORT, "Use Another Port", true)?;
     }
+    if let Some(previous) = &view.previous_release {
+        item(PREVIOUS_RELEASE, &format!("Get Dagu {previous}…"), true)?;
+    }
     if let Registration::Other(_) = view.registration {
         item(SWITCH, "Switch to This Installation", true)?;
     }
@@ -301,6 +305,8 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
     let tray = app.state::<Tray>();
     let mut holders = port::Holders::default();
+    // Whether the server migrated its data since this app's handoff.
+    let mut migrated = false;
     loop {
         let other = {
             let mut other = tray.other.lock().unwrap();
@@ -316,6 +322,11 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
         recheck_approval(&tray.registration);
         let registration = *tray.registration.lock().unwrap();
         let mut view = observe(&locator, &mut holders, other.as_deref(), registration);
+        if let Some(handoff) = service::handoff() {
+            migrated |= view.migrating;
+            let overdue = handoff.at.elapsed() >= status::HANDOFF_READY;
+            status::after_handoff(&mut view, &handoff.previous, overdue, migrated);
+        }
         view.update = update::offer(app);
         view.notices.extend(update::failure(app));
         show_view(app, view);
@@ -464,6 +475,19 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                 .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
             window::open(service::log_file(&desktop))
                 .map_err(|err| format!("Cannot open the logs: {err}"))?;
+        }
+        PREVIOUS_RELEASE => {
+            let previous = app
+                .state::<Tray>()
+                .view
+                .lock()
+                .unwrap()
+                .previous_release
+                .clone();
+            if let Some(previous) = previous {
+                window::open(format!("{RELEASES}/tag/v{previous}"))
+                    .map_err(|err| format!("Cannot open the browser: {err}"))?;
+            }
         }
         UPDATES if update::offer(app) == Offer::Check => update::check_now(app),
         UPDATES => {

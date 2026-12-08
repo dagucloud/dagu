@@ -644,6 +644,11 @@ instruction.
   update waits, and a newer one replaces it. Quitting the app without
   installing drops the payload; the next check downloads it again. A
   failed check shows in the tray until a check succeeds.
+- **Readiness:** when Dagu is not ready a minute after the app handed the
+  service over, the tray says so. Unless the service reported a migration
+  since the handoff, which the previous release cannot read, the menu
+  offers that release (`Get Dagu <version>…`, its release page). A
+  migration that waits for runs is not a failure.
 
 ### Linux packages and repositories
 

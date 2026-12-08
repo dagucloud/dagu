@@ -255,6 +255,9 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         Ok(AgentStatus::Enabled | AgentStatus::RequiresApproval)
     );
     if registered {
+        if let Some(other) = other {
+            super::handed_over(other);
+        }
         remove_other_copies(&versions, version)?;
     } else if let Some(kept) = kept.as_deref() {
         // The service stays on the old copy rather than on none.

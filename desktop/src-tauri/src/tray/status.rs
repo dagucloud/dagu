@@ -5,12 +5,18 @@
 //! and the failures of RFC 033 §Failures, from what the host and the server
 //! report.
 
+use std::time::Duration;
+
 use crate::service::{Registration, State, Status};
 use crate::update::Offer;
 use crate::window::Report;
 
 /// The health status of a server that waits to migrate its state.
 pub(super) const MIGRATING: &str = "migrating";
+/// How long Dagu has to be ready after a handoff before the tray says it
+/// is not.
+pub(super) const HANDOFF_READY: Duration = Duration::from_secs(60);
+const NOT_READY: &str = "The updated Dagu is not ready";
 const ADMISSION_CLOSED: &str = "closed";
 const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
 const WHILE_OPEN: &str =
@@ -65,6 +71,11 @@ pub(super) struct View {
     pub(super) registration: Registration,
     /// What the menu offers for updates.
     pub(super) update: Offer,
+    /// Whether the server waits to migrate its state.
+    pub(super) migrating: bool,
+    /// The release that the menu offers in place of an update that is not
+    /// ready.
+    pub(super) previous_release: Option<String>,
 }
 
 /// What a poll found.
@@ -97,6 +108,8 @@ impl Default for View {
             data_dir: None,
             registration: Registration::default(),
             update: Offer::default(),
+            migrating: false,
+            previous_release: None,
         }
     }
 }
@@ -256,6 +269,22 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         data_dir: seen.data_dir.map(str::to_owned),
         registration: seen.registration,
         update: Offer::default(),
+        migrating,
+        previous_release: None,
+    }
+}
+
+/// Adds to view what a handoff from previous calls for once it is overdue
+/// and Dagu is not ready: a notice, and an offer of the previous release
+/// unless Dagu migrated its data since the handoff, as that release cannot
+/// read migrated data. A migration that waits is no failure.
+pub(super) fn after_handoff(view: &mut View, previous: &str, overdue: bool, migrated: bool) {
+    if !overdue || view.web == Web::Ready || view.migrating {
+        return;
+    }
+    view.notices.push(NOT_READY.to_owned());
+    if !migrated {
+        view.previous_release = Some(previous.to_owned());
     }
 }
 
@@ -264,6 +293,41 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    // An update whose Dagu is not ready a minute after the handoff offers
+    // the previous release, unless its data was migrated meanwhile.
+    #[test]
+    fn after_handoff_offers_the_previous_release() {
+        let failed = View {
+            web: Web::Failed,
+            ..View::default()
+        };
+
+        let mut view = failed.clone();
+        after_handoff(&mut view, "2.25.0", false, false);
+        assert_eq!(view, failed);
+
+        let mut view = failed.clone();
+        after_handoff(&mut view, "2.25.0", true, false);
+        assert_eq!(view.notices, [NOT_READY]);
+        assert_eq!(view.previous_release.as_deref(), Some("2.25.0"));
+
+        let mut view = failed.clone();
+        after_handoff(&mut view, "2.25.0", true, true);
+        assert_eq!(view.notices, [NOT_READY]);
+        assert_eq!(view.previous_release, None);
+
+        for web in [Web::Ready, Web::Starting] {
+            let mut view = View {
+                web,
+                migrating: web == Web::Starting,
+                ..View::default()
+            };
+            let before = view.clone();
+            after_handoff(&mut view, "2.25.0", true, false);
+            assert_eq!(view, before);
+        }
+    }
 
     fn host(status: Value) -> Status {
         serde_json::from_value(status).unwrap()
@@ -309,6 +373,8 @@ mod tests {
             data_dir: Some("/data".to_owned()),
             registration: Registration::Registered,
             update: Offer::default(),
+            migrating: false,
+            previous_release: None,
         };
         assert_eq!(view, ready);
 

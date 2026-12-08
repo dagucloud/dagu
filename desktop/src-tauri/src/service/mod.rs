@@ -37,6 +37,8 @@ pub(crate) mod task;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use credentials::{Keychain, Store};
 pub(crate) use ipc::{NOT_RUNNING, keep, send};
@@ -51,6 +53,33 @@ pub(crate) use supervisor::{Command, State, Status};
 
 /// The argument that runs the app as the service host.
 pub(crate) const FLAG: &str = "--service";
+
+/// A handoff of the service that this app made when it started.
+#[derive(Clone, Debug)]
+pub(crate) struct Handoff {
+    /// The version that the service ran before.
+    pub(crate) previous: String,
+    pub(crate) at: Instant,
+}
+
+/// The handoff that this app made, if any.
+static HANDOFF: Mutex<Option<Handoff>> = Mutex::new(None);
+
+/// Records that this app handed the service over from previous.
+fn handed_over(previous: &str) {
+    *HANDOFF.lock().unwrap_or_else(PoisonError::into_inner) = Some(Handoff {
+        previous: previous.to_owned(),
+        at: Instant::now(),
+    });
+}
+
+/// Returns the handoff of the service that this app made, if any.
+pub(crate) fn handoff() -> Option<Handoff> {
+    HANDOFF
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
 /// The folder beside the app that holds the `dagu` it bundles on Windows,
 /// which the installer can add to `PATH`.
 const CLI_FOLDER: &str = "bin";
