@@ -138,6 +138,10 @@ func maskAttr(attr slog.Attr, mask func(string) string) slog.Attr {
 		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(maskAttrs(value.Group(), mask)...)}
 	case slog.KindAny:
 		text := fmt.Sprint(value.Any())
+		// A text handler writes a byte slice as the text it holds.
+		if b, ok := value.Any().([]byte); ok {
+			text = string(b)
+		}
 		if maskedText := mask(text); maskedText != text {
 			return slog.String(attr.Key, maskedText)
 		}

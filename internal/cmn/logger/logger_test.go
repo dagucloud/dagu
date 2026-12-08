@@ -465,6 +465,7 @@ func TestLogger_WithMasking(t *testing.T) {
 		Info(ctx, "connect with s3cret",
 			slog.Any("err", errors.New("dial s3cret")),
 			slog.Group("conn", slog.String("dsn", "postgres://s3cret@db")),
+			slog.Any("payload", []byte("body s3cret")),
 			slog.Int("retry", 1),
 		)
 		FromContext(ctx).Write("raw s3cret")
@@ -472,7 +473,7 @@ func TestLogger_WithMasking(t *testing.T) {
 		if strings.Contains(output.String(), "s3cret") {
 			t.Errorf("debug=%v: log holds the secret: %s", debug, output.String())
 		}
-		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "retry=1", "raw *******"} {
+		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "body *******", "retry=1", "raw *******"} {
 			if !strings.Contains(output.String(), want) {
 				t.Errorf("debug=%v: log is missing %q: %s", debug, want, output.String())
 			}
