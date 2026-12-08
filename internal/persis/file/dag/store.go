@@ -1328,7 +1328,7 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 		}
 		newResolvedPath, err := canonicalPathForLock(newFilePath)
 		if err != nil {
-			break
+			return fmt.Errorf("failed to resolve lock target for DAG %s: %w", newID, err)
 		}
 		switch fn, lockErr := store.lockResolvedPaths(ctx, oldID, []string{resolved.ResolvedPath, newResolvedPath}); {
 		case lockErr == nil:

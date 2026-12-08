@@ -72,6 +72,54 @@ func setupGitSyncWithSpecLock(t *testing.T) (context.Context, string, *git.Repos
 	return ctx, workPath, workRepo, dagsDir, barePath, store, dagRepo, makeSvc
 }
 
+func makeArrivalGatedSvc(
+	dagRepo *persis.DAGRepository,
+	makeSvc func(extra ...gitsync.ServiceOption) gitsync.Service,
+	targetPath string,
+	triggerCall int32,
+	arrived chan struct{},
+) gitsync.Service {
+	var calls atomic.Int32
+	signalIfTarget := func(target string) {
+		if filepath.Clean(target) == filepath.Clean(targetPath) && calls.Add(1) == triggerCall {
+			close(arrived)
+		}
+	}
+	return makeSvc(
+		gitsync.WithDAGWriteLock(func(c context.Context, target string, fn func() error) error {
+			signalIfTarget(target)
+			return dagRepo.WithWriteLock(c, target, fn)
+		}),
+		gitsync.WithDAGWriteLocks(func(c context.Context, targets []string, fn func() error) error {
+			for _, target := range targets {
+				if filepath.Clean(target) == filepath.Clean(targetPath) {
+					signalIfTarget(target)
+					break
+				}
+			}
+			return dagRepo.WithWriteLocks(c, targets, fn)
+		}),
+	)
+}
+
+func waitForHolderGate(t *testing.T, held <-chan struct{}, errCh <-chan error, release chan struct{}, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	select {
+	case <-held:
+	case err := <-errCh:
+		t.Fatalf("%s exited before acquiring lock: %v", name, err)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s to acquire lock", name)
+	}
+}
+
 func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T) {
 	t.Parallel()
 
@@ -90,13 +138,6 @@ func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T
 	// that begins while Pull checks and writes the file.
 	lockHeld := make(chan struct{})
 	release := make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	})
 	lockErr := make(chan error, 1)
 	go func() {
 		lockErr <- dagRepo.WithWriteLock(ctx, localPath, func() error {
@@ -106,29 +147,35 @@ func TestDAGWriteLock_PullOrdersWithStoreLockAndPreservesEditorSave(t *testing.T
 			return os.WriteFile(localPath, []byte("steps:\n  - run: echo editor-save\n"), 0o600)
 		})
 	}()
-	select {
-	case <-lockHeld:
-	case err := <-lockErr:
-		t.Fatalf("holder exited before acquiring lock: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for holder to enter lock")
-	}
+	waitForHolderGate(t, lockHeld, lockErr, release, "pull holder")
 
 	type pullOut struct {
 		res *gitsync.SyncResult
 		err error
 	}
+	pullWaiting := make(chan struct{})
+	pullSvc := makeArrivalGatedSvc(dagRepo, makeSvc, localPath, 1, pullWaiting)
 	pullDone := make(chan pullOut, 1)
 	go func() {
-		r, err := svc.Pull(ctx)
+		r, err := pullSvc.Pull(ctx)
 		pullDone <- pullOut{res: r, err: err}
 	}()
+
+	select {
+	case <-pullWaiting:
+	case out := <-pullDone:
+		close(release)
+		t.Fatalf("Pull finished before requesting spec lock: %+v err=%v", out.res, out.err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("timed out waiting for Pull to request spec lock")
+	}
 
 	select {
 	case out := <-pullDone:
 		close(release)
 		t.Fatalf("Pull finished while DAG store write lock was held: %+v err=%v", out.res, out.err)
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
 
 	close(release)
@@ -233,23 +280,35 @@ func TestDAGWriteLock_RemoteDeletePreservesEditorSave(t *testing.T) {
 			return os.WriteFile(localPath, []byte("steps:\n  - run: echo keep-me\n"), 0o600)
 		})
 	}()
-	<-lockHeld
+	waitForHolderGate(t, lockHeld, lockErr, release, "remote-delete holder")
 
 	type pullOut struct {
 		res *gitsync.SyncResult
 		err error
 	}
+	pullWaiting := make(chan struct{})
+	pullSvc := makeArrivalGatedSvc(dagRepo, makeSvc, localPath, 1, pullWaiting)
 	pullDone := make(chan pullOut, 1)
 	go func() {
-		r, err := svc.Pull(ctx)
+		r, err := pullSvc.Pull(ctx)
 		pullDone <- pullOut{res: r, err: err}
 	}()
+
+	select {
+	case <-pullWaiting:
+	case out := <-pullDone:
+		close(release)
+		t.Fatalf("Pull finished remote delete before requesting spec lock: %+v err=%v", out.res, out.err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("timed out waiting for remote-delete Pull to request spec lock")
+	}
 
 	select {
 	case out := <-pullDone:
 		close(release)
 		t.Fatalf("Pull finished remote delete while spec lock was held: %+v err=%v", out.res, out.err)
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
 
 	close(release)
@@ -284,10 +343,21 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 			return os.WriteFile(localPath, []byte("steps:\n  - run: echo temp-dirty\n"), 0o600)
 		})
 	}()
-	<-lockHeld
+	waitForHolderGate(t, lockHeld, lockErr, release, "discard holder")
 
+	discardWaiting := make(chan struct{})
+	discardSvc := makeArrivalGatedSvc(dagRepo, makeSvc, localPath, 1, discardWaiting)
 	discardDone := make(chan error, 1)
-	go func() { discardDone <- svc.Discard(ctx, "ops/etl") }()
+	go func() { discardDone <- discardSvc.Discard(ctx, "ops/etl") }()
+	select {
+	case <-discardWaiting:
+	case err := <-discardDone:
+		close(release)
+		t.Fatalf("Discard returned before requesting spec lock: %v", err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("timed out waiting for Discard to request spec lock")
+	}
 	select {
 	case err := <-discardDone:
 		close(release)
@@ -311,10 +381,21 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 			return nil
 		})
 	}()
-	<-moveLockHeld
+	waitForHolderGate(t, moveLockHeld, moveLockErr, moveRelease, "move holder")
 
+	moveWaiting := make(chan struct{})
+	moveSvc := makeArrivalGatedSvc(dagRepo, makeSvc, moveDst, 1, moveWaiting)
 	moveDone := make(chan error, 1)
-	go func() { moveDone <- svc.Move(ctx, "ops/etl", "ops/etl-moved", "move etl", false) }()
+	go func() { moveDone <- moveSvc.Move(ctx, "ops/etl", "ops/etl-moved", "move etl", false) }()
+	select {
+	case <-moveWaiting:
+	case err := <-moveDone:
+		close(moveRelease)
+		t.Fatalf("Move finished before requesting destination spec lock: %v", err)
+	case <-time.After(5 * time.Second):
+		close(moveRelease)
+		t.Fatal("timed out waiting for Move to request destination spec lock")
+	}
 	select {
 	case err := <-moveDone:
 		close(moveRelease)
@@ -337,13 +418,24 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 			return os.WriteFile(moveDst, []byte("steps:\n  - run: echo release-edit\n"), 0o600)
 		})
 	}()
-	<-relLockHeld
+	waitForHolderGate(t, relLockHeld, relLockErr, relRelease, "release pre-commit holder")
 
+	relWaiting := make(chan struct{})
+	relSvc := makeArrivalGatedSvc(dagRepo, makeSvc, moveDst, 1, relWaiting)
 	relDone := make(chan error, 1)
 	go func() {
-		_, err := svc.Release(ctx, []string{"ops"}, func() error { return nil })
+		_, err := relSvc.Release(ctx, []string{"ops"}, func() error { return nil })
 		relDone <- err
 	}()
+	select {
+	case <-relWaiting:
+	case err := <-relDone:
+		close(relRelease)
+		t.Fatalf("Release finished before requesting spec lock: %v", err)
+	case <-time.After(5 * time.Second):
+		close(relRelease)
+		t.Fatal("timed out waiting for Release to request spec lock")
+	}
 	select {
 	case err := <-relDone:
 		close(relRelease)
@@ -360,7 +452,7 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 
 	// Release must hold the lock around post-commit handoff cleanup when an
 	// active lock holder starts during the commit callback.
-	require.NoError(t, svc.Discard(ctx, "ops/etl-moved"))
+	require.NoError(t, makeSvc().Discard(ctx, "ops/etl-moved"))
 	postHeld := make(chan struct{})
 	postRelease := make(chan struct{})
 	t.Cleanup(func() {
@@ -371,9 +463,11 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 		}
 	})
 	postHolderErr := make(chan error, 1)
+	postCleanupWaiting := make(chan struct{})
+	relPostSvc := makeArrivalGatedSvc(dagRepo, makeSvc, moveDst, 2, postCleanupWaiting)
 	relPostDone := make(chan error, 1)
 	go func() {
-		_, err := svc.Release(ctx, []string{"ops"}, func() error {
+		_, err := relPostSvc.Release(ctx, []string{"ops"}, func() error {
 			go func() {
 				postHolderErr <- dagRepo.WithWriteLock(ctx, moveDst, func() error {
 					close(postHeld)
@@ -400,6 +494,15 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 		t.Fatal("timed out waiting for post-commit holder")
 	}
 	select {
+	case <-postCleanupWaiting:
+	case err := <-relPostDone:
+		close(postRelease)
+		t.Fatalf("Release finished handoff cleanup before requesting spec lock: %v", err)
+	case <-time.After(5 * time.Second):
+		close(postRelease)
+		t.Fatal("timed out waiting for Release handoff cleanup to request spec lock")
+	}
+	select {
 	case err := <-relPostDone:
 		t.Fatalf("Release finished handoff cleanup while holder kept spec lock: %v", err)
 	case <-time.After(200 * time.Millisecond):
@@ -412,7 +515,7 @@ func TestDAGWriteLock_ReleaseDiscardAndMoveWaitForSpecLock(t *testing.T) {
 	assert.Contains(t, readPullExternalTestFile(t, moveDst), "echo post-commit-edit")
 
 	// Move post-push rename phase must also re-acquire the destination lock.
-	require.NoError(t, svc.Discard(ctx, "ops/etl-moved"))
+	require.NoError(t, makeSvc().Discard(ctx, "ops/etl-moved"))
 	moveDst2 := filepath.Join(dagsDir, "ops", "etl-moved-2.yaml")
 	postPushLockHeld := make(chan struct{})
 	postPushRelease := make(chan struct{})
