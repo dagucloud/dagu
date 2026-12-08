@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // stepItems are the report's items that the steps of the DAG files of a
@@ -56,11 +57,18 @@ func readSteps(ctx context.Context, cfg *config.Config, plan workspacePlan) step
 		}
 		r.byPath[dag.path] = dag
 	}
+	// Each DAG loads with the base config v2 gave it, whose handlers it
+	// also runs.
+	opts := []spec.LoadOption{
+		spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation(),
+		spec.WithBaseConfig(cfg.Paths.BaseConfig),
+		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(cfg.Paths.DAGsDir)),
+	}
 	for _, dag := range plan.dags {
 		if dag.unsure() {
 			continue
 		}
-		loaded, err := spec.Load(ctx, dag.path, spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation())
+		loaded, err := spec.Load(ctx, dag.path, opts...)
 		if err != nil {
 			continue
 		}
@@ -118,8 +126,9 @@ func (r *stepReader) readSkills(dag scannedDAG, loaded *ir.DAG) {
 	}
 }
 
-// readCalls lists the calls of the DAGs of caller's file, in steps and
-// handlers, whose target contains a variable or lands in another project,
+// readCalls lists the calls of the DAGs of caller's file, in steps, their
+// foreach bodies, and handlers, whose target contains a variable or lands
+// in another project,
 // and records each library DAG it calls from another project than the
 // library DAG's own.
 func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
@@ -129,13 +138,13 @@ func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 		dags = append(dags, loaded.LocalDAGs[name])
 	}
 	for _, dag := range dags {
-		steps := slices.Clone(dag.Steps)
+		steps := appendWithBodies(nil, dag.Steps)
 		for _, handler := range []*ir.Step{
 			dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success,
 			dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait,
 		} {
 			if handler != nil {
-				steps = append(steps, *handler)
+				steps = appendWithBodies(steps, []ir.Step{*handler})
 			}
 		}
 		for _, step := range steps {
@@ -166,6 +175,18 @@ func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 			}
 		}
 	}
+}
+
+// appendWithBodies appends steps to out, each followed by the steps of its
+// foreach body, which can call DAGs too.
+func appendWithBodies(out, steps []ir.Step) []ir.Step {
+	for _, step := range steps {
+		out = append(out, step)
+		if step.Foreach != nil {
+			out = appendWithBodies(out, step.Foreach.Steps)
+		}
+	}
+	return out
 }
 
 // recordLibraryCaller records the DAG named name of project from as a

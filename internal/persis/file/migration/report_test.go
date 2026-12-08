@@ -272,6 +272,33 @@ func TestPreviewListsCalls(t *testing.T) {
 	}, items[attentionLibraryCaller])
 }
 
+// The preview lists a call that a DAG makes from a foreach body, and one
+// that it inherits from the handlers of the base config that v2 gave it.
+func TestPreviewListsNestedCalls(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.Paths.BaseConfig = filepath.Join(in.root, "base.yaml")
+	in.writeFile(t, "base.yaml", "handler_on:\n  failure:\n    action: dag.run\n    with:\n      dag: cleanup\n")
+	in.writeFile(t, "dags/fan.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: each\n"+
+		"    foreach:\n      items: [a]\n      steps:\n        - id: call\n"+
+		"          action: dag.run\n          with:\n            dag: deploy\n")
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCrossProjectCall })
+	require.GreaterOrEqual(t, i, 0)
+	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
+	require.NoError(t, err)
+	file := func(name string) string { return filepath.Join(dags, name+".yaml") }
+	assert.Equal(t, []string{
+		file("deploy") + " (project con-2) calls " + file("cleanup") + " (project default)",
+		file("fan") + " (project billing) calls " + file("deploy") + " (project con-2)",
+		file("fan") + " (project billing) calls " + file("cleanup") + " (project default)",
+		file("invoices") + " (project billing) calls " + file("cleanup") + " (project default)",
+	}, report.Attention[i].Items)
+}
+
 // With the run, log, artifact, and run work directories set in config.yaml,
 // the preview places a project's runs, logs, artifacts, and run working
 // directories in them, apart from its state.
