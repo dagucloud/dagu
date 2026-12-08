@@ -14,11 +14,13 @@
 //!     install-owner              managed-copy
 //! ```
 //!
-//! The task of the user starts the host at logon and every five minutes; a
-//! host that finds another running exits. The settings file names the
-//! version whose copy the task starts, so the installer replaces only files
-//! that nothing holds open, and the service keeps that copy until a handoff
-//! moves it to another version.
+//! The task of the user starts the host at logon. The task's process starts
+//! the host outside the task's job, waits on it, and starts it again when
+//! it exits, while the copy stays the active version. Should the task's
+//! process die, the task starts again within a minute. The settings file
+//! names the version whose copy the task starts, so the installer replaces
+//! only files that nothing holds open, and the service keeps that copy until
+//! a handoff moves it to another version.
 
 use std::ffi::OsString;
 use std::fs;
@@ -40,7 +42,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
 };
 
-use super::{FLAG, os, settings, settings_file};
+use super::{FLAG, ipc, os, settings, settings_file};
 
 /// The folder of the copies in the Desktop folder.
 const VERSIONS: &str = "versions";
@@ -68,12 +70,17 @@ const REMOVE_ATTEMPTS: u32 = 25;
 const REMOVE_RETRY: Duration = Duration::from_millis(200);
 /// The longest image path that the removal reads of a process.
 const MAX_IMAGE_PATH: usize = 32 * 1024;
+/// A host that exits after running this long starts again at once. One that
+/// exits sooner starts again after RESTART_DELAY, doubled for each such exit
+/// in a row, up to MAX_RESTART_DELAY.
+const STEADY_RUN: Duration = Duration::from_secs(60);
+const RESTART_DELAY: Duration = Duration::from_secs(1);
+const MAX_RESTART_DELAY: Duration = Duration::from_secs(60);
 
 /// Task Scheduler, as far as the task of the user goes.
 trait Scheduler {
     /// Registers the task to start host as the service host at logon and
-    /// every five minutes, replacing an earlier registration, and starts it
-    /// now.
+    /// every minute, replacing an earlier registration, and starts it now.
     fn register(&self, host: &Path) -> io::Result<()>;
     /// Deletes the task, unless there is none.
     fn delete(&self) -> io::Result<()>;
@@ -101,6 +108,24 @@ struct Running {
     host: bool,
 }
 
+/// The hosts that the task's process keeps running.
+trait Hosts {
+    type Process;
+    /// Returns the host that runs, if any.
+    fn running(&self) -> io::Result<Option<Self::Process>>;
+    /// Starts a host.
+    fn start(&self) -> io::Result<Self::Process>;
+    /// Waits until process exits, and returns how long it waited.
+    fn wait(&self, process: Self::Process) -> io::Result<Duration>;
+    /// Waits for delay before the next start.
+    fn pause(&self, delay: Duration);
+}
+
+/// The hosts of the copy at executable, which run outside the task's job.
+struct Relaunched<'a> {
+    executable: &'a Path,
+}
+
 /// Registers the task that starts the host of the active version at logon,
 /// and starts it now. With no active version, or one whose copy is gone, it
 /// first copies the host and `dagu` of this app to `versions\<version>` and
@@ -117,6 +142,49 @@ pub(crate) fn ensure() -> io::Result<()> {
 pub(crate) fn remove() -> io::Result<()> {
     let desktop = os::desktop_folder()?;
     remove_from(&desktop, &UserTask::new(&desktop)?)
+}
+
+/// Keeps the host at executable running from the process of the task:
+/// it waits on the host that runs, or starts one, and starts it again after
+/// it exits. It returns once the copy of executable is no longer the active
+/// version, as after an uninstall.
+pub(crate) fn watch(executable: &Path) -> io::Result<()> {
+    let settings = settings_file(&os::desktop_folder()?);
+    let version = executable
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str());
+    keep_running(&settings, version, &Relaunched { executable })
+}
+
+/// Keeps a host of hosts running while the settings file at settings names
+/// version as the active version.
+fn keep_running<H: Hosts>(settings: &Path, version: Option<&str>, hosts: &H) -> io::Result<()> {
+    let Some(version) = version else {
+        return Ok(());
+    };
+    let mut early_exits = 0;
+    while active_version(settings)?.as_deref() == Some(version) {
+        let process = match hosts.running()? {
+            Some(process) => process,
+            None => hosts.start()?,
+        };
+        if hosts.wait(process)? >= STEADY_RUN {
+            early_exits = 0;
+            continue;
+        }
+        hosts.pause(restart_delay(early_exits));
+        early_exits = early_exits.saturating_add(1);
+    }
+    Ok(())
+}
+
+/// Returns the delay before starting a host again after early_exits earlier
+/// early exits in a row.
+fn restart_delay(early_exits: u32) -> Duration {
+    RESTART_DELAY
+        .saturating_mul(2u32.saturating_pow(early_exits))
+        .min(MAX_RESTART_DELAY)
 }
 
 /// Registers the task of the active version for the app at executable, as
@@ -342,6 +410,28 @@ fn open_in(pid: u32, prefix: &str) -> Option<OwnedHandle> {
         .then_some(process)
 }
 
+impl Hosts for Relaunched<'_> {
+    type Process = OwnedHandle;
+
+    fn running(&self) -> io::Result<Option<OwnedHandle>> {
+        ipc::host_process()
+    }
+
+    fn start(&self) -> io::Result<OwnedHandle> {
+        os::relaunch(self.executable)
+    }
+
+    fn wait(&self, process: OwnedHandle) -> io::Result<Duration> {
+        let started = Instant::now();
+        os::wait_exit(&process)?;
+        Ok(started.elapsed())
+    }
+
+    fn pause(&self, delay: Duration) {
+        thread::sleep(delay);
+    }
+}
+
 impl UserTask {
     /// Returns the task of the user, whose definition goes to the Desktop
     /// folder desktop.
@@ -406,7 +496,11 @@ impl Scheduler for UserTask {
         ]);
         let _ = fs::remove_file(&self.definition);
         created?;
-        // A host that runs already makes the started task exit at once.
+        // Replacing the task leaves its process running, and while it runs,
+        // the task starts no other. Ending it leaves the host, which runs
+        // outside the task's job, and the started task waits on that host.
+        // A failed end leaves the earlier process waiting on the same host.
+        let _ = self.schtasks(["/End", "/TN", self.name.as_str()]);
         self.schtasks(["/Run", "/TN", self.name.as_str()])
     }
 
@@ -421,8 +515,8 @@ impl Scheduler for UserTask {
 }
 
 /// Returns the definition of the task of the user whose SID is sid, which
-/// starts host at logon and again every five minutes while the user stays
-/// logged on, never a second time while one runs, with no time limit and on
+/// starts host at logon and again every minute while the user stays logged
+/// on, never a second time while one runs, with no time limit and on
 /// battery too. A repetition starts only once its trigger fires, so the
 /// task also starts on registration and repeats from there, for the logon
 /// in which the app registers it.
@@ -441,7 +535,7 @@ fn task_definition(sid: &str, host: &Path) -> String {
   <Triggers>
     <LogonTrigger>
       <Repetition>
-        <Interval>PT5M</Interval>
+        <Interval>PT1M</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
       <Enabled>true</Enabled>
@@ -449,7 +543,7 @@ fn task_definition(sid: &str, host: &Path) -> String {
     </LogonTrigger>
     <RegistrationTrigger>
       <Repetition>
-        <Interval>PT5M</Interval>
+        <Interval>PT1M</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
       <Enabled>true</Enabled>
@@ -484,7 +578,8 @@ fn task_definition(sid: &str, host: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
 
     use serde_json::Value;
 
@@ -508,6 +603,122 @@ mod tests {
             *self.deleted.borrow_mut() = true;
             Ok(())
         }
+    }
+
+    /// Hosts that run for the given times, one after another. Once the last
+    /// exits, the settings name no active version, as an uninstall leaves
+    /// them.
+    struct FakeHosts {
+        settings: PathBuf,
+        /// Whether a host runs when the watch begins.
+        running: Cell<bool>,
+        runs: RefCell<VecDeque<Duration>>,
+        started: Cell<usize>,
+        pauses: RefCell<Vec<Duration>>,
+    }
+
+    impl FakeHosts {
+        fn new(settings: &Path, running: bool, runs: &[Duration]) -> Self {
+            Self {
+                settings: settings.to_owned(),
+                running: Cell::new(running),
+                runs: RefCell::new(runs.iter().copied().collect()),
+                started: Cell::default(),
+                pauses: RefCell::default(),
+            }
+        }
+    }
+
+    impl Hosts for FakeHosts {
+        type Process = ();
+
+        fn running(&self) -> io::Result<Option<()>> {
+            Ok(self.running.take().then_some(()))
+        }
+
+        fn start(&self) -> io::Result<()> {
+            self.started.set(self.started.get() + 1);
+            Ok(())
+        }
+
+        fn wait(&self, (): ()) -> io::Result<Duration> {
+            let mut runs = self.runs.borrow_mut();
+            let run = runs.pop_front().expect("no host should start again");
+            if runs.is_empty() {
+                set_active_version(&self.settings, None)?;
+            }
+            Ok(run)
+        }
+
+        fn pause(&self, delay: Duration) {
+            self.pauses.borrow_mut().push(delay);
+        }
+    }
+
+    /// Returns the settings file of a Desktop folder in dir whose active
+    /// version is version.
+    fn settings_with(dir: &TestDir, version: &str) -> PathBuf {
+        let settings = settings_file(&dir.0);
+        set_active_version(&settings, Some(version)).unwrap();
+        settings
+    }
+
+    const STEADY: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn keep_running_starts_a_host_again_after_it_exits() {
+        let dir = TestDir::new();
+        let settings = settings_with(&dir, "1.0.0");
+        let hosts = FakeHosts::new(&settings, false, &[STEADY, STEADY]);
+
+        keep_running(&settings, Some("1.0.0"), &hosts).unwrap();
+
+        assert_eq!(hosts.started.get(), 2);
+        assert!(hosts.pauses.borrow().is_empty());
+    }
+
+    #[test]
+    fn keep_running_waits_on_a_running_host() {
+        let dir = TestDir::new();
+        let settings = settings_with(&dir, "1.0.0");
+        let hosts = FakeHosts::new(&settings, true, &[STEADY, STEADY]);
+
+        keep_running(&settings, Some("1.0.0"), &hosts).unwrap();
+
+        assert_eq!(hosts.started.get(), 1);
+    }
+
+    /// Each early exit doubles the delay up to its limit, and a steady run
+    /// resets it.
+    #[test]
+    fn keep_running_delays_a_host_that_keeps_exiting() {
+        let dir = TestDir::new();
+        let settings = settings_with(&dir, "1.0.0");
+        let mut runs = vec![Duration::ZERO; 7];
+        runs.extend([STEADY, Duration::ZERO, STEADY]);
+        let hosts = FakeHosts::new(&settings, false, &runs);
+
+        keep_running(&settings, Some("1.0.0"), &hosts).unwrap();
+
+        let seconds: Vec<u64> = hosts
+            .pauses
+            .borrow()
+            .iter()
+            .map(Duration::as_secs)
+            .collect();
+        assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 1]);
+    }
+
+    /// After a handoff or an uninstall, the copy's host stays down.
+    #[test]
+    fn keep_running_leaves_a_copy_that_is_not_active() {
+        let dir = TestDir::new();
+        let settings = settings_with(&dir, "2.0.0");
+        let hosts = FakeHosts::new(&settings, false, &[]);
+
+        keep_running(&settings, Some("1.0.0"), &hosts).unwrap();
+
+        assert_eq!(hosts.started.get(), 0);
     }
 
     /// Installs an app in dir as the installer does, and returns its

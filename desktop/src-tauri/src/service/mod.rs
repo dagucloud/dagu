@@ -73,19 +73,19 @@ fn serve() -> io::Result<()> {
         return Ok(());
     }
     let executable = std::env::current_exe()?;
+    // Ending the logon task would end a host in its job, and with it the
+    // lifeline, so the task's process keeps the host outside the job and
+    // starts it again when it exits (RFC 033).
+    #[cfg(windows)]
+    if !std::env::args_os().any(|arg| arg == os::RELAUNCHED) && os::in_job()? {
+        return task::watch(&executable);
+    }
     let dagu = dagu_path(&executable);
     let paths = Paths::new(&os::desktop_folder()?, dagu);
     let Some(lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
         return Ok(());
     };
-    // Ending the logon task would end a host in its job, and with it the
-    // lifeline, so the host goes on outside the job (RFC 033).
-    #[cfg(windows)]
-    if !std::env::args_os().any(|arg| arg == os::RELAUNCHED) && os::in_job()? {
-        drop(lock);
-        return os::relaunch(&executable);
-    }
     let listener = os::listen(&paths.run)?;
     let settings = paths.settings.clone();
     let inherited = std::env::vars_os().collect();

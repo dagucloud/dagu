@@ -4,8 +4,9 @@
 # Checks the background service of Dagu Desktop on a hosted Windows runner
 # (RFC 033): a silent install, the task that the app registers when it first
 # starts, a host that runs outside the task's job, a service that admits
-# runs, a host that the task starts again, an uninstall that replaces the app
-# and keeps the service, and an uninstall that removes it.
+# runs, a host that the task's process starts again as soon as it ends, an
+# uninstall that replaces the app and keeps the service, and an uninstall
+# that removes it.
 param(
   [Parameter(Mandatory = $true)]
   [string] $Installer
@@ -67,6 +68,16 @@ function Get-CopyProcess {
   return @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$Versions\*" })
 }
 
+# The hosts that run from the copies, outside the task's job.
+function Get-HostProcess {
+  return @(Get-CopyProcess | Where-Object { $_.Name -eq 'dagu-desktop.exe' -and $_.CommandLine -like '*--service --relaunched*' })
+}
+
+# The task's process, which waits on the host.
+function Get-TaskProcess {
+  return @(Get-CopyProcess | Where-Object { $_.Name -eq 'dagu-desktop.exe' -and $_.CommandLine -notlike '*--relaunched*' })
+}
+
 function Read-Settings {
   return Get-Content $Settings -Raw | ConvertFrom-Json
 }
@@ -121,9 +132,9 @@ Wait-Until 'Dagu admits runs' { Test-Admitting }
 
 $active = (Read-Settings).activeVersion
 Assert 'the copy carries the managed-copy marker' ((Get-Content (Join-Path $Versions "$active\install-owner") -Raw).Trim() -eq 'managed-copy')
-$hostProcesses = @(Get-CopyProcess | Where-Object Name -eq 'dagu-desktop.exe')
-Assert 'one host runs from the copy' ($hostProcesses.Count -eq 1)
-Assert 'the host relaunched itself' ($hostProcesses[0].CommandLine -like '*--service --relaunched*')
+$hostProcesses = Get-HostProcess
+Assert 'one host runs from the copy, relaunched' ($hostProcesses.Count -eq 1)
+Wait-Until "the task's process waits on the host" { (Get-TaskProcess).Count -eq 1 }
 $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($hostProcesses[0].ParentProcessId)"
 Write-Host "The parent of the host: $($parent.Name)"
 $services = @(Get-CopyProcess | Where-Object Name -eq 'dagu.exe')
@@ -131,14 +142,19 @@ Assert 'the service runs from the copy' ($services.Count -eq 1)
 
 Stop-Process -Id $hostProcesses[0].ProcessId -Force
 Wait-Until 'the service stops once its host ends' { -not (Test-Running $services[0].ProcessId) }
-schtasks /Run /TN $Task | Out-Null
-Wait-Until 'the task starts Dagu again' { Test-Admitting }
+Wait-Until "the task's process starts the host again" { @(Get-HostProcess | Where-Object ProcessId -ne $hostProcesses[0].ProcessId).Count -eq 1 } 30
+Wait-Until 'Dagu admits runs again' { Test-Admitting }
+
+# Should the task's process die, the task's repetition starts it again.
+Get-TaskProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Wait-Until "the task starts its process again" { (Get-TaskProcess).Count -eq 1 } 150
+Assert 'the restarted task keeps the running host' ((Get-HostProcess).Count -eq 1)
 
 # A passive install over the same version runs the old uninstaller from the
 # reinstall page of Tauri's template, which marks the run as a replacement
 # (hooks.nsh).
 Assert 'the app starts at login' (Test-StartsAtLogin)
-$running = @(Get-CopyProcess)
+$running = @(Get-HostProcess) + @(Get-CopyProcess | Where-Object Name -eq 'dagu.exe')
 Stop-Process -Id $app.Id -Force
 Invoke-Setup $Installer '/P'
 Assert 'the replacing install ran the old uninstaller' (-not (Test-StartsAtLogin))

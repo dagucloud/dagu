@@ -17,7 +17,7 @@ use std::{mem, ptr, slice, thread};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    LocalFree, SetHandleInformation, WAIT_TIMEOUT,
+    LocalFree, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -38,10 +38,10 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CreateProcessW,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, INFINITE,
     InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken,
-    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOEXW,
+    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_ACCESS_RIGHTS, PROCESS_CREATE_PROCESS,
+    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOEXW,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{
@@ -221,10 +221,10 @@ pub(super) fn in_job() -> io::Result<bool> {
 }
 
 /// Starts host again as the service host outside the job of this process,
-/// and returns once it started: with CREATE_BREAKAWAY_FROM_JOB, or where the
-/// job refuses that, as the job of the logon task does, as a child of
-/// Explorer, which runs in no job (RFC 033, Windows service check).
-pub(super) fn relaunch(host: &Path) -> io::Result<()> {
+/// and returns its process once it started: with CREATE_BREAKAWAY_FROM_JOB,
+/// or where the job refuses that, as the job of the logon task does, as a
+/// child of Explorer, which runs in no job (RFC 033, Windows service check).
+pub(super) fn relaunch(host: &Path) -> io::Result<OwnedHandle> {
     let spawned = Command::new(host)
         .args([super::FLAG, RELAUNCHED])
         .stdin(Stdio::null())
@@ -233,7 +233,7 @@ pub(super) fn relaunch(host: &Path) -> io::Result<()> {
         .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
         .spawn();
     match spawned {
-        Ok(_) => Ok(()),
+        Ok(child) => Ok(child.into()),
         Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
             spawn_from_shell(host)
         }
@@ -242,7 +242,7 @@ pub(super) fn relaunch(host: &Path) -> io::Result<()> {
 }
 
 /// Starts host, relaunched, as a child of the shell.
-fn spawn_from_shell(host: &Path) -> io::Result<()> {
+fn spawn_from_shell(host: &Path) -> io::Result<OwnedHandle> {
     let shell = shell_process()?;
     let mut size = 0;
     // SAFETY: a null list asks only for the size of a list of one attribute.
@@ -263,7 +263,7 @@ fn spawn_from_shell(host: &Path) -> io::Result<()> {
 
 /// Starts host, relaunched, with parent as its parent process, through the
 /// initialized attribute list attributes.
-fn start_child(host: &Path, attributes: *mut c_void, parent: &HANDLE) -> io::Result<()> {
+fn start_child(host: &Path, attributes: *mut c_void, parent: &HANDLE) -> io::Result<OwnedHandle> {
     // SAFETY: attributes is initialized, and parent outlives the list, which
     // CreateProcessW reads.
     if unsafe {
@@ -310,7 +310,15 @@ fn start_child(host: &Path, attributes: *mut c_void, parent: &HANDLE) -> io::Res
     // SAFETY: the call opened both handles, which nothing else owns.
     unsafe {
         drop(OwnedHandle::from_raw_handle(process.hThread));
-        drop(OwnedHandle::from_raw_handle(process.hProcess));
+        Ok(OwnedHandle::from_raw_handle(process.hProcess))
+    }
+}
+
+/// Waits until process, opened with the right to synchronize, exits.
+pub(super) fn wait_exit(process: &OwnedHandle) -> io::Result<()> {
+    // SAFETY: process is an open handle.
+    if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
@@ -570,18 +578,7 @@ pub(super) fn connect(_run: &Path) -> io::Result<Connection> {
         .read(true)
         .write(true)
         .open(pipe_name(&sid))?;
-    let mut pid = 0;
-    // SAFETY: pipe is the open client end of a named pipe.
-    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the handle, if any, is owned below.
-    let server = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if server.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: server is an open process handle that nothing else owns.
-    let server = unsafe { OwnedHandle::from_raw_handle(server) };
+    let server = server_process(&pipe, PROCESS_QUERY_LIMITED_INFORMATION)?;
     if process_sid(server.as_raw_handle())? != sid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -589,6 +586,29 @@ pub(super) fn connect(_run: &Path) -> io::Result<Connection> {
         ));
     }
     Ok(pipe)
+}
+
+/// Returns the process of the host that serves connection, opened with the
+/// right to synchronize, so that wait_exit can wait on it.
+pub(super) fn host_process(connection: &Connection) -> io::Result<OwnedHandle> {
+    server_process(connection, PROCESS_SYNCHRONIZE)
+}
+
+/// Opens the process that serves pipe, the client end of a named pipe, with
+/// access.
+fn server_process(pipe: &File, access: PROCESS_ACCESS_RIGHTS) -> io::Result<OwnedHandle> {
+    let mut pid = 0;
+    // SAFETY: pipe is the open client end of a named pipe.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle, if any, is owned below.
+    let server = unsafe { OpenProcess(access, 0, pid) };
+    if server.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: server is an open process handle that nothing else owns.
+    Ok(unsafe { OwnedHandle::from_raw_handle(server) })
 }
 
 #[cfg(test)]
