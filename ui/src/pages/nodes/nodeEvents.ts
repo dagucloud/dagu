@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { getAuthHeaders } from '@/lib/authHeaders';
 import { handleAuthResponse } from '@/lib/authSession';
+import { postStream } from '@/lib/postStream';
 
 /** The endpoints that answer with a stream of node events. */
 export type NodeEventPath =
@@ -28,12 +28,7 @@ export async function postNodeEvents<Result, Done>(
   const query = project
     ? `?${new URLSearchParams({ project }).toString()}`
     : '';
-  const response = await fetch(`${apiURL}${path}${query}`, {
-    method: 'POST',
-    headers: getAuthHeaders({ Accept: 'text/event-stream' }),
-    body: JSON.stringify(body),
-    signal,
-  });
+  const response = await postStream(`${apiURL}${path}${query}`, body, signal);
   handleAuthResponse(response);
   if (!response.ok || !response.body) {
     throw new Error(await refusalMessage(response));

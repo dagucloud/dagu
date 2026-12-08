@@ -108,7 +108,7 @@ export function InventoriesView({
       setError(records.failure || ts("Couldn't read the inventory."));
       return;
     }
-    downloadBlob(
+    await downloadBlob(
       new Blob([`${JSON.stringify(records, null, 2)}\n`], {
         type: 'application/json',
       }),

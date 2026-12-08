@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { downloadFromUrl, downloadFromForm } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
@@ -410,17 +410,14 @@ function ExecutionLog({
     if (project) url.searchParams.set('project', project);
 
     try {
-      await downloadFromUrl(
-        url.toString(),
-        `${name}-${dagRunId}-scheduler.log`
-      );
+      await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }
   }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, project, remoteNode]);
 
   const handleDownloadStepLogs = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
@@ -430,10 +427,17 @@ function ExecutionLog({
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
         if (project) url.searchParams.set('project', project);
-        downloadFromForm(url.toString());
-        showToast('Download requested. Check your browser downloads.', {
-          variant: 'info',
-        });
+        const outcome = await downloadFile(
+          url.toString(),
+          `${name}-${dagRunId}-steps.zip`,
+          'form'
+        );
+        // A browser saves out of sight; Dagu Desktop asked for the file.
+        if (outcome === 'started') {
+          showToast('Download requested. Check your browser downloads.', {
+            variant: 'info',
+          });
+        }
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Could not request download',
