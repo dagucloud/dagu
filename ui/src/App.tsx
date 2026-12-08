@@ -298,7 +298,7 @@ function GitSyncElement({
   children,
 }: {
   children: React.ReactElement;
-}): React.ReactElement {
+}): React.ReactElement | null {
   const { enabled: projectsOn, loaded } = useProjects();
   const canAccess = useCanAccessGitSync();
   // The role in the selected project decides once the list answers.

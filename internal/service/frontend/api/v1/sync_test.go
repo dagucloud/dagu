@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -1117,7 +1118,7 @@ func TestSyncConfigIntervalBound(t *testing.T) {
 		return err
 	}
 
-	for _, interval := range []int{-1, maxAutoSyncIntervalSeconds + 1, 1 << 40} {
+	for _, interval := range []int{-1, maxAutoSyncIntervalSeconds + 1, math.MaxInt} {
 		err := update(interval)
 		var apiErr *Error
 		require.ErrorAs(t, err, &apiErr, "interval %d", interval)
