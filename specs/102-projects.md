@@ -1658,6 +1658,7 @@ kinds are, in the order the report lists them:
 | `cancelled-run` | runs that migration cancelled |
 | `renamed-workspace` | workspaces whose project has another name |
 | `file-in-place` | files that run in place |
+| `copied-global-setting` | global secrets, profiles, profile defaults, notification routes, and incident policies copied into the projects of workspaces |
 | `unsettled-label` | files recorded for an unsettled label, which do not load |
 | `hidden-label` | files recorded for an unsettled label, which some users do not see |
 | `shared-dag-name` | DAG names that DAGs of more than one project share |

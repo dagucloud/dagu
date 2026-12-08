@@ -88,6 +88,7 @@ const (
 	attentionCancelledRun   = "cancelled-run"
 	attentionRenamed        = "renamed-workspace"
 	attentionInPlace        = "file-in-place"
+	attentionCopiedSetting  = "copied-global-setting"
 	attentionUnsettled      = "unsettled-label"
 	attentionHidden         = "hidden-label"
 	attentionSharedName     = "shared-dag-name"
@@ -275,6 +276,15 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"To move one, move it to "+projectDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
 			"its new directory. A project reads its base config in v2's order until "+projectDir+"base.yaml exists.",
 		inPlace)
+	copied, err := copiedSettings(ctx, cfg, report.Projects)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionCopiedSetting, "Global settings copied into projects",
+		"Each project made from a workspace now has its own copy of each global setting the workspace used on v2. "+
+			"A change to the default project's setting no longer reaches the other projects. "+
+			"Remove each copy that a project does not need.",
+		copied)
 	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {

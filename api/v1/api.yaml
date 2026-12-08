@@ -28597,6 +28597,7 @@ components:
             - cancelled-run
             - renamed-workspace
             - file-in-place
+            - copied-global-setting
             - unsettled-label
             - hidden-label
             - shared-dag-name

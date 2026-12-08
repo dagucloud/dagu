@@ -33477,6 +33477,7 @@ export enum MigrationAttentionGroupKind {
     cancelled_run = "cancelled-run",
     renamed_workspace = "renamed-workspace",
     file_in_place = "file-in-place",
+    copied_global_setting = "copied-global-setting",
     unsettled_label = "unsettled-label",
     hidden_label = "hidden-label",
     shared_dag_name = "shared-dag-name",
