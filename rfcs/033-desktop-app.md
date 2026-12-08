@@ -622,7 +622,9 @@ instruction.
   a `sha256` in each entry of `platforms`, keyed by the updater's target
   (`windows-x86_64`, `darwin-aarch64`, `linux-x86_64`). The signature is
   made with the updater key and encoded as the updater encodes a payload's
-  signature, so `tauri signer sign` makes both. Release builds pin the
+  signature, so `tauri signer sign` makes both. A payload's signature
+  must bind its version (`--app-version`); the app refuses a payload
+  signed without one. Release builds pin the
   public key and the channel at build time (`DAGU_DESKTOP_UPDATER_KEY`,
   `DAGU_DESKTOP_CHANNEL`, `stable` by default); a build without the key
   does not update itself and its Check for Updates opens the releases
@@ -630,8 +632,11 @@ instruction.
 - **Download:** the app checks at start, daily and on Check for Updates.
   It downloads the payload in the background, checks the payload's
   signature, which binds the version, and its SHA-256 against the
-  manifest, and keeps it in the Desktop folder until Restart to Update
-  installs it. A failed check shows in the tray until a check succeeds.
+  manifest, and keeps it in the Desktop folder for Restart to Update,
+  which checks its hash again before installing it. Checks go on while an
+  update waits, and a newer one replaces it. Quitting the app without
+  installing drops the payload; the next check downloads it again. A
+  failed check shows in the tray until a check succeeds.
 
 ### Linux packages and repositories
 

@@ -136,6 +136,7 @@ pub(crate) fn run(hidden: bool) {
             if !tray::setup(app.handle()) || !hidden {
                 show(app.handle());
             }
+            crate::update::start(app.handle());
             startup::begin(app.handle());
             #[cfg(unix)]
             thread::spawn(crate::tools::refresh);

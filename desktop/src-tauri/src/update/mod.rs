@@ -40,8 +40,12 @@ const FEED: &str = "https://github.com/dagucloud/dagu/releases/download/desktop-
 const MANIFEST: &str = "latest.json";
 /// How often the app checks for an update.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-/// The downloaded payload, in the Desktop folder.
-const PAYLOAD: &str = "update";
+/// How long a request of the feed may take.
+const FEED_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a payload's download may take.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// The folder in the Desktop folder that holds the downloaded payload.
+const PAYLOADS: &str = "updates";
 /// The file in the app's folder that names the package manager that
 /// installed it.
 #[cfg(target_os = "linux")]
@@ -68,6 +72,8 @@ struct Updates {
     /// Asks the checker to check at once, and with true to tell the user
     /// what it found.
     checks: Sender<bool>,
+    /// The checker's end of checks, until it starts.
+    requests: Mutex<Option<Receiver<bool>>>,
     ready: Mutex<Option<Ready>>,
     /// Why the last check failed, until one succeeds.
     failure: Mutex<Option<String>>,
@@ -76,23 +82,36 @@ struct Updates {
 /// A downloaded update.
 struct Ready {
     update: Update,
+    release: manifest::Release,
     payload: PathBuf,
 }
 
-/// Starts checking for updates when the app updates itself.
+/// Makes the update state available to app.
 pub(crate) fn setup(app: &AppHandle) {
     // A payload that an earlier start kept is downloaded again if it is
     // still the newest.
     if let Ok(desktop) = service::desktop_folder() {
-        let _ = std::fs::remove_file(desktop.join(PAYLOAD));
+        let _ = std::fs::remove_dir_all(desktop.join(PAYLOADS));
     }
     let (checks, requests) = mpsc::channel();
     app.manage(Updates {
         checks,
+        requests: Mutex::new(Some(requests)),
         ready: Mutex::default(),
         failure: Mutex::default(),
     });
-    if let (Some(public_key), Offer::Check) = (PUBLIC_KEY, own_offer()) {
+}
+
+/// Starts checking for updates when the app updates itself. The checker
+/// refreshes the tray, so the tray is set up first.
+pub(crate) fn start(app: &AppHandle) {
+    let requests = app
+        .state::<Updates>()
+        .requests
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let (Some(public_key), Offer::Check, Some(requests)) = (PUBLIC_KEY, own_offer(), requests) {
         let checker = app.clone();
         thread::spawn(move || run_checker(&checker, public_key, &requests));
     }
@@ -126,15 +145,29 @@ pub(crate) fn check_now(app: &AppHandle) {
     let _ = app.state::<Updates>().checks.send(true);
 }
 
-/// Installs the downloaded update and restarts the app with it.
+/// Installs the downloaded update and restarts the app with it. An update
+/// that cannot be installed is dropped, so the next check downloads it
+/// again.
 pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
-    let updates = app.state::<Updates>();
-    let ready = updates.ready.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(ready) = ready.as_ref() else {
+    let taken = app
+        .state::<Updates>()
+        .ready
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(ready) = taken else {
         return Ok(());
     };
+    tray::poll_now(app);
     let payload = std::fs::read(&ready.payload)
         .map_err(|err| format!("Cannot read the downloaded update: {err}"))?;
+    // The file may have changed since the download: install only the
+    // payload the manifest names. install checks its signature again.
+    if !ready.release.holds(&payload) {
+        return Err(
+            "The downloaded update changed. Check for Updates downloads it again.".to_owned(),
+        );
+    }
     // On Windows the installer takes over and the app exits here.
     ready
         .update
@@ -197,22 +230,22 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
     }
 }
 
-/// Downloads the update that the feed offers, unless one is ready.
+/// Downloads the update that the feed offers when it is newer than the app
+/// and than the update that is ready.
 fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     let updates = app.state::<Updates>();
-    if updates
-        .ready
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some()
-    {
-        return Ok(());
-    }
     let target =
         tauri_plugin_updater::target().ok_or("Updates are not offered for this system.")?;
     let channel = CHANNEL.unwrap_or(DEFAULT_CHANNEL);
-    let current = Version::parse(&app.package_info().version.to_string())
+    let mut current = Version::parse(&app.package_info().version.to_string())
         .map_err(|err| format!("The app's version is invalid: {err}"))?;
+    let ready_version = updates
+        .ready
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(|ready| Version::parse(&ready.update.version).ok());
+    current = current.max(ready_version.unwrap_or(Version::new(0, 0, 0)));
     let feed = format!("{FEED}{channel}/{MANIFEST}");
     let (data, signature) = tauri::async_runtime::block_on(async {
         let data = fetch(&feed).await?;
@@ -226,7 +259,7 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     else {
         return Ok(());
     };
-    let update = app
+    let mut update = app
         .updater_builder()
         .pubkey(public_key)
         .target(&target)
@@ -234,6 +267,7 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
         .and_then(|updater| updater.restore_update(release.manifest.clone()))
         .map_err(|err| format!("Cannot prepare the update: {err}"))?
         .ok_or("The update is not newer than this app.")?;
+    update.timeout = Some(DOWNLOAD_TIMEOUT);
     let payload = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
         .map_err(|err| format!("Cannot download the update: {err}"))?;
     // The download checked the payload's signature; the hash ties it to the
@@ -243,13 +277,22 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     }
     let path = service::desktop_folder()
         .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?
-        .join(PAYLOAD);
+        .join(PAYLOADS)
+        .join(&update.version);
     service::write_private(&path, &payload)
         .map_err(|err| format!("Cannot keep the downloaded update: {err}"))?;
-    *updates.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ready {
-        update,
-        payload: path,
-    });
+    let replaced = updates
+        .ready
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(Ready {
+            update,
+            release,
+            payload: path,
+        });
+    if let Some(replaced) = replaced {
+        let _ = std::fs::remove_file(replaced.payload);
+    }
     Ok(())
 }
 
@@ -262,7 +305,11 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let failed = |err: reqwest::Error| format!("Cannot check for updates: {err}");
-    let response = reqwest::get(url).await.map_err(failed)?;
+    let client = reqwest::Client::builder()
+        .timeout(FEED_TIMEOUT)
+        .build()
+        .map_err(failed)?;
+    let response = client.get(url).send().await.map_err(failed)?;
     let response = response.error_for_status().map_err(failed)?;
     Ok(response.bytes().await.map_err(failed)?.to_vec())
 }
