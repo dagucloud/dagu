@@ -169,16 +169,16 @@
     }
   }
 
-  // Offers file to the page editor in an event of type whose member holds
-  // it, as the page reads it, and fails unless the page takes the event.
-  // Such an event does not come from the OS: a native drag handler of the
-  // window would take an OS drop before the page.
-  function offer(type, member, file) {
+  // Offers file to target in an event of type whose member holds it, as the
+  // page reads it, and fails unless the page takes the event. Such an event
+  // does not come from the OS: a native drag handler of the window would
+  // take an OS drop before the page.
+  function offer(target, type, member, file) {
     const transfer = new DataTransfer();
     transfer.items.add(file);
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperty(event, member, { value: transfer });
-    if (find('.monaco-editor')?.dispatchEvent(event) !== false) {
+    if (target.dispatchEvent(event)) {
       throw new Error(`the page editor did not take the ${type}`);
     }
   }
@@ -315,12 +315,15 @@
   // A file dropped on and pasted into the page editor uploads through the
   // bridge's fetch, and the attachment saves back through save_file.
   async function attachments() {
-    await until('the page editor', () => find('.monaco-editor'));
+    const editor = await until('the page editor', () => find('.monaco-editor'));
     const dropped = new File(['dropped into the window probe\n'], 'probe-drop.txt', { type: TEXT });
     const pasted = new File(['pasted into the window probe\n'], 'probe-paste.txt', { type: TEXT });
-    offer('drop', 'dataTransfer', dropped);
+    offer(editor, 'drop', 'dataTransfer', dropped);
     await attached(dropped);
-    offer('paste', 'clipboardData', pasted);
+    // A paste goes to the input of the editor, which has the focus.
+    const input = find('.monaco-editor textarea');
+    input.focus();
+    offer(input, 'paste', 'clipboardData', pasted);
     await attached(pasted);
     const preview = await until('the preview button', () => withText('button[aria-pressed]', 'Preview'));
     preview.click();
@@ -362,6 +365,8 @@
   }
 
   // A page with an unsaved edit keeps it once Dagu restarts, and says so.
+  // The Wiki page learns of the restart from its event stream; a page
+  // without one learns of it at its next request.
   async function unsavedEdit(data) {
     if (data.editRestarted) {
       throw new Error('the page reloaded although it held an unsaved edit');
@@ -403,7 +408,7 @@
     attachments: { page: () => `/wiki/${WIKI_PAGE}`, next: 'terminal', run: attachments },
     terminal: { page: () => '/terminal', next: 'restart', run: terminal },
     restart: { page: () => '/dags', next: 'unsavedEdit', run: restart },
-    unsavedEdit: { page: () => '/base-config', next: null, run: unsavedEdit },
+    unsavedEdit: { page: () => `/wiki/${WIKI_PAGE}`, next: null, run: unsavedEdit },
   };
 
   // Describes error with what the page did that may explain it: its
