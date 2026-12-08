@@ -451,6 +451,9 @@ func (a *API) licenseMonitoring(ctx context.Context) (api.LicenseMonitoring, err
 	if !status.RunsPausedUntil.IsZero() {
 		monitoring.RunsPausedUntil = ptrOf(status.RunsPausedUntil)
 	}
+	if status.LastRefusal != "" {
+		monitoring.LastRefusal, monitoring.LastRefusalAt = ptrOf(status.LastRefusal), ptrOf(status.LastRefusalAt)
+	}
 	if a.config != nil && a.config.Cloud.Audit != "" {
 		monitoring.AuditLevel = api.LicenseAuditLevel(a.config.Cloud.Audit)
 	}

@@ -319,7 +319,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	cloudReporter = startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper})
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects)
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
@@ -433,10 +433,11 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
 // reports, if it reported before. Reports carry the audit level, and what
-// waits to be sent while an audit shipper runs. It returns nil when
-// monitoring is nil.
+// waits to be sent while an audit shipper runs. While projects are on, the
+// reports cover every project in projects. It returns nil when monitoring
+// is nil.
 func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
-	audit cloudreport.Audit) *cloudreport.Reporter {
+	audit cloudreport.Audit, projects *persisfile.ProjectStoreCache) *cloudreport.Reporter {
 	if monitoring == nil {
 		return nil
 	}
@@ -449,7 +450,8 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 		sampled = resources
 	}
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
-	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx), scheduler,
+	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
+		cloudReportProjects(ctx, projects), scheduler,
 		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 

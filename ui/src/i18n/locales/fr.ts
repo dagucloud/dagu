@@ -2996,6 +2996,8 @@ export const baseFrench = {
   'Not reporting since {time}': 'Rapports interrompus depuis le {time}',
   'Run history paused until {time}':
     'Historique des exécutions en pause jusqu’au {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console a refusé le rapport envoyé le {time} : {reason}',
   '{level}, last report {time}': '{level}, dernier rapport {time}',
   Server: 'Serveur',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':

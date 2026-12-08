@@ -2945,6 +2945,8 @@ export const baseJapanese = {
   'Not reporting': '報告停止中',
   'Not reporting since {time}': '{time} 以降、報告がありません',
   'Run history paused until {time}': '実行履歴の保存は {time} まで停止中です',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console が {time} に送信した報告を拒否しました: {reason}',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':

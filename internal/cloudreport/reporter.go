@@ -67,7 +67,9 @@ type Reporter struct {
 	registry    serviceregistry.ServiceRegistry
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
-	events    *eventFeed
+	events *eventFeed
+	// projects is set while projects are on; reports then speak protocol 3.
+	projects  func() ([]Project, bool)
 	scheduler Scheduler
 	queues    Queues
 	// workers is nil when reports leave distributed workers out.
@@ -145,6 +147,12 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
+// While projects are on, projects lists them, and false until they are
+// known: reports then speak protocol 3, read each project's run events, and
+// name each run's project. projects is nil while projects are off. A report
+// that Dagu Console refuses is logged once, and monitoring shows why until a
+// report is accepted.
+//
 // When the level is off, while running or at a later start, and the last
 // report sent was at a level that reports, one report tells Dagu Console that
 // the server no longer reports. It is retried until Dagu Console answers
@@ -156,6 +164,7 @@ func Start(
 	credentials func() (license.CloudCredentials, bool),
 	registry serviceregistry.ServiceRegistry,
 	events Events,
+	projects func() ([]Project, bool),
 	scheduler Scheduler,
 	queues Queues,
 	workers Workers,
@@ -166,7 +175,8 @@ func Start(
 	refresh func(context.Context) error,
 ) *Reporter {
 	r := newReporter(credentials, registry, monitoring)
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, projects)
+	r.projects = projects
 	r.scheduler = scheduler
 	r.queues = queues
 	r.workers = workers
@@ -442,9 +452,10 @@ func (r *Reporter) report(ctx context.Context) time.Duration {
 		// The license manager acts on rejected activations through its own
 		// heartbeat, so the reporter keeps its schedule.
 		r.backoff = 0
+		r.monitoring.recordRefusal(r.now(), res.status, res.message())
 		if r.changed(outcome{kind: outcomeRejected, status: res.status}) {
 			logger.Warn(ctx, "Dagu Console rejected the server report",
-				slog.Int("status", res.status), tag.Error(res.message()))
+				slog.Int("status", res.status), slog.Int("protocol", r.protocol()), tag.Error(res.message()))
 		}
 		return r.jitter(r.interval)
 
@@ -759,10 +770,18 @@ func (r *response) message() string {
 	return strings.TrimSpace(string(r.body))
 }
 
+// protocol is the report protocol the server speaks.
+func (r *Reporter) protocol() int {
+	if r.projects != nil {
+		return projectsProtocolVersion
+	}
+	return protocolVersion
+}
+
 // send sends a report at level.
 func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, level config.ReportLevel) (*response, error) {
 	report := reportRequest{
-		Protocol:  protocolVersion,
+		Protocol:  r.protocol(),
 		LicenseID: creds.LicenseID,
 		ServerID:  creds.ServerID,
 		Level:     level,
