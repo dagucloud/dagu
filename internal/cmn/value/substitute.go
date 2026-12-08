@@ -174,7 +174,7 @@ var errValueEndsHereDoc = errors.New("an inserted value would end a here-documen
 
 // errValueNotCmdWord reports a value that cmd.exe could read as syntax.
 // cmd.exe has no quoting that keeps every value literal.
-var errValueNotCmdWord = errors.New(`cmd.exe takes an inserted value only as one word of letters, digits, and - _ . / \ :`)
+var errValueNotCmdWord = errors.New(`cmd.exe takes an inserted value only as one word of ASCII letters, digits, and - _ . / \ : characters`)
 
 // decimalNumberPattern matches a value PowerShell reads as a number literal.
 var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
