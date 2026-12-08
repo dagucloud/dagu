@@ -5,6 +5,7 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -159,7 +160,9 @@ func TestConnection_ForceKillDoesNotBypassCleanup(t *testing.T) {
 	assert.True(t, conn.isClosing())
 }
 
-func TestConnection_RunClosesWebSocketWhenShellFailsToStart(t *testing.T) {
+// A shell that fails to start sends the error to the client, then closes
+// the socket with an error status.
+func TestConnection_RunStartFailure(t *testing.T) {
 	t.Parallel()
 
 	fake := &fakeWebSocketConn{}
@@ -170,6 +173,13 @@ func TestConnection_RunClosesWebSocketWhenShellFailsToStart(t *testing.T) {
 	}
 
 	require.Error(t, conn.Run(context.Background(), nil))
+
+	require.Len(t, fake.writes, 1)
+	var msg Message
+	require.NoError(t, json.Unmarshal(fake.writes[0], &msg))
+	assert.Equal(t, MessageTypeError, msg.Type)
+	assert.Contains(t, msg.Data, "Failed to start shell:")
+	assert.Equal(t, 1, fake.writesAtClose, "error must be sent before the close frame")
 
 	assert.Equal(t, 1, fake.closeCalls)
 	assert.Equal(t, websocket.StatusInternalError, fake.closeStatus)
@@ -191,13 +201,16 @@ type fakeWebSocketConn struct {
 	closeNowCalls int
 	closeStatus   websocket.StatusCode
 	closeReason   string
+	writes        [][]byte
+	writesAtClose int
 }
 
 func (f *fakeWebSocketConn) Read(context.Context) (websocket.MessageType, []byte, error) {
 	return websocket.MessageText, nil, errors.New("unexpected read")
 }
 
-func (f *fakeWebSocketConn) Write(context.Context, websocket.MessageType, []byte) error {
+func (f *fakeWebSocketConn) Write(_ context.Context, _ websocket.MessageType, p []byte) error {
+	f.writes = append(f.writes, p)
 	return nil
 }
 
@@ -205,6 +218,7 @@ func (f *fakeWebSocketConn) Close(status websocket.StatusCode, reason string) er
 	f.closeCalls++
 	f.closeStatus = status
 	f.closeReason = reason
+	f.writesAtClose = len(f.writes)
 	return nil
 }
 
