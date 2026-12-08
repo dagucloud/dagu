@@ -900,6 +900,17 @@ func TestValidatePublishing(t *testing.T) {
 		assert.Contains(t, stderr, "ERROR  "+link+": ")
 	})
 
+	t.Run("BadPublishingArgumentExitsBeforeValidatingDAGs", func(t *testing.T) {
+		notes := put("notes.txt", "not a publishing file")
+		defer func() { require.NoError(t, fileutil.Remove(notes)) }()
+		invalid := th.CreateDAGFile(t, "invalid-first.yaml", "steps: []\n")
+		stderr, err := runValidateCommand(t, th, invalid, notes)
+		var exit interface{ ExitStatus() int }
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, 2, exit.ExitStatus())
+		assert.Empty(t, stderr, "no file is validated or reported")
+	})
+
 	t.Run("EmptyDirectory", func(t *testing.T) {
 		require.NoError(t, fileutil.Remove(good))
 		defer put("incident-diagnostics.yaml", "dag: incident\n")

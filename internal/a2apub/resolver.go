@@ -23,6 +23,11 @@ func RepositoryResolver(repo *persis.DAGRepository) Resolver {
 		if len(dag.Steps) == 0 {
 			return nil, errors.New("DAG has no steps")
 		}
+		for name, local := range dag.LocalDAGs {
+			if len(local.Steps) == 0 {
+				return nil, fmt.Errorf("local DAG %q has no steps", name)
+			}
+		}
 		if err := dag.Validate(); err != nil {
 			return nil, fmt.Errorf("invalid DAG: %w", err)
 		}

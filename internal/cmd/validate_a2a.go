@@ -45,56 +45,63 @@ func inA2ADir(a2aDir os.FileInfo, arg string) bool {
 	return err == nil && os.SameFile(a2aDir, parent)
 }
 
-// validatePublishing validates the publishing files that args select,
-// against the whole publishing set so that a duplicate publication is
-// found. It writes the error of each invalid file to report and returns the
-// number of files it checked and the errors.
-func validatePublishing(ctx *Context, report *validateReport, args []string) (int, []error, error) {
+// publishingFile is a publishing file with what loading it found.
+type publishingFile struct {
+	file string
+	err  error
+}
+
+// selectPublishing returns the publishing files that args select, checked
+// against the whole publishing set so that a duplicate publication is found,
+// in lexicographic order of their paths. An argument that is no publishing
+// file, or a directory with none, is an error.
+func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
 	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.RepositoryResolver(ctx.Persistence.DAGRepository))
 	result, err := registry.Load(ctx)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
-	type item struct {
-		file string
-		err  error
-	}
-	var all []item
+	var all []publishingFile
 	for _, entry := range result.Entries {
-		all = append(all, item{file: entry.File})
+		all = append(all, publishingFile{file: entry.File})
 	}
 	for _, problem := range result.Problems {
-		all = append(all, item{file: problem.File, err: problem.Err})
+		all = append(all, publishingFile{file: problem.File, err: problem.Err})
 	}
-	slices.SortFunc(all, func(a, b item) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) })
+	byPath := func(a, b publishingFile) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) }
+	slices.SortFunc(all, byPath)
 
-	var selected []item
+	var selected []publishingFile
 	for _, arg := range args {
 		if info, err := os.Stat(arg); err == nil && info.IsDir() {
 			if len(all) == 0 {
-				return 0, nil, fmt.Errorf("%s has no publishing file", arg)
+				return nil, fmt.Errorf("%s has no publishing file", arg)
 			}
 			selected = append(selected, all...)
 			continue
 		}
-		i := slices.IndexFunc(all, func(it item) bool {
+		i := slices.IndexFunc(all, func(it publishingFile) bool {
 			return sameFilePath(it.file, filepath.Join(filepath.Dir(it.file), filepath.Base(arg)))
 		})
 		if i < 0 {
-			return 0, nil, fmt.Errorf("%s is not a publishing file: %w", arg, os.ErrNotExist)
+			return nil, fmt.Errorf("%s is not a publishing file: %w", arg, os.ErrNotExist)
 		}
 		selected = append(selected, all[i])
 	}
-	slices.SortFunc(selected, func(a, b item) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) })
-	selected = slices.CompactFunc(selected, func(a, b item) bool { return a.file == b.file })
+	slices.SortFunc(selected, byPath)
+	return slices.CompactFunc(selected, func(a, b publishingFile) bool { return a.file == b.file }), nil
+}
 
+// reportPublishing writes the error of each invalid file to report and
+// returns the errors.
+func reportPublishing(report *validateReport, files []publishingFile) []error {
 	var errs []error
-	for _, it := range selected {
+	for _, it := range files {
 		if it.err == nil {
 			continue
 		}
 		report.writeError(it.file, it.err)
 		errs = append(errs, it.err)
 	}
-	return len(selected), errs, nil
+	return errs
 }

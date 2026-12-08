@@ -138,6 +138,14 @@ func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) erro
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
+	// Arguments are checked before any file is validated, so a bad one exits
+	// 2 with nothing reported.
+	var publishing []publishingFile
+	if len(a2aArgs) > 0 {
+		if publishing, err = selectPublishing(ctx, a2aArgs); err != nil {
+			return &exitStatusError{code: validateExitInvalidArgs, err: err}
+		}
+	}
 	stderr := ctx.Command.ErrOrStderr()
 	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet, verbose: verbose, warned: map[string]struct{}{}}
 	var errs []error
@@ -155,15 +163,8 @@ func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) erro
 		report.writeError(files[i].path, err)
 		errs = append(errs, err)
 	}
-	total := len(files)
-	if len(a2aArgs) > 0 {
-		checked, publishingErrs, err := validatePublishing(ctx, report, a2aArgs)
-		if err != nil {
-			return &exitStatusError{code: validateExitInvalidArgs, err: err}
-		}
-		total += checked
-		errs = append(errs, publishingErrs...)
-	}
+	total := len(files) + len(publishing)
+	errs = append(errs, reportPublishing(report, publishing)...)
 	if total > 1 {
 		report.writeSummary(total, len(errs))
 	}
