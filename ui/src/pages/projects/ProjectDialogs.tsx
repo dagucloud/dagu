@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
-import { Check, Loader2, Trash2, X } from 'lucide-react';
+import { ArchiveRestore, Check, Loader2, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -530,6 +530,236 @@ export function DeleteProjectDialog({
                 <Trash2 className="h-4 w-4" />
               )}
               {submitting ? ts('Deleting...') : ts('Delete project')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** A project that unattached state directories record, with their paths. */
+export type UnattachedProject = { name: string; paths: string[] };
+
+type RestoreProjectDialogProps = {
+  /** The project to restore; the dialog is open while it is set. */
+  unattached: UnattachedProject | null;
+  onClose: () => void;
+  onRestored: () => void;
+};
+
+/**
+ * Registers again the project that unattached state directories record. A
+ * refused restore keeps the dialog open with the server's reason, such as
+ * a project that has the name.
+ */
+export function RestoreProjectDialog({
+  unattached,
+  onClose,
+  onRestored,
+}: RestoreProjectDialogProps): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!unattached) return;
+    setSubmitting(false);
+    setError(null);
+  }, [unattached]);
+
+  const restore = async () => {
+    if (!unattached || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { response, error: apiError } = await client.POST(
+        '/projects/unattached/{unattachedProjectName}/restore',
+        {
+          params: {
+            path: { unattachedProjectName: unattached.name },
+            query: { remoteNode },
+          },
+        }
+      );
+      if (apiError || !response.ok) {
+        setError(failureText(apiError, ts));
+        return;
+      }
+      onRestored();
+    } catch (err) {
+      setError(failureText(err, ts));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={!!unattached}
+      onOpenChange={(next) => !next && !submitting && onClose()}
+    >
+      <DialogContent className="sm:max-w-lg" hideCloseButton={submitting}>
+        <DialogHeader>
+          <DialogTitle>{ts('Restore project')}</DialogTitle>
+          <DialogDescription>
+            {ts(
+              'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.',
+              { name: unattached?.name ?? '' }
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogError message={error} />
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={onClose}
+            disabled={submitting}
+          >
+            <X className="h-4 w-4" />
+            {ts('Cancel')}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void restore()}
+            disabled={submitting}
+            autoFocus
+          >
+            {submitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ArchiveRestore className="h-4 w-4" />
+            )}
+            {submitting ? ts('Restoring...') : ts('Restore project')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type DeleteStateDialogProps = {
+  /** The project whose state to delete; the dialog is open while it is set. */
+  unattached: UnattachedProject | null;
+  onClose: () => void;
+  onDeleted: () => void;
+};
+
+/**
+ * Deletes the unattached state directories of a project once the admin
+ * types its name. A refused delete keeps the dialog open with the server's
+ * reason.
+ */
+export function DeleteStateDialog({
+  unattached,
+  onClose,
+  onDeleted,
+}: DeleteStateDialogProps): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  const [typed, setTyped] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const confirmId = React.useId();
+
+  React.useEffect(() => {
+    if (!unattached) return;
+    setTyped('');
+    setSubmitting(false);
+    setError(null);
+  }, [unattached]);
+
+  const confirmed = !!unattached && typed.trim() === unattached.name;
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!unattached || !confirmed || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { response, error: apiError } = await client.DELETE(
+        '/projects/unattached/{unattachedProjectName}',
+        {
+          params: {
+            path: { unattachedProjectName: unattached.name },
+            query: { remoteNode },
+          },
+        }
+      );
+      if (apiError || !response.ok) {
+        setError(failureText(apiError, ts));
+        return;
+      }
+      onDeleted();
+    } catch (err) {
+      setError(failureText(err, ts));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={!!unattached}
+      onOpenChange={(next) => !next && !submitting && onClose()}
+    >
+      <DialogContent className="sm:max-w-lg" hideCloseButton={submitting}>
+        <DialogHeader>
+          <DialogTitle>{ts('Delete state directories')}</DialogTitle>
+          <DialogDescription>
+            {ts(
+              'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.',
+              { name: unattached?.name ?? '' }
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="space-y-0.5 break-all rounded-md bg-muted/40 p-2 font-mono text-xs">
+          {unattached?.paths.map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+        </ul>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <div className="space-y-1.5">
+            <Label htmlFor={confirmId}>
+              {ts('Type {name} to confirm.', { name: unattached?.name ?? '' })}
+            </Label>
+            <Input
+              id={confirmId}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              autoFocus
+            />
+          </div>
+          <DialogError message={error} />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={!confirmed || submitting}
+            >
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              {submitting ? ts('Deleting...') : ts('Delete state')}
             </Button>
           </DialogFooter>
         </form>

@@ -131,6 +131,46 @@ describe('ProjectsPage', () => {
     );
   });
 
+  it('shows admins what needs their attention besides the projects', async () => {
+    const user = userEvent.setup();
+    answer(
+      {
+        data: {
+          projects: [
+            {
+              ...project('legacy', 'Legacy'),
+              inPlaceFiles: ['/srv/dags/etl.yaml'],
+            },
+          ],
+          unattachedStateDirs: [
+            { path: '/logs/.projects/intraday', name: 'intraday' },
+            { path: '/data/projects/intraday', name: 'intraday' },
+          ],
+          warnings: ['paths.projects_dir and paths.dags_dir differ'],
+        },
+      },
+      { error: NOT_FOUND }
+    );
+    renderPage();
+
+    expect(
+      screen.getByRole('region', { name: 'Path settings to check' })
+    ).toHaveTextContent('paths.projects_dir and paths.dags_dir differ');
+    const unattached = screen.getByRole('region', {
+      name: 'State of projects that are not registered',
+    });
+    expect(within(unattached).getAllByRole('listitem')).toHaveLength(3);
+    expect(unattached).toHaveTextContent('/data/projects/intraday');
+
+    await user.click(screen.getByText('Files that run in place: 1'));
+    expect(screen.getByText('/srv/dags/etl.yaml')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Restore intraday' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Restore project' })
+    ).toBeVisible();
+  });
+
   it('offers no delete of the default project', async () => {
     answer(
       { data: { projects: [project('default', 'Default')] } },

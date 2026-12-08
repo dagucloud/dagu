@@ -11,7 +11,9 @@ import type { Project } from '@/lib/project';
 import {
   CreateProjectDialog,
   DeleteProjectDialog,
+  DeleteStateDialog,
   DisplayNameDialog,
+  RestoreProjectDialog,
 } from '../ProjectDialogs';
 
 const client = vi.hoisted(() => ({
@@ -241,5 +243,109 @@ describe('DeleteProjectDialog', () => {
       screen.getByRole('button', { name: 'Delete project' })
     ).toBeEnabled();
     expect(onDeleted).not.toHaveBeenCalled();
+  });
+});
+
+const INTRADAY = {
+  name: 'intraday',
+  paths: ['/data/projects/intraday', '/logs/.projects/intraday'],
+};
+
+describe('RestoreProjectDialog', () => {
+  beforeEach(() => {
+    client.POST.mockReset();
+  });
+
+  it('restores the project by the name its state records', async () => {
+    const user = userEvent.setup();
+    const onRestored = vi.fn();
+    render(
+      withNode(
+        <RestoreProjectDialog
+          unattached={INTRADAY}
+          onClose={vi.fn()}
+          onRestored={onRestored}
+        />
+      )
+    );
+    client.POST.mockResolvedValue({ response: { ok: true, status: 200 } });
+    await user.click(screen.getByRole('button', { name: 'Restore project' }));
+
+    expect(client.POST).toHaveBeenCalledWith(
+      '/projects/unattached/{unattachedProjectName}/restore',
+      {
+        params: {
+          path: { unattachedProjectName: 'intraday' },
+          query: { remoteNode: 'local' },
+        },
+      }
+    );
+    await waitFor(() => expect(onRestored).toHaveBeenCalled());
+  });
+
+  it('stays open with the server’s reason when the restore is refused', async () => {
+    const user = userEvent.setup();
+    const onRestored = vi.fn();
+    render(
+      withNode(
+        <RestoreProjectDialog
+          unattached={INTRADAY}
+          onClose={vi.fn()}
+          onRestored={onRestored}
+        />
+      )
+    );
+    client.POST.mockResolvedValue({
+      response: { ok: false, status: 409 },
+      error: {
+        code: 'already_exists',
+        message:
+          'a project with this name already exists: project Intraday has it',
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Restore project' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'project Intraday has it'
+    );
+    expect(onRestored).not.toHaveBeenCalled();
+  });
+});
+
+describe('DeleteStateDialog', () => {
+  beforeEach(() => {
+    client.DELETE.mockReset();
+  });
+
+  it('lists the directories and deletes them once the name is typed', async () => {
+    const user = userEvent.setup();
+    const onDeleted = vi.fn();
+    render(
+      withNode(
+        <DeleteStateDialog
+          unattached={INTRADAY}
+          onClose={vi.fn()}
+          onDeleted={onDeleted}
+        />
+      )
+    );
+    expect(screen.getByText('/logs/.projects/intraday')).toBeVisible();
+    const button = screen.getByRole('button', { name: 'Delete state' });
+    expect(button).toBeDisabled();
+
+    await user.type(screen.getByRole('textbox'), 'intraday');
+    client.DELETE.mockResolvedValue({ response: { ok: true, status: 204 } });
+    await user.click(button);
+
+    expect(client.DELETE).toHaveBeenCalledWith(
+      '/projects/unattached/{unattachedProjectName}',
+      {
+        params: {
+          path: { unattachedProjectName: 'intraday' },
+          query: { remoteNode: 'local' },
+        },
+      }
+    );
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
   });
 });
