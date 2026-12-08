@@ -957,6 +957,13 @@ Rules:
   `.projects/` folder of a path set apart that records a project the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a project by its name.
+- A restore registers the project again under the ID its state directories
+  record, with its name as display name, so its runs, settings, and the
+  grants made to it return. What migration recorded only in the lost
+  registry entry does not return: a restored migrated project has no v2
+  workspace, so neither its files that ran in place nor grants that name
+  that workspace apply to it. While another project has the name, the
+  restore is refused and names that project.
 
 #### The Default Project
 

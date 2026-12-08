@@ -510,15 +510,21 @@ func removeStateDir(dir string, p project.Project) error {
 const setApartDirName = ".projects"
 
 // linkedState returns the state that the links migration made for p, a
-// migrated project, lead to: each of p's state roots that is a link to
-// where migratedStateTarget places it for the default project's same root,
-// on another file system, and that records no other project. A link
-// that leads anywhere else is not followed. A folder whose record cannot
-// be read refuses the delete.
+// migrated project, lead to, as migrationLinks finds it.
 func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
 	if p.MigratedFrom == "" {
 		return nil, nil
 	}
+	return migrationLinks(cfg, paths, p)
+}
+
+// migrationLinks returns the state that the links migration made for p
+// lead to: each of p's state roots that is a link to where
+// migratedStateTarget places it for the default project's same root, on
+// another file system, and that records no other project. A link that
+// leads anywhere else is not followed. A folder whose record cannot be
+// read refuses the delete.
+func migrationLinks(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
 	defaults, err := cfg.ProjectPaths(project.DefaultName)
 	if err != nil {
 		return nil, err

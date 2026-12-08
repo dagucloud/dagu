@@ -5945,7 +5945,7 @@ export interface paths {
         };
         /**
          * List projects
-         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
+         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
          */
         get: operations["listProjects"];
         put?: never;
@@ -5975,6 +5975,46 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/unattached/{unattachedProjectName}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore the project of unattached state directories
+         * @description Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off.
+         */
+        post: operations["restoreUnattachedProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/unattached/{unattachedProjectName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete unattached state directories
+         * @description Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off.
+         */
+        delete: operations["deleteUnattachedStateDirs"];
         options?: never;
         head?: never;
         patch?: never;
@@ -12073,8 +12113,10 @@ export interface components {
             createdAt: string;
             state: components["schemas"]["ProjectState"];
             role: components["schemas"]["UserRole"];
+            /** @description The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only */
+            inPlaceFiles?: string[];
         };
-        /** @description A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it */
+        /** @description A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them */
         UnattachedStateDir: {
             path: string;
             /** @description Name of the project the directory records */
@@ -12084,6 +12126,8 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** @description Listed for admins only */
             unattachedStateDirs?: components["schemas"]["UnattachedStateDir"][];
+            /** @description The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only */
+            warnings?: string[];
         };
         /** @description What the migration to projects made of the install, recorded before its first move */
         MigrationReport: {
@@ -12235,6 +12279,8 @@ export interface components {
         OAuthAppId: string;
         /** @description The session handle that starting the session returned. */
         ConnectionSession: string;
+        /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+        UnattachedProjectName: string;
         /** @description Name of the project, matched without regard to case */
         ProjectName: string;
         /** @description Filter entries after this time (ISO 8601 format) */
@@ -32407,6 +32453,137 @@ export interface operations {
             };
             /** @description Projects are off, or the install has no report */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreUnattachedProject: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+                unattachedProjectName: components["parameters"]["UnattachedProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project as registered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description The recorded name breaks the rules of a project name; nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No unattached state directory records a project of this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteUnattachedStateDirs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+                unattachedProjectName: components["parameters"]["UnattachedProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state directories were removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No unattached state directory records a project of this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

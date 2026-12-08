@@ -16058,7 +16058,7 @@ paths:
   /projects:
     get:
       summary: "List projects"
-      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
+      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
       operationId: "listProjects"
       tags:
         - "projects"
@@ -16159,6 +16159,92 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Projects are off, or the install has no report"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}/restore:
+    post:
+      summary: "Restore the project of unattached state directories"
+      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off."
+      operationId: "restoreUnattachedProject"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The project as registered"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "The recorded name breaks the rules of a project name; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}:
+    delete:
+      summary: "Delete unattached state directories"
+      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off."
+      operationId: "deleteUnattachedStateDirs"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "The state directories were removed"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed"
           content:
             application/json:
               schema:
@@ -16620,6 +16706,14 @@ components:
       in: query
       description: "The session handle that starting the session returned."
       required: true
+      schema:
+        type: string
+
+    UnattachedProjectName:
+      name: unattachedProjectName
+      in: path
+      required: true
+      description: "Name of the project that unattached state directories record, as the list of projects gives it"
       schema:
         type: string
 
@@ -28465,10 +28559,15 @@ components:
           $ref: "#/components/schemas/ProjectState"
         role:
           $ref: "#/components/schemas/UserRole"
+        inPlaceFiles:
+          type: array
+          description: "The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only"
+          items:
+            type: string
 
     UnattachedStateDir:
       type: object
-      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it"
+      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them"
       required:
         - path
         - name
@@ -28493,6 +28592,11 @@ components:
           description: "Listed for admins only"
           items:
             $ref: "#/components/schemas/UnattachedStateDir"
+        warnings:
+          type: array
+          description: "The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only"
+          items:
+            type: string
 
     MigrationReport:
       type: object
