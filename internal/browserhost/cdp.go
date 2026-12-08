@@ -427,8 +427,9 @@ func writeCommand(ctx context.Context, conn *websocket.Conn, id int64, sessionID
 // browserConnIdleTimeout is how long a browser-level DevTools connection
 // stays open after its last call. Reusing it keeps each call from closing a
 // client port that Windows holds in TIME_WAIT, and the timeout releases a
-// browser that no longer runs.
-const browserConnIdleTimeout = 30 * time.Second
+// browser that no longer runs. It is a variable, read under
+// browserCallConns.mu, so tests of an idle connection can shorten it.
+var browserConnIdleTimeout = 30 * time.Second
 
 // browserCallConns holds one browser-level DevTools connection per WebSocket
 // debugger URL. A browser started later has another URL, so it gets a new

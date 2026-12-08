@@ -63,6 +63,7 @@ type fakeBrowser struct {
 	mu          sync.Mutex
 	methods     []string
 	connections int
+	open        int
 	versions    int
 }
 
@@ -107,7 +108,13 @@ func (f *fakeBrowser) serve(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	f.mu.Lock()
 	f.connections++
+	f.open++
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.open--
+		f.mu.Unlock()
+	}()
 	for {
 		_, data, err := conn.Read(r.Context())
 		if err != nil {
@@ -156,6 +163,12 @@ func (f *fakeBrowser) connectionCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.connections
+}
+
+func (f *fakeBrowser) openConnections() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open
 }
 
 func (f *fakeBrowser) versionRequests() int {
@@ -332,6 +345,26 @@ func TestConcurrentCallsShareOneConnection(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, 1, fake.connectionCount())
+}
+
+// A connection left idle past the timeout closes, and the next call opens a
+// new one. The test shortens the timeout of every call, so it does not run in
+// parallel.
+func TestIdleConnectionCloses(t *testing.T) {
+	browserhost.SetConnIdleTimeout(t, 50*time.Millisecond)
+
+	fake := newFakeBrowser(t,
+		browserhost.Extension{ID: "runtime", Name: browserhost.StagehandExtensionName, Path: "/z", Enabled: true},
+	)
+	_, err := browserhost.StagehandExtension(context.Background(), fake.server.URL)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return fake.openConnections() == 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, err = browserhost.StagehandExtension(context.Background(), fake.server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, 2, fake.connectionCount())
 }
 
 func TestProbeAndClose(t *testing.T) {
