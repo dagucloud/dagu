@@ -9,6 +9,10 @@ repository = "https://github.com/dagucloud/dagu"
 edition = "2024"
 publish = false
 
+[features]
+# The probe of the window, which a test build runs with --probe.
+probe = []
+
 [build-dependencies]
 tauri-build = "2.8.0"
 
