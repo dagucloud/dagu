@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -83,16 +84,23 @@ const reportFileName = "report.json"
 
 // The kinds of attention groups, in the order a report lists them.
 const (
-	attentionPathOverlap    = "path-overlap"
-	attentionLiveRun        = "live-run"
-	attentionCancelledRun   = "cancelled-run"
-	attentionRenamed        = "renamed-workspace"
-	attentionInPlace        = "file-in-place"
-	attentionUnsettled      = "unsettled-label"
-	attentionHidden         = "hidden-label"
-	attentionSharedName     = "shared-dag-name"
-	attentionSharedFileName = "shared-dag-file-name"
-	attentionSharedQueue    = "shared-queue"
+	attentionPathOverlap      = "path-overlap"
+	attentionLiveRun          = "live-run"
+	attentionCancelledRun     = "cancelled-run"
+	attentionRenamed          = "renamed-workspace"
+	attentionInPlace          = "file-in-place"
+	attentionCopiedSetting    = "copied-global-setting"
+	attentionLibraryInDAGsDir = "library-in-dags-dir"
+	attentionLinkOut          = "link-out-of-dags-dir"
+	attentionLibraryLabel     = "labelled-library-dag"
+	attentionUnsettled        = "unsettled-label"
+	attentionHidden           = "hidden-label"
+	attentionLaterDocument    = "later-document"
+	attentionShadowed         = "shadowed-in-place"
+	attentionMissingSkill     = "missing-skill"
+	attentionSharedName       = "shared-dag-name"
+	attentionSharedFileName   = "shared-dag-file-name"
+	attentionSharedQueue      = "shared-queue"
 )
 
 // Preview returns what the first start with projects on would do to the
@@ -275,6 +283,36 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"To move one, move it to "+projectDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
 			"its new directory. A project reads its base config in v2's order until "+projectDir+"base.yaml exists.",
 		inPlace)
+	copied, err := copiedSettings(ctx, cfg, report.Projects)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionCopiedSetting, "Global settings copied into projects",
+		"Each project made from a workspace now has its own copy of each global setting the workspace used on v2. "+
+			"A change to the default project's setting no longer reaches the other projects. "+
+			"Remove each copy that a project does not need.",
+		copied)
+	linked, library, err := v2OnlyFiles(cfg)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionLibraryInDAGsDir, "DAGs that become library DAGs",
+		"paths.alt_dags_dir lies inside "+cfg.Paths.DAGsDir+", so v2 listed and scheduled these DAGs. They are "+
+			"library DAGs now: not listed or scheduled, and every project can call them with dag.run. To schedule "+
+			"one, move its file into a project's DAG directory.",
+		library)
+	add(attentionLinkOut, "DAGs reached through a link out of the DAG directory",
+		"Discovery no longer follows a symbolic link out of "+cfg.Paths.DAGsDir+", so these DAGs are not listed "+
+			"or scheduled. To keep one, move its file into a DAG directory.",
+		linked)
+	labelled, err := labelledLibraryDAGs(cfg)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionLibraryLabel, "Library DAGs with a workspace label",
+		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
+			"definition, so move a file that must stay private into its project's DAG directory.",
+		labelled)
 	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
@@ -294,6 +332,24 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"As on v2, users whose only role in the default project is the viewer role given to users limited to "+
 			"workspaces do not see these files. To show them, "+settle+".",
 		hidden)
+	add(attentionLaterDocument, "Later documents whose base config changes",
+		"A later document of a file runs in the project of the file's first document, with that project's "+
+			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
+			"it into a file of its own in the project its label names.",
+		laterDocuments(plan))
+	shadowed, err := shadowedFiles(cfg, plan)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionShadowed, "Workspace DAGs that a project's own file replaces",
+		"The project's DAG directory already has a DAG of the same file name or name, which runs in place of "+
+			"the workspace's file. Remove or rename one of the two to keep both.",
+		shadowed)
+	add(attentionMissingSkill, "Skills that a project lacks",
+		"The skills of "+filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)+" stay the default project's, so "+
+			"each DAG fails validation until its project has the skill. Copy the skill folder to "+
+			filepath.Join(projectDir, spec.SkillsDirName)+string(filepath.Separator)+".",
+		missingSkills(ctx, cfg, plan))
 	var sharedNames, sharedFileNames []string
 	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
 		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))

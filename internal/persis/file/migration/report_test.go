@@ -9,13 +9,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	// The build of a DAG reads the skills of a step only for the actions
+	// that the built-in executors register.
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +81,148 @@ func TestPreviewChangesNothing(t *testing.T) {
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
 	assert.Equal(t, []string{"batch (projects billing, con-2, default)"}, report.Attention[4].Items)
+}
+
+// The preview lists each global setting that a workspace's project gets a
+// copy of: each global secret but one whose ref the workspace has a secret
+// of, each named profile, each global profile default but one of a key the
+// workspace's defaults set, and the global routes and policies of a
+// workspace whose own set inherited them. It reads the settings without
+// writing.
+func TestPreviewListsCopiedSettings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2 := newV2Settings(t, in.cfg)
+	v2.putSecret(t, "", "db/pass", "global-pass")
+	v2.putSecret(t, "", "api/token", "global-token")
+	v2.putSecret(t, "billing", "db/pass", "billing-pass")
+
+	manager := profile.NewManager(v2.profiles, v2.secrets)
+	named, err := profile.New(profile.CreateInput{Name: "prod"}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, v2.profiles.Create(ctx, named))
+	_, err = manager.SetSecret(ctx, named, "PROD_KEY", "prod-secret", "")
+	require.NoError(t, err)
+	defaults, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, defaults.SetVariable("REGION", "eu", "", time.Time{}))
+	require.NoError(t, defaults.SetVariable("TIER", "global", "", time.Time{}))
+	require.NoError(t, v2.profiles.Create(ctx, defaults))
+	billingRef, err := profile.WorkspaceInheritedRef("billing")
+	require.NoError(t, err)
+	billingDefaults, err := profile.NewInherited(billingRef, profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, billingDefaults.SetVariable("TIER", "billing", "", time.Time{}))
+	require.NoError(t, v2.profiles.Create(ctx, billingDefaults))
+
+	route := notification.Route{ID: "r", ChannelID: "slack", Enabled: true}
+	require.NoError(t, v2.notifications.SaveRouteSet(ctx, &notification.RouteSet{
+		ID: "g", Scope: notification.RouteScopeGlobal, Enabled: true, Routes: []notification.Route{route},
+	}))
+	require.NoError(t, v2.notifications.SaveRouteSet(ctx, &notification.RouteSet{
+		ID: "c", Scope: notification.RouteScopeWorkspace, Workspace: "con", Enabled: true, Routes: []notification.Route{route},
+	}))
+	policy := incident.Policy{ID: "p", ProviderID: "pd", Enabled: true, Severity: incident.SeverityCritical}
+	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "g", Scope: incident.PolicyScopeGlobal, Enabled: true, Policies: []incident.Policy{policy},
+	}))
+	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "b", Scope: incident.PolicyScopeWorkspace, Workspace: "billing", Enabled: true, InheritParent: true,
+	}))
+	before := snapshot(t, in.root)
+
+	report, err := Preview(ctx, in.cfg, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, before, snapshot(t, in.root))
+	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCopiedSetting })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, []string{
+		"secret api/token (projects billing, con-2)",
+		"secret db/pass (projects con-2)",
+		"profile prod (projects billing, con-2)",
+		"profile default REGION (projects billing, con-2)",
+		"profile default TIER (projects con-2)",
+		"notification routes (projects billing)",
+		"incident policies (projects billing, con-2)",
+	}, report.Attention[i].Items)
+}
+
+// The preview lists the DAG files whose DAGs change: a file under
+// paths.alt_dags_dir inside the DAG directory, which becomes a library DAG
+// that every user reads although its label named a workspace;
+// a file reached through a link out of the DAG directory, which discovery
+// no longer follows; a later document whose label differs from its file's
+// first document, but not one without a label, which keeps the first's; a workspace's file that a file in its project's
+// directory replaces; and a workspace's file that names a skill of the DAG
+// directory that its project lacks.
+func TestPreviewListsChangedFiles(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.DAGDiscovery.Recursive = true
+	in.cfg.Paths.AltDAGsDir = filepath.Join(in.cfg.Paths.DAGsDir, "lib")
+	in.writeFile(t, "dags/lib/shared.yaml", "labels:\n  - workspace: billing\nschedule: \"0 1 * * *\"\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
+		"---\nname: child\nlabels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
+		"---\nname: helper\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
+	in.writeFile(t, "dags/ask.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: ask\n"+
+		"    action: chat.completion\n    with:\n      provider: local\n      model: m\n"+
+		"      base_url: http://localhost:1\n      prompt: hi\n      skills: [tone, gone]\n")
+	in.writeFile(t, "dags/skills/tone/SKILL.md", "---\nname: tone\ndescription: Voice\n---\nBe kind.\n")
+	var linked string
+	if runtime.GOOS != "windows" {
+		in.cfg.DAGDiscovery.Symlinks = true
+		in.writeFile(t, "elsewhere/outside.yaml", "steps:\n  - run: echo\n")
+		linked = filepath.Join(in.root, "dags", "outside.yaml")
+		require.NoError(t, os.Symlink(filepath.Join(in.root, "elsewhere", "outside.yaml"), linked))
+	}
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	items := make(map[string][]string)
+	for _, group := range report.Attention {
+		items[group.Kind] = group.Items
+	}
+	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(dags, "multi.yaml") + ": document child (workspace=con) reads the base config of project billing",
+	}, items[attentionLaterDocument])
+	assert.Equal(t, []string{filepath.Join(dags, "ask.yaml") + " (project billing) names skill tone"},
+		items[attentionMissingSkill])
+	assert.Equal(t, []string{
+		filepath.Join(dags, "invoices.yaml") + " (project billing): " +
+			filepath.Join(in.cfg.Paths.ProjectsDir, "billing", "invoices.yaml") + " runs in its place",
+	}, items[attentionShadowed])
+	library := filepath.Join(in.cfg.Paths.AltDAGsDir, "shared.yaml")
+	assert.Equal(t, []string{library}, items[attentionLibraryInDAGsDir])
+	assert.Equal(t, []string{library + " (workspace=billing)"}, items[attentionLibraryLabel])
+	if linked != "" {
+		require.Len(t, items[attentionLinkOut], 1)
+		assert.Contains(t, items[attentionLinkOut][0], linked+" (leads to ")
+	}
+}
+
+// The preview lists a library DAG with a workspace label in a subdirectory
+// of the library while discovery is not recursive, since a call by path
+// reads it.
+func TestPreviewListsNestedLibraryLabel(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.cfg.DAGDiscovery.Recursive = false
+	in.cfg.Paths.AltDAGsDir = filepath.Join(in.root, "lib")
+	in.writeFile(t, "lib/team/inner.yaml", "labels:\n  - workspace: con\nsteps:\n  - run: echo\n")
+
+	report, err := Preview(context.Background(), in.cfg, nil)
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionLibraryLabel })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, []string{filepath.Join(in.cfg.Paths.AltDAGsDir, "team", "inner.yaml") + " (workspace=con)"},
+		report.Attention[i].Items)
 }
 
 // With the run, log, artifact, and run work directories set in config.yaml,

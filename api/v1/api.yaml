@@ -28597,8 +28597,15 @@ components:
             - cancelled-run
             - renamed-workspace
             - file-in-place
+            - copied-global-setting
+            - library-in-dags-dir
+            - link-out-of-dags-dir
+            - labelled-library-dag
             - unsettled-label
             - hidden-label
+            - later-document
+            - shadowed-in-place
+            - missing-skill
             - shared-dag-name
             - shared-dag-file-name
             - shared-queue
