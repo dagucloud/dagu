@@ -698,9 +698,10 @@ func TestModelRelayHarness(t *testing.T) {
 				call.dag = tt.dag
 			}
 			switch tt.protocol {
-			case openAIChat:
+			case connection.ProtocolAnthropicMessages:
+			case connection.ProtocolOpenAIChat:
 				call.path = "/chat/completions"
-			case responses:
+			case connection.ProtocolOpenAIResponses:
 				call.path = "/responses"
 			}
 			client := run.worker(call)
