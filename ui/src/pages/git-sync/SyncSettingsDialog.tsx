@@ -3,7 +3,7 @@
 
 import { Loader2, Save, Undo2, X } from 'lucide-react';
 import React from 'react';
-import type { components } from '@/api/v1/schema';
+import { SyncAuthConfigType, type components } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,7 +31,6 @@ import { getQueryErrorMessage } from '@/lib/queryErrors';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
 type SyncConfigUpdate = components['schemas']['SyncConfigUpdateRequest'];
-type AuthType = 'token' | 'ssh';
 
 // The auto-sync interval that git sync uses when none is set.
 const DEFAULT_INTERVAL_SECONDS = 300;
@@ -47,7 +46,7 @@ type Form = {
   branch: string;
   path: string;
   pushEnabled: boolean;
-  authType: AuthType;
+  authType: SyncAuthConfigType;
   token: Secret;
   sshKey: Secret;
   sshPassphrase: Secret;
@@ -80,7 +79,7 @@ function formOf(config: SyncConfig): Form {
     branch: config.branch || 'main',
     path: config.path ?? '',
     pushEnabled: config.pushEnabled ?? false,
-    authType: config.auth?.type === 'ssh' ? 'ssh' : 'token',
+    authType: config.auth?.type ?? SyncAuthConfigType.token,
     token: KEEP,
     sshKey: KEEP,
     sshPassphrase: KEEP,
@@ -250,10 +249,16 @@ function SettingsForm({
       problems.repository = ts('Enter the repository URL.');
     }
     if (!form.branch.trim()) problems.branch = ts('Enter a branch.');
-    if (form.authType === 'token' && !willHold(form.token, tokenSet)) {
+    if (
+      form.authType === SyncAuthConfigType.token &&
+      !willHold(form.token, tokenSet)
+    ) {
       problems.token = ts('Enter a token to sync.');
     }
-    if (form.authType === 'ssh' && !willHold(form.sshKey, sshKeySet)) {
+    if (
+      form.authType === SyncAuthConfigType.ssh &&
+      !willHold(form.sshKey, sshKeySet)
+    ) {
       problems.sshKey = ts('Paste the private key to sync.');
     }
   }
@@ -339,20 +344,24 @@ function SettingsForm({
           </legend>
           <Select
             value={form.authType}
-            onValueChange={(value) => set('authType', value as AuthType)}
+            onValueChange={(value) =>
+              set('authType', value as SyncAuthConfigType)
+            }
             disabled={saving}
           >
             <SelectTrigger className="w-full" aria-label={ts('Authentication')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="token">
+              <SelectItem value={SyncAuthConfigType.token}>
                 {ts('Access token over HTTPS')}
               </SelectItem>
-              <SelectItem value="ssh">{ts('SSH key')}</SelectItem>
+              <SelectItem value={SyncAuthConfigType.ssh}>
+                {ts('SSH key')}
+              </SelectItem>
             </SelectContent>
           </Select>
-          {form.authType === 'token' ? (
+          {form.authType === SyncAuthConfigType.token ? (
             <SecretField
               id="sync-token"
               label={ts('Token')}
