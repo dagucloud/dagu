@@ -192,10 +192,30 @@ function DAGActions({
     dagSettingsQuery,
     START_MODAL_QUERY_OPTIONS
   );
+  // A workflow that declares dates shows the dates of its default slot in the
+  // dialog. This reads them into the cache the dialog's preview reads from.
+  const startModalHasDates = (startModalRead?.dag?.dateNames?.length ?? 0) > 0;
+  const slotPreviewQuery = React.useMemo(
+    () =>
+      whenEnabled(isEnqueueModal && startModalHasDates, {
+        params: {
+          path: { fileName },
+          query: { remoteNode },
+        },
+      }),
+    [fileName, isEnqueueModal, remoteNode, startModalHasDates]
+  );
+  const { isLoading: slotPreviewLoading } = useQuery(
+    '/dags/{fileName}/slot-preview',
+    slotPreviewQuery
+  );
   // The Start dialog opens once what it lays out is in. A centered dialog
   // that changes height moves its top edge.
   const startModalReady =
-    startModalRead !== null && !dagSettingsLoading && !profilesLoading;
+    startModalRead !== null &&
+    !dagSettingsLoading &&
+    !profilesLoading &&
+    !slotPreviewLoading;
 
   React.useEffect(() => {
     if (!isRetryModal || !status?.name || !retryDagRunId) {
