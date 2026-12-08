@@ -25,6 +25,8 @@ type Reason string
 
 // The reasons of a refusal or a failure of the gateway.
 const (
+	ReasonRelayUnauthorized     Reason = "relay_unauthorized"
+	ReasonHostNotAllowed        Reason = "host_not_allowed"
 	ReasonRequestNotAllowed     Reason = "request_not_allowed"
 	ReasonPathNotAllowed        Reason = "path_not_allowed"
 	ReasonMethodNotAllowed      Reason = "method_not_allowed"
@@ -66,6 +68,8 @@ const (
 
 // statusOf is the HTTP status of each refusal, as in Spec 094.
 var statusOf = map[Reason]int{
+	ReasonRelayUnauthorized:     http.StatusUnauthorized,
+	ReasonHostNotAllowed:        http.StatusForbidden,
 	ReasonRequestNotAllowed:     http.StatusBadRequest,
 	ReasonPathNotAllowed:        http.StatusNotFound,
 	ReasonMethodNotAllowed:      http.StatusMethodNotAllowed,
