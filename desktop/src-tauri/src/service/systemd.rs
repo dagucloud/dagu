@@ -291,6 +291,7 @@ fn hand_over(
         let _ = manager.systemctl(&["restart", APPIMAGE_UNIT]);
         return Err(err);
     }
+    super::handed_over(previous);
     set_active_version(&settings_file(desktop), Some(version))
         .and_then(|()| remove_other_copies(&desktop.join(VERSIONS), version))
         .map_err(|err| format!("Cannot finish the update of Dagu Desktop: {err}"))
