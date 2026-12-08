@@ -74,7 +74,7 @@ publishing files rather than DAGs (RFC 023): the file is strict YAML with
 the fields dag, name, description, tags, text_param, and retired, its base
 name is a valid agent ID, its DAG exists and is valid, text_param names one
 of that DAG's parameters, and no other file in the directory publishes the
-same DAG. A directory argument checks every file in the directory. A
+same DAG. A directory argument checks every .yaml file in the directory, and reports a .yml file as invalid. A
 publishing file never runs a workflow.
 
 Files are validated in lexicographic order, then the child DAG files in

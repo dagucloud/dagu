@@ -723,3 +723,23 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 	assert.FileExists(t, shared)
 	assert.FileExists(t, filepath.Join(h.dags, "projects", "weather", "forecast.yaml"))
 }
+
+// A project's a2a folder holds the publishing files its Git sync writes, so
+// validating the project's directory does not read them as DAGs.
+func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	f, err := os.OpenFile(h.config, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString("dag_discovery:\n  recursive: true\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	weather := filepath.Join(h.dags, "projects", "weather")
+	require.NoError(t, os.MkdirAll(filepath.Join(weather, "a2a"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(weather, "forecast.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(weather, "a2a", "agent.yaml"), []byte("dag: forecast\n"), 0o600))
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", weather)
+	require.NoError(t, err, stderr)
+	assert.NotContains(t, stderr, "agent.yaml")
+}

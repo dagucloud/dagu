@@ -489,3 +489,23 @@ func TestDiscoverSkipsPublishingDirectory(t *testing.T) {
 		}
 	}
 }
+
+// With symlinks on, a link whose target lies in a skip root outside the
+// DAG directory, such as a publishing directory elsewhere, is not a DAG;
+// a link to any other external file still is.
+func TestDiscoverSkipsLinkIntoExternalSkipRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "dags")
+	pub := filepath.Join(base, "pub")
+	writeDAGFiles(t, filepath.Join(root, "root.yaml"), filepath.Join(pub, "agent.yaml"), filepath.Join(base, "other", "ext.yaml"))
+	if err := os.Symlink(filepath.Join(pub, "agent.yaml"), filepath.Join(root, "agent-link.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink(filepath.Join(base, "other", "ext.yaml"), filepath.Join(root, "ext-link.yaml")))
+
+	for _, recursive := range []bool{false, true} {
+		result, err := Discover(root, DiscoveryOptions{Recursive: recursive, Symlinks: true, SkipRoots: []string{pub}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ext-link.yaml", "root.yaml"}, relPaths(result), "recursive=%v", recursive)
+	}
+}
