@@ -36,6 +36,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-providers': 'navigation.incidentConnections',
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
+  '/library': 'navigation.library',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -164,7 +165,10 @@ export function getBreadcrumbItems(
   }
 
   // While projects are off, their pages do not exist.
-  if (segments[0] === 'projects' && !projectsEnabled) {
+  if (
+    (segments[0] === 'projects' || segments[0] === 'library') &&
+    !projectsEnabled
+  ) {
     items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
   }
@@ -175,6 +179,17 @@ export function getBreadcrumbItems(
       { label: t('navigation.projects'), to: '/projects' },
       { label: t('navigation.migrationReport'), to: normalized }
     );
+    return items;
+  }
+
+  if (segments[0] === 'library') {
+    items.push({ label: t('navigation.library'), to: '/library' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/library/${segments[1]}`,
+      });
+    }
     return items;
   }
 

@@ -803,7 +803,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   where the project has a DAG of the same name. It also starts a library
   DAG, which the next rule refuses in a project with a DAG of the same
   name. A path that queues runs or changes runs or DAGs takes no
-  `library` and refuses it with `400`. A library run that would go to a
+  `library` and refuses it with `400`, except a save of a DAG's spec: with
+  `library=true` it saves the library DAG, which only an admin may, even
+  where the project has a DAG of that name. A library run that would go to a
   worker or through a queue is refused with `400`, since library runs run
   only on the server that starts them.
 - While no library is configured, `library=true` gets `404`, and the error

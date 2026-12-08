@@ -132,6 +132,8 @@ const ProjectsPage = React.lazy(() => import('./pages/projects'));
 const MigrationReportPage = React.lazy(
   () => import('./pages/projects/migration-report')
 );
+const LibraryPage = React.lazy(() => import('./pages/library'));
+const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -279,6 +281,17 @@ function ProjectsAdminElement({
   const { enabled } = useProjects();
   if (!enabled) return <NotFoundPage />;
   return <AdminElement>{children}</AdminElement>;
+}
+
+/** Guards the pages that exist only while the selected node serves projects. */
+function ProjectsOnElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { enabled } = useProjects();
+  if (!enabled) return <NotFoundPage />;
+  return children;
 }
 
 function GitSyncElement({
@@ -1199,6 +1212,22 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/dag-runs"
                                             element={<DAGRuns />}
+                                          />
+                                          <Route
+                                            path="/library"
+                                            element={
+                                              <ProjectsOnElement>
+                                                <LibraryPage />
+                                              </ProjectsOnElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/library/:fileName"
+                                            element={
+                                              <ProjectsOnElement>
+                                                <LibraryDAGPage />
+                                              </ProjectsOnElement>
+                                            }
                                           />
                                           <Route
                                             path="/artifacts"

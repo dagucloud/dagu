@@ -115,6 +115,23 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  it('places a library DAG under the library', () => {
+    expect(
+      getBreadcrumbItems('/library/daily%20etl', undefined, '', false, true)
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Library', to: '/library' },
+      { label: 'daily etl', to: '/library/daily%20etl' },
+    ]);
+  });
+
+  it('shows the library as not found while projects are off', () => {
+    expect(getBreadcrumbItems('/library/etl')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/library/etl' },
+    ]);
+  });
+
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

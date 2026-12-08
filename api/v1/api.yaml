@@ -2672,13 +2672,14 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update DAG spec"
-      description: "Modifies the YAML specification of a DAG definition"
+      description: "Modifies the YAML specification of a DAG definition. With library=true, it saves the library DAG of the name, which only an admin may, even where the project has a DAG of that name, and answers 404 when the library has none."
       operationId: "updateDAGSpec"
       tags:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
