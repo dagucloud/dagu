@@ -739,6 +739,11 @@ func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(weather, "forecast.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(weather, "a2a", "agent.yaml"), []byte("dag: forecast\n"), 0o600))
 
+	// A child that links to a library DAG does not change who owns the
+	// directory.
+	if err := os.Symlink(h.file(t, "library/shared.yaml"), filepath.Join(weather, "x.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
 	for _, args := range [][]string{{"validate", "--project=weather", weather}, {"validate", weather}} {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, args...)
 		require.NoError(t, err, stderr)
