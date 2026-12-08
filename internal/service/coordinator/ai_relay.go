@@ -132,11 +132,11 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}
 	// 5. The step names the connection. Its name comes from the DAG that the
 	// coordinator holds, never from the request.
-	found, consumers := spec.ModelConnectionStep(dag, id.stepName, connName)
+	found, steps := spec.ModelConnectionStep(dag, id.stepName, connName)
 	if !found {
 		return nil, refuse(aigateway.ReasonConnectionForbidden, "the DAG %q has no step %q", dag.Name, id.stepName)
 	}
-	if len(consumers) == 0 {
+	if len(steps) == 0 {
 		return nil, refuse(aigateway.ReasonConnectionForbidden, "the step %q does not name the connection %q", id.stepName, connName)
 	}
 
@@ -167,9 +167,13 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}
 
 	// 7. The protocol is the one that the step chose for the connection, by
-	// one of its consumers.
+	// one of its consumers. Each step of that name chose it, as the request
+	// cannot tell which one sent it.
 	chosen := connection.Protocol(protocol)
-	if !slices.ContainsFunc(consumers, func(consumer string) bool { return choosesProtocol(conn, consumer, chosen) }) {
+	stepChose := func(consumers []string) bool {
+		return slices.ContainsFunc(consumers, func(consumer string) bool { return choosesProtocol(conn, consumer, chosen) })
+	}
+	if slices.ContainsFunc(steps, func(consumers []string) bool { return !stepChose(consumers) }) {
 		return nil, refuse(aigateway.ReasonProtocolMismatch, "the step %q does not use connection %q in %s", id.stepName, connName, protocol)
 	}
 	return &relayAuth{

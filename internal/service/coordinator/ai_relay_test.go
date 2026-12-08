@@ -65,8 +65,11 @@ const (
 // openai-team, which serves openai-chat and openai-responses at the same
 // provider: review with claude, and pi in its fallback; draft with opencode;
 // and reference, whose provider is a reference, takes openai-team from the
-// DAG's llm. The attempt was dispatched with the claim token claim-1 and
-// accepted with the worker certificate cert-a.
+// DAG's llm. Its local DAG handlers has a claude step onExit and an exit
+// handler, also named onExit, whose provider is a reference, both on mixed,
+// which serves anthropic-messages and openai-chat. The attempt was
+// dispatched with the claim token claim-1 and accepted with the worker
+// certificate cert-a.
 type relayRun struct {
 	handler  *coordinator.Handler
 	relays   coordinator.ModelRelayClient
@@ -181,6 +184,10 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		{Workspace: "ops", Name: "anthropic-main"}: anthropic,
 		{Workspace: "eng", Name: "elsewhere"}:      anthropic,
 		{Workspace: "ops", Name: "openai-team"}:    openAI,
+		{Workspace: "ops", Name: "mixed"}: {
+			connection.ProtocolAnthropicMessages: anthropic[connection.ProtocolAnthropicMessages],
+			connection.ProtocolOpenAIChat:        openAI[connection.ProtocolOpenAIChat],
+		},
 	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
 			Workspace: key.Workspace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
@@ -236,6 +243,13 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		},
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
+			"handlers": {
+				Name: "handlers", Labels: ops,
+				LLM:         &ir.LLMConfig{Connection: "mixed", Model: "claude-sonnet-4-6"},
+				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{connection.ConsumerClaude}}},
+				Steps:       []ir.Step{harness("onExit", false, map[string]any{"provider": "claude", "connection": "mixed"})},
+				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", true, map[string]any{"provider": "${CLI}"}))},
+			},
 		},
 	}
 	if opts.agent {
@@ -634,10 +648,10 @@ func TestModelRelayHarness(t *testing.T) {
 	t.Parallel()
 	anthropic, openAIChat := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat
 	tests := map[string]struct {
-		step, connection string
-		protocol         connection.Protocol
-		reason           aigateway.Reason // empty passes
-		message          string
+		dag, step, connection string
+		protocol              connection.Protocol
+		reason                aigateway.Reason // empty passes
+		message               string
 	}{
 		"claude": {step: "review", connection: "anthropic-main", protocol: anthropic},
 		"claude in a protocol it does not use": {
@@ -656,6 +670,13 @@ func TestModelRelayHarness(t *testing.T) {
 			step: "reference", connection: "openai-team", protocol: anthropic,
 			reason: aigateway.ReasonProtocolMismatch, message: `the step "reference" does not use connection "openai-team" in anthropic-messages`,
 		},
+		// The request may come from either step named onExit, so it uses
+		// only a protocol that both choose: claude's.
+		"steps of one name": {dag: "handlers", step: "onExit", connection: "mixed", protocol: anthropic},
+		"steps of one name in a protocol only one of them takes": {
+			dag: "handlers", step: "onExit", connection: "mixed", protocol: openAIChat,
+			reason: aigateway.ReasonProtocolMismatch, message: `the step "onExit" does not use connection "mixed" in openai-chat`,
+		},
 		"reference with a connection it does not take": {
 			step: "reference", connection: "anthropic-main", protocol: anthropic,
 			reason: aigateway.ReasonConnectionForbidden, message: `the step "reference" does not name the connection "anthropic-main"`,
@@ -667,6 +688,9 @@ func TestModelRelayHarness(t *testing.T) {
 			run := newRelayRun(t, relayOptions{})
 			call := run.call()
 			call.step, call.connection, call.protocol = tt.step, tt.connection, tt.protocol
+			if tt.dag != "" {
+				call.dag = tt.dag
+			}
 			if tt.protocol == openAIChat {
 				call.path = "/chat/completions"
 			}

@@ -459,9 +459,13 @@ handler_on:
 		{step: "signed_in", conn: "anthropic-main", found: true},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
-		found, consumers := spec.ModelConnectionStep(dag, tt.step, tt.conn)
+		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
 		assert.Equal(t, tt.found, found, tt.step)
-		assert.Equal(t, tt.consumers, consumers, tt.step+" "+tt.conn)
+		var want [][]string
+		if tt.consumers != nil {
+			want = [][]string{tt.consumers}
+		}
+		assert.Equal(t, want, steps, tt.step+" "+tt.conn)
 	}
 }
 

@@ -34,7 +34,8 @@ Implemented so far:
   step chooses one with no key and no base URL. The checks 5 and 7 take
   the connection of each attempt of a `harness.run` step, its own, a
   `fallback` entry's, or the `llm.connection` that it takes, in the
-  protocol that the CLI of that attempt chooses. A run of a project
+  protocol that the CLI of that attempt chooses. When several steps have
+  the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
 - [The Relay](#the-relay) for an attempt of `claude` in a `harness.run`
