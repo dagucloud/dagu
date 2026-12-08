@@ -15,6 +15,7 @@ import {
   History,
   KeyRound,
   Layers,
+  Library,
   Network,
   Package,
   Plug,
@@ -40,6 +41,7 @@ import {
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
@@ -72,6 +74,7 @@ export function useNavigationSections(): {
   const { user } = useAuth();
   const projectRole = useProjectRole();
   const { enabled: projectsOn } = useProjects();
+  const remoteNode = useRemoteNode();
   // While projects are on, these pages work on the selected project.
   const projectScopedRole =
     projectRole !== undefined ? projectRole : (user?.role ?? null);
@@ -103,6 +106,16 @@ export function useNavigationSections(): {
       text: t('navigation.workflows'),
       icon: <Network size={16} />,
     },
+    // The server reads the library on this node alone.
+    ...(projectsOn && remoteNode === 'local'
+      ? [
+          {
+            to: '/library',
+            text: t('navigation.library'),
+            icon: <Library size={16} />,
+          },
+        ]
+      : []),
     {
       to: '/dag-runs',
       text: t('navigation.executions'),

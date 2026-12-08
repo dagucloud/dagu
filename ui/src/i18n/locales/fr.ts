@@ -5,6 +5,7 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -3511,5 +3512,6 @@ export const french = {
   ...inventoryMessages.fr,
   ...connectionMessages.fr,
   ...projectMessages.fr,
+  ...libraryMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;
