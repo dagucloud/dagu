@@ -61,16 +61,30 @@ type shellQuoteInfo struct {
 	hereDoc    hereDoc // the enclosing here-document when context is shellHereDoc
 }
 
+// shellSyntax is how a shell reads escapes and parentheses outside single
+// quotes.
+type shellSyntax struct {
+	escape     byte // the byte that makes the next byte literal
+	arithmetic bool // $(( )) and (( )) are arithmetic
+}
+
+var (
+	posixSyntax = shellSyntax{escape: '\\', arithmetic: true}
+	// PowerShell escapes with a backtick, reads a backslash as a plain byte,
+	// and uses (( )) only to group.
+	powerShellSyntax = shellSyntax{escape: '`'}
+)
+
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
 // shell command. It follows single, double, and $'...' quotes, backslash
 // escapes, $(...) and backquoted substitutions, ${...} parameter expansions,
 // comments, and here-documents, each of which changes how later quotes are
 // read.
 func shellContextAt(input string, idx int) shellContext {
-	return shellQuoteInfoAt(input, idx).context
+	return shellQuoteInfoAt(input, idx, posixSyntax).context
 }
 
-func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
+func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo {
 	stack := []shellFrame{frameUnquoted}
 	var pending []hereDoc
 	for i := 0; i < idx; i++ {
@@ -92,13 +106,13 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 			continue
 		case frameDouble:
 			switch {
-			case c == '\\':
+			case c == syntax.escape:
 				i++
 			case c == '"':
 				stack = stack[:len(stack)-1]
 			case c == '`':
 				stack = append(stack, frameBackquote)
-			case strings.HasPrefix(input[i:], "$(("):
+			case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 				stack = append(stack, frameArithmetic)
 				i += 2
 			case c == '$' && next(input, i) == '(':
@@ -122,7 +136,7 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 			continue
 		case frameBrace, frameBraceInDouble:
 			switch {
-			case c == '\\':
+			case c == syntax.escape:
 				i++
 			case c == '}':
 				stack = stack[:len(stack)-1]
@@ -145,7 +159,7 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 
 		// A command context: unquoted, a substitution, or backquotes.
 		switch {
-		case c == '\\':
+		case c == syntax.escape:
 			i++
 		case c == '\'':
 			stack = append(stack, frameSingle)
@@ -154,10 +168,10 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 		case c == '$' && next(input, i) == '\'':
 			stack = append(stack, frameANSIC)
 			i++
-		case strings.HasPrefix(input[i:], "$(("):
+		case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 			stack = append(stack, frameArithmetic)
 			i += 2
-		case c == '(' && next(input, i) == '(' && startsWord(input, i):
+		case syntax.arithmetic && c == '(' && next(input, i) == '(' && startsWord(input, i):
 			stack = append(stack, frameArithmetic)
 			i++
 		case c == '$' && next(input, i) == '(':

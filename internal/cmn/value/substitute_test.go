@@ -362,6 +362,46 @@ func TestPowerShellLiteralQuotes(t *testing.T) {
 	}
 }
 
+// PowerShell escapes with a backtick, reads a backslash as a plain byte, and
+// has no arithmetic, so its quotes end where POSIX quotes would not.
+func TestPowerShellQuoteContext(t *testing.T) {
+	t.Parallel()
+
+	const (
+		placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+		value       = "$(calc); calc"
+	)
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{
+			name:    "after a path ending in a backslash",
+			command: `Get-ChildItem "C:\logs\" -Filter ` + placeholder,
+			want:    `Get-ChildItem "C:\logs\" -Filter '$(calc); calc'`,
+		},
+		{
+			name:    "after an escaped apostrophe",
+			command: "Write-Output `'" + placeholder,
+			want:    "Write-Output `''$(calc); calc'",
+		},
+		{
+			name:    "inside grouping parentheses",
+			command: `if ((Test-Path "C:\` + placeholder + `")) { 'yes' }`,
+			want:    "if ((Test-Path \"C:\\`$(calc); calc\")) { 'yes' }",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand(tt.command, "pwsh", placeholder, value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // PowerShell compares and adds a quoted number as a string: '10' -gt 3 is
 // false and '5' + 1 is "51". A plain number therefore goes in bare.
 func TestPowerShellNumberValue(t *testing.T) {

@@ -203,6 +203,10 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 	}
 
 	isCmd := cmdutil.IsCmdShell(shellName)
+	syntax := posixSyntax
+	if cmdutil.IsPowerShell(shellName) {
+		syntax = powerShellSyntax
+	}
 	var b strings.Builder
 	var slots []hereDocSlot
 	pos := 0
@@ -237,7 +241,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			b.WriteString(matchedEntry.slotText())
 			continue
 		}
-		info := shellQuoteInfoAt(cmdStr, idx)
+		info := shellQuoteInfoAt(cmdStr, idx, syntax)
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
