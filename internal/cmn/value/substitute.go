@@ -113,7 +113,10 @@ func runCommandWithContext(ctx context.Context, cmdStr string) (string, error) {
 	// resolved references are formatted as literal data for the active shell.
 	protected, _ := commandCtx.Value(protectedReferencesKey{}).(protectedReferences)
 	shellName := commandShellNameFromContext(ctx)
-	cmdStr = restoreProtectedCommandArguments(cmdStr, shellName, protected)
+	cmdStr, err := restoreProtectedCommandArguments(cmdStr, shellName, protected)
+	if err != nil {
+		return "", err
+	}
 
 	var cmd *exec.Cmd
 	if shell, ok := commandSubstitutionShellFromContext(ctx); ok {
@@ -158,10 +161,20 @@ func commandShellNameFromContext(ctx context.Context) string {
 	return name
 }
 
-func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) string {
+// hereDocSlot is where a value was written into a here-document body.
+type hereDocSlot struct {
+	start, end int
+	doc        hereDoc
+}
+
+// errValueEndsHereDoc reports a value that would close the here-document it
+// is inserted into, so that the body lines after it would run as commands.
+var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
+
+func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) (string, error) {
 	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
 	if !strings.ContainsRune(cmdStr, '\uE000') {
-		return cmdStr
+		return cmdStr, nil
 	}
 
 	byPlaceholder := make(map[string]shieldedValue, len(protected.literals)+8)
@@ -174,10 +187,11 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		}
 	}
 	if len(byPlaceholder) == 0 {
-		return cmdStr
+		return cmdStr, nil
 	}
 
 	var b strings.Builder
+	var slots []hereDocSlot
 	pos := 0
 	for pos < len(cmdStr) {
 		rel := strings.Index(cmdStr[pos:], "\uE000DAGU_")
@@ -203,10 +217,37 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 
 		b.WriteString(cmdStr[pos:idx])
 		info := shellQuoteInfoAt(cmdStr, idx)
+		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
+		if info.context == shellHereDoc {
+			slots = append(slots, hereDocSlot{start: start, end: b.Len(), doc: info.hereDoc})
+		}
 		pos = idx + len(matchedKey)
 	}
-	return b.String()
+	restored := b.String()
+	for _, slot := range slots {
+		if slotEndsHereDoc(restored, slot) {
+			return "", errValueEndsHereDoc
+		}
+	}
+	return restored, nil
+}
+
+// slotEndsHereDoc reports whether a body line that holds part of the slot
+// closes its here-document. Whole lines are checked, so text next to the
+// slot, including another inserted value, counts too.
+func slotEndsHereDoc(cmdStr string, slot hereDocSlot) bool {
+	lineStart := strings.LastIndexByte(cmdStr[:slot.start], '\n') + 1
+	lineEnd := len(cmdStr)
+	if i := strings.IndexByte(cmdStr[slot.end:], '\n'); i >= 0 {
+		lineEnd = slot.end + i
+	}
+	for line := range strings.SplitSeq(cmdStr[lineStart:lineEnd], "\n") {
+		if slot.doc.ends(line) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -265,7 +306,7 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 	case shellDoubleQuoted:
 		return posixDoubleQuotedReplacer.Replace(entry.raw)
 	case shellHereDoc:
-		if info.quotedHereDoc {
+		if info.hereDoc.quoted {
 			return slotText
 		}
 		return posixUnquotedHereDocReplacer.Replace(entry.raw)

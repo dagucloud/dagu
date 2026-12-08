@@ -327,3 +327,48 @@ func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 	assert.NoFileExists(t, backtickMarker)
 	assert.NoFileExists(t, subshellMarker)
 }
+
+// A value inserted into a here-document body must not end the body early,
+// since the lines after it would then run as commands.
+func TestDynamicEvalHereDocValue(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	marker := filepath.Join(t.TempDir(), "heredoc.marker")
+	touch := fmt.Sprintf("touch %q", marker)
+	multiLine := "{\n  \"body\": \"`printf hi` $(printf hi)\"\n}"
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("ENDS_BODY", "x\nEOF\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
+		WithEntry("ENDS_TAB_BODY", "x\n\tEOF\n"+touch+"\ncat <<-EOF", value.EnvSourceDAGEnv).
+		WithEntry("HEAD", "x\nEO", value.EnvSourceDAGEnv).
+		WithEntry("TAIL", "F\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
+		WithEntry("MULTI_LINE", multiLine, value.EnvSourceDAGEnv)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	cases := []struct {
+		name string
+		raw  string
+		want string // empty when evaluation must fail
+	}{
+		{name: "unquoted delimiter", raw: "`cat <<EOF\n$ENDS_BODY\nEOF\n`"},
+		{name: "quoted delimiter", raw: "`cat <<'EOF'\n$ENDS_BODY\nEOF\n`"},
+		{name: "tab-stripped delimiter", raw: "`cat <<-EOF\n$ENDS_TAB_BODY\nEOF\n`"},
+		{name: "adjacent values", raw: "`cat <<EOF\n$HEAD$TAIL\nEOF\n`"},
+		{name: "multi-line data", raw: "`cat <<EOF\n$MULTI_LINE\nEOF\n`", want: multiLine},
+		{name: "quoted multi-line data", raw: "`cat <<'EOF'\n$MULTI_LINE\nEOF\n`", want: multiLine},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolver.String(context.Background(), tc.raw, value.ConditionEvalField("preconditions[0].eval"))
+			if tc.want == "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			}
+			assert.NoFileExists(t, marker)
+		})
+	}
+}

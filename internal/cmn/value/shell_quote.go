@@ -46,10 +46,18 @@ type hereDoc struct {
 	quoted    bool // delimiter was quoted or escaped, so the body is literal
 }
 
+// ends reports whether line, a body line, closes the here-document.
+func (d hereDoc) ends(line string) bool {
+	if d.stripTabs {
+		line = strings.TrimLeft(line, "\t")
+	}
+	return line == d.delimiter
+}
+
 type shellQuoteInfo struct {
-	context       shellContext
-	ansic         bool
-	quotedHereDoc bool
+	context shellContext
+	ansic   bool
+	hereDoc hereDoc // the enclosing here-document when context is shellHereDoc
 }
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
@@ -181,9 +189,9 @@ func shellQuoteInfoAt(input string, idx int) shellQuoteInfo {
 			}
 			i += 1 + width
 		case c == '\n' && len(pending) > 0:
-			bodyEnd, inBody, bodyQuoted := skipHereDocs(input, i+1, idx, pending)
+			bodyEnd, inBody, doc := skipHereDocs(input, i+1, idx, pending)
 			if inBody {
-				return shellQuoteInfo{context: shellHereDoc, quotedHereDoc: bodyQuoted}
+				return shellQuoteInfo{context: shellHereDoc, hereDoc: doc}
 			}
 			pending = nil
 			i = bodyEnd - 1
@@ -266,9 +274,9 @@ func parseHereDoc(rest string) (hereDoc, int) {
 }
 
 // skipHereDocs walks the bodies of the pending here-documents from start. It
-// reports whether idx falls inside a body and, if not, where the text after
-// the last body begins.
-func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool, bool) {
+// reports whether idx falls inside a body, and which one, and if not, where
+// the text after the last body begins.
+func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool, hereDoc) {
 	pos := start
 	for _, doc := range pending {
 		for pos < len(input) {
@@ -277,23 +285,19 @@ func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool, b
 			if end >= 0 {
 				lineEnd = pos + end
 			}
-			line := input[pos:lineEnd]
-			if doc.stripTabs {
-				line = strings.TrimLeft(line, "\t")
-			}
-			if line == doc.delimiter {
+			if doc.ends(input[pos:lineEnd]) {
 				pos = lineEnd + 1
 				break
 			}
 			if idx < lineEnd+1 {
-				return 0, true, doc.quoted
+				return 0, true, doc
 			}
 			pos = lineEnd + 1
 		}
 		if pos > idx {
 			// idx is on the delimiter line itself.
-			return pos, false, false
+			return pos, false, hereDoc{}
 		}
 	}
-	return pos, false, false
+	return pos, false, hereDoc{}
 }
