@@ -79,7 +79,11 @@ function formOf(config: SyncConfig): Form {
     branch: config.branch || 'main',
     path: config.path ?? '',
     pushEnabled: config.pushEnabled ?? false,
-    authType: config.auth?.type ?? SyncAuthConfigType.token,
+    // Settings never saved have no type yet.
+    authType:
+      config.auth?.type === SyncAuthConfigType.ssh
+        ? SyncAuthConfigType.ssh
+        : SyncAuthConfigType.token,
     token: KEEP,
     sshKey: KEEP,
     sshPassphrase: KEEP,

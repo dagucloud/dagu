@@ -17,13 +17,14 @@ const mocks = vi.hoisted(() => ({
   mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
   showError: vi.fn(),
   showToast: vi.fn(),
   useQuery: vi.fn(),
 }));
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: vi.fn(), POST: mocks.post }),
+  useClient: () => ({ GET: vi.fn(), POST: mocks.post, PUT: mocks.put }),
   useQuery: mocks.useQuery,
 }));
 
@@ -83,12 +84,14 @@ function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
   );
 }
 
+// The settings of a project that never saved any, as the server returns
+// them: the auth type is empty.
 function withoutSync() {
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status'
       ? { data: { enabled: false }, mutate: mocks.mutateStatus }
       : {
-          data: { enabled: false, auth: { type: 'token' } },
+          data: { enabled: false, branch: '', auth: { type: '' } },
           mutate: mocks.mutateConfig,
         }
   );
@@ -201,6 +204,32 @@ describe('GitSyncPage', () => {
     expect(
       screen.getByRole('switch', { name: 'Sync with a Git repository' })
     ).toBeChecked();
+
+    await user.type(
+      screen.getByLabelText('Repository'),
+      'https://github.com/acme/dags.git'
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Enter a token to sync.')).toBeVisible();
+
+    const saved = {
+      enabled: true,
+      repository: 'https://github.com/acme/dags.git',
+    };
+    mocks.put.mockResolvedValue({ data: saved });
+    await user.type(screen.getByLabelText('Token'), 'ghp_new');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith('Git sync settings saved')
+    );
+    expect(mocks.put.mock.calls[0]![1].body.auth).toEqual({
+      type: 'token',
+      token: 'ghp_new',
+    });
+    // A dialog opened at once starts from the saved settings.
+    expect(mocks.mutateConfig).toHaveBeenCalledWith(saved);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('tells other users that an admin sets up the git sync', () => {

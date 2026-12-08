@@ -445,8 +445,9 @@ export default function GitSyncPage() {
   };
 
   const handleSettingsSaved = (saved: SyncConfigResponse) => {
+    // The saved settings, so that a dialog opened at once starts from them.
+    void mutateConfig(saved);
     setEditingSettings(false);
-    void mutateConfig();
     void mutateStatus();
     if (saved.warnings?.length) {
       showError(
