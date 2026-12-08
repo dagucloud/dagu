@@ -19,12 +19,14 @@ mod port;
 pub(crate) mod settings;
 mod status;
 
+use std::fs;
+use std::io;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rfd::MessageButtons;
 use serde_json::{Map, Value};
@@ -37,7 +39,7 @@ use crate::service::{self, Command, Registration, State, Status};
 use crate::update::{self, Offer};
 use crate::window::{self, Locator, Report};
 pub(crate) use port::listens;
-use status::{Control, Observation, View};
+use status::{Control, Observation, View, Web};
 
 /// The argument with which the app starts in the tray, without a window.
 pub(crate) const HIDDEN: &str = "--hidden";
@@ -64,6 +66,8 @@ const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
 const PREVIOUS_RELEASE: &str = "previous-release";
+/// The folder of the data folder where Dagu journals a state migration.
+const MIGRATION_JOURNAL: &str = "migration";
 const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
@@ -301,12 +305,26 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 }
 
 /// Polls every POLL, and at once when asked, until the app exits.
+/// Reports whether Dagu may have journaled a state migration in data_dir
+/// since time. A migration can start and end between two polls, and an
+/// unknown data folder may hold one.
+fn journaled_since(data_dir: Option<&Path>, time: SystemTime) -> bool {
+    let Some(data_dir) = data_dir else {
+        return true;
+    };
+    match fs::metadata(data_dir.join(MIGRATION_JOURNAL)).and_then(|meta| meta.modified()) {
+        Ok(modified) => modified >= time,
+        Err(err) => err.kind() != io::ErrorKind::NotFound,
+    }
+}
+
 fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
     let tray = app.state::<Tray>();
     let mut holders = port::Holders::default();
-    // Whether the server migrated its data since this app's handoff.
-    let mut migrated = false;
+    // Whether the server may have migrated its data since this app's
+    // handoff, and whether Dagu became ready after it.
+    let (mut migrated, mut settled) = (false, false);
     loop {
         let other = {
             let mut other = tray.other.lock().unwrap();
@@ -322,8 +340,10 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
         recheck_approval(&tray.registration);
         let registration = *tray.registration.lock().unwrap();
         let mut view = observe(&locator, &mut holders, other.as_deref(), registration);
-        if let Some(handoff) = service::handoff() {
-            migrated |= view.migrating;
+        if let Some(handoff) = service::handoff().filter(|_| !settled) {
+            settled = view.web == Web::Ready;
+            migrated |= view.migrating
+                || journaled_since(view.data_dir.as_deref().map(Path::new), handoff.time);
             let overdue = handoff.at.elapsed() >= status::HANDOFF_READY;
             status::after_handoff(&mut view, &handoff.previous, overdue, migrated);
         }

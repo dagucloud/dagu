@@ -275,11 +275,12 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
 }
 
 /// Adds to view what a handoff from previous calls for once it is overdue
-/// and Dagu is not ready: a notice, and an offer of the previous release
-/// unless Dagu migrated its data since the handoff, as that release cannot
-/// read migrated data. A migration that waits is no failure.
+/// and Dagu is still starting or failed: a notice, and an offer of the
+/// previous release unless Dagu may have migrated its data since the
+/// handoff, as that release cannot read migrated data. A migration that
+/// waits, and a stop, are no failure.
 pub(super) fn after_handoff(view: &mut View, previous: &str, overdue: bool, migrated: bool) {
-    if !overdue || view.web == Web::Ready || view.migrating {
+    if !overdue || !matches!(view.web, Web::Starting | Web::Failed) || view.migrating {
         return;
     }
     view.notices.push(NOT_READY.to_owned());
@@ -317,7 +318,7 @@ mod tests {
         assert_eq!(view.notices, [NOT_READY]);
         assert_eq!(view.previous_release, None);
 
-        for web in [Web::Ready, Web::Starting] {
+        for web in [Web::Ready, Web::Starting, Web::Stopped] {
             let mut view = View {
                 web,
                 migrating: web == Web::Starting,

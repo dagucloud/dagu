@@ -38,7 +38,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use credentials::{Keychain, Store};
 pub(crate) use ipc::{NOT_RUNNING, keep, send};
@@ -60,6 +60,8 @@ pub(crate) struct Handoff {
     /// The version that the service ran before.
     pub(crate) previous: String,
     pub(crate) at: Instant,
+    /// The time of the handoff, to compare with file times.
+    pub(crate) time: SystemTime,
 }
 
 /// The handoff that this app made, if any.
@@ -70,6 +72,7 @@ fn handed_over(previous: &str) {
     *HANDOFF.lock().unwrap_or_else(PoisonError::into_inner) = Some(Handoff {
         previous: previous.to_owned(),
         at: Instant::now(),
+        time: SystemTime::now(),
     });
 }
 
