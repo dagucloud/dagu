@@ -59,23 +59,32 @@ func (h *Handler) authorizeStepSecretReference(
 	if !attemptMayFetchSecret(runStatus.Status) {
 		return stepSecretDenied(stepName, ref.Name, fmt.Sprintf("the attempt has the final status %s", runStatus.Status))
 	}
+	if final, ended := stepFinalStatus(dag, runStatus, stepName); ended {
+		return stepSecretDenied(stepName, ref.Name, fmt.Sprintf("the step has the final status %s", final))
+	}
+	return nil
+}
+
+// stepFinalStatus returns the final status of the step of dag in the status
+// of its attempt, and whether the step has one that ends its access.
+func stepFinalStatus(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) (ir.NodeStatus, bool) {
 	// The status of the attempt holds the steps of its own DAG only. A step of a
 	// child DAG that runs in the same process has its status in the child run,
 	// which the request does not name, so only the attempt is checked for it.
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
-		return nil
+		return 0, false
 	}
 	// The agent of an agent DAG can run an action, a step of dag.Steps, again
 	// while the attempt runs, and the request comes before the worker reports
 	// the new run, so the last status of an action is not final. A handler
 	// runs once.
 	if dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == stepName }) {
-		return nil
+		return 0, false
 	}
 	if node := statusNode(runStatus, stepName); node != nil && !nodeMayFetchSecret(node.Status) {
-		return stepSecretDenied(stepName, ref.Name, fmt.Sprintf("the step has the final status %s", node.Status))
+		return node.Status, true
 	}
-	return nil
+	return 0, false
 }
 
 // attemptMayFetchSecret reports whether an attempt with the status has no

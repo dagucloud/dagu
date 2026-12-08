@@ -4,8 +4,12 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,10 +17,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -265,4 +271,118 @@ func TestRemoteConnectionsOldCoordinator(t *testing.T) {
 	require.NoError(t, conns.CheckConnection(ctx, "ops", ir.ConnectionRef{Name: "work"}))
 	_, _, err := conns.Token(ctx, workConnection, "", tokenMinTTL)
 	assert.EqualError(t, err, `connection "work": the coordinator must be upgraded to hand out connection tokens to workers`)
+}
+
+// A model connection's binding names its protocols, so a step chooses one
+// by the order of its consumer.
+func TestRemoteConnectionsModelBinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conns, _ := newTestConnections(modelBinding("anthropic-messages", "openai-chat"))
+
+	conn, err := conns.Connection(ctx, "anthropic-main")
+	require.NoError(t, err)
+	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	require.NoError(t, err)
+	assert.Equal(t, connection.ProtocolAnthropicMessages, protocol)
+	assert.Len(t, conn.Model.Protocols, 2)
+}
+
+// A coordinator that names no protocol of a model connection does not relay
+// model requests: admission fails with relay_unavailable, so no step of the
+// run sends a request, and so does a later read of the binding.
+func TestRemoteConnectionsModelOldCoordinator(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conns, _ := newTestConnections(modelBinding())
+
+	err := conns.CheckConnection(ctx, "ops", ir.ConnectionRef{Name: "anthropic-main"})
+	require.ErrorIs(t, err, &aigateway.Failure{Reason: aigateway.ReasonRelayUnavailable})
+	_, err = conns.Connection(ctx, "anthropic-main")
+	require.ErrorIs(t, err, &aigateway.Failure{Reason: aigateway.ReasonRelayUnavailable})
+	assert.EqualError(t, err, `connection "anthropic-main": relay_unavailable: the coordinator does not relay the model requests of workers; upgrade the coordinator`)
+}
+
+// A run's model gateway sends each request over the relay with the run's
+// attempt, its DAG, the task's claim token, the step, the connection, and
+// its protocol. The run of a child DAG in the worker's process names the
+// child and the attempt of the task.
+func TestRemoteModelGateway(t *testing.T) {
+	t.Parallel()
+	relay := &relayCoordinator{tokenCoordinator: modelBinding("anthropic-messages"), opened: make(chan *coordinatorv1.RelayOpen, 1)}
+	conns, _ := newTestConnections(relay)
+
+	gateway := conns.ModelGateway("run-2", "child")
+	require.NotNil(t, gateway)
+	conn, err := conns.Connection(context.Background(), "anthropic-main")
+	require.NoError(t, err)
+	stepLog := &bytes.Buffer{}
+	client := &http.Client{Transport: gateway.Transport("ask", conn, connection.ProtocolAnthropicMessages, stepLog)}
+	resp, err := client.Post("http://model-gateway.invalid/v1/messages", "application/json", strings.NewReader(`{"model":"m"}`))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "done", string(body))
+
+	open := <-relay.opened
+	assert.True(t, proto.Equal(&coordinatorv1.RelayOpen{
+		WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1", ClaimToken: "claim-1",
+		DagName: "child", StepName: "ask", Connection: "anthropic-main", Protocol: "anthropic-messages",
+		Method: http.MethodPost, Path: "/v1/messages", ContentLength: 13,
+		Headers: []*coordinatorv1.RelayHeader{{Name: "Content-Type", Value: "application/json"}},
+	}, open), open)
+
+	// A coordinator client without the relay call gives the run no gateway.
+	conns, _ = newTestConnections(issuing())
+	assert.Nil(t, conns.ModelGateway("run-2", "child"))
+}
+
+// modelBinding answers the binding of a model connection that serves
+// protocols.
+func modelBinding(protocols ...string) *tokenCoordinator {
+	return &tokenCoordinator{respond: func(*coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: protocols}}, nil
+	}}
+}
+
+// relayCoordinator answers bindings as its tokenCoordinator does, and each
+// relay stream with a whole answer, sending its open message to opened.
+type relayCoordinator struct {
+	*tokenCoordinator
+	opened chan *coordinatorv1.RelayOpen
+}
+
+func (c *relayCoordinator) RelayModelRequest(context.Context, serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_RelayModelRequestClient, error) {
+	return &answeringStream{opened: c.opened, answers: []*coordinatorv1.RelayServerMessage{
+		{Kind: &coordinatorv1.RelayServerMessage_Accepted{Accepted: &coordinatorv1.RelayAccepted{MaxRequestBytes: 1024}}},
+		{Kind: &coordinatorv1.RelayServerMessage_Head{Head: &coordinatorv1.RelayResponseHead{Status: http.StatusOK}}},
+		{Kind: &coordinatorv1.RelayServerMessage_Body{Body: &coordinatorv1.RelayBody{Data: []byte("done")}}},
+		{Kind: &coordinatorv1.RelayServerMessage_End{End: &coordinatorv1.RelayEnd{}}},
+	}}, nil
+}
+
+// answeringStream sends its open message to opened and answers with
+// answers.
+type answeringStream struct {
+	grpc.ClientStream
+	opened  chan<- *coordinatorv1.RelayOpen
+	answers []*coordinatorv1.RelayServerMessage
+}
+
+func (s *answeringStream) Send(msg *coordinatorv1.RelayClientMessage) error {
+	if open := msg.GetOpen(); open != nil {
+		s.opened <- open
+	}
+	return nil
+}
+
+func (s *answeringStream) Recv() (*coordinatorv1.RelayServerMessage, error) {
+	if len(s.answers) == 0 {
+		return nil, io.EOF
+	}
+	msg := s.answers[0]
+	s.answers = s.answers[1:]
+	return msg, nil
 }

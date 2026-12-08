@@ -4,8 +4,8 @@
 /**
  * The desktop session of Spec 110: a page that the Dagu Desktop window
  * loads. The page acts as the desktop user without a token, pins the
- * generation of its first `GET <api>/auth/me`, and opens its streams
- * through the bridge that the app gives it.
+ * generation of its first `GET <api>/auth/me`, and opens its streams and
+ * saves its downloads through the bridge that the app gives it.
  *
  * @module lib/desktopSession
  */
@@ -30,11 +30,13 @@ export type WebSocketLike = Pick<
   | 'onclose'
 >;
 
+/** What became of a file that Dagu Desktop saves. */
+export type SaveOutcome = 'saved' | 'cancelled';
+
 /**
  * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
- * UI loads; it makes the page a desktop session. Each method opens a stream
- * of url, an absolute URL on the page's origin, whose request carries
- * headers.
+ * UI loads; it makes the page a desktop session. Each method sends a
+ * request for url, a URL on the page's origin, with headers.
  */
 export interface DesktopBridge {
   /** Opens a server-sent event stream that behaves as an EventSource. */
@@ -44,6 +46,28 @@ export interface DesktopBridge {
   ): EventSourceLike;
   /** Opens a connection that behaves as a WebSocket. */
   openWebSocket(url: string, headers: Record<string, string>): WebSocketLike;
+  /**
+   * Sends a POST of body, JSON, and resolves with the response once its
+   * head arrives, as fetch does. Its body streams as the server sends it.
+   */
+  postStream(
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    signal?: AbortSignal
+  ): Promise<Response>;
+  /**
+   * Saves the response to a GET in a file that the user picks, named as
+   * the response names it, else filename. It rejects with the server's
+   * message.
+   */
+  saveDownload(
+    url: string,
+    headers: Record<string, string>,
+    filename: string
+  ): Promise<SaveOutcome>;
+  /** Saves data in a file that the user picks, named filename by default. */
+  saveFile(data: Blob, filename: string): Promise<SaveOutcome>;
 }
 
 declare global {
@@ -63,7 +87,7 @@ let checkingGeneration = false;
 const sessionChangeListeners = new Set<() => void>();
 
 /** Returns the bridge of a desktop session, or undefined outside one. */
-function desktopBridge(): DesktopBridge | undefined {
+export function desktopBridge(): DesktopBridge | undefined {
   const bridge = window.daguDesktop;
   // An element whose id is daguDesktop also shows on window; only the
   // bridge has these methods.

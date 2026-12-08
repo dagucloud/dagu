@@ -141,6 +141,7 @@ type API struct {
 	projectLifecycle     ProjectLifecycle
 	runLogDir            string                 // Logs of the runs that the API queues
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
+	baseConfigFallback   []string               // The base config while paths.base_config does not exist
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
 	projectAPIs          func(project.Project) (*API, bool)
 	libraryAPIs          func(project.Project) (*API, bool)
@@ -540,6 +541,14 @@ func WithWorkspaceStore(s workspace.Store) APIOption {
 func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
 	return func(a *API) {
 		a.workspaceDeprecation = src
+	}
+}
+
+// WithBaseConfigFallback sets the base config files that apply while the
+// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
+func WithBaseConfigFallback(files ...string) APIOption {
+	return func(a *API) {
+		a.baseConfigFallback = files
 	}
 }
 

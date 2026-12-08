@@ -187,7 +187,7 @@ All methods keep the data folder.
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
 | Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why. |
+| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
 | Update fails or has a bad signature | The tray says so; a bad update is discarded. |
@@ -439,13 +439,20 @@ token to a server it has not identified through the OS.
   adapter. The app's core forwards each request over the verified socket;
   nothing listens on the network for the window, so no other process can
   take its origin.
-- **Streams:** server-sent events, the terminal and any other response the
-  page reads as a stream, such as node test results, go through an adapter
-  over Tauri IPC that relays the socket stream. Downloads, such as the
-  step-log archive, also leave the custom protocol: the core streams them
-  from the socket to the file the user picks. The custom protocol cannot
-  stream: it answers with the whole response, and on macOS and Linux it
-  hands a redirect to the page unfollowed. The core closes a stream when
+- **Streams:** server-sent events, the terminal and node test results,
+  the one streamed response to a request with a body, go through an
+  adapter over Tauri IPC that relays the socket stream. The core sends
+  such a request only to the node test routes, and reads the next chunk
+  from the socket only when the page asks for one, so it reads at most a
+  chunk ahead of a slow page. Downloads also leave the custom protocol:
+  for a download route, such as the step-log archive, the core sends the
+  `GET` and streams the response to the file the user picks in a native
+  dialog; a file that the page builds, such as a graph export, reaches the
+  core as bytes. The WebView itself saves no download reliably: on macOS
+  it cancels a `blob:` download, on Linux it ignores one, and on Windows
+  it saves without asking where. The custom protocol cannot stream: it
+  answers with the whole response, and on macOS and Linux it hands a
+  redirect to the page unfollowed. The core closes a stream when
   the page closes or aborts it, when the page starts loading, and when its
   window closes; Tauri reports no error for messages to a closed page, so
   a page that goes away does not end its streams by itself.
@@ -470,7 +477,8 @@ token to a server it has not identified through the OS.
   distinct `401`; the window then reloads the page, or, while the page
   holds unsaved edits, shows "Dagu restarted. Reload to continue." and
   keeps it.
-- **Policy:** pages may call only the adapter's commands; the Content
+- **Policy:** pages may call only the commands of the adapter and of
+  downloads; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the

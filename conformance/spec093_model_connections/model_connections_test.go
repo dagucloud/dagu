@@ -175,11 +175,11 @@ func TestHarnessConnectionValidate(t *testing.T) {
 		`adapter_missing: the provider "gemini" has no adapter, so it cannot use a model connection`)
 }
 
-// A harness.run step that uses a model connection, its own or the DAG's
-// llm.connection on an untrusted step, also after its provider reference
-// resolves, passes admission, so the first step runs, and in a local run
-// then fails before the CLI starts, naming the step and the connection:
-// this version has no model gateway (Spec 094 §Local Mode). The CLI never
+// A harness.run step of a CLI whose adapter is not implemented yet, on a
+// model connection, its own or the DAG's llm.connection on an untrusted
+// step, also after its provider reference resolves, passes admission, so
+// the first step runs, and in a local run then fails before the CLI starts,
+// naming the step and the connection (Spec 093 §Adapters). The CLI never
 // runs with its own sign-in or a provider key of the environment.
 func TestHarnessConnectionRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -190,7 +190,7 @@ func TestHarnessConnectionRefused(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			dagu := harness.NewRunner(t)
-			dagu.WriteExecutable("bin/claude", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
+			dagu.WriteExecutable("bin/opencode", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
 			env := append(modelHome(t),
 				"PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"ANTHROPIC_API_KEY=sk-ant-environment-key")
@@ -200,7 +200,7 @@ func TestHarnessConnectionRefused(t *testing.T) {
 			result := dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", file)
 			result.ExpectNonZeroExitCode()
 			require.Contains(t, result.Stdout()+result.Stderr(),
-				`step "review": connection "anthropic-main": the model gateway is not available in this version of Dagu`)
+				`step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`)
 			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
 			dagu.ExpectTextFileContent("executed.txt", "executed\n")
 			dagu.ExpectNoFile("cli-ran.txt")

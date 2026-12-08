@@ -183,6 +183,7 @@ func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record)
 	if s.scope.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(s.scope.baseConfig))
 	}
+	opts = append(opts, spec.WithBaseConfigFallback(s.scope.baseConfigFallback...))
 	dag, err := spec.LoadYAML(ctx, record.Definition, opts...)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)

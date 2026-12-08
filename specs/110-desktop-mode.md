@@ -933,6 +933,9 @@ A page that the Dagu Desktop window loads is in a desktop session.
   of a restart without waiting for its next request.
 - Server-sent events and the terminal go through the transport that the
   app gives the page, not `EventSource` or `WebSocket`.
+- Node test results also go through that transport, so each result shows
+  when its node finishes. A download asks where to save the file and
+  saves nothing when the user cancels.
 - Outside a desktop session, the web UI behaves as before this spec.
 
 ### MCP Bridge

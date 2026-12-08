@@ -29,6 +29,15 @@ var answerText = map[Reason]string{
 	ReasonRateLimited:  "the provider limited the rate of requests (429)",
 }
 
+// Doer carries one request of a step to a gateway and streams its answer to
+// sink, with the results of Gateway.Do. *Gateway serves it in the process;
+// a worker serves it over the coordinator's relay stream.
+type Doer interface {
+	Do(ctx context.Context, req Request, sink ResponseSink) (answer Reason, failure *Failure)
+}
+
+var _ Doer = (*Gateway)(nil)
+
 // Local is the gateway of a local run (Spec 094, "Local Mode"): the process
 // of the run is the gateway, and its steps send their requests to it with no
 // relay.
@@ -48,23 +57,25 @@ func NewLocal(gateway *Gateway, runID, dagName string) *Local {
 // to the base URL of the protocol. Each refused request, and each answer that
 // gives the attempt a reason, writes one line to stepLog.
 func (l *Local) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) *Transport {
-	return &Transport{
-		gateway: l.gateway,
-		subject: Subject{
-			RunID: l.runID, DAGName: l.dagName, StepName: step,
-			WorkerID: localWorkerID, AttemptKey: l.runID,
-		},
-		conn:     conn,
-		protocol: protocol,
-		stepLog:  stepLog,
-	}
+	return NewTransport(l.gateway, Subject{
+		RunID: l.runID, DAGName: l.dagName, StepName: step,
+		WorkerID: localWorkerID, AttemptKey: l.runID,
+	}, conn, protocol, stepLog)
+}
+
+// NewTransport returns the transport of the requests that the step of
+// subject sends to conn in protocol through gateway. Each refused request,
+// and each answer that gives the attempt a reason, writes one line to
+// stepLog.
+func NewTransport(gateway Doer, subject Subject, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) *Transport {
+	return &Transport{gateway: gateway, subject: subject, conn: conn, protocol: protocol, stepLog: stepLog}
 }
 
 // Transport is an http.RoundTripper that hands each request of a step to the
 // gateway in the process. The step's requests carry no key, and its answers
 // hold none.
 type Transport struct {
-	gateway  *Gateway
+	gateway  Doer
 	subject  Subject
 	conn     *connection.Connection
 	protocol connection.Protocol
@@ -173,9 +184,7 @@ func (t *Transport) record(req *http.Request, answer Reason, failure *Failure) {
 		return
 	}
 	t.last.Store(failure)
-	if t.stepLog != nil {
-		_, _ = fmt.Fprintf(t.stepLog, "model request %s %s: %s [kind: %s]\n", req.Method, req.URL.Path, failure, failure.Reason.Kind())
-	}
+	writeRefusalLine(t.stepLog, req.Method, req.URL.Path, failure)
 }
 
 // responseHead is the status and the headers of an answer.

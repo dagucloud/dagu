@@ -64,7 +64,7 @@ import {
 import { UserRole } from './api/v1/schema';
 import LoginPage from './pages/login';
 import SetupPage from './pages/setup';
-import LoadingIndicator from '@/components/ui/loading-indicator';
+import { PageLoading } from '@/components/PageStates';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { IconButton } from '@/components/ui/icon-button';
 import { LayoutChromeContext } from '@/contexts/LayoutChromeContext';
@@ -421,7 +421,7 @@ function RouteFallback(): React.ReactElement {
     }
     return <WorkspaceLoading fileName={name} />;
   }
-  return <LoadingIndicator />;
+  return <PageLoading />;
 }
 
 // How long the preload waits for an idle moment before it runs anyway.

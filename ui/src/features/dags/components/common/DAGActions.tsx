@@ -57,6 +57,9 @@ const StartDAGModal = React.lazy(
   () => import('../dag-execution/StartDAGModal')
 );
 
+// The Start dialog keeps the last answers through its exit.
+const START_MODAL_QUERY_OPTIONS = { keepPreviousData: true } as const;
+
 /**
  * Props for the DAGActions component
  */
@@ -141,12 +144,18 @@ function DAGActions({
   // Once opened, the modal stays mounted, so that it can close with its exit.
   const [startModalOpened, setStartModalOpened] = React.useState(false);
   if (isEnqueueModal && !startModalOpened) setStartModalOpened(true);
-  const [startModalDag, setStartModalDag] =
-    React.useState<components['schemas']['DAGDetails']>();
-  const [startModalLoading, setStartModalLoading] = React.useState(false);
-  const [startModalLoadError, setStartModalLoadError] = React.useState<
-    string | null
-  >(null);
+  // The DAG as the Start dialog read it, or why it could not. Each open reads
+  // it again, so that a save just before the open shows in the dialog; the
+  // dialog keeps the last read through its exit.
+  const [startModalRead, setStartModalRead] = React.useState<{
+    dag?: components['schemas']['DAGDetails'];
+    error: string | null;
+  } | null>(null);
+  const [startModalWasOpen, setStartModalWasOpen] = React.useState(false);
+  if (isEnqueueModal !== startModalWasOpen) {
+    setStartModalWasOpen(isEnqueueModal);
+    if (isEnqueueModal) setStartModalRead(null);
+  }
   const [isStopModal, setIsStopModal] = React.useState(false);
   const [isRetryModal, setIsRetryModal] = React.useState(false);
   const [isUnsavedChangesModal, setIsUnsavedChangesModal] =
@@ -180,8 +189,13 @@ function DAGActions({
   );
   const { data: dagSettingsData, isLoading: dagSettingsLoading } = useQuery(
     '/dags/{fileName}/settings',
-    dagSettingsQuery
+    dagSettingsQuery,
+    START_MODAL_QUERY_OPTIONS
   );
+  // The Start dialog opens once what it lays out is in. A centered dialog
+  // that changes height moves its top edge.
+  const startModalReady =
+    startModalRead !== null && !dagSettingsLoading && !profilesLoading;
 
   React.useEffect(() => {
     if (!isRetryModal || !status?.name || !retryDagRunId) {
@@ -241,10 +255,8 @@ function DAGActions({
     }
 
     let cancelled = false;
-    setStartModalLoading(true);
-    setStartModalLoadError(null);
-
     void (async () => {
+      let read: NonNullable<typeof startModalRead>;
       try {
         const { data, error } = await client.GET('/dags/{fileName}', {
           params: {
@@ -254,30 +266,23 @@ function DAGActions({
             },
           },
         });
-        if (cancelled) {
-          return;
-        }
-        if (error || !data?.dag) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
-            error?.message || 'Failed to load DAG details for execution.'
-          );
-          return;
-        }
-        setStartModalDag(data.dag);
+        read =
+          error || !data?.dag
+            ? {
+                error:
+                  error?.message || 'Failed to load DAG details for execution.',
+              }
+            : { dag: data.dag, error: null };
       } catch (error) {
-        if (!cancelled) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
+        read = {
+          error:
             error instanceof Error
               ? error.message
-              : 'Failed to load DAG details for execution.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setStartModalLoading(false);
-        }
+              : 'Failed to load DAG details for execution.',
+        };
+      }
+      if (!cancelled) {
+        setStartModalRead(read);
       }
     })();
 
@@ -318,7 +323,7 @@ function DAGActions({
   );
 
   function showRunProgress(dagRunId: string): void {
-    const dagName = startModalDag?.name || dag?.name || fileName;
+    const dagName = startModalRead?.dag?.name || dag?.name || fileName;
     if (!dagName || !dagRunId) {
       return;
     }
@@ -891,16 +896,13 @@ function DAGActions({
         {(isEnqueueModal || startModalOpened) && (
           <React.Suspense fallback={null}>
             <StartDAGModal
-              dag={startModalDag}
+              dag={startModalRead?.dag}
               fileName={fileName}
-              visible={isEnqueueModal}
-              loading={startModalLoading}
-              loadError={startModalLoadError}
+              visible={isEnqueueModal && startModalReady}
+              loadError={startModalRead?.error ?? null}
               action={dagContext.forceEnqueue ? 'enqueue' : undefined}
               profiles={runtimeProfiles}
-              profilesLoading={profilesLoading}
               defaultProfile={dagSettingsData?.profile}
-              defaultProfileLoading={dagSettingsLoading}
               onSubmit={async (request) => {
                 const { immediate } = request;
                 if (dagContext.onEnqueue) {
@@ -959,11 +961,7 @@ function DAGActions({
                 // Just refresh the current page data
                 reloadData();
               }}
-              dismissModal={() => {
-                setIsEnqueueModal(false);
-                setStartModalDag(undefined);
-                setStartModalLoadError(null);
-              }}
+              dismissModal={() => setIsEnqueueModal(false)}
             />
           </React.Suspense>
         )}

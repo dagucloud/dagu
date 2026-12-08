@@ -441,6 +441,7 @@ func newScheduler(
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
 		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
+		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
 

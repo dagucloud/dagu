@@ -335,6 +335,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 	if a.config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}
+	loadOpts = append(loadOpts, spec.WithBaseConfigFallback(a.baseConfigFallback...))
 
 	loadResult, err := spec.LoadYAMLWithResult(ctx, []byte(yamlSpec), loadOpts...)
 	var dag *ir.DAG

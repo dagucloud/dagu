@@ -979,7 +979,6 @@ export const baseGerman = {
   'Loading API keys...': 'API-Schlüssel werden geladen …',
   'Loading artifacts...': 'Artefakte werden geladen …',
   'Loading audit logs...': 'Prüfprotokolle werden geladen …',
-  'Loading workflow...': 'Ablauf wird geladen …',
   'Loading diff...': 'Unterschiede werden geladen …',
   'Loading event feed...': 'Ereignisliste wird geladen …',
   'Loading image preview...': 'Bildvorschau wird geladen …',

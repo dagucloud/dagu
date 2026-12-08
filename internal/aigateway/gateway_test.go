@@ -603,6 +603,51 @@ func TestDo_UpstreamErrorHidesTheAddress(t *testing.T) {
 	assert.NotContains(t, failure.Error(), "dial")
 }
 
+// A body with more bytes than the request declared is refused before the
+// provider is called.
+func TestDo_BodyPastDeclaredLength(t *testing.T) {
+	t.Parallel()
+	var called atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called.Store(true) }))
+	defer upstream.Close()
+	g := newGateway(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), testLimits(), nil)
+
+	req := request("/v1/messages", `{"model":"m","max_tokens":1}`)
+	req.ContentLength = 4
+	failure := failureOnly(g.Do(context.Background(), req, &recSink{}))
+	require.NotNil(t, failure)
+	assert.Equal(t, aigateway.ReasonRequestTooLarge, failure.Reason)
+	assert.Contains(t, failure.Error(), "more than the 4 bytes that it declared")
+	assert.False(t, called.Load())
+}
+
+// The audit line of a canceled call holds the reason that the caller gives
+// for the cancel.
+func TestDo_AuditCancelReason(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "data: 1\n\n")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	records := make(chan aigateway.AuditRecord, 1)
+	g := newGateway(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), testLimits(),
+		func(_ context.Context, record aigateway.AuditRecord) { records <- record })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := request("/v1/messages", `{}`)
+	req.CancelReason = func() aigateway.Reason { return aigateway.ReasonConnectionForbidden }
+	done := make(chan *aigateway.Failure, 1)
+	go func() { done <- failureOnly(g.Do(ctx, req, &recSink{})) }()
+	await(t, started, done)
+	cancel()
+	require.Equal(t, aigateway.ReasonCanceled, (<-done).Reason)
+	assert.Equal(t, aigateway.ReasonConnectionForbidden, (<-records).Reason)
+}
+
 func TestDo_CancelEndsTheUpstreamCall(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})

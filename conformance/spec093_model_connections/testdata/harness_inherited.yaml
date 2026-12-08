@@ -10,5 +10,5 @@ steps:
     action: harness.run
     untrusted: true
     with:
-      provider: claude
+      provider: opencode
       prompt: Review the change.

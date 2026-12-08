@@ -1410,6 +1410,9 @@ Rules:
   `<dags_dir>/workspaces/X/base.yaml`, then the DAG file. A change to the
   default project's base config then still reaches `X`.
 - Once `<projects_dir>/X/base.yaml` exists, it alone is `X`'s base config.
+- Only `<projects_dir>/X/base.yaml` is watched for `X`. The scheduler sees
+  an edit to the other two files within five minutes; runs started by
+  hand, the CLI, and the API see it at once.
 
 #### Settings of Migrated Projects
 

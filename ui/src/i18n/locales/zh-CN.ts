@@ -939,7 +939,6 @@ export const baseChinese = {
   'Loading API keys...': '正在加载 API 密钥...',
   'Loading artifacts...': '正在加载工件...',
   'Loading audit logs...': '正在加载审计日志...',
-  'Loading workflow...': '正在加载工作流...',
   'Loading diff...': '正在加载差异...',
   'Loading event feed...': '正在加载事件流...',
   'Loading image preview...': '正在加载图像预览...',

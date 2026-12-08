@@ -967,7 +967,6 @@ export const baseJapanese = {
   'Loading API keys...': 'API キーを読み込み中...',
   'Loading artifacts...': '成果物を読み込み中...',
   'Loading audit logs...': '監査ログを読み込み中...',
-  'Loading workflow...': 'ワークフローを読み込み中...',
   'Loading diff...': '差分を読み込み中...',
   'Loading event feed...': 'イベントフィードを読み込み中...',
   'Loading image preview...': '画像プレビューを読み込み中...',

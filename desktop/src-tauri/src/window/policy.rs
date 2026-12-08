@@ -58,6 +58,25 @@ pub(super) fn destination(url: &Url) -> Destination {
     }
 }
 
+/// Reports whether path is one of routes under the API at api_path. A `*`
+/// in a route stands for one path segment, and a trailing slash of path
+/// does not count.
+pub(super) fn is_api_route(path: &str, api_path: &str, routes: &[&str]) -> bool {
+    let Some(route) = path.strip_prefix(api_path.trim_end_matches('/')) else {
+        return false;
+    };
+    let route = route.strip_suffix('/').unwrap_or(route);
+    routes.iter().any(|pattern| {
+        let mut segments = route.split('/');
+        let matched = pattern.split('/').all(|expected| {
+            segments.next().is_some_and(|segment| {
+                segment == expected || (expected == "*" && !segment.is_empty())
+            })
+        });
+        matched && segments.next().is_none()
+    })
+}
+
 /// Asks whether to open url in the default browser, naming it, and opens it
 /// when the user agrees.
 pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
