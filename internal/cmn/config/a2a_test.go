@@ -4,6 +4,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -74,4 +75,17 @@ func TestDiscoverySkipRootsForProject(t *testing.T) {
 	cfg := &Config{Paths: PathsConfig{DAGsDir: "/srv/dags", A2ADir: "/srv/agents"}}
 	assert.Equal(t, []string{"/srv/agents"}, cfg.DiscoverySkipRootsFor("/srv/dags"))
 	assert.Equal(t, []string{"/srv/agents", filepath.Join("/srv/projects/x", "a2a")}, cfg.DiscoverySkipRootsFor("/srv/projects/x"))
+}
+
+func TestLoad_A2ADirAliasOfDAGsDir(t *testing.T) {
+	root := t.TempDir()
+	dags := filepath.Join(root, "dags")
+	require.NoError(t, os.Mkdir(dags, 0o750))
+	alias := filepath.Join(root, "agents")
+	if err := os.Symlink(dags, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	err := loadWithErrorFromYAML(t, "paths:\n  dags_dir: "+dags+"\n  a2a_dir: "+alias+"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.a2a_dir must not be paths.dags_dir")
 }

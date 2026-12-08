@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,7 +181,7 @@ func TestFileChangesAndRemovalAreSeen(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, entries[0].Retired)
 
-	require.NoError(t, os.Remove(path))
+	require.NoError(t, fileutil.Remove(path))
 	entries, err = reg.List(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, entries)

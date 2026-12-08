@@ -2373,7 +2373,7 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 	if cfg.Paths.A2ADir == "" {
 		cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
 	}
-	if filepath.Clean(cfg.Paths.A2ADir) == filepath.Clean(cfg.Paths.DAGsDir) {
+	if samePath(cfg.Paths.A2ADir, cfg.Paths.DAGsDir) {
 		return fmt.Errorf("paths.a2a_dir must not be paths.dags_dir: publishing files would be read as DAGs")
 	}
 
@@ -3155,4 +3155,18 @@ func skipDirectories(input any) []string {
 		dirs[i] = filepath.Clean(dir)
 	}
 	return dirs
+}
+
+// samePath reports whether a and b are the same path, or existing
+// directories that are one, such as a link to the other.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }

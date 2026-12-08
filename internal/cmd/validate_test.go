@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -835,7 +836,7 @@ func TestValidatePublishing(t *testing.T) {
 		assert.Empty(t, validStderr(t, th, good))
 		assert.Empty(t, validStderr(t, th, agents))
 		retired := put("retired.yaml", "dag: other\nretired: true\n")
-		defer func() { require.NoError(t, os.Remove(retired)) }()
+		defer func() { require.NoError(t, fileutil.Remove(retired)) }()
 		assert.NotContains(t, validStderr(t, th, agents), "ERROR")
 	})
 
@@ -853,7 +854,7 @@ func TestValidatePublishing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := put(tc.file, tc.content)
-			defer func() { require.NoError(t, os.Remove(path)) }()
+			defer func() { require.NoError(t, fileutil.Remove(path)) }()
 			for _, arg := range []string{path, agents} {
 				stderr, err := runValidateCommand(t, th, arg)
 				require.Error(t, err)
@@ -873,7 +874,7 @@ func TestValidatePublishing(t *testing.T) {
 
 	t.Run("DirectoryThenItsFileIsReportedOnce", func(t *testing.T) {
 		bad := put("a-first.yaml", "dag: nonexistent\n")
-		defer func() { require.NoError(t, os.Remove(bad)) }()
+		defer func() { require.NoError(t, fileutil.Remove(bad)) }()
 		stderr, err := runValidateCommand(t, th, agents, bad)
 		require.Error(t, err)
 		assert.Equal(t, 1, strings.Count(stderr, "ERROR  "+bad+": "))
@@ -891,7 +892,7 @@ func TestValidatePublishing(t *testing.T) {
 		if err := os.Symlink(filepath.Join(agents, "nowhere"), link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		defer func() { require.NoError(t, os.Remove(link)) }()
+		defer func() { require.NoError(t, fileutil.Remove(link)) }()
 		stderr, err := runValidateCommand(t, th, link)
 		require.Error(t, err)
 		var exit interface{ ExitStatus() int }
@@ -900,7 +901,7 @@ func TestValidatePublishing(t *testing.T) {
 	})
 
 	t.Run("EmptyDirectory", func(t *testing.T) {
-		require.NoError(t, os.Remove(good))
+		require.NoError(t, fileutil.Remove(good))
 		defer put("incident-diagnostics.yaml", "dag: incident\n")
 		_, err := runValidateCommand(t, th, agents)
 		require.ErrorContains(t, err, "has no publishing file")

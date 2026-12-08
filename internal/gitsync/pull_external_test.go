@@ -2327,3 +2327,33 @@ func TestPullSkipsDAGInPublishingDirectory(t *testing.T) {
 	assert.NotContains(t, status.Items, "team/agents/ops")
 	assert.Contains(t, status.Items, "team/other")
 }
+
+// A move of a DAG into the publishing directory is refused: a later pull
+// would skip that file and remove the local copy.
+func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "workflow.yaml", "steps: []\n", "workflow")
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:     true,
+		PushEnabled: true,
+		Repository:  remotePath,
+		Branch:      "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir,
+		gitsync.WithA2ADir(filepath.Join(dagsDir, "team", "agents")))
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+
+	err = svc.Move(ctx, "workflow", "team/agents/workflow", "move", false)
+	var invalid *gitsync.ValidationError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "newItemId", invalid.Field)
+	assert.FileExists(t, filepath.Join(dagsDir, "workflow.yaml"))
+}

@@ -2534,6 +2534,8 @@ export const baseJapanese = {
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
   'Supporting files': '補助ファイル',
+  'A2A publishing file': 'A2A公開ファイル',
+  'A2A publishing files': 'A2A公開ファイル',
   synced: '同期済み',
   viewer: '閲覧者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':

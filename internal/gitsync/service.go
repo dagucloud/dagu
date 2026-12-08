@@ -2170,6 +2170,9 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG {
 		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
+	if oldState.Kind == SyncItemKindDAG && s.inA2ADir(newID) {
+		return &ValidationError{Field: "newItemId", Message: "destination lies in the A2A publishing directory"}
+	}
 	if oldState.Kind == SyncItemKindCalendar && !isCalendarItemID(newID) {
 		return &ValidationError{Field: "newItemId", Message: "destination must be a calendar in the calendars folder"}
 	}

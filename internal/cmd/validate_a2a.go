@@ -77,7 +77,9 @@ func validatePublishing(ctx *Context, report *validateReport, args []string) (in
 			selected = append(selected, all...)
 			continue
 		}
-		i := slices.IndexFunc(all, func(it item) bool { return filepath.Base(it.file) == filepath.Base(arg) })
+		i := slices.IndexFunc(all, func(it item) bool {
+			return sameFilePath(it.file, filepath.Join(filepath.Dir(it.file), filepath.Base(arg)))
+		})
 		if i < 0 {
 			return 0, nil, fmt.Errorf("%s is not a publishing file: %w", arg, os.ErrNotExist)
 		}
