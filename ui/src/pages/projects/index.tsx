@@ -145,8 +145,8 @@ export default function ProjectsPage(): React.ReactElement {
         onClose={() => {
           setDeleting(null);
           // A delete that failed while removing files leaves the project
-          // marked deleting, which the list then shows.
-          void list.mutate();
+          // marked deleting, which the list and the selector then show.
+          changed();
         }}
         onDeleted={() => {
           setDeleting(null);
