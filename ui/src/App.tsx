@@ -128,6 +128,7 @@ const NotificationsPage = React.lazy(() => import('./pages/notifications'));
 const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
+const ProjectsPage = React.lazy(() => import('./pages/projects'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -261,6 +262,20 @@ function AdminElement({
   return (
     <ProtectedRoute requiredRole={UserRole.admin}>{children}</ProtectedRoute>
   );
+}
+
+/**
+ * Guards the pages that manage projects: admins only, and only while the
+ * selected node serves projects.
+ */
+function ProjectsAdminElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { enabled } = useProjects();
+  if (!enabled) return <NotFoundPage />;
+  return <AdminElement>{children}</AdminElement>;
 }
 
 function GitSyncElement({
@@ -1232,6 +1247,14 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                               <AdminElement>
                                                 <AdministrationPage />
                                               </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/projects"
+                                            element={
+                                              <ProjectsAdminElement>
+                                                <ProjectsPage />
+                                              </ProjectsAdminElement>
                                             }
                                           />
                                           <Route

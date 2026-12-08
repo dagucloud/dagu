@@ -122,6 +122,7 @@ export const messages = {
     'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
+    'navigation.projects': 'Projects',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Remote node',
     'navigation.remoteNodes': 'Remote Nodes',
@@ -159,6 +160,8 @@ export const messages = {
       'License, Dagu Cloud connection, monitoring, and remote MCP.',
     'administration.security': 'Security',
     'administration.usersDescription': 'Manage accounts and roles.',
+    'administration.projectsDescription':
+      'Create and delete projects, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
@@ -315,6 +318,7 @@ export const messages = {
     'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
+    'navigation.projects': '项目',
     'navigation.infrastructure': '基础设施',
     'navigation.remoteNode': '远程节点',
     'navigation.remoteNodes': '远程节点',
@@ -348,6 +352,7 @@ export const messages = {
     'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
     'administration.security': '安全',
     'administration.usersDescription': '管理账户和角色。',
+    'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
@@ -508,6 +513,7 @@ export const messages = {
     'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
+    'navigation.projects': 'プロジェクト',
     'navigation.infrastructure': 'インフラストラクチャ',
     'navigation.remoteNode': 'リモートノード',
     'navigation.remoteNodes': 'リモートノード',
@@ -543,6 +549,8 @@ export const messages = {
       'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
     'administration.security': 'セキュリティ',
     'administration.usersDescription': 'アカウントとロールを管理します。',
+    'administration.projectsDescription':
+      'プロジェクトを作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
     'administration.profilesDescription':
@@ -707,6 +715,7 @@ export const messages = {
     'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
+    'navigation.projects': 'Projekte',
     'navigation.infrastructure': 'Infrastruktur',
     'navigation.remoteNode': 'Entfernter Knoten',
     'navigation.remoteNodes': 'Entfernte Knoten',
@@ -745,6 +754,8 @@ export const messages = {
       'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
     'administration.security': 'Sicherheit',
     'administration.usersDescription': 'Konten und Rollen verwalten.',
+    'administration.projectsDescription':
+      'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
     'administration.profilesDescription':
@@ -911,6 +922,7 @@ export const messages = {
     'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
+    'navigation.projects': 'Projets',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Nœud distant',
     'navigation.remoteNodes': 'Nœuds distants',
@@ -955,6 +967,8 @@ export const messages = {
       'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
     'administration.security': 'Sécurité',
     'administration.usersDescription': 'Gérer les comptes et les rôles.',
+    'administration.projectsDescription':
+      'Créer et supprimer des projets, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
     'administration.profilesDescription':

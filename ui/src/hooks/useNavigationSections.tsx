@@ -9,6 +9,7 @@ import {
   FileCode2,
   CalendarDays,
   FileCog,
+  Folders,
   Gauge,
   GitBranch,
   History,
@@ -38,7 +39,7 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole } from '@/contexts/ProjectContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
@@ -70,6 +71,7 @@ export function useNavigationSections(): {
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const projectRole = useProjectRole();
+  const { enabled: projectsOn } = useProjects();
   // While projects are on, these pages work on the selected project.
   const projectScopedRole =
     projectRole !== undefined ? projectRole : (user?.role ?? null);
@@ -202,6 +204,11 @@ export function useNavigationSections(): {
       key: 'administration',
       label: t('navigation.administration'),
       items: [
+        projectsOn && {
+          to: '/projects',
+          text: t('navigation.projects'),
+          icon: <Folders size={16} />,
+        },
         config.authMode === 'builtin' && {
           to: '/users',
           text: t('navigation.users'),

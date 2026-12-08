@@ -81,6 +81,23 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  it('places the projects page under administration', () => {
+    expect(getBreadcrumbItems('/projects', undefined, '', false, true)).toEqual(
+      [
+        { label: 'Home', to: '/home' },
+        { label: 'Administration', to: '/administration' },
+        { label: 'Projects', to: '/projects' },
+      ]
+    );
+  });
+
+  it('shows the projects page as not found while projects are off', () => {
+    expect(getBreadcrumbItems('/projects')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/projects' },
+    ]);
+  });
+
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

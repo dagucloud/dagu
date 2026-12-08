@@ -1,0 +1,539 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import { Check, Loader2, Trash2, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { useClient } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
+import type { Project } from '@/lib/project';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
+import { fetchWithTimeout, RequestTimeoutError } from '@/lib/requestTimeout';
+import {
+  displayNameTooLong,
+  MAX_DISPLAY_NAME_LENGTH,
+  nameProblem,
+  suggestProjectName,
+  type NameProblem,
+} from './projectName';
+
+// A delete waits until every server, scheduler, and coordinator has let go
+// of the project, up to 45 seconds, and the server answers within its write
+// timeout of 60 seconds.
+const DELETE_TIMEOUT_MS = 65_000;
+
+type Translate = ReturnType<typeof useI18n>['ts'];
+
+/** The text that tells why a request failed: the server's when it has one. */
+function failureText(error: unknown, ts: Translate): string {
+  if (error instanceof RequestTimeoutError) {
+    return ts(
+      'The server did not answer in time. Reload the page to see whether the change was made.'
+    );
+  }
+  return getQueryErrorMessage(error, ts('The request failed.'));
+}
+
+function useRemoteNode(): string {
+  return React.useContext(AppBarContext).selectedRemoteNode || 'local';
+}
+
+function DialogError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div
+      role="alert"
+      className="whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+    >
+      {message}
+    </div>
+  );
+}
+
+function problemText(problem: NameProblem, ts: Translate): string {
+  switch (problem.message) {
+    case 'empty':
+      return ts('Enter a name.');
+    case 'pattern':
+      return ts(
+        'Use 1 to 64 ASCII letters, digits, "-", and "_", starting with a letter or digit.'
+      );
+    case 'device':
+      return ts(
+        '"{name}" is a Windows device name, which no directory can have.',
+        {
+          name: problem.name,
+        }
+      );
+    case 'reserved':
+      return ts('"default" is the name of the default project.');
+    case 'taken':
+      return ts('A project named "{name}" exists.', { name: problem.name });
+  }
+}
+
+type CreateProjectDialogProps = {
+  open: boolean;
+  /** The projects that exist, whose names a new project cannot take. */
+  projects: Project[];
+  onClose: () => void;
+  onCreated: (project: Project) => void;
+};
+
+/**
+ * Creates a project. The name follows the display name until the admin
+ * types one, and the dialog stays open with the server's error when the
+ * create fails.
+ */
+export function CreateProjectDialog({
+  open,
+  projects,
+  onClose,
+  onCreated,
+}: CreateProjectDialogProps): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  const [displayName, setDisplayName] = React.useState('');
+  const [name, setName] = React.useState('');
+  const [nameTyped, setNameTyped] = React.useState(false);
+  const [submitted, setSubmitted] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const nameHintId = React.useId();
+  const displayNameHintId = React.useId();
+
+  const taken = React.useMemo(() => projects.map((p) => p.name), [projects]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setDisplayName('');
+    setName('');
+    setNameTyped(false);
+    setSubmitted(false);
+    setSubmitting(false);
+    setError(null);
+  }, [open]);
+
+  const problem = nameProblem(name, taken);
+  // An empty name is pointed out only once the admin tries to create.
+  const shownProblem =
+    problem && (problem.message !== 'empty' || submitted) ? problem : null;
+  const displayNameLong = displayNameTooLong(displayName);
+  // A display name that gives no name, such as one in Japanese, asks the
+  // admin to type the name.
+  const needsTypedName = !nameTyped && name === '' && displayName.trim() !== '';
+
+  const changeDisplayName = (value: string) => {
+    setDisplayName(value);
+    if (!nameTyped) setName(suggestProjectName(value, taken));
+  };
+
+  const changeName = (value: string) => {
+    setName(value);
+    // Emptied, the name follows the display name again from its next change.
+    setNameTyped(value !== '');
+  };
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSubmitted(true);
+    if (problem || displayNameLong || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { data, error: apiError } = await client.POST('/projects', {
+        params: { query: { remoteNode } },
+        body: { name, displayName: displayName.trim() },
+      });
+      if (apiError || !data) {
+        setError(failureText(apiError, ts));
+        return;
+      }
+      onCreated(data);
+    } catch (err) {
+      setError(failureText(err, ts));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !next && !submitting && onClose()}
+    >
+      <DialogContent className="sm:max-w-lg" hideCloseButton={submitting}>
+        <DialogHeader>
+          <DialogTitle>{ts('New project')}</DialogTitle>
+          <DialogDescription>
+            {ts(
+              'A project has its own DAGs, runs, settings, and access. Pages show its display name.'
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <div className="space-y-1.5">
+            <Label htmlFor="project-display-name">{ts('Display name')}</Label>
+            <Input
+              id="project-display-name"
+              value={displayName}
+              onChange={(e) => changeDisplayName(e.target.value)}
+              placeholder={ts('Payments Team')}
+              aria-describedby={displayNameHintId}
+              aria-invalid={displayNameLong || undefined}
+              autoFocus
+            />
+            <p
+              id={displayNameHintId}
+              className={
+                displayNameLong
+                  ? 'text-xs text-destructive'
+                  : 'text-xs text-muted-foreground'
+              }
+            >
+              {displayNameLong
+                ? ts('Use at most {count} characters.', {
+                    count: MAX_DISPLAY_NAME_LENGTH,
+                  })
+                : ts('Pages show it. You can change it later.')}
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="project-name">{ts('Name')}</Label>
+            <Input
+              id="project-name"
+              value={name}
+              onChange={(e) => changeName(e.target.value)}
+              // No example while the admin must make up the name.
+              placeholder={needsTypedName ? undefined : 'payments-team'}
+              aria-describedby={nameHintId}
+              aria-invalid={shownProblem ? true : undefined}
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+            />
+            <div id={nameHintId} className="space-y-1 text-xs">
+              {shownProblem ? (
+                <p className="text-destructive">
+                  {problemText(shownProblem, ts)}
+                </p>
+              ) : needsTypedName ? (
+                <p className="text-foreground">
+                  {ts(
+                    'The display name has no ASCII letters or digits to make a name from. Type a name.'
+                  )}
+                </p>
+              ) : null}
+              <p className="text-muted-foreground">
+                {ts(
+                  'Links, API calls, the CLI, and the project’s directory use the name. It cannot change later.'
+                )}
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {ts(
+              'When the projects directory already has a directory of this name, such as one a git checkout brought, its DAG files, base config, and wiki become the project’s.'
+            )}
+          </p>
+          <DialogError message={error} />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={submitting || displayNameLong || !!shownProblem}
+            >
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              {submitting ? ts('Creating...') : ts('Create project')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type DisplayNameDialogProps = {
+  /** The project to rename; the dialog is open while it is set. */
+  project: Project | null;
+  onClose: () => void;
+  onSaved: (project: Project) => void;
+};
+
+/** Changes the display name of a project; its name stays. */
+export function DisplayNameDialog({
+  project,
+  onClose,
+  onSaved,
+}: DisplayNameDialogProps): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  const [displayName, setDisplayName] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const hintId = React.useId();
+
+  React.useEffect(() => {
+    if (!project) return;
+    setDisplayName(project.displayName);
+    setSubmitting(false);
+    setError(null);
+  }, [project]);
+
+  const tooLong = displayNameTooLong(displayName);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!project || tooLong || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { data, error: apiError } = await client.PATCH(
+        '/projects/{projectName}',
+        {
+          params: {
+            path: { projectName: project.name },
+            query: { remoteNode },
+          },
+          body: { displayName: displayName.trim() },
+        }
+      );
+      if (apiError || !data) {
+        setError(failureText(apiError, ts));
+        return;
+      }
+      onSaved(data);
+    } catch (err) {
+      setError(failureText(err, ts));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={!!project}
+      onOpenChange={(next) => !next && !submitting && onClose()}
+    >
+      <DialogContent className="sm:max-w-md" hideCloseButton={submitting}>
+        <DialogHeader>
+          <DialogTitle>{ts('Change display name')}</DialogTitle>
+          <DialogDescription>
+            {ts(
+              'Pages show the display name. The name {name}, which links and the CLI use, stays.',
+              { name: project?.name ?? '' }
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <div className="space-y-1.5">
+            <Label htmlFor="project-new-display-name">
+              {ts('Display name')}
+            </Label>
+            <Input
+              id="project-new-display-name"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              aria-describedby={hintId}
+              aria-invalid={tooLong || undefined}
+              autoFocus
+            />
+            <p
+              id={hintId}
+              className={
+                tooLong
+                  ? 'text-xs text-destructive'
+                  : 'text-xs text-muted-foreground'
+              }
+            >
+              {tooLong
+                ? ts('Use at most {count} characters.', {
+                    count: MAX_DISPLAY_NAME_LENGTH,
+                  })
+                : ts('Leave it empty to show the name instead.')}
+            </p>
+          </div>
+          <DialogError message={error} />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={submitting || tooLong}
+            >
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              {submitting ? ts('Saving...') : ts('Save')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type DeleteProjectDialogProps = {
+  /** The project to delete; the dialog is open while it is set. */
+  project: Project | null;
+  onClose: () => void;
+  onDeleted: (project: Project) => void;
+};
+
+/**
+ * Deletes a project once the admin types its name. A refused delete keeps
+ * the dialog open with the server's reason, such as a queued run.
+ */
+export function DeleteProjectDialog({
+  project,
+  onClose,
+  onDeleted,
+}: DeleteProjectDialogProps): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const remoteNode = useRemoteNode();
+  const [typed, setTyped] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const confirmId = React.useId();
+
+  React.useEffect(() => {
+    if (!project) return;
+    setTyped('');
+    setSubmitting(false);
+    setError(null);
+  }, [project]);
+
+  const confirmed = !!project && typed.trim() === project.name;
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!project || !confirmed || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { response, error: apiError } = await client.DELETE(
+        '/projects/{projectName}',
+        {
+          params: {
+            path: { projectName: project.name },
+            query: { remoteNode },
+          },
+          fetch: (request: Request) =>
+            fetchWithTimeout(request, undefined, DELETE_TIMEOUT_MS),
+        }
+      );
+      if (apiError || !response.ok) {
+        setError(failureText(apiError, ts));
+        return;
+      }
+      onDeleted(project);
+    } catch (err) {
+      setError(failureText(err, ts));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={!!project}
+      onOpenChange={(next) => !next && !submitting && onClose()}
+    >
+      <DialogContent className="sm:max-w-lg" hideCloseButton={submitting}>
+        <DialogHeader>
+          <DialogTitle>{ts('Delete project')}</DialogTitle>
+          <DialogDescription>
+            {ts(
+              'Deleting {project} removes its DAG directory, its runs, logs, and settings, its role grants, and each API key left with no role. It cannot be undone.',
+              { project: project?.displayName ?? '' }
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <div className="space-y-1.5">
+            <Label htmlFor={confirmId}>
+              {ts('Type {name} to confirm.', { name: project?.name ?? '' })}
+            </Label>
+            <Input
+              id={confirmId}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              autoFocus
+            />
+          </div>
+          {submitting && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {ts(
+                'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.'
+              )}
+            </p>
+          )}
+          <DialogError message={error} />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={!confirmed || submitting}
+            >
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              {submitting ? ts('Deleting...') : ts('Delete project')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
