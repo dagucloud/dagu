@@ -1,0 +1,318 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package migration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
+)
+
+// Report is what the migration to projects makes of a v2 install: the
+// projects it makes of the workspaces, the paths of the default project's
+// state that move, and each item that needs an admin's attention.
+type Report struct {
+	Projects  []ReportProject  `json:"projects"`
+	Moves     []ReportMove     `json:"moves"`
+	Attention []AttentionGroup `json:"attention"`
+}
+
+// ReportProject is a project made from a v2 workspace.
+type ReportProject struct {
+	Name string `json:"name"`
+	// DisplayName is the workspace's name.
+	DisplayName string `json:"displayName"`
+	// Files are the workspace's DAG files, which run in place as the
+	// project's.
+	Files []string `json:"files"`
+	// BaseConfig lists the base config files the project reads, in order.
+	BaseConfig []string `json:"baseConfig"`
+	// BaseConfigV2Order reports that the project reads its base config in
+	// v2's order, until its own base.yaml exists.
+	BaseConfigV2Order bool `json:"baseConfigV2Order"`
+	// StateDir holds the project's runs and state, and LogDir its logs.
+	StateDir string `json:"stateDir"`
+	LogDir   string `json:"logDir"`
+}
+
+// ReportMove is a path of the default project's state and where it moves.
+type ReportMove struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// AttentionGroup is a kind of item that needs an admin's attention. Kind
+// identifies it and does not change between releases; Title and Action
+// are text for people.
+type AttentionGroup struct {
+	Kind   string   `json:"kind"`
+	Title  string   `json:"title"`
+	Action string   `json:"action"`
+	Items  []string `json:"items"`
+}
+
+// The kinds of attention groups, in the order a report lists them.
+const (
+	attentionPathOverlap    = "path-overlap"
+	attentionLiveRun        = "live-run"
+	attentionRenamed        = "renamed-workspace"
+	attentionInPlace        = "file-in-place"
+	attentionUnsettled      = "unsettled-label"
+	attentionHidden         = "hidden-label"
+	attentionSharedName     = "shared-dag-name"
+	attentionSharedFileName = "shared-dag-file-name"
+	attentionSharedQueue    = "shared-queue"
+)
+
+// Preview returns what the first start with projects on would do to the
+// install of cfg, and changes nothing on disk. liveRuns names the runs whose
+// process is live now, which the first start cancels. It fails once a
+// migration has made moves, as when one is done or was interrupted.
+func Preview(ctx context.Context, cfg *config.Config, liveRuns []string) (*Report, error) {
+	j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
+	status, found, err := j.readStatus()
+	if err != nil {
+		return nil, err
+	}
+	_, planned, err := j.readPlan()
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case found && status.done():
+		return nil, fmt.Errorf("the state in %s is already migrated to projects", cfg.Paths.DataDir)
+	case planned || status.Version >= firstPlanVersion:
+		return nil, fmt.Errorf("a migration to projects started in %s and has not finished; "+
+			"the next start with projects on finishes it", cfg.Paths.DataDir)
+	}
+	return buildReport(ctx, cfg, AttentionGroup{
+		Kind:  attentionLiveRun,
+		Title: "Runs that are running now",
+		Action: "The first start cancels each run that is still running, as dagu stop does. " +
+			"Let these finish before the upgrade, or retry them after it.",
+		Items: slices.Clone(liveRuns),
+	})
+}
+
+// buildReport decides what the migration of the install of cfg does, with
+// the planning code the migration runs, and changes nothing. runs lists the
+// runs that the migration cancels, and is left out when it has no items.
+func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (*Report, error) {
+	plan, err := planWorkspaces(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	from, err := cfg.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	report := &Report{Attention: []AttentionGroup{}}
+	if report.Moves, err = stateMoves(cfg); err != nil {
+		return nil, err
+	}
+	if report.Projects, err = reportProjects(cfg, plan); err != nil {
+		return nil, err
+	}
+
+	add := func(kind, title, action string, items []string) {
+		if len(items) > 0 {
+			report.Attention = append(report.Attention, AttentionGroup{Kind: kind, Title: title, Action: action, Items: items})
+		}
+	}
+	add(attentionPathOverlap, "Paths that stop v3.0 from starting",
+		"Set each DAG directory to a directory of its own, outside paths.data_dir and the state directories, before the upgrade.",
+		cfg.PathOverlaps())
+	add(runs.Kind, runs.Title, runs.Action, runs.Items)
+	add(attentionRenamed, "Workspaces whose names change",
+		"Nothing to do. The project shows the workspace name as its display name, and workspace_mappings "+
+			"that name the workspace keep granting the same access until v3.1.",
+		renamedWorkspaces(plan))
+	var inPlace []string
+	for _, p := range report.Projects {
+		for _, file := range p.Files {
+			inPlace = append(inPlace, fmt.Sprintf("%s (project %s)", file, p.Name))
+		}
+	}
+	projectDir := filepath.Join(cfg.Paths.ProjectsDir, "<project>") + string(filepath.Separator)
+	add(attentionInPlace, "Files that run in place",
+		"Each file keeps running where it is, as its project's DAG, with the base config listed with the project. "+
+			"To move one, move it to "+projectDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
+			"its new directory. A project reads its base config in v2's order until "+projectDir+"base.yaml exists.",
+		inPlace)
+	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
+	var blocked, hidden []string
+	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
+		blocked = append(blocked, fmt.Sprintf("%s (%s)", path, plan.blocked[path]))
+	}
+	for _, path := range slices.Sorted(maps.Keys(plan.hidden)) {
+		if _, ok := plan.blocked[path]; !ok {
+			hidden = append(hidden, fmt.Sprintf("%s (%s)", path, plan.hidden[path]))
+		}
+	}
+	add(attentionUnsettled, "Files that stop loading",
+		"The workspace label of each file names no workspace that becomes a project, so the file does not load. "+
+			"Its past runs go to the default project, where users with a role there can read them. "+
+			"To load it, "+settle+".",
+		blocked)
+	add(attentionHidden, "Files hidden from users limited to workspaces",
+		"As on v2, users whose only role in the default project is the viewer role given to users limited to "+
+			"workspaces do not see these files. To show them, "+settle+".",
+		hidden)
+	var sharedNames, sharedFileNames []string
+	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
+		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))
+		if item.Kind == attentionSharedName {
+			sharedNames = append(sharedNames, line)
+		} else {
+			sharedFileNames = append(sharedFileNames, line)
+		}
+	}
+	add(attentionSharedName, "DAG names that several projects share",
+		"Each run of the name moves to the project of the workspace its labels name, or stays in the default "+
+			"project. The rest of the name's state, such as its queue and DAG state, stays in the default project. "+
+			"Rename the DAGs so that each name belongs to one project.",
+		sharedNames)
+	add(attentionSharedFileName, "DAG file names that several projects share",
+		"The suspend flag, DAG settings, and webhook of the file name stay in the default project when it has "+
+			"such a file, else go to the project of the file whose path sorts first. A suspended DAG stays "+
+			"suspended in each project. Rename the files so that each name belongs to one project.",
+		sharedFileNames)
+	add(attentionSharedQueue, "Queues that DAGs of several projects share",
+		"A queue not defined in config.yaml limits the runs of each project on its own. "+
+			"Define the queue in config.yaml to keep one limit for every project.",
+		sharedQueues(cfg, plan))
+	return report, nil
+}
+
+// stateMoves returns each path of v2's state of the default project that
+// exists, with where it moves.
+func stateMoves(cfg *config.Config) ([]ReportMove, error) {
+	moves := []ReportMove{}
+	for _, dir := range persisfile.DefaultProjectV2StateDirs(cfg) {
+		switch _, err := os.Lstat(dir.V2); {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		moves = append(moves, ReportMove{From: dir.V2, To: dir.Dir})
+	}
+	return moves, nil
+}
+
+// reportProjects returns the project of each workspace of plan, by name.
+func reportProjects(cfg *config.Config, plan workspacePlan) ([]ReportProject, error) {
+	projects := make([]ReportProject, 0, len(plan.workspaces))
+	for _, ws := range plan.workspaces {
+		name := plan.names[ws]
+		paths, err := cfg.ProjectPaths(name)
+		if err != nil {
+			return nil, err
+		}
+		p := ReportProject{Name: name, DisplayName: ws, Files: []string{}, StateDir: paths.StateDir, LogDir: paths.LogDir}
+		for _, dag := range plan.dags {
+			if dag.workspace == ws {
+				p.Files = append(p.Files, dag.path)
+			}
+		}
+		if p.BaseConfig, p.BaseConfigV2Order, err = projectBaseConfig(cfg, name, ws); err != nil {
+			return nil, err
+		}
+		projects = append(projects, p)
+	}
+	slices.SortFunc(projects, func(a, b ReportProject) int { return strings.Compare(a.Name, b.Name) })
+	return projects, nil
+}
+
+// projectBaseConfig returns the base config files that exist and that the
+// project called name, made from workspace ws, reads in order, and whether
+// it reads them in v2's order: the global base config, then the
+// workspace's, until the project's own base.yaml exists.
+func projectBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
+	own, err := cfg.ProjectBaseConfig(name)
+	if err != nil {
+		return nil, false, err
+	}
+	found, err := exists(own)
+	if err != nil || found {
+		return []string{own}, false, err
+	}
+	files := []string{}
+	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
+		if file == "" {
+			continue
+		}
+		found, err := exists(file)
+		if err != nil {
+			return nil, false, err
+		}
+		if found {
+			files = append(files, file)
+		}
+	}
+	return files, true, nil
+}
+
+// renamedWorkspaces describes each workspace of plan whose project gets
+// another name.
+func renamedWorkspaces(plan workspacePlan) []string {
+	var renamed []string
+	for _, ws := range plan.workspaces {
+		name := plan.names[ws]
+		if name == ws {
+			continue
+		}
+		reason := "its name is taken"
+		if project.ValidateName(ws) != nil {
+			reason = fmt.Sprintf("%q is not a valid project name", ws)
+		}
+		renamed = append(renamed, fmt.Sprintf("workspace %q becomes project %q, since %s", ws, name, reason))
+	}
+	return renamed
+}
+
+// sharedQueues describes each queue that config.yaml does not define and
+// that DAGs of more than one project of plan wait in. A DAG without a queue
+// waits in the queue of its name.
+func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	owners := make(map[string][]string)
+	for _, dag := range plan.dags {
+		queue := dag.queue
+		if queue == "" {
+			queue = dag.name
+		}
+		if queue == "" || slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == queue }) {
+			continue
+		}
+		owner := project.DefaultName
+		if dag.workspace != "" {
+			owner = plan.names[dag.workspace]
+		}
+		if !slices.Contains(owners[queue], owner) {
+			owners[queue] = append(owners[queue], owner)
+		}
+	}
+	var shared []string
+	for _, queue := range slices.Sorted(maps.Keys(owners)) {
+		if projects := owners[queue]; len(projects) > 1 {
+			slices.Sort(projects)
+			shared = append(shared, fmt.Sprintf("%s (projects %s)", queue, strings.Join(projects, ", ")))
+		}
+	}
+	return shared
+}
