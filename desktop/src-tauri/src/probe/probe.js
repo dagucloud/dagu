@@ -278,7 +278,8 @@
   }
 
   // A node test shows the result of the node that answers at once while
-  // the other still runs: the stream delivers before it ends.
+  // the other still runs: the stream delivers before it ends. A stream
+  // held to its end would show it only once the slow node's hold ran out.
   async function nodeTests() {
     const row = (name) =>
       [...document.querySelectorAll('tr')].find((tr) =>
@@ -306,8 +307,8 @@
       },
       60_000
     );
-    if (ahead === null) {
-      throw new Error('probe-fast showed its result only once probe-slow finished');
+    if (ahead === null || ahead > (fixture.nodes.slowHoldSeconds * 1000) / 2) {
+      throw new Error(`probe-fast showed its result ${ahead ?? 'only'} ms after the start, not while probe-slow ran`);
     }
     return { detail: `probe-fast showed its result ${ahead} ms after the start, while probe-slow still ran` };
   }
@@ -316,6 +317,8 @@
   // bridge's fetch, and the attachment saves back through save_file.
   async function attachments() {
     const editor = await until('the page editor', () => find('.monaco-editor'));
+    const shown = () => textOf('.monaco-editor .view-lines');
+    await until('the page content', () => shown().includes('Probe'));
     const dropped = new File(['dropped into the window probe\n'], 'probe-drop.txt', { type: TEXT });
     const pasted = new File(['pasted into the window probe\n'], 'probe-paste.txt', { type: TEXT });
     offer(editor, 'drop', 'dataTransfer', dropped);
@@ -325,6 +328,10 @@
     input.focus();
     offer(input, 'paste', 'clipboardData', pasted);
     await attached(pasted);
+    const linked = (file) => shown().includes(`(attachment:${file.name})`);
+    await until('the links of both files', () => linked(dropped) && linked(pasted)).catch((error) => {
+      throw new Error(`${error.message}; the editor shows ${JSON.stringify(shown())}`);
+    });
     const preview = await until('the preview button', () => withText('button[aria-pressed]', 'Preview'));
     preview.click();
     const link = await until('the attachment link', () => find(`a[href="attachment:${dropped.name}"]`));
@@ -371,6 +378,9 @@
     if (data.editRestarted) {
       throw new Error('the page reloaded although it held an unsaved edit');
     }
+    // The page keeps the preview that the attachments step left it in.
+    const editMode = await until('the edit button', () => withText('button[aria-pressed]', 'Edit'));
+    editMode.click();
     const input = await until('the editor', () => find('.monaco-editor textarea'));
     await until('the event stream to open', () => streamed('DesktopEventSource', 'open').length > 0);
     const edit = '#probeunsaved';

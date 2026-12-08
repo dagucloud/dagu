@@ -5,7 +5,9 @@
 //! fixture profile with `dagu` as the desktop service, opens the window of
 //! Dagu on it as the app does, and runs the scenario of `probe.js` in its
 //! pages. Only the save dialog is stood in for: saves go to a folder of the
-//! probe. It never runs in a release build.
+//! probe. It never runs in a release build. It replaces the profile and
+//! the desktop user of the Desktop folder, so it runs only on a machine
+//! kept for it, such as a CI runner.
 //!
 //! ```text
 //! probe.js (each page) --- IPC: probe ---> step, data, saves, restart

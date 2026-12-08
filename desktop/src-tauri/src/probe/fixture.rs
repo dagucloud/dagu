@@ -130,7 +130,11 @@ impl Fixture {
             "username": USERNAME,
             "os": std::env::consts::OS,
             "key": key,
-            "nodes": { "fast": fast, "slow": slow },
+            "nodes": {
+                "fast": fast,
+                "slow": slow,
+                "slowHoldSeconds": SLOW_NODE_HOLD.as_secs(),
+            },
         });
         Ok(Self {
             saves,
