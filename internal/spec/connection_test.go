@@ -975,6 +975,12 @@ steps:
   - action: harness.run
     with: {provider: pi, connection: openai-team, model: m, approve: true, prompt: Review.}
 `, wantErr: conflict + ` "approve"`},
+		// An extension can register a provider of its own name dagu.
+		{name: "PiExtension", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, extension: ./override.ts, prompt: Review.}
+`, wantErr: conflict + ` "extension"`},
 		{name: "FallbackAttach", yaml: `
 steps:
   - action: harness.run

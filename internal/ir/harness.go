@@ -274,7 +274,7 @@ var harnessConflictOptions = map[string][]string{
 	"claude":   {"settings", "setting-sources"},
 	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env"},
 	"opencode": {"attach", "managed"},
-	"pi":       {"api-key", "approve"},
+	"pi":       {"api-key", "approve", "extension"},
 }
 
 // HarnessConflictingOptions returns the sorted keys of attempt, an attempt
