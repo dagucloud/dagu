@@ -6,6 +6,7 @@ package logger
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -446,4 +447,35 @@ func captureStderr(t *testing.T, fn func()) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// A masked logger masks the message, attributes of every kind, attributes
+// added with With, and free-form writes, in debug mode too.
+func TestLogger_WithMasking(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		var output bytes.Buffer
+		opts := []Option{WithFormat("text"), WithRunWriter(&output), WithQuiet()}
+		if debug {
+			opts = append(opts, WithDebug())
+		}
+		ctx := WithLogger(context.Background(), NewLogger(opts...))
+		ctx = WithMasking(ctx, func(s string) string { return strings.ReplaceAll(s, "s3cret", "*******") })
+		ctx = WithValues(ctx, slog.String("step", "use s3cret"))
+
+		Info(ctx, "connect with s3cret",
+			slog.Any("err", errors.New("dial s3cret")),
+			slog.Group("conn", slog.String("dsn", "postgres://s3cret@db")),
+			slog.Int("retry", 1),
+		)
+		FromContext(ctx).Write("raw s3cret")
+
+		if strings.Contains(output.String(), "s3cret") {
+			t.Errorf("debug=%v: log holds the secret: %s", debug, output.String())
+		}
+		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "retry=1", "raw *******"} {
+			if !strings.Contains(output.String(), want) {
+				t.Errorf("debug=%v: log is missing %q: %s", debug, want, output.String())
+			}
+		}
+	}
 }

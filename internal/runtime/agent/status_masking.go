@@ -47,18 +47,22 @@ func (a *Agent) statusSecretMasker() *masking.Masker {
 	return a.secretMasker
 }
 
+// maskSecrets returns text with each secret of the status masked.
+func (a *Agent) maskSecrets(text string) string {
+	if masker := a.statusSecretMasker(); masker != nil {
+		return masker.MaskString(text)
+	}
+	return text
+}
+
 // maskRunError returns err with each secret of the status masked in its
 // text. The result unwraps to err, so errors.Is and errors.As still match.
 func (a *Agent) maskRunError(err error) error {
 	if err == nil {
 		return nil
 	}
-	masker := a.statusSecretMasker()
-	if masker == nil {
-		return err
-	}
 	text := err.Error()
-	masked := masker.MaskString(text)
+	masked := a.maskSecrets(text)
 	if masked == text {
 		return err
 	}

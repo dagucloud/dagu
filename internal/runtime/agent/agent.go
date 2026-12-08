@@ -1082,6 +1082,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			slog.String("parent", a.parentDAGRun.String()),
 		)
 	}
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	attemptBoundaryLogger := logger.FromContext(ctx)
 	if a.dagRunAttemptID != "" {
 		ctx = logger.WithValues(ctx, tag.AttemptID(a.dagRunAttemptID))

@@ -11,8 +11,10 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -570,4 +572,44 @@ steps:
 		require.NoError(t, err)
 		require.NotContains(t, string(statusJSON), secretValue)
 	})
+}
+
+// The run log holds the errors of failed step attempts and of the run, and
+// masks the secrets of the run as its stored status does.
+func TestSecretMaskedInRunLog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+
+	secretValue := "run-log-secret-2c9d5e"
+	secretFile := th.TempFile(t, "run-log-secret.txt", []byte(secretValue))
+	th.CreateDAGFile(t, "run_log_secret.yaml", `
+secrets:
+  - name: DB_TOKEN
+    provider: file
+    key: `+secretFile+`
+steps:
+  - name: connect
+    retry_policy:
+      limit: 1
+      interval_sec: 0
+    run: |
+      echo "postgres://app:${DB_TOKEN}@db" >&2
+      exit 1
+`)
+	runID := uuid.Must(uuid.NewV7()).String()
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id", runID, "run_log_secret"},
+	})
+	require.Error(t, err)
+
+	// The harness sends the run log to LoggingOutput.
+	runLog := th.LoggingOutput.String()
+	require.Contains(t, runLog, "Step execution failed; retrying")
+	require.Contains(t, runLog, "Failed to execute dag-run")
+	require.Contains(t, runLog, "postgres://app:*******@db")
+	require.NotContains(t, runLog, secretValue)
 }
