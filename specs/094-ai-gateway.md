@@ -21,7 +21,8 @@ Implemented so far:
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
-- [The RPC](#the-rpc) for `chat.completion` on a worker. A step on a
+- [The RPC](#the-rpc) for `chat.completion` and for an attempt of
+  `claude` in a `harness.run` step on a worker. A step on a
   worker sends each model request over its own `RelayModelRequest` stream
   to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
@@ -30,31 +31,38 @@ Implemented so far:
   limits count the streams of each attempt and of the coordinator. A
   refusal of an identity check writes an audit line too. The check-only
   binding of a model connection names the protocols it serves, so the
-  step chooses one with no key and no base URL. A run of a project
+  step chooses one with no key and no base URL. The checks 5 and 7 take
+  the connection of each attempt of a `harness.run` step, its own, a
+  `fallback` entry's, or the `llm.connection` that it takes, in the
+  protocol that the CLI of that attempt chooses. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
 - [The Relay](#the-relay) for an attempt of `claude` in a `harness.run`
-  step in a local run: the relay of the attempt, its secret, its checks
-  and refusals, and its end with the attempt, in front of the gateway of
-  the local mode.
+  step: the relay of the attempt, its secret, its checks and refusals,
+  and its end with the attempt, in front of the gateway of the local
+  mode in a local run, and of the RPC on a worker.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  DAG with an attempt of `claude` on a model connection uses the consumer
-  `model.claude`, which no worker reports yet, so it never goes to a
-  worker. A `harness.run` step of another CLI that uses a model
-  connection goes to a worker that reports `model`, and fails at set-up
-  there as in a local run.
+  worker reports `model.claude` too, so a DAG with an attempt of `claude`
+  on a model connection goes only to a worker of this release. A
+  `harness.run` step of another CLI that uses a model connection goes to
+  a worker that reports `model`, and fails at set-up there as in a local
+  run.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
   set-up, after the reference resolves, where the checks of its CLI run.
+  On a worker, the check-only request of Spec 107
+  [Workers](107-connections.md#workers) answers the binding of that
+  connection, which the DAG does not declare, and the check 7 takes any
+  protocol that the connection serves.
 
-Not implemented yet: the operations of `openai-responses`, the relay on a
-worker and for a CLI other than `claude`, the `ai.relay` keys of
+Not implemented yet: the operations of `openai-responses`, the relay for
+a CLI other than `claude`, the `ai.relay` keys of
 [Configuration](#configuration), worker pools in the identity checks, and
 the gateway's use by `agent.run`. The points that are not
 decided are in [Open Items](#open-items).

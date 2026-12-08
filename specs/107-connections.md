@@ -1286,7 +1286,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   A binding from a coordinator that does not send whether the connection
   allows token export allows none.
 - A check-only request runs the same checks and returns the binding
-  without a token. A worker uses it for admission.
+  without a token. A worker uses it for admission. It also answers a
+  model connection that a `harness.run` step whose `provider` is a
+  reference takes from `llm.connection`, which the snapshot does not
+  declare: the step checks it once the reference resolves
+  ([Spec 093](093-model-connections.md#keys)).
 - A worker reports a rejected token through the coordinator, which applies
   the broker's rejected-token rule.
 - A run on a worker makes one check-only request per connection that
