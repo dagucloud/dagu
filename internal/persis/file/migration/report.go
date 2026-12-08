@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -74,10 +77,15 @@ type AttentionGroup struct {
 	Items  []string `json:"items"`
 }
 
+// reportFileName is the file of the journal that holds the report of the
+// migration.
+const reportFileName = "report.json"
+
 // The kinds of attention groups, in the order a report lists them.
 const (
 	attentionPathOverlap    = "path-overlap"
 	attentionLiveRun        = "live-run"
+	attentionCancelledRun   = "cancelled-run"
 	attentionRenamed        = "renamed-workspace"
 	attentionInPlace        = "file-in-place"
 	attentionUnsettled      = "unsettled-label"
@@ -111,6 +119,89 @@ func Preview(ctx context.Context, cfg *config.Config, liveRuns []string) (*Repor
 		return nil, err
 	}
 	return report, nil
+}
+
+// ReadReport returns the report that the migration of the install of cfg
+// recorded before its first move, and false when it recorded none, as a
+// migration that a release without the report made.
+func ReadReport(cfg *config.Config) (*Report, bool, error) {
+	var report Report
+	found, err := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}.readJSON(reportFileName, &report)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	return &report, true, nil
+}
+
+// recordReport records the report of the migration before its first move,
+// so that it describes the install as v2 left it. Each attempt before the
+// first move records it again, keeping the runs that earlier attempts
+// cancelled; one after the first move keeps the recorded report. A report
+// that cannot be built or written is logged and left out, since it does not
+// hold up the migration.
+func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
+	if m.finished >= firstPlanVersion {
+		return nil
+	}
+	_, planned, err := m.journal.readPlan()
+	if err != nil || planned {
+		return err
+	}
+	cancelled := slices.Clone(m.cancelled)
+	var recorded Report
+	if _, err := m.journal.readJSON(reportFileName, &recorded); err != nil {
+		logger.Warn(ctx, "Failed to read the report of an earlier migration attempt", tag.Error(err))
+	}
+	for _, group := range recorded.Attention {
+		if group.Kind == attentionCancelledRun {
+			cancelled = append(cancelled, group.Items...)
+		}
+	}
+	slices.Sort(cancelled)
+	report, err := m.report(ctx, AttentionGroup{
+		Kind:   attentionCancelledRun,
+		Title:  "Runs that migration cancelled",
+		Action: "Retry each run that still needs to complete.",
+		Items:  slices.Compact(cancelled),
+	})
+	if err != nil {
+		logger.Warn(ctx, "Failed to build the report of the migration to projects", tag.Error(err))
+		return nil
+	}
+	if err := held(); err != nil {
+		return err
+	}
+	if err := m.journal.writeJSON(reportFileName, report); err != nil {
+		logger.Warn(ctx, "Failed to record the report of the migration to projects", tag.Error(err))
+	}
+	return nil
+}
+
+// logReport logs the report the migration recorded, for an admin who reads
+// the log: each project made from a workspace, then each group of items
+// that need attention, with what to do.
+func (m *Migrator) logReport(ctx context.Context) {
+	var report Report
+	found, err := m.journal.readJSON(reportFileName, &report)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the report of the migration to projects", tag.Error(err))
+		return
+	}
+	if !found {
+		return
+	}
+	for _, p := range report.Projects {
+		logger.Info(ctx, "Made a workspace into a project",
+			slog.String("workspace", p.DisplayName),
+			slog.String("project", p.Name),
+			slog.Int("files-in-place", len(p.Files)))
+	}
+	for _, group := range report.Attention {
+		logger.Warn(ctx, "Needs attention after the migration to projects: "+group.Title,
+			slog.String("kind", group.Kind),
+			slog.Any("items", group.Items),
+			slog.String("action", group.Action))
+	}
 }
 
 // refuseStarted fails when a migration of the install of cfg has made moves

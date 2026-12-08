@@ -4,8 +4,10 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,8 +25,9 @@ import (
 // dagu migrate workspaces with projects on names project billing, its file
 // that runs in place, the run directory that moves, and typo, which stops
 // loading, and exits 0. It changes no file of the install. The first start
-// then makes the project it named. With projects off, the command does not
-// exist.
+// then makes the project it named, and the command and the API then serve
+// the report the first start recorded. With projects off, the command does
+// not exist.
 func TestPreviewChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -79,6 +83,51 @@ func TestPreviewChangesNothing(t *testing.T) {
 	done := dagu.RunWithEnv(v3, "migrate", "workspaces")
 	done.ExpectExitCode(0)
 	require.Contains(t, done.Stdout(), "already migrated")
+	words := strings.Fields(done.Stdout())
+	for _, want := range []string{"billing", invoices, typo} {
+		require.Contains(t, words, want, done.Stdout())
+	}
+
+	port = harness.FreePort(t)
+	server = dagu.StartWithEnv(v3, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	base = fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+	code, body := get(t, base+"/projects/migration-report")
+	require.Equal(t, http.StatusOK, code, body)
+	var report migrationReport
+	require.NoError(t, json.Unmarshal([]byte(body), &report))
+	require.Len(t, report.Projects, 1)
+	assert.Equal(t, "billing", report.Projects[0].Name)
+	assert.True(t, report.lists("unsettled-label", typo), body)
+}
+
+// migrationReport is the part of the migration report the API returns that
+// the tests read.
+type migrationReport struct {
+	Projects []struct {
+		Name string `json:"name"`
+	} `json:"projects"`
+	Attention []struct {
+		Kind  string   `json:"kind"`
+		Items []string `json:"items"`
+	} `json:"attention"`
+}
+
+// lists reports whether the group of kind has an item about path.
+func (r migrationReport) lists(kind, path string) bool {
+	for _, group := range r.Attention {
+		if group.Kind != kind {
+			continue
+		}
+		for _, item := range group.Items {
+			if strings.HasPrefix(item, path) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // fileTree returns the size and modification time of each file and

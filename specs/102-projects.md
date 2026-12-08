@@ -564,6 +564,8 @@ Rules:
   [unattached state directories](#changed-on-disk). See
   [Lifecycle](#lifecycle) for create, display name changes, and delete,
   which only admins make.
+- `/projects/migration-report` returns the [migration report](#report) to
+  admins, and `404` when the install has none.
 - While projects are off, `/projects` answers `404` to every request.
 
 #### MCP
@@ -1613,9 +1615,10 @@ base config. A file belongs to one project, so on v3.0:
 
 #### Report
 
-When migration finishes, the server logs a report, and the projects page
-shows it to admins. The report lists what moved and each item that needs
-attention:
+Migration records a report before its first move, so the report describes
+the install as v2 left it. When migration finishes, the server logs the
+report, and the projects page shows it to admins. The report lists what
+moved and each item that needs attention:
 
 - each run that migration cancelled
 - each project's files that run in place, and whether the project reads its
@@ -1645,6 +1648,22 @@ attention:
   other than its runs stays in the default project
 - each DAG file name that files of more than one project share
 
+The report groups the items that need attention by kind. A kind does not
+change between releases; the title and the text of what to do may. The
+kinds are, in the order the report lists them:
+
+| Kind | Items |
+|------|-------|
+| `path-overlap` | overlaps of paths that stop v3.0 from starting |
+| `cancelled-run` | runs that migration cancelled |
+| `renamed-workspace` | workspaces whose project has another name |
+| `file-in-place` | files that run in place |
+| `unsettled-label` | files recorded for an unsettled label, which do not load |
+| `hidden-label` | files recorded for an unsettled label, which some users do not see |
+| `shared-dag-name` | DAG names that DAGs of more than one project share |
+| `shared-dag-file-name` | DAG file names that files of more than one project share |
+| `shared-queue` | queues not defined in `config.yaml` that DAGs of more than one project share |
+
 The text of the report is not part of this contract. For example:
 
 ```text
@@ -1667,9 +1686,10 @@ needs attention:
   what the first start makes of the install as it is when it runs.
 - It exits `0` whether or not items need attention, and non-zero only when
   it cannot read the install.
-- Once migration has finished, it says so and changes nothing. While a
-  migration that has moved state has not finished, it refuses, since the
-  next start finishes that migration.
+- Once migration has finished, it prints the report that migration
+  recorded, or says that the install is migrated when it has none, and
+  changes nothing. While a migration that has moved state has not
+  finished, it refuses, since the next start finishes that migration.
 - While projects are off, the command does not exist.
 - Like every local command, it refuses a context other than the local one,
   whether `--context` or the current context selects it.

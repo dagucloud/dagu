@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -166,6 +167,7 @@ func TestProjectsOff(t *testing.T) {
 		server.Client().Post("/api/v1/projects", "not an object"),
 		server.Client().Patch("/api/v1/projects/ops", api.UpdateProjectRequest{DisplayName: new("Ops")}),
 		server.Client().Delete("/api/v1/projects/ops"),
+		server.Client().Get("/api/v1/projects/migration-report"),
 	} {
 		resp := request.WithBearerToken(adminToken).Send(t)
 		assert.Equal(t, absent.Response.StatusCode(), resp.Response.StatusCode())
@@ -173,6 +175,34 @@ func TestProjectsOff(t *testing.T) {
 		assert.Equal(t, absent.Response.Header().Get("Content-Type"), resp.Response.Header().Get("Content-Type"))
 	}
 	assert.NoDirExists(t, filepath.Join(server.Config.Paths.ProjectsDir, "ops"))
+}
+
+// TestProjectsMigrationReport proves that the report the migration recorded
+// is served to admins only.
+func TestProjectsMigrationReport(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments")
+	adminToken := getAdminToken(t, server)
+	recorded, found, err := migration.ReadReport(server.Config)
+	require.NoError(t, err)
+	require.True(t, found, "the first start records a report")
+
+	resp := server.Client().Get("/api/v1/projects/migration-report").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var report api.MigrationReport
+	resp.Unmarshal(t, &report)
+	assert.Len(t, report.Projects, len(recorded.Projects))
+	assert.Len(t, report.Moves, len(recorded.Moves))
+	assert.Len(t, report.Attention, len(recorded.Attention))
+
+	viewer := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	server.Client().Get("/api/v1/projects/migration-report").
+		WithBearerToken(viewer.Key).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
 }
 
 // TestAPIKeyGrantOnDeletingProject proves that no API key gets a grant on

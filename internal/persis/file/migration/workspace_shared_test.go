@@ -6,7 +6,6 @@ package migration
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,8 +78,7 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 	assert.FileExists(t, filepath.Join(state, "default", "state", "suspend", "report-default.suspend"))
 	assert.DirExists(t, filepath.Join(state, "billing", "runs", "dup"))
 
-	assert.Equal(t, []attentionItem{{Kind: attentionSharedName, DAG: "report", Projects: []string{"billing", "default"}}},
-		readAttention(t, in))
+	assert.Equal(t, []string{"report (projects billing, default)"}, readAttention(t, in, attentionSharedName))
 }
 
 // A workspace DAG takes only the runs labelled with its workspace from a
@@ -163,7 +161,8 @@ func TestRunSplitsRunsOfUnsureFiles(t *testing.T) {
 	assert.NoDirExists(t, runDir("billing", "report", defaultRun))
 	assert.DirExists(t, runDir("billing", "audit", auditRun))
 	assert.FileExists(t, filepath.Join(state, "billing", "state", slots))
-	assert.Empty(t, readAttention(t, in))
+	assert.Empty(t, readAttention(t, in, attentionSharedName))
+	assert.Empty(t, readAttention(t, in, attentionSharedFileName))
 }
 
 // Files of one name in two projects, which recursive discovery finds, keep
@@ -188,8 +187,7 @@ func TestRunKeepsSharedFileNameState(t *testing.T) {
 	billing, err := projectregistry.New(in.cfg.Paths.DataDir).Get(context.Background(), "billing")
 	require.NoError(t, err)
 	assert.NotContains(t, billing.MigratedDAGs, "job")
-	assert.Contains(t, readAttention(t, in),
-		attentionItem{Kind: attentionSharedFileName, DAG: "job", Projects: []string{"billing", "default"}})
+	assert.Contains(t, readAttention(t, in, attentionSharedFileName), "job (projects billing, default)")
 }
 
 // A directory that a released version named for two DAGs, or that holds the
@@ -260,13 +258,19 @@ func TestRunKeepsWorkspaceLogsOnLinkedDisk(t *testing.T) {
 	}
 }
 
-func readAttention(t *testing.T, in *workspaceInstall) []attentionItem {
+// readAttention returns the items of the group of kind in the report that
+// the migration of in recorded.
+func readAttention(t *testing.T, in *workspaceInstall, kind string) []string {
 	t.Helper()
-	var attention attentionFile
-	data, err := os.ReadFile(filepath.Join(in.cfg.Paths.DataDir, dirName, attentionFileName))
+	report, found, err := ReadReport(in.cfg)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(data, &attention))
-	return attention.Items
+	require.True(t, found)
+	for _, group := range report.Attention {
+		if group.Kind == kind {
+			return group.Items
+		}
+	}
+	return nil
 }
 
 func (in *workspaceInstall) writeFile(t *testing.T, rel, content string) {

@@ -153,6 +153,12 @@ type Migrator struct {
 	runsDirs []string
 	// dataDir holds the project registry.
 	dataDir string
+	// report builds the report of the migration from the install as it is;
+	// runs lists the runs that the migration cancelled.
+	report func(ctx context.Context, runs AttentionGroup) (*Report, error)
+	// cancelled names the runs that the migration cancelled. Only the
+	// process that holds the lock sets it.
+	cancelled []string
 
 	mu       sync.Mutex
 	progress Progress
@@ -161,8 +167,9 @@ type Migrator struct {
 // Runs is how a Migrator makes sure that no run's process is live before it
 // moves state.
 type Runs struct {
-	// live returns the runs whose process is live.
-	live  func(context.Context) ([]string, error)
+	// check returns the runs whose process is live, and the runs cancelled
+	// so far.
+	check func(context.Context) (live, cancelled []string, err error)
 	phase Phase
 	// waiting is logged whenever the runs waited for change.
 	waiting string
@@ -170,10 +177,11 @@ type Runs struct {
 
 // StopRuns cancels each run whose process is live and waits for those
 // processes to exit. stop cancels each such run, once per run, as dagu stop
-// does, and returns the runs whose process has not exited yet.
-func StopRuns(stop func(context.Context) ([]string, error)) Runs {
+// does, and returns the runs whose process has not exited yet and every run
+// it has cancelled so far, those on workers included.
+func StopRuns(stop func(context.Context) (live, cancelled []string, err error)) Runs {
 	return Runs{
-		live:    stop,
+		check:   stop,
 		phase:   phaseStoppingRuns,
 		waiting: "Waiting for cancelled runs to exit before migrating state to projects",
 	}
@@ -183,7 +191,10 @@ func StopRuns(stop func(context.Context) ([]string, error)) Runs {
 // whose process is live, returns none.
 func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
 	return Runs{
-		live:    live,
+		check: func(ctx context.Context) ([]string, []string, error) {
+			runs, err := live(ctx)
+			return runs, nil, err
+		},
 		phase:   phaseWaitingForRuns,
 		waiting: "Waiting for runs to finish before migrating state to projects",
 	}
@@ -218,6 +229,9 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		hasV2Records: v2RecordsReader(cfg),
 		runsDirs:     v2RunsDirs(cfg),
 		dataDir:      cfg.Paths.DataDir,
+		report: func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+			return buildReport(ctx, cfg, runs)
+		},
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -331,6 +345,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.waitForRuns(ctx, ticks, held); err != nil {
 		return err
 	}
+	if err := m.recordReport(ctx, held); err != nil {
+		return err
+	}
 	for {
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
@@ -374,6 +391,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 				return err
 			}
 			logger.Info(ctx, "Migrated state to projects", slog.Int("moves", len(plan.Moves)))
+			m.logReport(ctx)
 			return nil
 		}
 		// A plan of an earlier version is finished; plan the next one. The
@@ -553,10 +571,11 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		if err := held(); err != nil {
 			return err
 		}
-		live, err := m.runs.live(ctx)
+		live, cancelled, err := m.runs.check(ctx)
 		if err != nil {
 			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
+		m.cancelled = cancelled
 		if len(live) == 0 {
 			return ctx.Err()
 		}
