@@ -909,12 +909,13 @@ Cost grows with the number of projects, so an idle project adds little.
 - **Server-wide queues.** Admitting a run reads the queue's store in
   `<data_dir>/server/` ([Scheduler](#scheduler)), so its cost does not
   grow with the number of projects.
-- **Dagu Cloud reports.** A connected server's reporter reads each
-  project's new run events once per report
-  ([RFC 002](002-dagu-cloud-connector.md#cadence)): every 60 seconds, and
-  at most every 5 seconds while runs change. 100 projects add about two
-  reads a second, and at most 20. A server that is not connected reads
-  nothing.
+- **Dagu Cloud reports.** A connected server that reports runs reads each
+  project's new run events every 5 seconds while Dagu Cloud accepts its
+  reports, so a failed run is reported within 5 seconds
+  ([RFC 002](002-dagu-cloud-connector.md#cadence)): 100 projects add about
+  20 reads a second. It reads each project's scheduler state, queues, and
+  processes at most once a minute: 100 projects add about 400 file reads a
+  minute. A server that is not connected reads nothing.
 - **Size.** The project ID adds 36 bytes to each dispatch task, lease,
   status report, and audit entry. A run record gains nothing, since its
   directory places it in its project.
