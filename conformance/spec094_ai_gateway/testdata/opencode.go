@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // envReference is the {env:<variable>} form of a config value of opencode.
@@ -50,7 +52,7 @@ func main() {
 	}
 	fmt.Fprintf(&report, "enabled_providers=%s\nnpm=%s\nbase_url=%s\nsecret=%s\n",
 		strings.Join(config.EnabledProviders, ","), dagu.NPM, dagu.Options.BaseURL, secret)
-	entries, err := os.ReadDir(os.Getenv("XDG_DATA_HOME"))
+	entries, err := fileutil.ReadDir(os.Getenv("XDG_DATA_HOME"))
 	if err != nil {
 		fail(err)
 	}
