@@ -426,16 +426,16 @@ token to a server it has not identified through the OS.
   the one streamed response to a request with a body, go through an
   adapter over Tauri IPC that relays the socket stream. The core sends
   such a request only to the node test routes, and reads the next chunk
-  from the socket only when the page asks for one, so a slow page holds
-  back no unread data. Downloads also leave the custom protocol: for a
-  download route, such as the step-log archive, the core sends the `GET`
-  and streams the response to the file the user picks in a native dialog;
-  a file that the page builds, such as a graph export, reaches the core as
-  bytes. The WebView itself saves no download reliably: on macOS it
-  cancels a `blob:` download, on Linux it ignores one, and on Windows it
-  saves without asking where. The custom protocol cannot
-  stream: it answers with the whole response, and on macOS and Linux it
-  hands a redirect to the page unfollowed. The core closes a stream when
+  from the socket only when the page asks for one, so it reads at most a
+  chunk ahead of a slow page. Downloads also leave the custom protocol:
+  for a download route, such as the step-log archive, the core sends the
+  `GET` and streams the response to the file the user picks in a native
+  dialog; a file that the page builds, such as a graph export, reaches the
+  core as bytes. The WebView itself saves no download reliably: on macOS
+  it cancels a `blob:` download, on Linux it ignores one, and on Windows
+  it saves without asking where. The custom protocol cannot stream: it
+  answers with the whole response, and on macOS and Linux it hands a
+  redirect to the page unfollowed. The core closes a stream when
   the page closes or aborts it, when the page starts loading, and when its
   window closes; Tauri reports no error for messages to a closed page, so
   a page that goes away does not end its streams by itself.

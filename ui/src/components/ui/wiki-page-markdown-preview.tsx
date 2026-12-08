@@ -203,7 +203,9 @@ function WikiPageAttachmentLink({
 
   useEffect(() => {
     if (!requested || !blob) return;
-    void downloadBlob(blob, name);
+    downloadBlob(blob, name).catch((err) => {
+      console.error('Attachment download failed:', err);
+    });
     setRequested(false);
   }, [requested, blob, name]);
 

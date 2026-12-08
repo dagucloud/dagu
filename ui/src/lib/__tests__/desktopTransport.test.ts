@@ -92,12 +92,12 @@ function bypassOf(node: ts.Node): string | undefined {
   ) {
     return 'reads a response body as a stream';
   }
+  // A variable named body is often passed on, so only a stream read of one
+  // counts.
   if (
-    ts.isPropertyAccessExpression(node) &&
-    node.name.text === 'body' &&
-    !isDocument(node.expression) &&
-    isStreamUse(node) &&
-    !isStreamingResponse(node.expression)
+    ((ts.isPropertyAccessExpression(node) && isStreamUse(node, true)) ||
+      (ts.isIdentifier(node) && isStreamUse(node, false))) &&
+    isResponseBody(node)
   ) {
     return 'reads a response body as a stream';
   }
@@ -159,11 +159,10 @@ function isDocument(node: ts.Expression): boolean {
 }
 
 /**
- * Reports whether body, a `.body` access, is read as a stream, iterated, or
- * passed on to code that may read it so.
+ * Reports whether value is read as a stream, iterated, or, when passedOn
+ * counts, passed on to code that may read it so.
  */
-function isStreamUse(body: ts.PropertyAccessExpression): boolean {
-  let value: ts.Expression = body;
+function isStreamUse(value: ts.Expression, passedOn: boolean): boolean {
   while (
     ts.isNonNullExpression(value.parent) ||
     ts.isParenthesizedExpression(value.parent) ||
@@ -173,23 +172,82 @@ function isStreamUse(body: ts.PropertyAccessExpression): boolean {
   }
   const parent = value.parent;
   if (ts.isPropertyAccessExpression(parent)) {
-    return STREAM_READS.has(parent.name.text);
+    return parent.expression === value && STREAM_READS.has(parent.name.text);
   }
   if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
-    return parent.arguments?.includes(value) ?? false;
+    return passedOn && (parent.arguments?.includes(value) ?? false);
   }
   return ts.isForOfStatement(parent) && parent.expression === value;
 }
 
 /**
- * Reports whether response names a variable that holds what postStream
- * returned, in the nearest scope that declares it.
+ * Reports whether value is the body of a response that postStream did not
+ * return: a `.body` access, or a variable declared from one, as in
+ * `const body = response.body` or `const { body } = response`.
  */
-function isStreamingResponse(response: ts.Expression): boolean {
-  if (!ts.isIdentifier(response)) {
+function isResponseBody(value: ts.Expression): boolean {
+  if (ts.isPropertyAccessExpression(value)) {
+    return value.name.text === 'body' && isResponse(value.expression);
+  }
+  if (!ts.isIdentifier(value)) {
     return false;
   }
-  for (let scope = response.parent; scope; scope = scope.parent) {
+  const declared = declarationOf(value);
+  if (!declared?.initializer) {
+    return false;
+  }
+  if (declared.element) {
+    const property = declared.element.propertyName ?? declared.element.name;
+    return nameOf(property) === 'body' && isResponse(declared.initializer);
+  }
+  const initializer = unwrap(declared.initializer);
+  return (
+    ts.isPropertyAccessExpression(initializer) && isResponseBody(initializer)
+  );
+}
+
+/** Reports whether value may be a response that postStream did not return. */
+function isResponse(value: ts.Expression): boolean {
+  value = unwrap(value);
+  if (isDocument(value)) {
+    return false;
+  }
+  if (ts.isCallExpression(value)) {
+    return nameOf(value.expression) !== STREAMING_FETCH;
+  }
+  if (!ts.isIdentifier(value)) {
+    return true;
+  }
+  const declared = declarationOf(value);
+  return !(
+    declared?.initializer &&
+    !declared.element &&
+    !isResponse(declared.initializer)
+  );
+}
+
+/** Returns value without the await, non-null, and type wrappers around it. */
+function unwrap(value: ts.Expression): ts.Expression {
+  while (
+    ts.isAwaitExpression(value) ||
+    ts.isNonNullExpression(value) ||
+    ts.isParenthesizedExpression(value) ||
+    ts.isAsExpression(value)
+  ) {
+    value = value.expression;
+  }
+  return value;
+}
+
+/**
+ * Returns the initializer of the variable that name refers to in the
+ * nearest block that declares it, and the element of a destructuring that
+ * declares it, if any.
+ */
+function declarationOf(
+  name: ts.Identifier
+): { initializer?: ts.Expression; element?: ts.BindingElement } | undefined {
+  for (let scope = name.parent; scope; scope = scope.parent) {
     if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) {
       continue;
     }
@@ -197,25 +255,24 @@ function isStreamingResponse(response: ts.Expression): boolean {
       if (!ts.isVariableStatement(statement)) {
         continue;
       }
-      const declaration = statement.declarationList.declarations.find(
-        (candidate) =>
-          ts.isIdentifier(candidate.name) &&
-          candidate.name.text === response.text
-      );
-      if (declaration) {
-        let value = declaration.initializer;
-        while (value && ts.isAwaitExpression(value)) {
-          value = value.expression;
+      for (const declaration of statement.declarationList.declarations) {
+        const { initializer } = declaration;
+        if (ts.isIdentifier(declaration.name)) {
+          if (declaration.name.text === name.text) {
+            return { initializer };
+          }
+        } else if (ts.isObjectBindingPattern(declaration.name)) {
+          const element = declaration.name.elements.find(
+            (candidate) => nameOf(candidate.name) === name.text
+          );
+          if (element) {
+            return { initializer, element };
+          }
         }
-        return (
-          value !== undefined &&
-          ts.isCallExpression(value) &&
-          nameOf(value.expression) === STREAMING_FETCH
-        );
       }
     }
   }
-  return false;
+  return undefined;
 }
 
 describe('desktop transport boundary', () => {
@@ -254,6 +311,12 @@ describe('desktop transport boundary', () => {
       '  tree.submit(name);',
       '  const target = { bodyStep: url.body };',
       '  if (!response.body) return null;',
+      '  const body = response.body;',
+      '  body.pipeThrough(new TextDecoderStream());',
+      '  const { body: raw } = await fetch(url);',
+      '  raw.getReader();',
+      '  const { body: allowed } = await postStream(url, {});',
+      '  allowed.getReader();',
       '  return <a download="run.log" />;',
       '}',
     ].join('\n');
@@ -269,7 +332,9 @@ describe('desktop transport boundary', () => {
       'example.tsx:10 reads a response body as a stream',
       'example.tsx:11 reads a response body as a stream',
       'example.tsx:12 reads a response body as a stream',
-      'example.tsx:19 sets the download attribute',
+      'example.tsx:20 reads a response body as a stream',
+      'example.tsx:22 reads a response body as a stream',
+      'example.tsx:25 sets the download attribute',
     ]);
   });
 });

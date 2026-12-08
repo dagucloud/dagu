@@ -48,8 +48,9 @@ export async function downloadBlob(
 /**
  * Downloads url, an authenticated download endpoint on the page's origin.
  * The file is named as the Content-Disposition header says, else
- * fallbackFilename. Rejects when the server refuses, or, in form mode, when
- * the browser cannot submit the form.
+ * fallbackFilename. Rejects when the server refuses or the save fails. A
+ * form download in a browser reports only that the browser submitted the
+ * form, and rejects only when it cannot.
  */
 export async function downloadFile(
   url: string,

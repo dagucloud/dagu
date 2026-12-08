@@ -669,10 +669,12 @@ export function buildExportSvg(
 
 /** Downloads the SVG as `${baseName}.svg`. */
 export function downloadSvg(svg: string, baseName: string): void {
-  void downloadBlob(
+  downloadBlob(
     new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
     `${baseName}.svg`
-  );
+  ).catch((err) => {
+    console.error('SVG export failed:', err);
+  });
 }
 
 /**
