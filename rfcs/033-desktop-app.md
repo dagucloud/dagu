@@ -596,9 +596,13 @@ instruction.
   folder is not writable, the tray offers the DMG instead.
 - **Windows:** host and `dagu.exe` run from
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
-  replaces files nothing holds open. The handoff disables the task, drains
-  the host, points the task at the new copy and enables it, recording each
-  phase.
+  replaces files nothing holds open. The new app, when it starts, copies
+  itself to its version's folder, makes that version active, ends the
+  hosts of the other copies, whose task's process then starts none again,
+  and registers the task for its copy, which starts the new host. Runs
+  started from an old copy keep running, and the app removes a copy once
+  nothing runs from it. `activeVersion` records the handoff: a start that
+  stops part way is finished by the next one.
 - **AppImage:** each version's image lives in its own folder, and a stable
   link names the active one; the unit and launcher entries run the link.
   The handoff switches the link, so a new image that cannot run leaves the

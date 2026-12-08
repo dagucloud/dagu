@@ -19,8 +19,20 @@
 //! it exits, while the copy stays the active version. Should the task's
 //! process die, the task starts again within a minute. The settings file
 //! names the version whose copy the task starts, so the installer replaces
-//! only files that nothing holds open, and the service keeps that copy until
-//! a handoff moves it to another version.
+//! only files that nothing holds open.
+//!
+//! An app of another version hands the service over when it starts:
+//!
+//! ```text
+//! copy the app to versions\<new>
+//! activeVersion = <new>      the old task's process starts no host again
+//! end the hosts of <old>     runs started from <old> keep running
+//! register the task for <new>, which starts its host
+//! remove <old> once nothing runs from it
+//! ```
+//!
+//! The settings file records the handoff: a start that stops part way is
+//! finished by the next one.
 
 use std::ffi::OsString;
 use std::fs;
@@ -126,10 +138,10 @@ struct Relaunched<'a> {
     executable: &'a Path,
 }
 
-/// Registers the task that starts the host of the active version at logon,
-/// and starts it now. With no active version, or one whose copy is gone, it
-/// first copies the host and `dagu` of this app to `versions\<version>` and
-/// makes that version active.
+/// Registers the task that starts the host of this app's version at logon,
+/// and starts it now. Unless that version is active, it first copies the
+/// host and `dagu` of this app to `versions\<version>` and hands the service
+/// over to it.
 pub(crate) fn ensure() -> io::Result<()> {
     let desktop = os::desktop_folder()?;
     let task = UserTask::new(&desktop)?;
@@ -187,8 +199,8 @@ fn restart_delay(early_exits: u32) -> Duration {
         .min(MAX_RESTART_DELAY)
 }
 
-/// Registers the task of the active version for the app at executable, as
-/// ensure does, with version as the version of the app.
+/// Registers the task for the app at executable, as ensure does, with
+/// version as the version of the app.
 fn install(
     executable: &Path,
     desktop: &Path,
@@ -198,15 +210,65 @@ fn install(
     let settings = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
     let active = active_version(&settings)?.filter(|active| is_whole(&versions.join(active)));
-    let active = match active {
-        Some(active) => active,
-        None => {
-            make_copy(executable, &versions, version)?;
-            set_active_version(&settings, Some(version))?;
-            version.to_owned()
+    // The version becomes active before the hosts of other copies end, so
+    // that their task's process does not start them again.
+    if active.as_deref() != Some(version) {
+        make_copy(executable, &versions, version)?;
+        set_active_version(&settings, Some(version))?;
+    }
+    for other in other_copies(&versions, version)? {
+        end_hosts(&other)?;
+    }
+    scheduler.register(&versions.join(version).join(HOST))?;
+    for other in other_copies(&versions, version)? {
+        if running_in(&other)?.is_empty() {
+            let _ = fs::remove_dir_all(&other);
         }
+    }
+    Ok(())
+}
+
+/// Returns the copies in versions other than the copy of version.
+fn other_copies(versions: &Path, version: &str) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(versions) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
     };
-    scheduler.register(&versions.join(active).join(HOST))
+    let mut others = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.file_name() != version {
+            others.push(entry.path());
+        }
+    }
+    Ok(others)
+}
+
+/// Ends the hosts that run from copy, which closes the lifeline of their
+/// service, and waits up to STOP_WAIT until none runs. Runs that the
+/// service started keep running.
+fn end_hosts(copy: &Path) -> io::Result<()> {
+    let deadline = Instant::now() + STOP_WAIT;
+    loop {
+        let hosts: Vec<Running> = running_in(copy)?
+            .into_iter()
+            .filter(|process| process.host)
+            .collect();
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        for host in &hosts {
+            // SAFETY: the handle is open with PROCESS_TERMINATE.
+            unsafe { TerminateProcess(host.process.as_raw_handle(), 1) };
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("A Dagu Desktop host still runs from {}", copy.display()),
+            ));
+        }
+        thread::sleep(STOP_POLL);
+    }
 }
 
 /// Removes the task and the copies in the Desktop folder desktop. The task
@@ -756,10 +818,10 @@ mod tests {
         assert_eq!(settings_of(&desktop), expected);
     }
 
-    /// An app of a new version leaves the service on the active copy until
-    /// a handoff.
+    /// An app of a new version hands the service over to its own copy, and
+    /// the old copy goes once nothing runs from it.
     #[test]
-    fn install_keeps_another_active_version() {
+    fn install_hands_the_service_to_a_new_version() {
         let dir = TestDir::new();
         let app = fake_app(&dir.0.join("app"));
         let desktop = dir.0.join("desktop");
@@ -768,10 +830,17 @@ mod tests {
 
         install(&app, &desktop, "1.1.0", &scheduler).unwrap();
 
-        let active = desktop.join(VERSIONS).join("1.0.0").join(HOST);
-        assert_eq!(*scheduler.registered.borrow(), [active.clone(), active]);
-        assert!(!desktop.join(VERSIONS).join("1.1.0").exists());
-        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
+        let versions = desktop.join(VERSIONS);
+        assert_eq!(
+            *scheduler.registered.borrow(),
+            [
+                versions.join("1.0.0").join(HOST),
+                versions.join("1.1.0").join(HOST)
+            ]
+        );
+        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.1.0");
+        assert!(is_whole(&versions.join("1.1.0")));
+        assert!(!versions.join("1.0.0").exists());
     }
 
     /// A version whose copy is gone cannot run, so the app runs its own.
