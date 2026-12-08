@@ -297,7 +297,8 @@ func listedProjects(projects ...Project) func() ([]Project, bool) {
 // what waits and runs in it in every project, and each project's own queues
 // carry the project. Runs count once per project; the default project's
 // leases and queued runs carry no project ID, and a lease of a project not
-// listed counts nowhere. A shared queue's next run is read in its project.
+// listed counts in no project's own queue. A shared queue's next run is read
+// in its project.
 func TestQueuesAcrossProjects(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
