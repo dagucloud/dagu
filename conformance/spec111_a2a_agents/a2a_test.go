@@ -34,6 +34,8 @@ steps:
 type instance struct {
 	base  string
 	admin string
+	// publishing is the directory of the publishing files.
+	publishing string
 }
 
 // start runs dagu start-all with built-in authentication under a base path.
@@ -57,7 +59,7 @@ func start(t *testing.T, enabled bool) *instance {
 	}
 	server := harness.NewRunner(t).StartWithEnv(env, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
-	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port)}
+	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port), publishing: filepath.Join(home, "dags", "a2a")}
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
 		select {
@@ -248,4 +250,39 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Equal(t, -32004, errCode)
 	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", agentKey, string(bytes.Repeat([]byte("a"), 1<<20+1)))
 	require.Equal(t, http.StatusRequestEntityTooLarge, code)
+}
+
+// TestRetirementAndDeletion proves Spec 111 "Endpoints" and "SendMessage":
+// a retired agent has no card and takes no new message, but replays a message
+// and keeps its tasks reachable; deleting the file revokes both paths and
+// leaves the run.
+func TestRetirementAndDeletion(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	key := in.key(t, "agent", "a2a")
+	card := "/a2a/agents/hello/.well-known/agent-card.json"
+
+	first, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+
+	file := filepath.Join(in.publishing, "hello.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("dag: hello\ntext_param: PROMPT\nretired: true\n"), 0o600))
+	code, _ := in.do(t, http.MethodGet, card, key, "")
+	require.Equal(t, http.StatusNotFound, code, "a retired agent has no card")
+	_, errCode = in.rpc(t, key, "SendMessage", message("m2", map[string]any{"PROMPT": "hi"}))
+	require.Equal(t, -32004, errCode, "a retired agent takes no new message")
+	replay, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+	require.Equal(t, first.ID, replay.ID)
+	_, errCode = in.rpc(t, key, "GetTask", map[string]any{"id": first.ID})
+	require.Zero(t, errCode, "existing tasks stay reachable")
+
+	require.NoError(t, os.Remove(file))
+	code, _ = in.do(t, http.MethodGet, card, key, "")
+	require.Equal(t, http.StatusNotFound, code)
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", key, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
+	require.Equal(t, http.StatusNotFound, code, "a deleted file revokes the endpoint")
+	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+first.ID, in.admin, "")
+	require.Equal(t, http.StatusOK, code, body)
 }

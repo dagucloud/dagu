@@ -406,6 +406,11 @@ func TestEndpointStatus(t *testing.T) {
 	g.backend.mayRun = true
 
 	huge := bytes.Repeat([]byte("a"), MaxBodyBytes+1)
+	g.backend.mayRun = false
+	resp = g.post(t, "incident", "", huge)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "an oversized body does not reveal an agent the caller may not run")
+	g.backend.mayRun = true
 	resp = g.post(t, "incident", "", huge)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)

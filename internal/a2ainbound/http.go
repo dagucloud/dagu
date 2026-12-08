@@ -78,6 +78,12 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			// A caller who may not run the agent learns nothing of it, not even
+			// from the size limit.
+			if !s.Backend.MayRun(r.Context(), entry) {
+				http.NotFound(w, r)
+				return
+			}
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
