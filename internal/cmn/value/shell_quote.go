@@ -43,7 +43,37 @@ const (
 type hereDoc struct {
 	delimiter string
 	stripTabs bool // <<- strips leading tabs from each body line
+	quoted    bool // delimiter was quoted or escaped, so the body is literal
 }
+
+// ends reports whether line, a body line, closes the here-document.
+func (d hereDoc) ends(line string) bool {
+	if d.stripTabs {
+		line = strings.TrimLeft(line, "\t")
+	}
+	return line == d.delimiter
+}
+
+type shellQuoteInfo struct {
+	context    shellContext
+	ansic      bool
+	arithmetic bool    // inside $(( )) or (( )), which expands its text again
+	hereDoc    hereDoc // the enclosing here-document when context is shellHereDoc
+}
+
+// shellSyntax is how a shell reads escapes and parentheses outside single
+// quotes.
+type shellSyntax struct {
+	escape     byte // the byte that makes the next byte literal
+	arithmetic bool // $(( )) and (( )) are arithmetic
+}
+
+var (
+	posixSyntax = shellSyntax{escape: '\\', arithmetic: true}
+	// PowerShell escapes with a backtick, reads a backslash as a plain byte,
+	// and uses (( )) only to group.
+	powerShellSyntax = shellSyntax{escape: '`'}
+)
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
 // shell command. It follows single, double, and $'...' quotes, backslash
@@ -51,6 +81,10 @@ type hereDoc struct {
 // comments, and here-documents, each of which changes how later quotes are
 // read.
 func shellContextAt(input string, idx int) shellContext {
+	return shellQuoteInfoAt(input, idx, posixSyntax).context
+}
+
+func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo {
 	stack := []shellFrame{frameUnquoted}
 	var pending []hereDoc
 	for i := 0; i < idx; i++ {
@@ -72,13 +106,13 @@ func shellContextAt(input string, idx int) shellContext {
 			continue
 		case frameDouble:
 			switch {
-			case c == '\\':
+			case c == syntax.escape:
 				i++
 			case c == '"':
 				stack = stack[:len(stack)-1]
 			case c == '`':
 				stack = append(stack, frameBackquote)
-			case strings.HasPrefix(input[i:], "$(("):
+			case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 				stack = append(stack, frameArithmetic)
 				i += 2
 			case c == '$' && next(input, i) == '(':
@@ -102,7 +136,7 @@ func shellContextAt(input string, idx int) shellContext {
 			continue
 		case frameBrace, frameBraceInDouble:
 			switch {
-			case c == '\\':
+			case c == syntax.escape:
 				i++
 			case c == '}':
 				stack = stack[:len(stack)-1]
@@ -125,7 +159,7 @@ func shellContextAt(input string, idx int) shellContext {
 
 		// A command context: unquoted, a substitution, or backquotes.
 		switch {
-		case c == '\\':
+		case c == syntax.escape:
 			i++
 		case c == '\'':
 			stack = append(stack, frameSingle)
@@ -134,10 +168,10 @@ func shellContextAt(input string, idx int) shellContext {
 		case c == '$' && next(input, i) == '\'':
 			stack = append(stack, frameANSIC)
 			i++
-		case strings.HasPrefix(input[i:], "$(("):
+		case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 			stack = append(stack, frameArithmetic)
 			i += 2
-		case c == '(' && next(input, i) == '(' && startsWord(input, i):
+		case syntax.arithmetic && c == '(' && next(input, i) == '(' && startsWord(input, i):
 			stack = append(stack, frameArithmetic)
 			i++
 		case c == '$' && next(input, i) == '(':
@@ -158,7 +192,7 @@ func shellContextAt(input string, idx int) shellContext {
 			// A comment runs to the end of the line.
 			end := strings.IndexByte(input[i:], '\n')
 			if end < 0 || i+end >= idx {
-				return shellUnquoted
+				return shellQuoteInfo{context: shellUnquoted}
 			}
 			i += end - 1
 		case c == '<' && strings.HasPrefix(input[i:], "<<<"):
@@ -170,34 +204,36 @@ func shellContextAt(input string, idx int) shellContext {
 			}
 			i += 1 + width
 		case c == '\n' && len(pending) > 0:
-			bodyEnd, inBody := skipHereDocs(input, i+1, idx, pending)
+			bodyEnd, inBody, doc := skipHereDocs(input, i+1, idx, pending)
 			if inBody {
-				return shellHereDoc
+				return shellQuoteInfo{context: shellHereDoc, hereDoc: doc}
 			}
 			pending = nil
 			i = bodyEnd - 1
 		}
 	}
-	return contextOf(stack)
+	return quoteInfoOf(stack)
 }
 
-// contextOf maps the innermost frames to the context of the next byte. A
-// parameter expansion keeps the context around it; a substitution starts a
-// new, unquoted one.
-func contextOf(stack []shellFrame) shellContext {
+func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
+	arithmetic := false
 	for _, frame := range slices.Backward(stack) {
 		switch frame {
-		case frameSingle, frameANSIC:
-			return shellSingleQuoted
+		case frameSingle:
+			return shellQuoteInfo{context: shellSingleQuoted}
+		case frameANSIC:
+			return shellQuoteInfo{context: shellSingleQuoted, ansic: true}
 		case frameDouble:
-			return shellDoubleQuoted
-		case frameBrace, frameBraceInDouble, frameArithmetic, frameArithParen:
+			return shellQuoteInfo{context: shellDoubleQuoted, arithmetic: arithmetic}
+		case frameArithmetic, frameArithParen:
+			arithmetic = true
+		case frameBrace, frameBraceInDouble:
 			continue
 		case frameUnquoted, frameSubstitution, frameSubshell, frameBackquote:
-			return shellUnquoted
+			return shellQuoteInfo{context: shellUnquoted, arithmetic: arithmetic}
 		}
 	}
-	return shellUnquoted
+	return shellQuoteInfo{context: shellUnquoted, arithmetic: arithmetic}
 }
 
 func next(input string, i int) byte {
@@ -233,12 +269,14 @@ func parseHereDoc(rest string) (hereDoc, int) {
 	for i < len(rest) && strings.IndexByte(" \t\n;&|<>()", rest[i]) < 0 {
 		switch c := rest[i]; c {
 		case '\'', '"':
+			doc.quoted = true
 			if end := strings.IndexByte(rest[i+1:], c); end >= 0 {
 				word.WriteString(rest[i+1 : i+1+end])
 				i += end + 2
 				continue
 			}
 		case '\\':
+			doc.quoted = true
 			i++
 			if i < len(rest) {
 				word.WriteByte(rest[i])
@@ -254,9 +292,9 @@ func parseHereDoc(rest string) (hereDoc, int) {
 }
 
 // skipHereDocs walks the bodies of the pending here-documents from start. It
-// reports whether idx falls inside a body and, if not, where the text after
-// the last body begins.
-func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool) {
+// reports whether idx falls inside a body, and which one, and if not, where
+// the text after the last body begins.
+func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool, hereDoc) {
 	pos := start
 	for _, doc := range pending {
 		for pos < len(input) {
@@ -265,23 +303,19 @@ func skipHereDocs(input string, start, idx int, pending []hereDoc) (int, bool) {
 			if end >= 0 {
 				lineEnd = pos + end
 			}
-			line := input[pos:lineEnd]
-			if doc.stripTabs {
-				line = strings.TrimLeft(line, "\t")
-			}
-			if line == doc.delimiter {
+			if doc.ends(input[pos:lineEnd]) {
 				pos = lineEnd + 1
 				break
 			}
 			if idx < lineEnd+1 {
-				return 0, true
+				return 0, true, doc
 			}
 			pos = lineEnd + 1
 		}
 		if pos > idx {
 			// idx is on the delimiter line itself.
-			return pos, false
+			return pos, false, hereDoc{}
 		}
 	}
-	return pos, false
+	return pos, false, hereDoc{}
 }

@@ -798,3 +798,55 @@ params:
 	assert.Equal(t, []string{"region"}, dag.DeferredParams)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
+
+func TestInlineParamDefs_EvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	dir := t.TempDir()
+	backtickMarker := filepath.Join(dir, "dagu-param-backtick")
+	subshellMarker := filepath.Join(dir, "dagu-param-subshell")
+	backtickPayload := "`touch \"" + backtickMarker + "\"`"
+	subshellPayload := "$(touch \"" + subshellMarker + "\")"
+
+	yaml := []byte(`
+name: eval-injection-guard
+params:
+  - name: payload
+    default: ""
+  - name: braced_payload
+    default: ""
+  - name: from_unbraced
+    eval: "$payload"
+  - name: from_braced
+    eval: "${braced_payload}"
+  - name: from_backtick_cmd
+    eval: "` + "`" + `printf '%s' \"$payload\"` + "`" + `"
+  - name: from_subshell_cmd
+    eval: "$(printf '%s' \"${braced_payload}\")"
+  - name: from_param_ref_cmd
+    eval: "` + "`" + `printf '%s' \"${params.braced_payload}\"` + "`" + `"
+`)
+
+	paramsJSON, err := json.Marshal(map[string]string{
+		"payload":        backtickPayload,
+		"braced_payload": subshellPayload,
+	})
+	require.NoError(t, err)
+
+	dag, err := LoadYAML(
+		context.Background(),
+		yaml,
+		WithParams(string(paramsJSON)),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "from_unbraced="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_braced="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_backtick_cmd="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_subshell_cmd="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_param_ref_cmd="+subshellPayload)
+	assert.NoFileExists(t, backtickMarker)
+	assert.NoFileExists(t, subshellMarker)
+}
