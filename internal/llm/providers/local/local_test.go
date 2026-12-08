@@ -97,3 +97,24 @@ func TestNew_TrimsTrailingSlashFromBaseURL(t *testing.T) {
 	assert.Equal(t, "ok", resp.Content)
 	assert.Equal(t, "/v1/chat/completions", gotPath)
 }
+
+func TestStreamResponse_NoSpaceAfterColon(t *testing.T) {
+	t.Parallel()
+
+	stream := `data:{"choices":[{"delta":{"content":"hi"}}]}` + "\n\n" +
+		"data:[DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "hi", got[0].Delta)
+	assert.True(t, got[1].Done)
+	assert.NoError(t, got[1].Error)
+}
