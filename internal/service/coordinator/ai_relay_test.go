@@ -219,6 +219,12 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		Name:   "chat-dag",
 		Labels: ops,
 		LLM:    &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
+		// The load declares the connection of each attempt of a CLI with an
+		// adapter, and none of a provider that is a reference.
+		Connections: []ir.ConnectionRef{
+			{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion, connection.ConsumerClaude}},
+			{Name: "openai-team", Consumers: []string{connection.ConsumerPi, connection.ConsumerOpenCode}},
+		},
 		Steps: []ir.Step{
 			chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work"),
 			harness("review", false, map[string]any{

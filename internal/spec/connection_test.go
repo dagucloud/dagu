@@ -5,6 +5,7 @@ package spec_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -382,12 +383,17 @@ steps:
 // steps, the foreach bodies, and the handlers, uses it, and the consumers
 // are those of the steps' uses: chat.completion, or the CLI of each
 // harness.run attempt, own, of a fallback entry, or taken from llm, with ""
-// for a provider that is a reference (Spec 094 "Identity Checks").
+// for a provider that is a reference (Spec 094 "Identity Checks"). The
+// coordinator reads the DAG of the run's snapshot, which keeps no harness
+// definitions, so a custom harness named like a CLI with an adapter, which
+// passes connection as a flag, does not use the connection there either.
 func TestModelConnectionStep(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(context.Background(), []byte(`
+	loaded, err := spec.LoadYAML(context.Background(), []byte(`
 llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+harnesses:
+  codex: {binary: my-agent}
 steps:
   - id: ask
     action: chat.completion
@@ -422,12 +428,19 @@ steps:
   - id: signed_in
     action: harness.run
     with: {provider: claude, prompt: Review.}
+  - id: custom
+    action: harness.run
+    with: {provider: codex, connection: anthropic-main, prompt: Review.}
 handler_on:
   exit:
     action: chat.completion
     with: {provider: openai, model: gpt-4o, prompt: Bye.}
 `))
 	require.NoError(t, err)
+	data, err := json.Marshal(loaded)
+	require.NoError(t, err)
+	var dag *ir.DAG
+	require.NoError(t, json.Unmarshal(data, &dag))
 	for _, tt := range []struct {
 		step, conn string
 		found      bool
@@ -444,6 +457,7 @@ handler_on:
 		{step: "reference", conn: "anthropic-main", found: true, consumers: []string{""}},
 		// A trusted step uses the CLI's own sign-in, not llm.connection.
 		{step: "signed_in", conn: "anthropic-main", found: true},
+		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, consumers := spec.ModelConnectionStep(dag, tt.step, tt.conn)
 		assert.Equal(t, tt.found, found, tt.step)

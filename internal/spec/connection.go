@@ -534,7 +534,17 @@ func effortUnsupported(provider string, levels []string) error {
 // consumer of an attempt whose provider is a reference is empty, since its
 // CLI is known only once the reference resolves. consumers is empty when a
 // step of that name does not use conn.
+//
+// The DAG of a run's snapshot holds no harness definitions, so an attempt
+// of a CLI counts only when the DAG declares conn for that CLI, as its load
+// did with the definitions: a custom harness named like a CLI with an
+// adapter declares none.
 func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, consumers []string) {
+	declared := func(consumer string) bool {
+		return slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool {
+			return ref.Name == conn && slices.Contains(ref.Consumers, consumer)
+		})
+	}
 	uses := true
 	walkSteps(dag, func(step ir.Step, _ string) {
 		if step.Name != stepName {
@@ -552,7 +562,7 @@ func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, consum
 			add(connection.ConsumerChatCompletion)
 		}
 		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
-			if use.Name == conn {
+			if use.Name == conn && (use.Provider == "" || declared(use.Provider)) {
 				add(use.Provider)
 			}
 		}
