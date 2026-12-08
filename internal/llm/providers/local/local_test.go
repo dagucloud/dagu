@@ -98,11 +98,14 @@ func TestNew_TrimsTrailingSlashFromBaseURL(t *testing.T) {
 	assert.Equal(t, "/v1/chat/completions", gotPath)
 }
 
+// SSE allows "data:" without a following space. The chunk after the marker
+// must not be emitted, which proves "data:[DONE]" ends the stream.
 func TestStreamResponse_NoSpaceAfterColon(t *testing.T) {
 	t.Parallel()
 
 	stream := `data:{"choices":[{"delta":{"content":"hi"}}]}` + "\n\n" +
-		"data:[DONE]\n\n"
+		"data:[DONE]\n\n" +
+		`data:{"choices":[{"delta":{"content":"after done"}}]}` + "\n\n"
 
 	provider := &Provider{}
 	events := make(chan llm.StreamEvent)
