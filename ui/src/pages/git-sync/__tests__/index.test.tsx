@@ -3,6 +3,10 @@
 
 import { SyncItemKind, SyncStatus, SyncSummary } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
@@ -10,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   isAdmin: false,
+  mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
   post: vi.fn(),
   showError: vi.fn(),
@@ -44,20 +49,54 @@ import GitSyncPage from '..';
 
 const itemID = 'scripts/a,b.sh';
 
-function renderPage(search = '?type=file') {
+const PROJECTS_OFF: ProjectContextValue = {
+  enabled: false,
+  projects: [],
+  loaded: true,
+  error: null,
+  project: '',
+  selectProject: vi.fn(),
+  refresh: vi.fn(),
+};
+
+const WEATHER: ProjectContextValue = {
+  ...PROJECTS_OFF,
+  enabled: true,
+  projects: [
+    { name: 'default', displayName: 'Default' },
+    { name: 'weather', displayName: 'Weather' },
+  ] as ProjectContextValue['projects'],
+  project: 'weather',
+};
+
+function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
-      <AppBarContext.Provider
-        value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
-      >
-        <GitSyncPage />
-      </AppBarContext.Provider>
+      <ProjectContext.Provider value={projects}>
+        <AppBarContext.Provider
+          value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
+        >
+          <GitSyncPage />
+        </AppBarContext.Provider>
+      </ProjectContext.Provider>
     </MemoryRouter>
+  );
+}
+
+function withoutSync() {
+  mocks.useQuery.mockImplementation((path: string) =>
+    path === '/sync/status'
+      ? { data: { enabled: false }, mutate: mocks.mutateStatus }
+      : {
+          data: { enabled: false, auth: { type: 'token' } },
+          mutate: mocks.mutateConfig,
+        }
   );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isAdmin = false;
   mocks.post.mockResolvedValue({ data: { synced: [itemID] } });
   const statusQuery = {
     data: {
@@ -96,6 +135,7 @@ beforeEach(() => {
       enabled: true,
       pushEnabled: true,
     },
+    mutate: mocks.mutateConfig,
   };
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status' ? statusQuery : configQuery
@@ -141,5 +181,50 @@ describe('GitSyncPage', () => {
         body: { message: 'Batch update', itemIds: [itemID] },
       })
     );
+  });
+
+  it('lets admins set up the git sync of a project without one', async () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    const user = userEvent.setup();
+    renderPage('', WEATHER);
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is off for Weather' })
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Git sync settings' })
+    ).toBeVisible();
+    expect(screen.getByLabelText('Repository')).toHaveValue('');
+  });
+
+  it('tells other users that an admin sets up the git sync', () => {
+    mocks.isAdmin = false;
+    withoutSync();
+    renderPage('', WEATHER);
+
+    expect(
+      screen.getByText(/An admin can sync the DAGs and Wiki pages/)
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Set up Git sync' })
+    ).not.toBeInTheDocument();
+  });
+
+  // The default project's git sync is git_sync of the server
+  // configuration, which the page does not change.
+  it('keeps the default project on the server configuration', () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    renderPage('', { ...WEATHER, project: 'default' });
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is not configured' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Set up Git sync' })
+    ).not.toBeInTheDocument();
   });
 });
