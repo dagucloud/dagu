@@ -89,13 +89,13 @@ func TestReportProjectGap(t *testing.T) {
 	require.Equal(t, []string{"weather/run-0"}, finishedProjectRuns(t, nextReport(t, clock, console)))
 
 	// The weather project's stores close for longer than events are kept.
-	p.setEvents("weather", nil)
+	p.closeStores("weather")
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
 	for range 3 {
 		clock.shift(23 * time.Hour)
 		assert.Nil(t, decodeFinished(t, nextReport(t, clock, console)).Gap)
 	}
-	p.setEvents("weather", p.dirs["weather"].store)
+	p.openStores("weather")
 	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
 	gap := nextReport(t, clock, console)
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
@@ -105,6 +105,56 @@ func TestReportProjectGap(t *testing.T) {
 	assert.Equal(t, []string{"default/run-2"}, finishedProjectRuns(t, gap))
 	assert.Equal(t, []string{"weather/run-3"}, finishedProjectRuns(t, after))
 	assert.Nil(t, decodeFinished(t, after).Gap, "a gap is reported once")
+}
+
+// A project whose stores are closed when reports begin starts at its newest
+// event once they open, so the runs that ended before reports began are
+// never sent. The events in between are reported as a gap, and its runs in
+// progress are listed anew.
+func TestReportProjectClosedAtStart(t *testing.T) {
+	t.Parallel()
+
+	p := newProjectStores(t)
+	p.add("weather")
+	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-0", ir.Succeeded))
+	p.closeStores("weather")
+	console := newFakeConsole(t)
+	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	closed := nextReport(t, clock, console)
+
+	p.dirs["weather"].statuses.set(run("etl", "run-1", ir.Running))
+	p.openStores("weather")
+	opened := nextReport(t, clock, console)
+
+	assert.Nil(t, finishedProjectRuns(t, closed))
+	assert.Nil(t, finishedProjectRuns(t, opened))
+	assert.Equal(t, &reportGap{Since: formatTime(testClockStart)}, decodeFinished(t, opened).Gap)
+	assert.Equal(t, []string{"weather/run-1"}, activeProjectRuns(t, opened))
+}
+
+// Projects that all lost events while the reporter was away are reported as
+// one gap from the earliest of their last acknowledged events.
+func TestReportProjectsGapEarliest(t *testing.T) {
+	t.Parallel()
+
+	p := newProjectStores(t)
+	for _, name := range []string{"billing", "sales", "weather"} {
+		p.add(name)
+	}
+	console := newFakeConsole(t)
+	reporter, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	early := run("etl", "run-1", ir.Succeeded)
+	early.FinishedAt = "2026-10-10T09:01:00Z"
+	p.emit("sales", eventstore.TypeDAGRunSucceeded, early)
+	p.emit("billing", eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
+	nextReport(t, clock, console)
+	reporter.Stop()
+
+	_, clock = p.start(t.Context(), console.credentials, p.feed(), testClockStart.Add(72*time.Hour))
+	gap := nextReport(t, clock, console)
+
+	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
 // Turning projects on starts every project at its newest event, and reports
@@ -313,10 +363,16 @@ func (p *projectStores) rename(name, displayName string) {
 	p.change(name, func(proj *Project) { proj.DisplayName = displayName })
 }
 
-// setEvents makes reports read the events of the project called name with
-// reader.
-func (p *projectStores) setEvents(name string, reader eventstore.DAGRunReader) {
-	p.change(name, func(proj *Project) { proj.Events = reader })
+// closeStores lists the project called name without its stores, as while
+// they are closed.
+func (p *projectStores) closeStores(name string) {
+	p.change(name, func(proj *Project) { proj.Events, proj.Statuses = nil, nil })
+}
+
+// openStores lists the project called name with its stores again.
+func (p *projectStores) openStores(name string) {
+	dir := p.dirs[name]
+	p.change(name, func(proj *Project) { proj.Events, proj.Statuses = dir.store, dir.statuses })
 }
 
 func (p *projectStores) change(name string, fn func(*Project)) {

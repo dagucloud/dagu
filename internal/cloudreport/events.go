@@ -387,6 +387,10 @@ type stream struct {
 	CaughtUpAt time.Time `json:"caught_up_at"`
 	// LastEventAt is when the latest acknowledged event occurred.
 	LastEventAt time.Time `json:"last_event_at,omitzero"`
+	// Unstarted reports that the store could not be read when reports
+	// began, so it starts at its newest event once it can be, leaving out
+	// the runs that ended before.
+	Unstarted bool `json:"unstarted,omitempty"`
 }
 
 // gapStart returns when events lost after the position may start: after
@@ -704,19 +708,19 @@ func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 // follow makes the state cover the sources. A project the state lacks is
 // new, and is read from its oldest event. A project no longer listed is
 // dropped with its runs in progress. A store that may have removed events
-// after its position moves to its newest event with a gap, and the runs in
-// progress become unknown.
+// after its position, or that could not be read when reports began, moves
+// to its newest event with a gap, and the runs in progress become unknown.
 func (f *eventFeed) follow(ctx context.Context) bool {
 	streams := f.state.streams()
 	next := f.state
 	nextStreams := make(map[string]stream, len(f.sources))
-	changed, expired := len(streams) != len(f.sources), false
+	changed, started := len(streams) != len(f.sources), false
 	for id, source := range f.sources {
 		s, ok := streams[id]
 		switch {
 		case !ok:
 			s, changed = stream{CaughtUpAt: f.now()}, true
-		case source.reader != nil && f.expired(s):
+		case source.reader != nil && (s.Unstarted || f.expired(s)):
 			cursor, ok := f.head(ctx, id)
 			if !ok {
 				if f.projects == nil {
@@ -724,13 +728,15 @@ func (f *eventFeed) follow(ctx context.Context) bool {
 				}
 				break
 			}
-			next.GapSince = f.gapSince(s)
+			if gap := f.gapSince(s); next.GapSince.IsZero() || gap.Before(next.GapSince) {
+				next.GapSince = gap
+			}
 			s = stream{position: position{Cursor: cursor}, CaughtUpAt: f.now(), LastEventAt: s.LastEventAt}
-			changed, expired = true, true
+			changed, started = true, true
 		}
 		nextStreams[id] = s
 	}
-	if expired {
+	if started {
 		f.stopRebuild()
 		next.Active = nil
 	}
@@ -784,19 +790,21 @@ func (f *eventFeed) gapSince(s stream) time.Time {
 }
 
 // restart saves next at the newest event in each store, with the runs in
-// progress unknown. A project whose events cannot be read is read from its
-// oldest event once they can be.
+// progress unknown. A project whose events cannot be read is left
+// unstarted until they can be.
 func (f *eventFeed) restart(ctx context.Context, next eventState) bool {
 	f.stopRebuild()
 	streams := make(map[string]stream, len(f.sources))
 	for id, source := range f.sources {
-		s := stream{CaughtUpAt: f.now()}
+		s := stream{CaughtUpAt: f.now(), Unstarted: true}
 		if source.reader != nil {
 			cursor, ok := f.head(ctx, id)
-			if !ok && f.projects == nil {
+			switch {
+			case ok:
+				s.position, s.Unstarted = position{Cursor: cursor}, false
+			case f.projects == nil:
 				return false
 			}
-			s.position = position{Cursor: cursor}
 		}
 		streams[id] = s
 	}
