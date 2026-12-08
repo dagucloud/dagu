@@ -957,6 +957,10 @@ Rules:
   `.projects/` folder of a path set apart that records a project the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a project by its name.
+- A restore registers the project again under the ID its state directories
+  record, with its name as display name, so its runs, settings, and grants
+  return. While another project has the name, the restore is refused and
+  names that project.
 
 #### The Default Project
 
