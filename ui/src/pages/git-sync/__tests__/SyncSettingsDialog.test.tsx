@@ -135,6 +135,23 @@ describe('SyncSettingsDialog', () => {
     });
   });
 
+  // A longer interval overflows the server's timer.
+  it('refuses an interval longer than a year', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.clear(screen.getByLabelText('Interval in seconds'));
+    await user.type(screen.getByLabelText('Interval in seconds'), '31536001');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      screen.getByText(
+        'Enter a whole number of seconds from 1 to 31536000, which is one year.'
+      )
+    ).toBeVisible();
+    expect(client.PUT).not.toHaveBeenCalled();
+  });
+
   it("keeps the dialog open with the server's reason", async () => {
     client.PUT.mockResolvedValue({
       error: { message: 'path weather is already synced by project ops' },

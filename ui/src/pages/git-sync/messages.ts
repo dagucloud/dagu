@@ -14,8 +14,8 @@ export const gitSyncMessages = defineMessages({
     'Enter a branch.': 'Enter a branch.',
     'Enter a token to sync.': 'Enter a token to sync.',
     'Paste the private key to sync.': 'Paste the private key to sync.',
-    'Enter a whole number of seconds above 0.':
-      'Enter a whole number of seconds above 0.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Enter a whole number of seconds from 1 to {max}, which is one year.',
     'Sync with a Git repository': 'Sync with a Git repository',
     'Off keeps the settings and stops pulls and publishes.':
       'Off keeps the settings and stops pulls and publishes.',
@@ -65,7 +65,8 @@ export const gitSyncMessages = defineMessages({
     'Enter a branch.': '请输入分支。',
     'Enter a token to sync.': '同步需要令牌，请输入。',
     'Paste the private key to sync.': '同步需要私钥，请粘贴。',
-    'Enter a whole number of seconds above 0.': '请输入大于 0 的整数秒数。',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      '请输入 1 到 {max}（即一年）之间的整数秒数。',
     'Sync with a Git repository': '与 Git 仓库同步',
     'Off keeps the settings and stops pulls and publishes.':
       '关闭后保留设置，并停止拉取和发布。',
@@ -114,8 +115,8 @@ export const gitSyncMessages = defineMessages({
     'Enter a token to sync.': '同期するにはトークンを入力してください。',
     'Paste the private key to sync.':
       '同期するには秘密鍵を貼り付けてください。',
-    'Enter a whole number of seconds above 0.':
-      '0 より大きい整数の秒数を入力してください。',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      '1 から {max}（1 年）までの整数の秒数を入力してください。',
     'Sync with a Git repository': 'Git リポジトリと同期する',
     'Off keeps the settings and stops pulls and publishes.':
       'オフにすると、設定は残したまま、プルと公開を止めます。',
@@ -166,8 +167,8 @@ export const gitSyncMessages = defineMessages({
       'Geben Sie für die Synchronisierung ein Token ein.',
     'Paste the private key to sync.':
       'Fügen Sie für die Synchronisierung den privaten Schlüssel ein.',
-    'Enter a whole number of seconds above 0.':
-      'Geben Sie eine ganze Zahl von Sekunden größer als 0 ein.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Geben Sie eine ganze Zahl von Sekunden von 1 bis {max} ein, also bis zu einem Jahr.',
     'Sync with a Git repository': 'Mit einem Git-Repository synchronisieren',
     'Off keeps the settings and stops pulls and publishes.':
       'Aus behält die Einstellungen und beendet Pulls und Veröffentlichungen.',
@@ -219,8 +220,8 @@ export const gitSyncMessages = defineMessages({
     'Enter a branch.': 'Saisissez une branche.',
     'Enter a token to sync.': 'Saisissez un jeton pour synchroniser.',
     'Paste the private key to sync.': 'Collez la clé privée pour synchroniser.',
-    'Enter a whole number of seconds above 0.':
-      'Saisissez un nombre entier de secondes supérieur à 0.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Saisissez un nombre entier de secondes de 1 à {max}, soit un an.',
     'Sync with a Git repository': 'Synchroniser avec un dépôt Git',
     'Off keeps the settings and stops pulls and publishes.':
       'Désactivée, la synchronisation garde les paramètres et arrête les récupérations et les publications.',

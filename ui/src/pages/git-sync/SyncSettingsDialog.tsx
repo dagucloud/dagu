@@ -34,6 +34,8 @@ type SyncConfigUpdate = components['schemas']['SyncConfigUpdateRequest'];
 
 // The auto-sync interval that git sync uses when none is set.
 const DEFAULT_INTERVAL_SECONDS = 300;
+// One year. A longer interval overflows the server's timer.
+const MAX_INTERVAL_SECONDS = 31_536_000;
 
 /** A credential the server never returns: a new value, or its removal. */
 type Secret = { value: string; remove: boolean };
@@ -113,7 +115,10 @@ function storedInterval(config: SyncConfig): number {
 }
 
 function parseInterval(text: string): number | null {
-  return /^[1-9]\d*$/.test(text.trim()) ? Number(text.trim()) : null;
+  const seconds = Number(text.trim());
+  return /^[1-9]\d*$/.test(text.trim()) && seconds <= MAX_INTERVAL_SECONDS
+    ? seconds
+    : null;
 }
 
 function requestOf(form: Form, config: SyncConfig): SyncConfigUpdate {
@@ -272,7 +277,10 @@ function SettingsForm({
     }
   }
   if (form.autoSync && parseInterval(form.interval) === null) {
-    problems.interval = ts('Enter a whole number of seconds above 0.');
+    problems.interval = ts(
+      'Enter a whole number of seconds from 1 to {max}, which is one year.',
+      { max: MAX_INTERVAL_SECONDS }
+    );
   }
   const shown = submitted ? problems : {};
 
