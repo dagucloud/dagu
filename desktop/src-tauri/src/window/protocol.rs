@@ -31,7 +31,7 @@ const DROPPED_REQUEST_HEADERS: &[&str] = &[
     "upgrade",
 ];
 /// Response headers of the connection to the socket, not of the response.
-const DROPPED_RESPONSE_HEADERS: &[&str] = &[
+pub(super) const DROPPED_RESPONSE_HEADERS: &[&str] = &[
     "connection",
     "content-length",
     "keep-alive",
@@ -121,22 +121,7 @@ fn forward(socket: Socket, request: &Request<Vec<u8>>) -> io::Result<Response<Ve
 /// Reports whether a request with method for path is for a refused route
 /// of the API at api_path.
 fn is_refused(method: &Method, path: &str, api_path: &str) -> bool {
-    if method != Method::POST {
-        return false;
-    }
-    let Some(route) = path.strip_prefix(api_path.trim_end_matches('/')) else {
-        return false;
-    };
-    let route = route.strip_suffix('/').unwrap_or(route);
-    REFUSED_ROUTES.iter().any(|pattern| {
-        let mut segments = route.split('/');
-        let matched = pattern.split('/').all(|expected| {
-            segments.next().is_some_and(|segment| {
-                segment == expected || (expected == "*" && !segment.is_empty())
-            })
-        });
-        matched && segments.next().is_none()
-    })
+    method == Method::POST && policy::is_api_route(path, api_path, REFUSED_ROUTES)
 }
 
 /// Answers a request that cannot reach Dagu: a page that says why and

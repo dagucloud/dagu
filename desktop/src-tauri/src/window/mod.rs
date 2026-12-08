@@ -5,18 +5,21 @@
 //! over the local socket (RFC 033 §Desktop window).
 //!
 //! ```text
-//! page --- dagu://localhost/... --------> protocol --+
-//!   |      (https://dagu.localhost on Windows)       +--> checked connection --> <key>.sock
-//!   +----- IPC: the stream adapter -----> streams ---+
+//! page --- dagu://localhost/... --------> protocol ---+
+//!   |      (https://dagu.localhost on Windows)        |
+//!   +----- IPC: the stream adapter -----> streams ----+--> checked connection --> <key>.sock
+//!   +----- IPC: downloads --------------> downloads --+
 //! ```
 //!
 //! Nothing listens on the network for the window. Pages may call only the
-//! commands of the stream adapter (`capabilities/window.json`), and reach
-//! other origins only through the default browser.
+//! commands of the stream adapter and of downloads
+//! (`capabilities/window.json`), and reach other origins only through the
+//! default browser.
 //!
 //! This module also runs the app: the window, the tray and Settings of
 //! [`crate::tray`], and the startup of [`crate::startup`].
 
+mod downloads;
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
 #[cfg_attr(windows, path = "os_windows.rs")]
@@ -97,6 +100,10 @@ pub(crate) fn run(hidden: bool) {
             streams::open_web_socket,
             streams::send_web_socket,
             streams::close_stream,
+            streams::post_stream,
+            streams::pull_stream,
+            downloads::save_download,
+            downloads::save_file,
             tray::settings::read_settings,
             tray::settings::save_port,
             tray::settings::save_coordinator,
@@ -208,6 +215,9 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         .center()
         .visible(visible)
         .devtools(cfg!(debug_assertions))
+        // Tauri's handler takes file drops from the page on every platform,
+        // and the app uses none of its events: the page gets HTML5 drops.
+        .disable_drag_drop_handler()
         .initialization_script(BRIDGE.replace("__ORIGIN__", &origin))
         .on_navigation(move |url| match policy::destination(url) {
             // The first page of the window on Windows is blank, until the

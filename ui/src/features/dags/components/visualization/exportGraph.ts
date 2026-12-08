@@ -111,7 +111,9 @@ export function serializeGraphSvg(
 
 export function exportGraphSvg(svg: SVGSVGElement, baseName: string): void {
   const { blob } = serializeGraphSvg(svg, graphExportBackground());
-  downloadBlob(blob, `${baseName}-graph.svg`);
+  downloadBlob(blob, `${baseName}-graph.svg`).catch((err) => {
+    console.error('Graph export failed:', err);
+  });
 }
 
 export function exportGraphPng(
@@ -142,7 +144,9 @@ export function exportGraphPng(
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((pngBlob) => {
         if (pngBlob) {
-          downloadBlob(pngBlob, `${baseName}-graph.png`);
+          downloadBlob(pngBlob, `${baseName}-graph.png`).catch((err) => {
+            console.error('Graph export failed:', err);
+          });
         }
       }, 'image/png');
     } catch (err) {

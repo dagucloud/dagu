@@ -54,6 +54,7 @@ type scope struct {
 	logDir                 string
 	artifactDir            string
 	baseConfig             string
+	baseConfigFallback     []string // The base config while baseConfig does not exist
 	workspaceBaseConfigDir string
 	slotSeed               string
 }
@@ -81,6 +82,7 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 		logDir:                 stores.Paths.LogDir,
 		artifactDir:            stores.Paths.ArtifactDir,
 		baseConfig:             baseConfig,
+		baseConfigFallback:     stores.BaseConfigFallback(),
 		workspaceBaseConfigDir: workspaceDir,
 		slotSeed:               p.SlotSeed,
 	}

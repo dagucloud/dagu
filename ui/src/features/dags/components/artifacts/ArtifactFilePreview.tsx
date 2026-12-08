@@ -221,7 +221,7 @@ export function ArtifactFilePreview({
         ?.match(/filename="(.+)"/)?.[1] ||
       selectedName ||
       'artifact';
-    downloadBlob(request.data, fileName);
+    await downloadBlob(request.data, fileName);
   };
 
   const handleCopyContent = async () => {

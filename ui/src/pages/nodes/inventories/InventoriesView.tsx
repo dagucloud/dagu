@@ -108,12 +108,16 @@ export function InventoriesView({
       setError(records.failure || ts("Couldn't read the inventory."));
       return;
     }
-    downloadBlob(
-      new Blob([`${JSON.stringify(records, null, 2)}\n`], {
-        type: 'application/json',
-      }),
-      filename
-    );
+    try {
+      await downloadBlob(
+        new Blob([`${JSON.stringify(records, null, 2)}\n`], {
+          type: 'application/json',
+        }),
+        filename
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (

@@ -25,7 +25,7 @@ func TestWorkerAvailableInSnapshotAppliesTheAgentRule(t *testing.T) {
 	general := dispatch.WorkerHeartbeatRecord{WorkerID: "general", Labels: map[string]string{"os": "linux"}, LastHeartbeatAt: fresh}
 	claude := dispatch.WorkerHeartbeatRecord{WorkerID: "claude", Labels: map[string]string{"agent.provider.claude": "true"}, LastHeartbeatAt: fresh}
 
-	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{general}, now, time.Minute, agentDAG, &ir.DAGRunStatus{})
+	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{general}, now, time.Minute, agentDAG, &ir.DAGRunStatus{}, false)
 	assert.False(t, available, "a general worker does not serve an agent run")
 	require.Len(t, defs, 2)
 	for _, def := range defs {
@@ -33,10 +33,10 @@ func TestWorkerAvailableInSnapshotAppliesTheAgentRule(t *testing.T) {
 		assert.Contains(t, def.message, `no agent worker serves the provider "claude": the selector is {agent.provider.claude: "true"}`)
 	}
 
-	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{claude}, now, time.Minute, agentDAG, &ir.DAGRunStatus{})
+	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{claude}, now, time.Minute, agentDAG, &ir.DAGRunStatus{}, false)
 	assert.True(t, available)
 
-	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{claude}, now, time.Minute, plainDAG, &ir.DAGRunStatus{})
+	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{claude}, now, time.Minute, plainDAG, &ir.DAGRunStatus{}, false)
 	assert.False(t, available, "an agent worker does not serve a run that needs no provider")
 	assert.Equal(t, noMatchingWorkerConditionDefs, defs)
 }

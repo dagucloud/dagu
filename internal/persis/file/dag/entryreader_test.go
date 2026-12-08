@@ -1263,10 +1263,11 @@ func newRefreshTestReader(t *testing.T, dir string, recursive bool, storeOpts ..
 	store := &countingStore{Store: NewStore(dir, opts...)}
 	repo := persis.NewDAGRepository(store, persis.DAGRepositoryOptions{
 		BaseConfigPath:         store.baseConfigPath,
+		BaseConfigFallback:     store.baseConfigFallback,
 		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
 	})
 	er := NewFileEntryReader(dir, repo, recursive, store.baseConfigPath, store.workspaceBaseConfigDir,
-		WithWatcher(newSilentWatcher))
+		WithWatcher(newSilentWatcher), CheckBaseConfigFallback(store.baseConfigFallback...))
 	events := make(chan persis.DAGChangeEvent, 64)
 	er.events = events
 	require.NoError(t, er.Init(context.Background()))
@@ -1346,9 +1347,12 @@ func TestEntryReaderRefreshLoadsOnlyChangedDAGs(t *testing.T) {
 }
 
 // TestEntryReaderRefreshLoadsAllOnBaseConfigChange verifies a base config
-// change loads every DAG again, since each one merges it.
+// change loads every DAG again, since each one merges it. A fallback base
+// config, which applies while the base config file is missing, counts too,
+// although the reader does not watch it, and stops counting once that file
+// exists.
 func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
-	for _, scope := range []string{"global", "workspace"} {
+	for _, scope := range []string{"global", "workspace", "fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "dags")
@@ -1361,10 +1365,13 @@ func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 			recursive := scope == "workspace"
 			base := filepath.Join(root, "base.yaml")
 			opts := []Option{WithBaseConfig(base)}
-			if recursive {
+			switch scope {
+			case "workspace":
 				workspaces := filepath.Join(root, "workspaces")
 				base = filepath.Join(workspaces, "ops", "base.yaml")
 				opts = []Option{WithWorkspaceBaseConfigDir(workspaces)}
+			case "fallback":
+				opts = []Option{WithBaseConfig(filepath.Join(root, "missing.yaml")), WithBaseConfigFallback(base)}
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
 			require.NoError(t, os.WriteFile(base, []byte("queue: before\n"), 0600))
@@ -1383,6 +1390,20 @@ func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 			}
 			assert.Equal(t, []string{"a", "b"}, store.takeLoads())
 
+			require.NoError(t, er.refreshRegistry(ctx))
+			expectNoEvent(t, events, 100*time.Millisecond)
+			assert.Empty(t, store.takeLoads())
+			if scope != "fallback" {
+				return
+			}
+
+			require.NoError(t, os.WriteFile(store.baseConfigPath, []byte("queue: own\n"), 0600))
+			require.NoError(t, er.refreshRegistry(ctx))
+			for range 2 {
+				assert.Equal(t, "own", nextEvent(t, events).DAG.ProcGroup())
+			}
+			store.takeLoads()
+			require.NoError(t, os.WriteFile(base, []byte("queue: ignored\n"), 0600))
 			require.NoError(t, er.refreshRegistry(ctx))
 			expectNoEvent(t, events, 100*time.Millisecond)
 			assert.Empty(t, store.takeLoads())

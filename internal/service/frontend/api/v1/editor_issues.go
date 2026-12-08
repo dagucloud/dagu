@@ -566,6 +566,7 @@ func (a *API) specValueReferenceNotices(ctx context.Context, name, source string
 	if a.config.Paths.BaseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}
+	opts = append(opts, spec.WithBaseConfigFallback(a.baseConfigFallback...))
 	result, err := spec.LoadYAMLWithResult(ctx, []byte(source), opts...)
 	if err != nil || result == nil {
 		return nil
