@@ -42,7 +42,17 @@ const (
 	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
 	// model connection, which its adapter points at the gateway.
 	ConnectionConsumerModelClaude = "model.claude"
+	// ConnectionConsumerModelCodex is an attempt of the codex CLI on a
+	// model connection, which its adapter points at the gateway.
+	ConnectionConsumerModelCodex = "model.codex"
 )
+
+// modelAdapterConsumers maps each CLI whose adapter this build runs to its
+// worker consumer.
+var modelAdapterConsumers = map[string]string{
+	connection.ConsumerClaude: ConnectionConsumerModelClaude,
+	connection.ConsumerCodex:  ConnectionConsumerModelCodex,
+}
 
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
@@ -54,11 +64,12 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
-// claude adapter, so it runs ConnectionConsumerModelClaude.
+// claude and codex adapters, so it runs ConnectionConsumerModelClaude and
+// ConnectionConsumerModelCodex.
 func SupportedConnectionConsumers() []string {
 	return []string{
 		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
-		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerSecret,
+		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex, ConnectionConsumerSecret,
 	}
 }
 
@@ -136,8 +147,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				add(ConnectionConsumerModel)
 			}
 			for _, use := range harnessUses {
-				if use.Provider == connection.ConsumerClaude {
-					add(ConnectionConsumerModelClaude)
+				if consumer, ok := modelAdapterConsumers[use.Provider]; ok {
+					add(consumer)
 				}
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
