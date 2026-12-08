@@ -58,7 +58,7 @@ function answer(result: { data?: unknown; error?: unknown }) {
 }
 
 function renderPage() {
-  render(
+  return render(
     <MemoryRouter initialEntries={['/library/etl']}>
       <AppBarContext.Provider
         value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
@@ -84,6 +84,7 @@ describe('LibraryDAGPage', () => {
     mocks.mutate.mockReset();
     mocks.showError.mockReset();
     mocks.isAdmin.current = true;
+    localStorage.clear();
     answer({ data: { spec: SPEC, sha256: 'abc', errors: [] } });
   });
 
@@ -152,6 +153,19 @@ describe('LibraryDAGPage', () => {
       'Validation errors',
       ['steps: required']
     );
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('offers the unsaved edits back on the next visit', async () => {
+    const draft = 'steps:\n  - run: echo draft\n';
+    const { unmount } = renderPage();
+    edit(draft);
+    unmount();
+
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: /Restore/ }));
+
+    expect(screen.getByLabelText('DAG file')).toHaveValue(draft);
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 

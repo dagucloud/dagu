@@ -16,8 +16,11 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
+import { DraftRecoveryCard } from '@/features/dags/components/dag-editor/DraftRecoveryCard';
+import ExternalChangeDialog from '@/features/dags/components/dag-editor/ExternalChangeDialog';
 import { parseValidationMarkers } from '@/features/dags/components/dag-editor/validationMarkers';
 import { isSameYaml } from '@/features/visual-editor/doc/format';
+import { useDraftRecovery } from '@/features/visual-editor/run/useDraftRecovery';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useContentEditor } from '@/hooks/useContentEditor';
@@ -68,6 +71,26 @@ function LibraryDAG({ fileName }: { fileName: string }): React.ReactElement {
   });
   useHoldUnsavedEdits(editor.hasUnsavedChanges);
   const [saving, setSaving] = React.useState(false);
+
+  // Unsaved edits stay in browser storage and are offered back on the next
+  // visit. Their key is apart from that of a project's DAG of the same name.
+  const { draft, discard: discardDraft } = useDraftRecovery({
+    storageKey: `dagu:library-draft:${remoteNode}:${fileName}`,
+    serverText: data?.spec,
+    currentText: editor.currentValue ?? undefined,
+    isDirty: editor.hasUnsavedChanges,
+    // Edits that a newer version waits to replace have no known base.
+    baseSha256: editor.conflict.hasConflict ? undefined : data?.sha256,
+    isSame: isSameYaml,
+  });
+  // A draft of an older version is restored only when the admin ignores
+  // the newer one, which its save would replace.
+  const [staleDraftOpen, setStaleDraftOpen] = React.useState(false);
+  const restoreDraft = () => {
+    if (!draft) return;
+    editor.setCurrentValue(draft.text);
+    discardDraft();
+  };
 
   // The hash of the newest version read, which a save sends so that the
   // server refuses to overwrite a file that changed in the meantime.
@@ -245,6 +268,30 @@ function LibraryDAG({ fileName }: { fileName: string }): React.ReactElement {
             </Button>
           </div>
         )}
+        {editable && draft && (
+          <DraftRecoveryCard
+            savedAt={draft.savedAt}
+            onRestore={() => {
+              if (draft.baseSha256 !== data.sha256) {
+                setStaleDraftOpen(true);
+              } else {
+                restoreDraft();
+              }
+            }}
+            onDiscard={discardDraft}
+          />
+        )}
+        <ExternalChangeDialog
+          visible={staleDraftOpen}
+          onDiscard={() => {
+            setStaleDraftOpen(false);
+            discardDraft();
+          }}
+          onIgnore={() => {
+            setStaleDraftOpen(false);
+            restoreDraft();
+          }}
+        />
         {(data.warnings ?? []).map((warning) => (
           <p
             key={warning}
