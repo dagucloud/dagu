@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -2926,7 +2927,7 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	if interval := cfg.AutoSync.Interval; cfg.AutoSync.Enabled && interval > 0 {
 		s.loopMu.Lock()
 		if s.stopCh == stop && s.running {
-			s.loops.Go(func() { s.runAutoSync(ctx, stop, time.Duration(interval)*time.Second) })
+			s.loops.Go(func() { s.runAutoSync(ctx, stop, autoSyncPeriod(interval)) })
 		}
 		s.loopMu.Unlock()
 	}
@@ -2950,6 +2951,16 @@ func (s *serviceImpl) Stop() error {
 }
 
 // runAutoSync runs the auto-sync loop.
+// autoSyncPeriod returns an auto-sync interval in seconds as a duration. An
+// interval too long for a duration, which a setting saved before the API
+// bounded it may hold, never fires instead of overflowing the ticker.
+func autoSyncPeriod(seconds int) time.Duration {
+	if int64(seconds) > math.MaxInt64/int64(time.Second) {
+		return math.MaxInt64
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
