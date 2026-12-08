@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -29,6 +30,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
 
 const client = vi.hoisted(() => ({ POST: vi.fn(), GET: vi.fn() }));
+const query = vi.hoisted(() => ({ isLoading: false }));
 const runProgress = vi.hoisted(() => ({ pushRunProgress: vi.fn() }));
 
 vi.mock('../../dag-execution/RunProgressStack', () => ({
@@ -67,7 +69,7 @@ vi.mock('../../../../../hooks/api', () => ({
   useClient: () => client,
   useQuery: () => ({
     data: undefined,
-    isLoading: false,
+    isLoading: query.isLoading,
   }),
 }));
 
@@ -96,6 +98,7 @@ function LocationProbe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  query.isLoading = false;
   client.GET.mockResolvedValue({ data: { dag: { name: 'example' } } });
   client.POST.mockResolvedValue({ data: { dagRunId: 'created-run' } });
 });
@@ -169,6 +172,32 @@ describe('DAGActions', () => {
     );
     expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
   });
+  // A dialog that opened on a placeholder would change its height when the
+  // workflow came in, and a centered dialog would jump.
+  it('opens the Start dialog once its workflow is read', async () => {
+    query.isLoading = true;
+    const actions = () => (
+      <MemoryRouter>
+        <DAGActions
+          fileName="example-file"
+          dag={{ name: 'example' }}
+          displayMode="full"
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(actions());
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    // Lets the lazy dialog load.
+    await act(() => import('../../dag-execution/StartDAGModal'));
+    expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+
+    query.isLoading = false;
+    rerender(actions());
+    expect(
+      await screen.findByRole('button', { name: 'Submit start' })
+    ).toBeInTheDocument();
+  });
+
   it('shows cancel for failed runs with pending auto retries', () => {
     render(
       <DAGActions

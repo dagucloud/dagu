@@ -988,7 +988,6 @@ export const baseFrench = {
   'Loading API keys...': 'Chargement des clés d’API…',
   'Loading artifacts...': 'Chargement des artefacts…',
   'Loading audit logs...': 'Chargement des journaux d’audit…',
-  'Loading workflow...': 'Chargement du workflow…',
   'Loading diff...': 'Chargement des différences…',
   'Loading event feed...': 'Chargement du flux d’événements…',
   'Loading image preview...': 'Chargement de l’aperçu de l’image…',
