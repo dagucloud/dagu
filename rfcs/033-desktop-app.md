@@ -169,8 +169,9 @@ All methods keep the data folder.
 
 - Windows: the uninstaller stops Dagu and removes the logon task and the
   per-user copies. An installer that replaces the app in place runs the old
-  uninstaller with an explicit replacement argument, which keeps the
-  service for the new app's handoff.
+  uninstaller with `DAGU_DESKTOP_REPLACING=1` in its environment, since
+  the NSIS template builds that command line, and the old uninstaller then
+  keeps the service for the new app's handoff.
 - Linux: package removal stops the service (see Linux packages); the
   AppImage has "Remove Dagu Desktop" in Settings.
 - macOS: Settings has "Remove Background Service". An app deleted without
@@ -228,7 +229,7 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 | --- | --- | --- |
 | macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
 | Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `KillMode=process`, `Restart=on-failure` | systemd |
-| Windows | Task Scheduler task for the current user: logon trigger plus a five-minute repetition, `IgnoreNew`, no time limit | the repetition trigger |
+| Windows | Task Scheduler task for the current user: logon trigger plus a one-minute repetition, `IgnoreNew`, no time limit | the task's process, which waits on the host; the repetition trigger if that process dies |
 | Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
 
 - **macOS:** the service is `Dagu Desktop Service.app`, a signed bundle
@@ -245,15 +246,28 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
 - **Windows:** the host is a windowless GUI-subsystem executable. When the
-  task's job refuses breakaway, the host relaunches itself with Explorer
-  as its parent process, outside any job, and exits, which ends the
-  task's instance. It waits a bounded time for Explorer's shell window
-  first; if none appears it exits too, and the next repetition tries
-  again. A repetition that finds the host running exits. The host starts
+  task's job refuses breakaway, the task's process relaunches the host
+  with Explorer as its parent process, outside any job, and stays to wait
+  on it; a task's process that finds a host running waits on that host.
+  When the host exits, the task's process starts it again at once, or
+  after a delay that doubles, from 1 second up to 1 minute, while the host
+  keeps exiting within a minute of the wait. It reads `activeVersion` before each
+  start and leaves once that no longer names its copy, so an uninstall or
+  a handoff, which change `activeVersion` before they end the hosts, does
+  not bring the host back. Ending the host from Task Manager starts it
+  again; the app's stop stops the service. The relaunch waits a bounded
+  time for Explorer's shell window first; if none appears the task's
+  process exits, as it does when it dies, and the task starts it again at
+  the next repetition, every minute while the user is signed in.
+  Registering the task again first ends the task's process, since a
+  replaced task keeps its running instance and `IgnoreNew` would skip the
+  start that follows. The host starts
   `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
   way, so ending the task cannot kill them. `start-all` admits work only
-  when `IsProcessInJob` reports no job at all, else it reports "Run
-  isolation unavailable".
+  outside every job, or inside one that lets its processes start others
+  outside it (`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`), as the job that
+  some Windows 11 sessions place every process of the user in does; else
+  it reports "Run isolation unavailable".
 
 #### macOS service check
 
@@ -297,8 +311,8 @@ a failure; real approvals are checked on the signed alpha.
 
 #### Windows service check
 
-The task (logon trigger with a five-minute repetition, `IgnoreNew`, no
-time limit) was run on demand on GitHub-hosted Windows Server 2022,
+The task (logon trigger with a repetition, `IgnoreNew`, no time limit)
+was run on demand on GitHub-hosted Windows Server 2022,
 Server 2025 and Windows 11 25H2 arm64. A runner cannot log in again, so
 the task ran as the runner's administrator; before D30, a check by hand
 covers a real logon of a standard user and Windows 10.
@@ -311,6 +325,9 @@ covers a real logon of a standard user and Windows 10.
   job and survived ending the task. The desktop's `ShellExecute` failed
   on Windows 11 arm64, and on Server 2025 it started the process in a job.
 - **Registration:** a standard user can register the task for itself.
+- **Re-registration:** on Windows 11, `schtasks /Create /F` kept the
+  task's running instance, and `schtasks /End` succeeded whether or not
+  an instance ran.
 
 ### Admission and stop
 
@@ -742,6 +759,15 @@ instruction.
   the better trade.
 - **Installing the machine-wide Windows service from the app.** Needs admin
   rights on every install and update; that case stays with Inno Setup.
+- **A LocalSystem launcher that starts the Windows host as the user through
+  an S4U logon,** to run from boot and while signed out. It needs admin
+  rights, and an S4U logon has no access to the network or to encrypted
+  files, so runs would lose shares, Credential Manager and DPAPI.
+- **The same launcher with the user's password stored.** Runs keep the
+  network and the profile but not the desktop or mapped drive letters,
+  which belong to the logon session, and once the password changes the
+  launcher cannot log on again until it is entered again. A later "keep running while signed
+  out" option would take this form, with runs using UNC paths.
 - **No-login local mode** (`auth.mode: none` on loopback). Any local user or
   process could drive Dagu, and roles and the audit log lose their meaning.
 - **Wails v3 or Electron.** Wails was not clearly stable and would need

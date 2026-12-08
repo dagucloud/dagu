@@ -22,7 +22,7 @@
 //!     v
 //!   records an imported profile; the background service runs it, once
 //!   registered with the OS service manager (Linux: service::systemd,
-//!   macOS: service::agent)
+//!   macOS: service::agent, Windows: service::task)
 //!     |
 //!     v
 //!   once it is ready, binds the desktop user (setup); the welcome panel
@@ -177,6 +177,9 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         Ok(registration) => tray::show_registration(app, registration),
         Err(err) => tell(app, err),
     }
+    #[cfg(windows)]
+    service::task::ensure()
+        .map_err(|err| format!("Cannot register the Dagu Desktop service. {err}"))?;
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
     if let Candidate::Imported { report, .. } = candidate {

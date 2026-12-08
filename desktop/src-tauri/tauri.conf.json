@@ -35,7 +35,8 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "../packaging/windows/hooks.nsh"
       }
     }
   }
