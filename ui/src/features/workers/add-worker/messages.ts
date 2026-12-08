@@ -679,7 +679,7 @@ export const addWorkerMessages = defineMessages({
     'The coordinator now reports {address}.':
       'Le coordinateur indique maintenant {address}.',
     "The coordinator requires TLS. On this server, clear any peer.insecure: true or peer.skip_tls_verify: true, whether a flag, a variable, or the config file sets it. If this server has no usable CA certificate for the coordinator, switch it to built-in TLS: clear peer.cert_file, peer.key_file, and peer.client_ca_file, then set peer.ca_cert_file to the coordinator's CA certificate. Then restart it. If these settings are in order, check that the network path to the coordinator passes TLS.":
-      'Le coordinateur exige TLS. Sur ce serveur, retirez tout peer.insecure : true ou peer.skip_tls_verify : true, qu’une option, une variable ou le fichier de configuration le définisse. Si ce serveur n’a pas de certificat de CA utilisable pour le coordinateur, passez-le au TLS intégré : retirez peer.cert_file, peer.key_file et peer.client_ca_file, puis définissez peer.ca_cert_file sur le certificat de CA du coordinateur. Puis redémarrez-le. Si ces réglages sont en ordre, vérifiez que le chemin réseau vers le coordinateur laisse passer TLS.',
+      'Le coordinateur exige TLS. Sur ce serveur, retirez tout peer.insecure: true ou peer.skip_tls_verify: true, qu’une option, une variable ou le fichier de configuration le définisse. Si ce serveur n’a pas de certificat d’AC utilisable pour le coordinateur, passez-le au TLS intégré : retirez peer.cert_file, peer.key_file et peer.client_ca_file, puis définissez peer.ca_cert_file sur le certificat d’AC du coordinateur. Puis redémarrez-le. Si ces réglages sont en ordre, vérifiez que le chemin réseau vers le coordinateur laisse passer TLS.',
     'Creating invite…': 'Création de l’invitation…',
     'Check that worker pods can reach this address. Workers in another namespace need the namespace-qualified Service address, such as dagu-coordinator.<namespace>.svc:50055.':
       'Vérifiez que les pods des workers atteignent cette adresse. Les workers d’un autre espace de noms ont besoin de l’adresse du Service qualifiée par l’espace de noms, par exemple dagu-coordinator.<namespace>.svc:50055.',
@@ -693,14 +693,14 @@ export const addWorkerMessages = defineMessages({
     'Command copied': 'Commande copiée',
     'Copy the diagnostic command': 'Copier la commande de diagnostic',
     "Set DAGU_COORDINATOR_HOST to 0.0.0.0 on the coordinator's workload, then restart it. A coordinator in its own pod shares its storage with the scheduler and the web UI, so all three need a volume they can each write; worker pods keep their own. With the Helm chart, use deploymentMode: distributed, which sets the variable. Move the data to a ReadWriteMany claim, then set persistence.existingClaim to it and persistence.accessMode to ReadWriteMany before you upgrade.":
-      'Définissez DAGU_COORDINATOR_HOST à 0.0.0.0 sur la charge de travail du coordinateur, puis redémarrez-la. Un coordinateur dans son propre pod partage son stockage avec le planificateur et l’interface web, donc tous trois ont besoin d’un volume où chacun peut écrire ; les pods des workers gardent le leur. Avec le chart Helm, utilisez deploymentMode : distributed, qui définit la variable. Déplacez les données vers une demande ReadWriteMany, puis définissez persistence.existingClaim sur celle-ci et persistence.accessMode à ReadWriteMany avant la mise à jour.',
+      'Définissez DAGU_COORDINATOR_HOST à 0.0.0.0 sur la charge de travail du coordinateur, puis redémarrez-la. Un coordinateur dans son propre pod partage son stockage avec le planificateur et l’interface web, donc tous trois ont besoin d’un volume où chacun peut écrire ; les pods des workers gardent le leur. Avec le chart Helm, utilisez deploymentMode: distributed, qui définit la variable. Déplacez les données vers un volume persistant (PVC) ReadWriteMany, puis définissez persistence.existingClaim sur celui-ci et persistence.accessMode à ReadWriteMany avant la mise à jour.',
     'Outside the cluster': 'Hors du cluster',
     'Inside this cluster': 'Dans ce cluster',
     'Where the workers run': 'Où s’exécutent les workers',
     'Mutual TLS': 'TLS mutuel',
     'Server TLS': 'TLS serveur',
     'This coordinator uses its own certificates, peer.cert_file and peer.key_file, so it has no built-in CA for invites. Add the worker with your own certificates and no invite, as server TLS describes, and mutual TLS when the coordinator sets peer.client_ca_file. Or move every Dagu process to built-in TLS together.':
-      'Ce coordinateur utilise ses propres certificats, peer.cert_file et peer.key_file, et n’a donc pas de CA intégrée pour les invitations. Ajoutez le worker avec vos propres certificats et sans invitation, comme le décrit TLS serveur, et TLS mutuel quand le coordinateur définit peer.client_ca_file. Ou passez tous les processus Dagu ensemble au TLS intégré.',
+      'Ce coordinateur utilise ses propres certificats, peer.cert_file et peer.key_file, et n’a donc pas d’AC intégrée pour les invitations. Ajoutez le worker avec vos propres certificats et sans invitation, comme le décrit TLS serveur, et TLS mutuel quand le coordinateur définit peer.client_ca_file. Ou passez tous les processus Dagu ensemble au TLS intégré.',
     'Move to built-in TLS': 'Passer au TLS intégré',
     "Enter the address of the coordinator Service that workers reach: its load balancer, or for NodePort, a node's address and the assigned node port. The Service's own name works only inside the cluster.":
       'Saisissez l’adresse du Service du coordinateur que les workers atteignent : son équilibreur de charge, ou pour NodePort, l’adresse d’un nœud et le port de nœud attribué. Le nom du Service ne fonctionne qu’à l’intérieur du cluster.',
@@ -725,11 +725,11 @@ export const addWorkerMessages = defineMessages({
     'The workers list could not be read, so the dialog cannot tell whether the worker joined.':
       'La liste des workers n’a pas pu être lue, donc la boîte de dialogue ne peut pas dire si le worker a rejoint.',
     'Label {position} sets a key an earlier label sets; keys compare without case.':
-      'Le label {position} définit une clé qu’un label précédent définit déjà ; les clés se comparent sans tenir compte de la casse.',
+      'L’étiquette {position} définit une clé qu’une étiquette précédente définit déjà ; les clés se comparent sans tenir compte de la casse.',
     'Label {position} is empty. Write one key or key=value.':
-      'Le label {position} est vide. Écrivez une clé ou une paire key=value.',
+      'L’étiquette {position} est vide. Écrivez une clé ou une paire key=value.',
     'Label {position} holds an invite. The invite goes only into the commands.':
-      'Le label {position} contient une invitation. L’invitation va seulement dans les commandes.',
+      'L’étiquette {position} contient une invitation. L’invitation va seulement dans les commandes.',
     '{host} is a multicast or broadcast address. Enter the address of one machine.':
       '{host} est une adresse multicast ou de diffusion. Saisissez l’adresse d’une seule machine.',
     'The flag {name} sets coordinator.host. Give it 0.0.0.0 where Dagu starts:':
@@ -743,9 +743,9 @@ export const addWorkerMessages = defineMessages({
     'Address and port': 'Adresse et port',
     'Look for the worker again': 'Chercher à nouveau le worker',
     'Label {position} sets {key}, which a worker sets from its own host.':
-      'Le label {position} définit {key}, que le worker définit d’après son propre hôte.',
+      'L’étiquette {position} définit {key}, que le worker définit d’après son propre hôte.',
     'Label {position} breaks the worker label rule: a key takes letters, digits, -, _, and ., at most 63, and a value also /, at most 255, each starting with a letter or digit.':
-      'Le label {position} enfreint la règle des labels du worker : une clé prend des lettres, des chiffres, -, _ et ., 63 au plus, et une valeur aussi /, 255 au plus, chacune commençant par une lettre ou un chiffre.',
+      'L’étiquette {position} enfreint la règle des étiquettes du worker : une clé prend des lettres, des chiffres, -, _ et ., 63 au plus, et une valeur aussi /, 255 au plus, chacune commençant par une lettre ou un chiffre.',
     'Save this as a file and apply it with kubectl apply -f to the cluster that runs the workers.':
       'Enregistrez ceci dans un fichier et appliquez-le avec kubectl apply -f au cluster qui exécute les workers.',
     'This server is a development build ({version}), so no published image matches it. Run a released Dagu to add a worker with Docker or Kubernetes, or use the Linux tab.':
@@ -757,7 +757,7 @@ export const addWorkerMessages = defineMessages({
       'Le coordinateur ne peut pas créer d’invitations.',
     'Copy the command': 'Copier la commande',
     'How the worker runs': 'Comment le worker s’exécute',
-    'Labels (optional)': 'Labels (facultatif)',
+    'Labels (optional)': 'Étiquettes (facultatif)',
     Invite: 'Invitation',
     'Single use: one worker that keeps its data directory. Expires after 24 hours unless used.':
       'Usage unique : un worker qui garde son répertoire de données. Expire après 24 heures si elle n’est pas utilisée.',
@@ -800,7 +800,7 @@ export const addWorkerMessages = defineMessages({
     "This server's peer.token is not the coordinator's. Set the same peer.token on both, then restart them.":
       'Le peer.token de ce serveur n’est pas celui du coordinateur. Définissez le même peer.token sur les deux, puis redémarrez-les.',
     "This server has no peer token for the coordinator. Set peer.token on this server to the coordinator's, then restart it.":
-      'Ce serveur n’a pas de jeton pair pour le coordinateur. Donnez à peer.token sur ce serveur la valeur de celui du coordinateur, puis redémarrez-le.',
+      'Ce serveur n’a pas de jeton de pair pour le coordinateur. Donnez à peer.token sur ce serveur la valeur de celui du coordinateur, puis redémarrez-le.',
     'No coordinator is running or reachable. Start one, such as with dagu start-all, then check again.':
       'Aucun coordinateur ne fonctionne ou n’est joignable. Démarrez-en un, par exemple avec dagu start-all, puis vérifiez à nouveau.',
     '{host} looks like a container ID. Enter the address of the machine that runs the container.':
@@ -823,9 +823,9 @@ export const addWorkerMessages = defineMessages({
     'The variable {name} sets coordinator.host. Set it to 0.0.0.0 where Dagu starts:':
       'La variable {name} définit coordinator.host. Donnez-lui la valeur 0.0.0.0 là où Dagu démarre :',
     'Invites need the built-in CA, but this coordinator could not create or read it. Its start warning names the cause.':
-      'Les invitations nécessitent la CA intégrée, mais ce coordinateur n’a pas pu la créer ni la lire. Son avertissement au démarrage en donne la cause.',
+      'Les invitations nécessitent l’AC intégrée, mais ce coordinateur n’a pas pu la créer ni la lire. Son avertissement au démarrage en donne la cause.',
     'Invites need the built-in CA, which this coordinator does not have.':
-      'Les invitations nécessitent la CA intégrée, que ce coordinateur n’a pas.',
+      'Les invitations nécessitent l’AC intégrée, que ce coordinateur n’a pas.',
     'Publish port {port} for the container, as with -p {port}:{port}. Dagu cannot see which ports a container publishes.':
       'Publiez le port {port} du conteneur, par exemple avec -p {port}:{port}. Dagu ne voit pas quels ports un conteneur publie.',
     "Workers outside the cluster need the coordinator Service to be of type LoadBalancer or NodePort, as the chart's coordinator.service.type sets.":

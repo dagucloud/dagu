@@ -714,9 +714,9 @@ export const workerAdminMessages = defineMessages({
   },
   fr: {
     'Only admins can manage workers and invites.':
-      'Seuls les admins peuvent gérer les workers et les invitations.',
+      'Seuls les administrateurs peuvent gérer les workers et les invitations.',
     'Sign in with an admin account, or ask an admin.':
-      'Connectez-vous avec un compte admin, ou demandez à un admin.',
+      'Connectez-vous avec un compte administrateur, ou demandez à un administrateur.',
     'To use invites, remove peer.cert_file and peer.key_file from the coordinator config, then restart it.':
       'Pour utiliser les invitations, retirez peer.cert_file et peer.key_file de la configuration du coordinateur, puis redémarrez-le.',
     'No coordinator is running or reachable.':
@@ -799,13 +799,13 @@ export const workerAdminMessages = defineMessages({
     'Check the coordinator log for the state that conflicts, then try again once it is resolved.':
       'Consultez le journal du coordinateur pour l’état en conflit, puis réessayez une fois qu’il est résolu.',
     'The credentials this server uses for the selected node lack admin access there.':
-      'Les identifiants que ce serveur utilise pour le nœud sélectionné n’y ont pas les droits d’admin.',
+      'Les identifiants que ce serveur utilise pour le nœud sélectionné n’y ont pas les droits d’administrateur.',
     'Give those credentials the admin role on the selected node.':
-      'Donnez à ces identifiants le rôle admin sur le nœud sélectionné.',
-    'Remove {worker}': 'Supprimer {worker}',
+      'Donnez à ces identifiants le rôle administrateur sur le nœud sélectionné.',
+    'Remove {worker}': 'Retirer {worker}',
     'Removing (1 run left)': 'Retrait en cours (1 exécution restante)',
     'Removing ({count} runs left)':
-      'Retrait en cours ({count} exécutions restantes)',
+      'Retrait en cours (exécutions restantes\u00a0: {count})',
     'Stop runs now': 'Arrêter les exécutions maintenant',
     'Stop runs now on {worker}':
       'Arrêter les exécutions maintenant sur {worker}',
