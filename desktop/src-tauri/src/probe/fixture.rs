@@ -153,7 +153,7 @@ impl Service {
             .and_then(|listener| listener.local_addr())
             .map_err(|err| format!("Cannot find a free port: {err}"))?
             .port();
-        let child = Command::new(&self.dagu)
+        let child = dagu_command(&self.dagu)
             .args(["start-all", "--lifeline=stdin"])
             .arg(format!("--host={}", Ipv4Addr::LOCALHOST))
             .arg(format!("--port={port}"))
@@ -197,9 +197,19 @@ impl Service {
     }
 }
 
+/// Returns a command of dagu without the inherited variables that Dagu
+/// reads, as the app starts its service, so that it reads the fixture only.
+fn dagu_command(dagu: &Path) -> Command {
+    let mut command = Command::new(dagu);
+    for (name, _) in std::env::vars_os().filter(|(name, _)| service::is_dagu_variable(name)) {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Runs `dagu desktop report` for the profile at home.
 fn report(dagu: &Path, home: &Path) -> Result<Report, String> {
-    let output = Command::new(dagu)
+    let output = dagu_command(dagu)
         .args(["desktop", "report", "--dagu-home"])
         .arg(home)
         .stdin(Stdio::null())
