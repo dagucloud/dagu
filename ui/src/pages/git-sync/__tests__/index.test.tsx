@@ -198,6 +198,9 @@ describe('GitSyncPage', () => {
       screen.getByRole('dialog', { name: 'Git sync settings' })
     ).toBeVisible();
     expect(screen.getByLabelText('Repository')).toHaveValue('');
+    expect(
+      screen.getByRole('switch', { name: 'Sync with a Git repository' })
+    ).toBeChecked();
   });
 
   it('tells other users that an admin sets up the git sync', () => {

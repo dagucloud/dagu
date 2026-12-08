@@ -63,9 +63,19 @@ type Problems = Partial<
   Record<'repository' | 'branch' | 'token' | 'sshKey' | 'interval', string>
 >;
 
+// The field of each problem, in the order of the form.
+const PROBLEM_FIELDS: Record<keyof Problems, string> = {
+  repository: 'sync-repository',
+  branch: 'sync-branch',
+  token: 'sync-token',
+  sshKey: 'sync-ssh-key',
+  interval: 'sync-interval',
+};
+
 function formOf(config: SyncConfig): Form {
   return {
-    enabled: config.enabled,
+    // Settings without a repository are set up for the first time.
+    enabled: config.enabled || !config.repository,
     repository: config.repository ?? '',
     branch: config.branch || 'main',
     path: config.path ?? '',
@@ -256,7 +266,13 @@ function SettingsForm({
     event.preventDefault();
     if (saving) return;
     setSubmitted(true);
-    if (Object.keys(problems).length > 0) return;
+    const first = (Object.keys(PROBLEM_FIELDS) as (keyof Problems)[]).find(
+      (key) => problems[key]
+    );
+    if (first) {
+      document.getElementById(PROBLEM_FIELDS[first])?.focus();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -601,14 +617,13 @@ function SecretField({
   const noteId = `${id}-note`;
   let hint: string | null = null;
   if (secret.remove) {
-    hint = ts('Removed when you save.');
+    hint = ts('Removed when you save, unless you enter a new one.');
   } else if (stored) {
     hint = ts('Set. Leave it empty to keep it, or enter a new one.');
   }
   const input = {
     id,
     value: secret.value,
-    disabled: secret.remove,
     autoComplete: 'off',
     spellCheck: false,
     'aria-invalid': problem ? true : undefined,

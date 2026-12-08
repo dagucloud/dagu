@@ -92,6 +92,7 @@ describe('SyncSettingsDialog', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText('Enter a token to sync.')).toBeVisible();
+    expect(screen.getByLabelText('Token')).toHaveFocus();
     expect(client.PUT).not.toHaveBeenCalled();
 
     await user.click(

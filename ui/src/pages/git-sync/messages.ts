@@ -39,7 +39,8 @@ export const gitSyncMessages = defineMessages({
     'Node inventory file': 'Node inventory file',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.',
-    'Removed when you save.': 'Removed when you save.',
+    'Removed when you save, unless you enter a new one.':
+      'Removed when you save, unless you enter a new one.',
     'Set. Leave it empty to keep it, or enter a new one.':
       'Set. Leave it empty to keep it, or enter a new one.',
     'Keep it': 'Keep it',
@@ -87,7 +88,8 @@ export const gitSyncMessages = defineMessages({
     'Node inventory file': '节点清单文件',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       '相对于仓库根目录的节点清单 JSON 文件路径，每次拉取都会应用它。留空则不改动清单。',
-    'Removed when you save.': '保存时删除。',
+    'Removed when you save, unless you enter a new one.':
+      '保存时删除，除非输入新的值。',
     'Set. Leave it empty to keep it, or enter a new one.':
       '已设置。留空则保留，或输入新的值。',
     'Keep it': '保留',
@@ -136,7 +138,8 @@ export const gitSyncMessages = defineMessages({
     'Node inventory file': 'ノードインベントリファイル',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'リポジトリのルートからの、ノードインベントリの JSON ファイルのパスです。プルのたびに適用されます。空欄ならインベントリは変更しません。',
-    'Removed when you save.': '保存すると削除されます。',
+    'Removed when you save, unless you enter a new one.':
+      '新しい値を入力しない限り、保存すると削除されます。',
     'Set. Leave it empty to keep it, or enter a new one.':
       '設定済みです。空欄のままなら保持し、新しい値を入力すると置き換えます。',
     'Keep it': '保持する',
@@ -189,7 +192,8 @@ export const gitSyncMessages = defineMessages({
     'Node inventory file': 'Datei der Knoteninventare',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Pfad ab dem Stamm des Repositorys zu einer JSON-Datei mit Knoteninventaren, die jeder Pull anwendet. Leer lässt die Inventare unverändert.',
-    'Removed when you save.': 'Wird beim Speichern entfernt.',
+    'Removed when you save, unless you enter a new one.':
+      'Wird beim Speichern entfernt, außer Sie geben einen neuen Wert ein.',
     'Set. Leave it empty to keep it, or enter a new one.':
       'Gesetzt. Leer lassen, um es zu behalten, oder einen neuen Wert eingeben.',
     'Keep it': 'Behalten',
@@ -242,7 +246,8 @@ export const gitSyncMessages = defineMessages({
     'Node inventory file': 'Fichier d’inventaire des nœuds',
     'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
       'Chemin, depuis la racine du dépôt, d’un fichier JSON d’inventaires de nœuds que chaque récupération applique. Vide, les inventaires restent inchangés.',
-    'Removed when you save.': 'Supprimé à l’enregistrement.',
+    'Removed when you save, unless you enter a new one.':
+      'Supprimé à l’enregistrement, sauf si vous saisissez une nouvelle valeur.',
     'Set. Leave it empty to keep it, or enter a new one.':
       'Défini. Laissez vide pour le garder, ou saisissez une nouvelle valeur.',
     'Keep it': 'Le garder',
