@@ -58,16 +58,19 @@ func start(t *testing.T, enabled bool) *instance {
 	server := harness.NewRunner(t).StartWithEnv(env, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
 	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port)}
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
 		select {
 		case <-server.Done():
 			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
 		default:
 		}
-		code, _ := in.do(t, http.MethodGet, "/api/v1/health", "", "")
-		return code == http.StatusOK
-	}, harness.WaitTimeout(t), 100*time.Millisecond)
-	return in
+		if code, _ := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK {
+			return in
+		}
+		require.True(t, time.Now().Before(deadline), "the server did not become healthy")
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
@@ -222,10 +225,15 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Contains(t, body, `"triggerType":"a2a"`)
 	require.Contains(t, body, `"retryDisabled":true`)
 
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
 		got, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
-		return got.Status.State == "TASK_STATE_COMPLETED"
-	}, harness.WaitTimeout(t), 200*time.Millisecond)
+		if got.Status.State == "TASK_STATE_COMPLETED" {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
+		time.Sleep(200 * time.Millisecond)
+	}
 	done, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
 	require.Len(t, done.Artifacts, 1)
 	require.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -172,7 +175,7 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := launchParamsError(adm.Params); err != nil {
 		return invalidParams(err)
 	}
-	profileName, err := a.runProfileForDAG(ctx, entry.DAG, dagWorkspaceName(dag), nil)
+	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), dagWorkspaceName(dag), nil)
 	if err != nil {
 		return err
 	}
@@ -193,13 +196,23 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	return invalidParams(err)
 }
 
-// invalidParams marks a request error that the client can fix.
+// invalidParams marks a request error that the client can fix. The reason can
+// hold output of the DAG's parameter evaluators, so the client gets none of
+// it; the card's input schema says what is accepted.
 func invalidParams(err error) error {
 	var apiErr *Error
 	if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest {
-		return fmt.Errorf("%w: %s", a2ainbound.ErrInvalidParams, apiErr.Message)
+		logger.Warn(context.Background(), "A2A message refused", tag.Error(err))
+		return fmt.Errorf("%w: the parameters do not match the input schema of the agent", a2ainbound.ErrInvalidParams)
 	}
 	return err
+}
+
+// definitionName is the settings name of a DAG reference of a publishing
+// file: the reference without a leading ./ and without a YAML extension.
+func definitionName(ref string) string {
+	name := strings.TrimPrefix(path.Clean(ref), "./")
+	return strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
 }
 
 // replay answers a message whose run exists: the same params are the same

@@ -115,3 +115,17 @@ func TestWithoutDeferredLeavesOnlyComparableParams(t *testing.T) {
 	assert.Equal(t, params, withoutDeferred(params, nil))
 	assert.Equal(t, []string{"PROMPT=hi", "RUN=${context.run.id}", "DAY=2026-12-08"}, params, "the input is not modified")
 }
+
+func TestDefinitionNameDropsPathAndExtension(t *testing.T) {
+	for ref, want := range map[string]string{
+		"hello": "hello", "./hello.yaml": "hello", "hello.yml": "hello", "sub/hello.yaml": "sub/hello", "./sub/../hello": "hello",
+	} {
+		assert.Equal(t, want, definitionName(ref), ref)
+	}
+}
+
+func TestInvalidParamsHidesTheReason(t *testing.T) {
+	got := invalidParams(&Error{HTTPStatus: http.StatusBadRequest, Message: "command failed: cat /srv/private/missing"})
+	assert.ErrorIs(t, got, a2ainbound.ErrInvalidParams)
+	assert.NotContains(t, got.Error(), "/srv/private")
+}
