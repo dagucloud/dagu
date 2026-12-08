@@ -55,7 +55,7 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 		return nil, err
 	}
 
-	entries, err := store.loadIndexInPlace(ctx, files, inPlace, scannedAt)
+	entries, err := store.loadIndexInPlace(ctx, files, inPlace, recorded, scannedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -181,17 +181,18 @@ func (store *Store) withoutOthersInPlace(ctx context.Context, files []Discovered
 }
 
 // loadIndexInPlace is loadIndex of files, found in the store's DAG
-// directory, and of inPlace, the files that run in place as its project's.
-// A file that runs in place whose file name or DAG name a file of the
-// directory has ends its record and is left out, as that file wins.
+// directory, and of inPlace, those of recorded that exist. recorded holds
+// the paths of the files that run in place as the store's project's. A
+// record ends, and its file is left out, when a file of the directory has
+// the recorded file's name or its DAG's name, as that file wins.
 func (store *Store) loadIndexInPlace(
-	ctx context.Context, files, inPlace []DiscoveredFile, scannedAt time.Time,
+	ctx context.Context, files, inPlace []DiscoveredFile, recorded []string, scannedAt time.Time,
 ) ([]*indexv1.DAGIndexEntry, error) {
 	entries, err := store.loadIndex(ctx, slices.Concat(files, inPlace), scannedAt)
-	if err != nil || len(inPlace) == 0 {
+	if err != nil || len(recorded) == 0 {
 		return entries, err
 	}
-	ended := shadowedInPlace(entries, inPlace, fileutil.IsCaseInsensitiveFS(store.baseDir))
+	ended := shadowedInPlace(entries, inPlace, recorded, fileutil.IsCaseInsensitiveFS(store.baseDir))
 	if len(ended) == 0 {
 		return entries, nil
 	}
@@ -205,24 +206,30 @@ func (store *Store) loadIndexInPlace(
 	kept := slices.DeleteFunc(slices.Clone(inPlace), func(file DiscoveredFile) bool {
 		return slices.Contains(ended, file.ResolvedPath)
 	})
+	if len(kept) == len(inPlace) {
+		return entries, nil
+	}
 	return store.loadIndex(ctx, slices.Concat(files, kept), scannedAt)
 }
 
 // shadowedInPlace returns the paths of the files of inPlace whose entry
 // among entries has the file name or DAG name of an entry of a file that
-// does not run in place. File names differ only in case when foldCase is
-// set, as the file system then ignores case.
-func shadowedInPlace(entries []*indexv1.DAGIndexEntry, inPlace []DiscoveredFile, foldCase bool) []string {
+// does not run in place, and those of recorded, absent from inPlace, that
+// have such a file name, as a file moved into the directory has. File
+// names differ only in case when foldCase is set, as the file system then
+// ignores case.
+func shadowedInPlace(entries []*indexv1.DAGIndexEntry, inPlace []DiscoveredFile, recorded []string, foldCase bool) []string {
 	paths := make(map[string]string, len(inPlace))
 	for _, file := range inPlace {
 		paths[file.RelPath] = file.ResolvedPath
 	}
-	stem := func(entry *indexv1.DAGIndexEntry) string {
+	fold := func(stem string) string {
 		if foldCase {
-			return strings.ToLower(entryStem(entry))
+			return strings.ToLower(stem)
 		}
-		return entryStem(entry)
+		return stem
 	}
+	stem := func(entry *indexv1.DAGIndexEntry) string { return fold(entryStem(entry)) }
 	name := func(entry *indexv1.DAGIndexEntry) string { return cmp.Or(entry.Name, entryStem(entry)) }
 	stems, names := make(map[string]struct{}), make(map[string]struct{})
 	for _, entry := range entries {
@@ -240,6 +247,15 @@ func shadowedInPlace(entries []*indexv1.DAGIndexEntry, inPlace []DiscoveredFile,
 		_, sameStem := stems[stem(entry)]
 		_, sameName := names[name(entry)]
 		if sameStem || sameName {
+			ended = append(ended, path)
+		}
+	}
+	for _, path := range recorded {
+		if slices.ContainsFunc(inPlace, func(file DiscoveredFile) bool { return file.ResolvedPath == path }) {
+			continue
+		}
+		base := filepath.Base(path)
+		if _, ok := stems[fold(strings.TrimSuffix(base, filepath.Ext(base)))]; ok {
 			ended = append(ended, path)
 		}
 	}

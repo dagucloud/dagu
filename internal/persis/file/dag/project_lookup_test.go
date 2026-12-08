@@ -311,7 +311,7 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 // them, neither lists them nor reports them. A file found anywhere in the
 // project's DAG directory with the file name or DAG name of a file that
 // runs in place ends that file's record, and the project lists its own
-// file alone.
+// file alone. So does a file moved there from the recorded path.
 func TestProjectCatalogInPlaceFiles(t *testing.T) {
 	t.Parallel()
 
@@ -351,6 +351,13 @@ func TestProjectCatalogInPlaceFiles(t *testing.T) {
 		"invoices": sameAs(t, invoices), "reports": sameAs(t, ownReports), "audit": sameAs(t, checks),
 	}, listed(weather))
 	assert.Equal(t, []string{sameAs(t, invoices)}, l.inPlace.files["weather"])
+
+	moved := filepath.Join(l.dir("weather"), "nested", "invoices.yaml")
+	require.NoError(t, os.Rename(invoices, moved))
+	assert.Equal(t, map[string]string{
+		"invoices": sameAs(t, moved), "reports": sameAs(t, ownReports), "audit": sameAs(t, checks),
+	}, listed(weather))
+	assert.Empty(t, l.inPlace.files["weather"])
 }
 
 // A default-project file that migration recorded for an unsettled

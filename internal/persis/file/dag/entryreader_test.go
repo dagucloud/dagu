@@ -2093,13 +2093,14 @@ func (w *removeHoldingWatcher) Close() error {
 }
 
 // A reader of a project's files that run in place reads them while the
-// project's DAG directory does not exist, and follows a change to one of
-// them, its removal, and its return to its recorded path, as it follows
-// the files of the directory.
+// project's DAG directory does not exist, and follows the fix of one that
+// failed to load, a change to it, its removal, and its return to its
+// recorded path, as it follows the files of the directory.
 func TestEntryReaderFilesInPlace(t *testing.T) {
 	t.Parallel()
 	l := newProjectLayout(t)
-	invoices := writeDAG(t, filepath.Join(l.dags, "invoices.yaml"))
+	invoices := filepath.Join(l.dags, "invoices.yaml")
+	require.NoError(t, os.WriteFile(invoices, []byte("steps: [\n"), 0o600))
 	writeDAG(t, filepath.Join(l.dags, "cleanup.yaml"))
 	l.inPlace.files["weather"] = []string{sameAs(t, invoices)}
 	require.NoError(t, os.RemoveAll(l.dir("weather")))
@@ -2109,11 +2110,14 @@ func TestEntryReaderFilesInPlace(t *testing.T) {
 	er := NewFileEntryReader(l.dir("weather"), repo, false, "", "", IncludeFilesInPlace(), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
 	t.Cleanup(er.Stop)
+	require.Empty(t, er.Entries())
+	go er.Start(t.Context())
+
+	writeDAG(t, invoices)
+	expectEvent(t, er.Events(), persis.DAGChangeAdded, "invoices")
 	entries := er.Entries()
 	require.Len(t, entries, 1)
 	assert.Equal(t, "invoices", entries[0].DefinitionID)
-	go er.Start(t.Context())
-
 	require.NoError(t, os.WriteFile(invoices, []byte("schedule: \"0 1 * * *\"\n"+projectDAG), 0o600))
 	expectEvent(t, er.Events(), persis.DAGChangeUpdated, "invoices")
 	require.NoError(t, os.Remove(invoices))

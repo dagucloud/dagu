@@ -972,14 +972,19 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 		if er.isBaseConfigEvent(fsnotify.Event{Name: listedDAG.Location}) {
 			continue
 		}
+		relPath, err := filepath.Rel(er.targetDir, listedDAG.Location)
+		outside := err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator))
+		if outside && er.inPlace {
+			// The repository lists no file outside the DAG directory but
+			// one that runs in place. Its directory is watched also while
+			// it fails to load, so a fix to it is seen.
+			inPlaceDirs[filepath.Dir(listedDAG.Location)] = struct{}{}
+		}
 		if len(listedDAG.BuildErrors) > 0 {
 			issues = append(issues,
 				fmt.Sprintf("reading %s failed: %s", listedDAG.FileName(), errors.Join(listedDAG.BuildErrors...)))
 			continue
 		}
-
-		relPath, err := filepath.Rel(er.targetDir, listedDAG.Location)
-		outside := err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator))
 		if outside && !er.inPlace {
 			issues = append(issues,
 				fmt.Sprintf("DAG path is outside the discovery directory: %s", listedDAG.Location))
@@ -991,10 +996,8 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 			locator = "./" + locator
 		}
 		if outside {
-			// The repository lists no file outside the DAG directory but
-			// one that runs in place, which is read by its path.
+			// A file that runs in place is read by its path.
 			key, locator = filepath.ToSlash(listedDAG.Location), listedDAG.Location
-			inPlaceDirs[filepath.Dir(listedDAG.Location)] = struct{}{}
 		}
 		// The stamp is always taken before loading: a write that lands in
 		// between must still look like a change to the next refresh.
