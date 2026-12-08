@@ -155,8 +155,8 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 // a file reached through a link out of the DAG directory, which discovery
 // no longer follows; a later document whose label differs from its file's
 // first document; a workspace's file that a file in its project's
-// directory replaces; and a workspace's file that names a skill its
-// project lacks.
+// directory replaces; and a workspace's file that names a skill of the DAG
+// directory that its project lacks.
 func TestPreviewListsChangedFiles(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
@@ -168,7 +168,8 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
 	in.writeFile(t, "dags/ask.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: ask\n"+
 		"    action: chat.completion\n    with:\n      provider: local\n      model: m\n"+
-		"      base_url: http://localhost:1\n      prompt: hi\n      skills: [tone]\n")
+		"      base_url: http://localhost:1\n      prompt: hi\n      skills: [tone, gone]\n")
+	in.writeFile(t, "dags/skills/tone/SKILL.md", "---\nname: tone\ndescription: Voice\n---\nBe kind.\n")
 	var linked string
 	if runtime.GOOS != "windows" {
 		in.cfg.DAGDiscovery.Symlinks = true
