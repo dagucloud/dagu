@@ -117,6 +117,8 @@
 
   const find = (selector) => document.querySelector(selector);
   const textOf = (selector) => find(selector)?.textContent ?? '';
+  // The text that the page editor shows, with no-break spaces for spaces.
+  const editorText = () => textOf('.monaco-editor .view-lines');
   const withText = (selector, text) =>
     [...document.querySelectorAll(selector)].find((element) => element.textContent.trim() === text);
   const enabled = (element) => (element && !element.disabled ? element : null);
@@ -317,8 +319,7 @@
   // bridge's fetch, and the attachment saves back through save_file.
   async function attachments() {
     const editor = await until('the page editor', () => find('.monaco-editor'));
-    const shown = () => textOf('.monaco-editor .view-lines');
-    await until('the page content', () => shown().includes('Probe'));
+    await until('the page content', () => editorText().includes('Probe'));
     const dropped = new File(['dropped into the window probe\n'], 'probe-drop.txt', { type: TEXT });
     const pasted = new File(['pasted into the window probe\n'], 'probe-paste.txt', { type: TEXT });
     offer(editor, 'drop', 'dataTransfer', dropped);
@@ -328,9 +329,9 @@
     input.focus();
     offer(input, 'paste', 'clipboardData', pasted);
     await attached(pasted);
-    const linked = (file) => shown().includes(`(attachment:${file.name})`);
+    const linked = (file) => editorText().includes(`(attachment:${file.name})`);
     await until('the links of both files', () => linked(dropped) && linked(pasted)).catch((error) => {
-      throw new Error(`${error.message}; the editor shows ${JSON.stringify(shown())}`);
+      throw new Error(`${error.message}; the editor shows ${JSON.stringify(editorText())}`);
     });
     const preview = await until('the preview button', () => withText('button[aria-pressed]', 'Preview'));
     preview.click();
@@ -382,17 +383,23 @@
     const editMode = await until('the edit button', () => withText('button[aria-pressed]', 'Edit'));
     editMode.click();
     const input = await until('the editor', () => find('.monaco-editor textarea'));
+    await until('the page content', () => editorText().includes('Probe'));
     await until('the event stream to open', () => streamed('DesktopEventSource', 'open').length > 0);
+    // The editor reports changes to the page only once React has run the
+    // effects after it mounts; a person types later than that.
+    await sleep(500);
     const edit = '#probeunsaved';
     input.focus();
     document.execCommand('insertText', false, edit);
-    await until('the edit to show', () => textOf('.monaco-editor .view-lines').includes(edit));
+    await until('the edit to show', () => editorText().includes(edit)).catch((error) => {
+      throw new Error(`${error.message}; the editor shows ${JSON.stringify(editorText())}`);
+    });
     await call({ kind: 'keep', data: { editRestarted: true } });
     await call({ kind: 'restart' });
     const notice = await until('the restart notice', () => withText('[role="alert"] span', 'Dagu restarted. Reload to continue.'), 60_000);
     // A reload would have ended this page by now.
     await sleep(3_000);
-    if (!textOf('.monaco-editor .view-lines').includes(edit)) {
+    if (!editorText().includes(edit)) {
       throw new Error('the page lost its edit');
     }
     return { detail: `the page kept its edit and says "${notice.textContent.trim()}"` };
