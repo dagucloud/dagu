@@ -130,7 +130,11 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 	for _, p := range report.Projects {
 		_, _ = fmt.Fprintf(w, "  %s\n", p.Name)
 		writeWrapped(w, "    ", fmt.Sprintf("made from workspace %q, which stays its display name", p.DisplayName))
-		writeWrapped(w, "    ", fmt.Sprintf("%d DAG files run in place", len(p.Files)))
+		files := fmt.Sprintf("%d DAG files run in place", len(p.Files))
+		if len(p.Files) == 1 {
+			files = "1 DAG file runs in place"
+		}
+		writeWrapped(w, "    ", files)
 		base := "base config: none"
 		if len(p.BaseConfig) > 0 {
 			base = "base config: " + strings.Join(p.BaseConfig, ", then ")
