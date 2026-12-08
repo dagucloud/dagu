@@ -28606,6 +28606,9 @@ components:
             - later-document
             - shadowed-in-place
             - missing-skill
+            - cross-project-call
+            - variable-call-target
+            - library-base-config
             - shared-dag-name
             - shared-dag-file-name
             - shared-queue
