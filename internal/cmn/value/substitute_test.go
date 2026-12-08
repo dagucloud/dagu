@@ -326,7 +326,7 @@ func TestShellCommandFromContext(t *testing.T) {
 func TestPowerShellLiteralQuotes(t *testing.T) {
 	t.Parallel()
 
-	const placeholder = "DAGU_EXPANDED_VAR_1__"
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
 	tests := []struct {
 		name    string
 		value   string
