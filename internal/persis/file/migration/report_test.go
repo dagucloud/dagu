@@ -103,10 +103,35 @@ func TestPreviewMatchesFirstStart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
-	report, err := Preview(ctx, in.cfg, nil)
+	in.writeFile(t, "dags/nightly.yaml", "labels:\n  - workspace: billing\nqueue: batch\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/backup.yaml", "queue: batch\nsteps:\n  - run: echo\n")
+	in.cfg.Queues.Enabled = true
+	live := []string{"cleanup:run_1"}
+	report, err := Preview(ctx, in.cfg, live)
 	require.NoError(t, err)
 
-	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+	// The first start cancels the run the preview lists as live.
+	stops := 0
+	runs := StopRuns(func(context.Context) ([]string, error) {
+		if stops++; stops == 1 {
+			return live, nil
+		}
+		return nil, nil
+	})
+	require.NoError(t, New(in.cfg, &fakeServices{}, runs).Run(ctx))
+
+	// The report the first start recorded is the preview's, with the runs
+	// it cancelled in place of the runs that were live.
+	recorded, found, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEmpty(t, report.Attention)
+	require.Equal(t, attentionLiveRun, report.Attention[0].Kind)
+	require.NotEmpty(t, recorded.Attention)
+	assert.Equal(t, attentionCancelledRun, recorded.Attention[0].Kind)
+	assert.Equal(t, live, recorded.Attention[0].Items)
+	recorded.Attention[0] = report.Attention[0]
+	assert.Equal(t, report, recorded)
 
 	registry := projectregistry.New(in.cfg.Paths.DataDir)
 	registered, err := registry.List(ctx)

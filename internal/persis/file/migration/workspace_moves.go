@@ -24,18 +24,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-const (
-	attentionFileName = "attention.json"
-	// setApartDirName holds the state of each project beside the others in
-	// a path set apart, and beside a link's target.
-	setApartDirName = ".projects"
-)
-
-// attentionFile is what attention.json holds: the items that the plan of
-// the workspaces' moves could not settle, for the migration report.
-type attentionFile struct {
-	Items []attentionItem `json:"items"`
-}
+// setApartDirName holds the state of each project beside the others in a
+// path set apart, and beside a link's target.
+const setApartDirName = ".projects"
 
 // attentionItem is one item that needs attention.
 type attentionItem struct {
@@ -182,10 +173,6 @@ func planWorkspaceMoves(
 		moves = appendMoves(moves, found)
 	}
 
-	attention := attentionFile{Items: sharedNameItems(dags, names, from)}
-	if err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).writeJSON(attentionFileName, attention); err != nil {
-		return nil, err
-	}
 	return uniqueMoves(moves), nil
 }
 

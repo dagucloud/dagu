@@ -67,7 +67,8 @@ each workspace becomes, the DAG files that run in place, the paths of state that
 move, and each item that needs attention, with what to do about it.
 
 It changes nothing on disk and takes no lock, so it can run while v2 still
-serves the install, or against a copy of it. It exits 0 when items need
+serves the install, or against a copy of it. Once the install is migrated, it
+shows the report that the migration recorded. It exits 0 when items need
 attention, and non-zero only when it cannot read the install.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -130,9 +131,7 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if done {
-		_, err := fmt.Fprintf(out, "The state in %s is already migrated to projects. The first start has nothing left to do.\n",
-			cfg.Paths.DataDir)
-		return err
+		return writeMigrationDone(out, cfg)
 	}
 	_, live, err := previewRunStopper(cfg).running(ctx)
 	if err != nil {
@@ -143,7 +142,24 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("preview the migration to projects: %w", err)
 	}
 	w := bufio.NewWriter(out)
-	writeMigrationPreview(w, cfg, report)
+	writeMigrationReport(w, cfg, report, false)
+	return w.Flush()
+}
+
+// writeMigrationDone writes, for an install already migrated, the report
+// that its migration recorded, or that it has none.
+func writeMigrationDone(out io.Writer, cfg *config.Config) error {
+	report, found, err := migration.ReadReport(cfg)
+	if err != nil {
+		return err
+	}
+	if !found {
+		_, err := fmt.Fprintf(out, "The state in %s is already migrated to projects. The first start has nothing left to do.\n",
+			cfg.Paths.DataDir)
+		return err
+	}
+	w := bufio.NewWriter(out)
+	writeMigrationReport(w, cfg, report, true)
 	return w.Flush()
 }
 
@@ -164,10 +180,18 @@ type bareCollection struct {
 	persis.Collection
 }
 
-// writeMigrationPreview writes report for an admin about to upgrade: what the
-// first start does, then each item that needs attention and what to do.
-func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Report) {
-	_, _ = fmt.Fprintln(w, "Preview of the migration to projects. Nothing was changed.")
+// writeMigrationReport writes report for an admin: what the first start
+// does, or did once done, then each item that needs attention and what to
+// do.
+func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Report, done bool) {
+	moves := "State that moves into the default project"
+	if done {
+		_, _ = fmt.Fprintf(w, "The state in %s is already migrated to projects. Report of the migration:\n",
+			cfg.Paths.DataDir)
+		moves = "State that moved into the default project"
+	} else {
+		_, _ = fmt.Fprintln(w, "Preview of the migration to projects. Nothing was changed.")
+	}
 
 	_, _ = fmt.Fprintf(w, "\nProjects (%d)\n", len(report.Projects)+1)
 	_, _ = fmt.Fprintf(w, "  default\n")
@@ -208,7 +232,7 @@ func writeMigrationPreview(w io.Writer, cfg *config.Config, report *migration.Re
 		}
 	}
 
-	_, _ = fmt.Fprintf(w, "\nState that moves into the default project (%d)\n", len(report.Moves))
+	_, _ = fmt.Fprintf(w, "\n%s (%d)\n", moves, len(report.Moves))
 	if len(report.Moves) == 0 {
 		_, _ = fmt.Fprintln(w, "  none")
 	}

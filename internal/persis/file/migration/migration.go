@@ -153,6 +153,12 @@ type Migrator struct {
 	runsDirs []string
 	// dataDir holds the project registry.
 	dataDir string
+	// report builds the report of the migration from the install as it is;
+	// runs lists the runs that the migration cancelled.
+	report func(ctx context.Context, runs AttentionGroup) (*Report, error)
+	// cancelled names the runs whose stop the migration requested. Only the
+	// process that holds the lock sets it.
+	cancelled []string
 
 	mu       sync.Mutex
 	progress Progress
@@ -218,6 +224,9 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		hasV2Records: v2RecordsReader(cfg),
 		runsDirs:     v2RunsDirs(cfg),
 		dataDir:      cfg.Paths.DataDir,
+		report: func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+			return buildReport(ctx, cfg, runs)
+		},
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
@@ -331,6 +340,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.waitForRuns(ctx, ticks, held); err != nil {
 		return err
 	}
+	if err := m.recordReport(ctx, held); err != nil {
+		return err
+	}
 	for {
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
@@ -374,6 +386,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 				return err
 			}
 			logger.Info(ctx, "Migrated state to projects", slog.Int("moves", len(plan.Moves)))
+			m.logReport(ctx)
 			return nil
 		}
 		// A plan of an earlier version is finished; plan the next one. The
@@ -556,6 +569,13 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		live, err := m.runs.live(ctx)
 		if err != nil {
 			return fmt.Errorf("check the runs whose process is live: %w", err)
+		}
+		if m.runs.phase == phaseStoppingRuns {
+			for _, run := range live {
+				if !slices.Contains(m.cancelled, run) {
+					m.cancelled = append(m.cancelled, run)
+				}
+			}
 		}
 		if len(live) == 0 {
 			return ctx.Err()
