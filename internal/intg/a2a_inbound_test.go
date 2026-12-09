@@ -378,6 +378,15 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	assert.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
 	assert.Equal(t, "ctx-1", done.ContextID)
 
+	// A replay after the run ended, as a client retrying a lost answer sends,
+	// answers with the finished task and queues nothing.
+	replayed := taskFrom(t, send("m1", map[string]any{"PROMPT": "hi"}, map[string]any{"contextId": "ctx-1"}))
+	assert.Equal(t, first.ID, replayed.ID)
+	assert.Equal(t, "TASK_STATE_COMPLETED", replayed.Status.State)
+	items, err = env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Empty(t, items)
+
 	// The persisted attributes survive the run's own status writes.
 	status, err = env.server.DAGRunMgr.GetSavedStatus(env.server.Context, ref)
 	require.NoError(t, err)

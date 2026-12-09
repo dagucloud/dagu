@@ -122,5 +122,5 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
 - Pending: service-account key rotation (RFC 036) keeps task ownership.
