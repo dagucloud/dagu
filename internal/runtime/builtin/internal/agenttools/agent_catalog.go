@@ -9,47 +9,30 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// The tool bridge runs a tool DAG while the CLI agent of the step, an
-// untrusted process, can still change the work directory of its run. Until
-// D03 settles how a tool DAG may read the inputs that the agent sets, a tool
-// DAG of an agent.run step is refused when one of these inputs could steer
-// what a trusted child run opens or where it runs, or when its child run could
-// outlive the call.
+// The tool bridge runs a tool DAG as a trusted child run while the CLI agent
+// of the step, an untrusted process, keeps running. Until D03 (#4189) decides
+// how a tool DAG reads an input that the agent sets, a tool of agent.run takes
+// no input from the agent, and its child run must end within the call.
 
-// checkAgentToolDAG refuses a tool DAG of an agent.run step that reads an input
-// of params, which the agent sets, in an env value, a working directory, the
-// artifact directory or a stdin, stdout or stderr path; that has a human task,
-// or a step that runs another DAG or runs on nodes; or that would run on a
-// worker.
-func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, params []toolParam) error {
+// checkAgentToolDAG refuses a tool DAG of an agent.run step when visible, the
+// inputs that the entry does not fix, is not empty, when its child run would
+// go to a worker, or when a step of it is not a command step that runs on this
+// host.
+func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) error {
+	if len(visible) > 0 {
+		return fmt.Errorf("tool DAG %q: the entry does not fix the input %q, which the agent would set; a tool of agent.run takes no input from the agent until D03 (#4189) decides how a tool DAG reads one", dag.Name, visible[0].Name)
+	}
 	if err := checkAgentToolLocal(ctx, dag); err != nil {
 		return err
 	}
-	inputs := map[string]bool{runenv.EnvKeyDAGParamsJSON: true, runenv.EnvKeyDAGParamsJSONCompat: true}
-	for _, p := range params {
-		inputs[p.Name] = true
+	if dag.Container != nil || dag.SSH != nil {
+		return fmt.Errorf("tool DAG %q: it runs its steps in a container or over SSH, which a tool DAG of agent.run cannot do yet", dag.Name)
 	}
-	raw, err := rawDAG(ctx, dag)
-	if err != nil {
-		return err
-	}
-	fields := []struct{ field, text string }{{"working_dir", raw.WorkingDir}}
-	if raw.Artifacts != nil {
-		fields = append(fields, struct{ field, text string }{"artifacts.dir", raw.Artifacts.Dir})
-	}
-	for _, entry := range raw.Env {
-		fields = append(fields, struct{ field, text string }{"env", entry})
-	}
-	if err := refuseAgentInputs(dag, "", fields, inputs); err != nil {
-		return err
-	}
-
 	h := dag.HandlerOn
 	steps := []*ir.Step{h.Init, h.Success, h.Failure, h.Abort, h.Exit, h.Wait}
 	for i := range dag.Steps {
@@ -58,33 +41,26 @@ func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, params []toolParam) err
 	for len(steps) > 0 {
 		step := steps[0]
 		steps = steps[1:]
-		if step == nil {
-			continue
-		}
 		switch {
-		case step.HumanTask != nil:
-			return fmt.Errorf("tool DAG %q: step %q is a human task, whose child run can wait after the call ends; a tool DAG of agent.run cannot have one yet", dag.Name, step.Name)
-		case step.SubDAG != nil || step.Parallel != nil:
-			return fmt.Errorf("tool DAG %q: step %q runs another DAG, which a tool DAG of agent.run cannot do yet", dag.Name, step.Name)
-		case step.Nodes != nil || step.ExecutorConfig.Type == ir.ExecutorTypeNodes:
-			return fmt.Errorf("tool DAG %q: step %q runs on nodes, which a tool DAG of agent.run cannot do yet", dag.Name, step.Name)
-		}
-		fields := []struct{ field, text string }{
-			{"working_dir", step.Dir}, {"stdin", step.Stdin}, {"stdout", step.Stdout}, {"stderr", step.Stderr},
-		}
-		for _, entry := range step.Env {
-			fields = append(fields, struct{ field, text string }{"env", entry})
-		}
-		if err := refuseAgentInputs(dag, step.Name, fields, inputs); err != nil {
-			return err
-		}
-		if step.Foreach != nil {
+		case step == nil:
+		case step.Foreach != nil:
+			// The items of a foreach run its body as steps of the same run.
 			for i := range step.Foreach.Steps {
 				steps = append(steps, &step.Foreach.Steps[i])
 			}
+		case !localCommandStep(step):
+			return fmt.Errorf("tool DAG %q: step %q is not a command step that runs on this host; a tool DAG of agent.run runs only such steps, which end within the call and start no other run", dag.Name, step.Name)
 		}
 	}
 	return nil
+}
+
+// localCommandStep reports whether step runs a command as a process of this
+// host, which a stop of the child run ends.
+func localCommandStep(step *ir.Step) bool {
+	return (step.ExecutorConfig.IsCommand() || step.ExecutorConfig.Type == "shell") &&
+		step.Container == nil && step.Nodes == nil && step.SubDAG == nil && step.Parallel == nil &&
+		step.HumanTask == nil && step.Router == nil
 }
 
 // checkAgentToolLocal refuses a tool DAG whose child run would go to a worker:
@@ -97,26 +73,6 @@ func checkAgentToolLocal(ctx context.Context, dag *ir.DAG) error {
 	packaged := strings.TrimSpace(dag.SourceFile) == "" && executor.HasDAGFileDependencies(dag)
 	if len(dag.WorkerSelector) > 0 || distributed || packaged {
 		return fmt.Errorf("tool DAG %q: its child run would go to a worker, which a tool DAG of agent.run cannot do yet; set worker_selector: local", dag.Name)
-	}
-	return nil
-}
-
-// refuseAgentInputs returns an error for the first field whose text reads an
-// input that the agent sets, in any form that Dagu or a shell expands.
-func refuseAgentInputs(dag *ir.DAG, step string, fields []struct{ field, text string }, inputs map[string]bool) error {
-	for _, f := range fields {
-		ref, _, found := modelRef(f.text, inputs, true)
-		if !found {
-			continue
-		}
-		if strings.HasPrefix(ref, "${") && strings.Contains(f.text, ref+"}") {
-			ref += "}"
-		}
-		where := "the field " + f.field
-		if step != "" {
-			where = fmt.Sprintf("the field %s of step %q", f.field, step)
-		}
-		return fmt.Errorf("tool DAG %q: %s refers to %s, an input that the agent sets; a tool DAG of agent.run reads such an input only in a command", dag.Name, where, ref)
 	}
 	return nil
 }

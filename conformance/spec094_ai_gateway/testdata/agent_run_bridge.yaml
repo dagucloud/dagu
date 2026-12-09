@@ -24,7 +24,7 @@ steps:
 ---
 name: lookup
 description: Look up a ticket
-params: [TICKET, QUESTION]
+params: [TICKET]
 steps:
   - run: echo "ticket $TICKET"
     output: ANSWER

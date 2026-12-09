@@ -29,8 +29,8 @@ import (
 // of the skills below that directory in mounted.txt, and copies the SKILL.md
 // of each skill to mounted-<name>.md. When its MCP config has the server
 // dagu of the tool bridge, it prints the bridge secret to stderr, calls the
-// tool lookup with the argument QUESTION, writes the secret and the text of
-// the result to bridge.txt, and the stream has the call.
+// tool lookup with no argument, writes the secret and the text of the result
+// to bridge.txt, and the stream has the call.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -136,7 +136,7 @@ func callBridge() bool {
 		fail(err)
 	}
 	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup", Arguments: map[string]any{"QUESTION": "where?"}})
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
 	if err != nil {
 		fail(err)
 	}

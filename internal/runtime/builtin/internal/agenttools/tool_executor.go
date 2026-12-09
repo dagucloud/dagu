@@ -11,10 +11,12 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -55,6 +57,10 @@ type ToolExecutor struct {
 	// resultMaxBytes limits one tool result sent to the model. Zero means no
 	// limit.
 	resultMaxBytes int
+
+	// pinned makes each call run the definition of the catalog, not the DAG
+	// that the name of the tool resolves to at the call.
+	pinned bool
 }
 
 // NewToolExecutor creates a new ToolExecutor with the given registry.
@@ -71,6 +77,11 @@ func NewToolExecutor(registry *ToolRegistry, workDir string) *ToolExecutor {
 func (e *ToolExecutor) SetResultLimit(maxBytes int) {
 	e.resultMaxBytes = maxBytes
 }
+
+// PinDefinitions makes each later call run the tool DAG that the catalog
+// checked, from a private copy of its definition, even when the DAG changes
+// after the catalog was built.
+func (e *ToolExecutor) PinDefinitions() { e.pinned = true }
 
 // ExecuteToolCalls executes multiple tool calls and returns the results.
 // Tool calls are executed sequentially to maintain consistency.
@@ -162,7 +173,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	runID := runtime.GenerateSubDAGRunID(ctx, params, true)
 
 	// Create SubDAGExecutor for this tool DAG
-	subDAGExec, err := executor.NewSubDAGExecutor(ctx, e.registry.dagNames[toolName])
+	subDAGExec, removePin, err := e.newSubDAGExecutor(ctx, toolName, dag)
 	if err != nil {
 		logger.Error(ctx, "Failed to create SubDAGExecutor", tag.Error(err))
 		return ir.ToolResult{
@@ -171,6 +182,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			Error:      fmt.Sprintf("failed to create executor: %v", err),
 		}, ir.SubDAGRun{}
 	}
+	defer removePin()
 	defer func() {
 		if cleanErr := subDAGExec.Cleanup(ctx); cleanErr != nil {
 			logger.Warn(ctx, "Failed to cleanup SubDAGExecutor", tag.Error(cleanErr))
@@ -231,6 +243,37 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 		Name:       toolName,
 		Content:    content,
 	}, subRun
+}
+
+// newSubDAGExecutor returns the executor of the child run of a call of the tool
+// toolName, which runs dag, and the func that removes its pinned copy.
+func (e *ToolExecutor) newSubDAGExecutor(ctx context.Context, toolName string, dag *ir.DAG) (*executor.SubDAGExecutor, func(), error) {
+	if !e.pinned {
+		subDAGExec, err := executor.NewSubDAGExecutor(ctx, e.registry.dagNames[toolName])
+		return subDAGExec, func() {}, err
+	}
+	if len(dag.YamlData) == 0 {
+		return nil, nil, fmt.Errorf("tool DAG %q has no definition to run", dag.Name)
+	}
+	// A new folder of the worker user, so that no other user can replace the
+	// copy before the child run loads it.
+	dir, err := os.MkdirTemp("", "dagu-tool-")
+	if err != nil {
+		return nil, nil, err
+	}
+	remove := func() { _ = os.RemoveAll(dir) }
+	pinned := dag.Clone()
+	pinned.Location = filepath.Join(dir, fileutil.SafeKey(dag.Name)+".yaml")
+	if err := os.WriteFile(pinned.Location, dag.YamlData, 0o600); err != nil {
+		remove()
+		return nil, nil, err
+	}
+	subDAGExec, err := executor.NewSubDAGExecutorForDAG(ctx, pinned)
+	if err != nil {
+		remove()
+		return nil, nil, err
+	}
+	return subDAGExec, remove, nil
 }
 
 // undeclaredArg returns the first argument, in name order, that is not an input

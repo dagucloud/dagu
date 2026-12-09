@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +49,8 @@ type childRun struct {
 	parentWorkDir string
 	// workDir is the work directory that the parent gives the child run.
 	workDir string
+	// definition is the text of the definition that the child run loads.
+	definition string
 }
 
 func (c *childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
@@ -59,8 +62,9 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	}
 	c.mu.Lock()
 	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
-	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params,
-		trusted: untrusted.FromContext(ctx) == nil, parentWorkDir: parentWorkDir, workDir: req.WorkDir})
+	definition, _ := os.ReadFile(req.DAG.Location)
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
+		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(definition)})
 	hold := c.hold
 	c.mu.Unlock()
 	if hold != nil {
@@ -99,15 +103,31 @@ const (
 	relaySecret = "relay-secret-value"
 )
 
+// definedDAG is a tool DAG with the text of its definition, which a child
+// run of the bridge loads.
+func definedDAG(name, description string, params ...string) *ir.DAG {
+	dag := toolDAG(name, description, params...)
+	dag.YamlData = []byte("name: " + name + "\nsteps:\n  - run: echo " + name + "\n")
+	return dag
+}
+
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
 // as the tools of an untrusted step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
+	bridge, _ := startTestBridgeWith(t, runs)
+	return bridge
+}
+
+// startTestBridgeWith is startTestBridge that also returns the local DAGs of
+// the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir.DAG) {
+	t.Helper()
 
 	locals := map[string]*ir.DAG{
-		"lookup": toolDAG("lookup", "Look up a ticket", "ID", "QUESTION"),
-		"boom":   toolDAG("boom", "Always fails"),
-		"quiet":  toolDAG("quiet", "Publishes nothing"),
+		"lookup": definedDAG("lookup", "Look up a ticket", "ID"),
+		"boom":   definedDAG("boom", "Always fails"),
+		"quiet":  definedDAG("quiet", "Publishes nothing"),
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
@@ -126,7 +146,7 @@ func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
-	return bridge
+	return bridge, locals
 }
 
 // bearer adds the header Authorization to each request.
@@ -186,6 +206,7 @@ func TestBridgeAuth(t *testing.T) {
 	assert.NotEqual(t, first.Secret(), second.Secret())
 	assert.NotContains(t, first.URL(), first.Secret())
 
+	var lastSession string
 	post := func(authorization string) int {
 		req, err := http.NewRequest(http.MethodPost, first.URL(), strings.NewReader(initializeRequest))
 		require.NoError(t, err)
@@ -197,20 +218,22 @@ func TestBridgeAuth(t *testing.T) {
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
+		lastSession = resp.Header.Get("Mcp-Session-Id")
 		return resp.StatusCode
 	}
 	assert.Equal(t, http.StatusUnauthorized, post(""))
 	assert.Equal(t, http.StatusUnauthorized, post(first.Secret()), "the scheme Bearer is required")
 	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+second.Secret()), "the secret of another attempt")
 	assert.Equal(t, http.StatusOK, post("Bearer "+first.Secret()))
+	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
-// tools/list returns the catalog without the fixed inputs. A call runs the DAG
-// as a trusted child run in a work directory of its own, with the fixed inputs
-// and the arguments of the agent, and returns the outputs as JSON, {} for none.
-// An unknown tool, an argument for a fixed input, an argument that holds the
-// secret of the bridge or the relay secret, and a failed child run give a
-// result with isError true that holds no secret, and the bridge keeps serving.
+// tools/list returns the catalog with no input, since the entries fix every
+// input. A call runs the DAG that the catalog checked as a trusted child run in
+// a work directory of its own, with the fixed inputs, and returns the outputs
+// as JSON, {} for none. An unknown tool, a call with arguments and a failed
+// child run give a result with isError true that holds no secret, and the
+// bridge keeps serving.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
@@ -232,13 +255,12 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	assert.Equal(t, "Look up a ticket", lookup.Description)
 	schema, err := json.Marshal(lookup.InputSchema)
 	require.NoError(t, err)
-	assert.Contains(t, string(schema), `"QUESTION"`)
 	assert.NotContains(t, string(schema), `"ID"`, "a fixed input is not in the schema")
 
-	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUESTION": "where?"})
+	text, isError := call(t, ctx, session, "lookup", nil)
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
-	text, isError = call(t, ctx, session, "quiet", nil)
+	text, isError = call(t, ctx, session, "quiet", map[string]any{})
 	assert.False(t, isError)
 	assert.Equal(t, "{}", text)
 
@@ -248,9 +270,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		want       string
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
-		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
-		{"bridge secret", "lookup", map[string]any{"QUESTION": "key " + bridge.Secret()}, "tool call refused: the arguments hold a secret"},
-		{"relay secret", "lookup", map[string]any{"QUESTION": relaySecret}, "tool call refused: the arguments hold a secret"},
+		{"arguments", "lookup", map[string]any{"ID": "other"}, "tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)
@@ -263,8 +283,28 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUESTION":"where?"}`, trusted: true, parentWorkDir: testWorkDir}, recorded[0])
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
+		definition: "name: lookup\nsteps:\n  - run: echo lookup\n"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
+}
+
+// A call runs the definition that the catalog checked, also when the DAG of
+// the name changes after the bridge started.
+func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge, locals := startTestBridgeWith(t, runs)
+	changed := definedDAG("lookup", "Changed")
+	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
+	locals["lookup"] = changed
+	ctx, session := connect(t, bridge)
+
+	_, isError := call(t, ctx, session, "lookup", nil)
+	require.False(t, isError)
+	recorded := runs.recorded()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, "name: lookup\nsteps:\n  - run: echo lookup\n", recorded[0].definition)
 }
 
 // The bridge runs one call at a time, also when the agent sends several at

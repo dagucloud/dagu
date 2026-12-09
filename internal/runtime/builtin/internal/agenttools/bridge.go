@@ -48,10 +48,9 @@ const (
 	bridgeSecretBytes = 32
 	// maxBridgeRequestBytes bounds the body of one request of the CLI.
 	maxBridgeRequestBytes = 1 << 20
-	// maxBridgeConnections bounds the open connections, and maxBridgeSessions
-	// the live MCP sessions, of one attempt. The CLI needs one of each.
+	// maxBridgeConnections bounds the open connections of one attempt. The CLI
+	// needs one.
 	maxBridgeConnections = 8
-	maxBridgeSessions    = 4
 	// bridgeBodyTimeout bounds the read of a request body, and
 	// bridgeIdleTimeout the wait for the next request on a connection.
 	bridgeBodyTimeout = 30 * time.Second
@@ -70,9 +69,9 @@ type BridgeOptions struct {
 	Registry *ToolRegistry
 	// ResultMaxBytes cuts one result. Zero means no limit.
 	ResultMaxBytes int
-	// Secrets are the values that a call must not pass to a child run, such
-	// as the secrets of the run and the relay secret of the attempt. The
-	// bridge adds its own secret. A result masks them.
+	// Secrets are the values that a result must not hold, such as the secrets
+	// of the run and the relay secret of the attempt. The bridge adds its own
+	// secret.
 	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
@@ -129,9 +128,11 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		return nil, err
 	}
 	// A child run gets no work directory of the step: the agent can change
-	// that directory while the child run runs.
+	// that directory while the child run runs. It runs the definition that
+	// the catalog checked.
 	executor := NewToolExecutor(opts.Registry, "")
 	executor.SetResultLimit(opts.ResultMaxBytes)
+	executor.PinDefinitions()
 
 	b := &Bridge{
 		executor:  executor,
@@ -146,7 +147,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	}
 	b.turn = sync.NewCond(&b.mu)
 	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: BridgeServerName, Version: "v1"}, nil)
-	b.server.AddReceivingMiddleware(b.limitSessions, b.routeCalls)
+	b.server.AddReceivingMiddleware(b.routeCalls)
 	for _, tool := range opts.Registry.ToLLMTools() {
 		b.server.AddTool(&mcpsdk.Tool{
 			Name:        tool.Function.Name,
@@ -163,8 +164,10 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	b.url = "http://" + listener.Addr().String() + BridgePath
 	b.ctx, b.cancel = context.WithCancel(ctx)
 
+	// A stateless server keeps no session, so a request holds nothing of the
+	// bridge after its response.
 	mcpHandler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return b.server },
-		&mcpsdk.StreamableHTTPOptions{MaxRequestBodyBytes: maxBridgeRequestBytes})
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxBridgeRequestBytes})
 	b.http = &http.Server{
 		Handler:           b.authenticate(mcpHandler),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -228,9 +231,6 @@ func (b *Bridge) Close() error {
 		b.mu.Unlock()
 		b.cancel()
 		_ = b.executor.Kill(syscall.SIGTERM)
-		for session := range b.server.Sessions() {
-			_ = session.Close()
-		}
 		drain, cancel := context.WithTimeout(context.Background(), bridgeDrainTimeout)
 		defer cancel()
 		if err := b.http.Shutdown(drain); err != nil {
@@ -256,11 +256,18 @@ func (b *Bridge) trackConn(conn net.Conn, state http.ConnState) {
 	}
 }
 
-// authenticate refuses a request that does not carry the secret of the
-// attempt, bounds the read of its body, and answers 401 when the bridge closes
-// before the response starts.
+// authenticate bounds the read of the body of each request, refuses a request
+// that does not carry the secret of the attempt, and answers 401 when the
+// bridge closes before the response starts.
 func (b *Bridge) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			// Set before any answer, which can read the rest of the body.
+			rc := http.NewResponseController(w)
+			b.setBodyDeadline(rc, time.Now().Add(bridgeBodyTimeout))
+			// An open stream must not hit the deadline once its body is read.
+			r.Body = &deadlineBody{ReadCloser: r.Body, clear: func() { b.setBodyDeadline(rc, time.Time{}) }}
+		}
 		if !b.authorized(r.Header.Get("Authorization")) {
 			unauthorized(w)
 			return
@@ -269,14 +276,19 @@ func (b *Bridge) authenticate(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Body != nil && r.Body != http.NoBody {
-			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(bridgeBodyTimeout))
-			// An open stream must not hit the deadline once its body is read.
-			r.Body = &deadlineBody{ReadCloser: r.Body, clear: func() { _ = rc.SetReadDeadline(time.Time{}) }}
-		}
 		next.ServeHTTP(&closingWriter{ResponseWriter: w, closed: &b.closed}, r)
 	})
+}
+
+// setBodyDeadline sets the read deadline of a request to deadline, or to now
+// once the bridge closes, under the lock of Close.
+func (b *Bridge) setBodyDeadline(rc *http.ResponseController, deadline time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed.Load() {
+		deadline = time.Now()
+	}
+	_ = rc.SetReadDeadline(deadline)
 }
 
 func unauthorized(w http.ResponseWriter) {
@@ -364,22 +376,6 @@ func (b *Bridge) authorized(header string) bool {
 	return subtle.ConstantTimeCompare(sum[:], b.secretSum[:]) == 1
 }
 
-// limitSessions refuses a session over maxBridgeSessions.
-func (b *Bridge) limitSessions(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
-	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
-		if method == "initialize" {
-			count := 0
-			for range b.server.Sessions() {
-				count++
-			}
-			if count > maxBridgeSessions {
-				return nil, fmt.Errorf("the tool bridge takes at most %d sessions", maxBridgeSessions)
-			}
-		}
-		return next(ctx, method, req)
-	}
-}
-
 // routeCalls sends every tools/call to handleCall, so that a name outside the
 // catalog gets a result with isError true and not a protocol error.
 func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
@@ -392,8 +388,8 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, arguments that hold a secret and a failed
-// child run give a result with isError true; the attempt goes on.
+// over the limit, an unknown tool, a call with arguments and a failed child run
+// give a result with isError true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -427,8 +423,8 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	if b.holdsSecret(name, req.Params.Arguments) {
-		return b.errorResult("tool call refused: the arguments hold a secret"), nil
+	if hasArguments(req.Params.Arguments) {
+		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
 	}
 
 	// The call runs under the context of the step, as a trusted child run. A
@@ -441,7 +437,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(req.Params.Arguments)},
+		Function: llmpkg.ToolCallFunction{Name: name},
 	}})
 	call := results[0]
 	text := call.Result.Content
@@ -457,19 +453,14 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}, nil
 }
 
-// holdsSecret reports whether the arguments of a call of the tool name hold a
-// secret, raw or in the params of the child run, which Dagu logs and passes
-// on.
-func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
-	if text := string(arguments); b.masker.MaskString(text) != text {
-		return true
-	}
+// hasArguments reports whether a call sends arguments: anything but nothing,
+// null or an empty object.
+func hasArguments(arguments json.RawMessage) bool {
 	var args map[string]any
 	if err := json.Unmarshal(arguments, &args); err != nil {
-		return false
+		return len(strings.TrimSpace(string(arguments))) > 0
 	}
-	params := buildParamString(applyFixedArgs(args, b.executor.registry.tools[name].Fixed))
-	return b.masker.MaskString(params) != params
+	return len(args) > 0
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.

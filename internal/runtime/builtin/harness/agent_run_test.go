@@ -168,12 +168,14 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	run := newAgentRun(t, ir.AgentRun{
 		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
 		CLI: &ir.AgentCLIConfig{
-			Tools:   []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}},
+			Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
+				Params: map[string]ir.ToolParam{"TICKET": {Value: "t-42"}}}},
 			Builtin: &ir.BuiltinTools{Read: true},
 		},
 	}, nil,
 		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", Description: "Look up a ticket",
-			ParamDefs: []ir.ParamDef{{Name: "QUESTION", Type: ir.ParamDefTypeString}}}}),
+			ParamDefs: []ir.ParamDef{{Name: "TICKET", Type: ir.ParamDefTypeString}},
+			YamlData:  []byte("name: lookup\nparams: [TICKET]\nsteps:\n  - run: echo $TICKET\n")}}),
 		runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
 	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
 	runs := toolRuns{params: make(chan string, 1)}
@@ -213,12 +215,12 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 		DisableStandaloneSSE: true, MaxRetries: -1,
 	}, nil)
 	require.NoError(t, err)
-	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup", Arguments: map[string]any{"QUESTION": "where?"}})
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
 	require.NoError(t, err)
 	require.Len(t, result.Content, 1)
 	assert.False(t, result.IsError)
 	assert.JSONEq(t, `{"answer":"42"}`, result.Content[0].(*mcpsdk.TextContent).Text)
-	assert.Equal(t, `{"QUESTION":"where?"}`, <-runs.params)
+	assert.Equal(t, `{"TICKET":"t-42"}`, <-runs.params)
 	_ = session.Close()
 
 	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
@@ -244,7 +246,7 @@ func TestAgentRunClaudeToolNameLimit(t *testing.T) {
 	run := newAgentRun(t, ir.AgentRun{
 		Connection: "anthropic-main", Model: "m", Prompt: "Review.",
 		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: name, DAG: name}}},
-	}, nil, runtime.WithDAGLoader(toolDAGs{name: {Name: name}}))
+	}, nil, runtime.WithDAGLoader(toolDAGs{name: {Name: name, YamlData: []byte("steps:\n  - run: echo\n")}}))
 	err := run.exec.Run(run.ctx)
 	require.ErrorContains(t, err, `the tool "`+name+`" is too long for the tool bridge`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
