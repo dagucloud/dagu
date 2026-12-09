@@ -231,4 +231,3 @@ func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
 	server.trigger(t, "weather/hook", "dagu_wh_token", http.StatusServiceUnavailable)
 	server.trigger(t, "hook", "dagu_wh_token", http.StatusServiceUnavailable)
 }
-

@@ -256,4 +256,3 @@ func TestAPIKeys_ProjectRolesBelowManagerNeedAdmin(t *testing.T) {
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
 }
-

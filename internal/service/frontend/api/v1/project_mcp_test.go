@@ -342,4 +342,3 @@ func TestProjectParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, libraryTestDAG, string(data))
 }
-
