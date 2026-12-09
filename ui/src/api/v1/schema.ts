@@ -6082,6 +6082,10 @@ export interface components {
             resourceId?: string;
             /** @description Canonical workspace for filtering */
             workspace?: string;
+            /** @description ID of the project the action was in, for an action in a project */
+            projectId?: string;
+            /** @description Name of that project when the action happened */
+            project?: string;
             /** @description Credential ID used for the request */
             credentialId?: string;
             /** @description Credential type used for the request */
@@ -7921,6 +7925,8 @@ export interface components {
             name: string;
             /** @description Workspace the DAG belongs to, if any */
             workspace?: string;
+            /** @description Project the DAG belongs to, while projects are on */
+            project?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
             via?: string;
         };
