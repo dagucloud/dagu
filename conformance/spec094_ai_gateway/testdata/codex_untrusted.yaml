@@ -1,0 +1,14 @@
+working_dir: .
+labels: [workspace=ops]
+llm:
+  connection: openai-team
+  model: gpt-5
+steps:
+  - name: review
+    action: harness.run
+    untrusted: true
+    stdout: answer.txt
+    with:
+      provider: codex
+      effort: high
+      prompt: Review the change.

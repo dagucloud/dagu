@@ -949,7 +949,7 @@ func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		newHTTPHandler(server, sseHeartbeatInterval).ServeHTTP(httptest.NewRecorder(), req)
+		newHTTPHandler(server, sseHeartbeatInterval, sessionIdleTimeout).ServeHTTP(httptest.NewRecorder(), req)
 	}()
 
 	select {
@@ -1416,6 +1416,69 @@ func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
 	details, ok := output["details"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, []any{"nightly-report"}, details["didYouMean"])
+}
+
+// A run that is stored but holds no status yet exists, so reading it or
+// acting on it is unavailable. Only a run that is not stored is not found.
+func TestRunWithoutStatusIsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	create := func(name, runID string, root ir.DAGRunRef, write bool) {
+		dag := &ir.DAG{Name: name}
+		attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		if write {
+			status := ir.InitialStatus(dag)
+			status.DAGRunID = runID
+			status.AttemptID = attempt.ID()
+			status.Status = ir.Succeeded
+			require.NoError(t, attempt.Write(ctx, status))
+		}
+		require.NoError(t, attempt.Close(ctx))
+	}
+	create("parent_dag", "parent", ir.DAGRunRef{}, true)
+	create("parent_dag", "sub", ir.NewDAGRunRef("parent_dag", "parent"), false)
+	create("statusless_dag", "only", ir.DAGRunRef{}, false)
+
+	for _, tc := range []struct {
+		input readInput
+		want  string
+	}{
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "only"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "latest"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "sub"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "absent"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "never_ran", DAGRunID: "latest"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "absent"}, readErrorResourceNotFound},
+	} {
+		result := callTool(t, ctx, session, toolRead, tc.input)
+		require.True(t, result.IsError, tc.input)
+		output := structuredMap(t, result)
+		require.Equal(t, tc.want, output["code"], tc.input)
+		if tc.want == readErrorResourceUnavailable {
+			require.NotContains(t, output["message"], "not found", tc.input)
+		}
+	}
+
+	result := callTool(t, ctx, session, toolExecute, map[string]any{
+		"action": executeActionRetry, "targetType": executeTargetTypeRun, "name": "statusless_dag", "dagRunId": "only",
+	})
+	require.True(t, result.IsError)
+	require.Equal(t, executeErrorResourceUnavailable, structuredMap(t, result)["code"])
 }
 
 func TestDAGSearchInputValidation(t *testing.T) {

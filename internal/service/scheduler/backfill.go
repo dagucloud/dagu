@@ -50,7 +50,7 @@ func liveRunChecker(repository *persis.DAGRunRepository) func(context.Context, i
 // its live schedule.
 func liveQueuedChecker(queueStore queuedomain.QueueStore, live func(context.Context, ir.DAGRunRef) (bool, error)) IsQueuedFunc {
 	return func(ctx context.Context, dag *ir.DAG) (bool, error) {
-		items, err := queueStore.ListByDAGName(ctx, dag.ProcGroup(), dag.Name)
+		items, err := queuedItemsOfDAG(ctx, queueStore, dag)
 		if err != nil {
 			return false, err
 		}
@@ -67,20 +67,40 @@ func liveQueuedChecker(queueStore queuedomain.QueueStore, live func(context.Cont
 	}
 }
 
+// queuedItemsOfDAG returns the queued items of the DAG's runs: those in its
+// queue, or in every queue when each run resolves its own.
+func queuedItemsOfDAG(ctx context.Context, queueStore queuedomain.QueueStore, dag *ir.DAG) ([]queuedomain.QueuedItemData, error) {
+	if !dag.QueuePerRun() {
+		return queueStore.ListByDAGName(ctx, dag.ProcGroup(), dag.Name)
+	}
+	items, err := queueStore.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(items, func(item queuedomain.QueuedItemData) bool {
+		ref, err := item.Data()
+		return err != nil || ref.Name != dag.Name
+	}), nil
+}
+
 // liveRunningChecker reports whether a DAG has a running run that counts
 // for its live schedule.
 func liveRunningChecker(procRepository processRepository, live func(context.Context, ir.DAGRunRef) (bool, error)) IsRunningFunc {
 	return func(ctx context.Context, dag *ir.DAG) (bool, error) {
-		count, err := procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
-		if err != nil || count == 0 {
-			return false, err
+		// A DAG whose runs resolve their own queues has no one group to count.
+		perRun := dag.QueuePerRun()
+		if !perRun {
+			count, err := procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
+			if err != nil || count == 0 {
+				return false, err
+			}
 		}
 		entries, err := procRepository.ListAllEntries(ctx)
 		if err != nil {
 			return false, err
 		}
 		for _, entry := range entries {
-			if !entry.Fresh || entry.GroupName != dag.ProcGroup() || entry.Meta.Name != dag.Name {
+			if !entry.Fresh || entry.Meta.Name != dag.Name || (!perRun && entry.GroupName != dag.ProcGroup()) {
 				continue
 			}
 			if counts, err := live(ctx, entry.Meta.DAGRun()); err != nil || counts {
@@ -183,6 +203,7 @@ func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record)
 	if s.scope.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(s.scope.baseConfig))
 	}
+	opts = append(opts, spec.WithBaseConfigFallback(s.scope.baseConfigFallback...))
 	dag, err := spec.LoadYAML(ctx, record.Definition, opts...)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)

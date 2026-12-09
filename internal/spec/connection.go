@@ -39,7 +39,28 @@ const (
 	// ConnectionConsumerModel is a step that uses a model connection, whose
 	// requests go through the model gateway (Spec 094 "Version Check").
 	ConnectionConsumerModel = "model"
+	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
+	// model connection, which its adapter points at the gateway.
+	ConnectionConsumerModelClaude = "model.claude"
+	// ConnectionConsumerModelCodex is an attempt of the codex CLI on a
+	// model connection, which its adapter points at the gateway.
+	ConnectionConsumerModelCodex = "model.codex"
+	// ConnectionConsumerModelOpenCode is an attempt of the opencode CLI on a
+	// model connection, which its adapter points at the gateway.
+	ConnectionConsumerModelOpenCode = "model.opencode"
+	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
+	// connection, which its adapter points at the gateway.
+	ConnectionConsumerModelPi = "model.pi"
 )
+
+// modelAdapterConsumers maps each CLI whose adapter this build runs to its
+// worker consumer.
+var modelAdapterConsumers = map[string]string{
+	connection.ConsumerClaude:   ConnectionConsumerModelClaude,
+	connection.ConsumerCodex:    ConnectionConsumerModelCodex,
+	connection.ConsumerOpenCode: ConnectionConsumerModelOpenCode,
+	connection.ConsumerPi:       ConnectionConsumerModelPi,
+}
 
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
@@ -49,10 +70,15 @@ var connectionStepConsumers = map[string]string{
 }
 
 // SupportedConnectionConsumers returns every connection consumer this build
-// runs. It lacks ConnectionConsumerModel until a worker serves the model
-// gateway, so no worker gets a run that uses a model connection.
+// runs. A worker of this build sends its model requests through the
+// coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
+// claude, codex, opencode, and pi adapters, so it runs the consumer of each.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
+	return []string{
+		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
+		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
+		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret,
+	}
 }
 
 // StepConnection returns the consumer of the connection that step names in
@@ -124,8 +150,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			if len(ChatConnections(step)) > 0 || len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)) > 0 {
+			harnessUses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)
+			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
 				add(ConnectionConsumerModel)
+			}
+			for _, use := range harnessUses {
+				if consumer, ok := modelAdapterConsumers[use.Provider]; ok {
+					add(consumer)
+				}
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {
@@ -473,13 +505,8 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 			add(prefix+"model", missingConnectionModel(use.Name))
 		}
 		if raw, ok := attempt["effort"]; ok {
-			effort, _ := raw.(string)
-			levels, limited := cliEffortLevels[use.Provider]
-			switch {
-			case !slices.Contains(effortLevels, effort):
-				add(prefix+"effort", fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", ")))
-			case limited && !slices.Contains(levels, effort):
-				add(prefix+"effort", effortUnsupported(use.Provider, levels))
+			if err := harnessEffortError(use.Provider, raw); err != nil {
+				add(prefix+"effort", err)
 			}
 		}
 		for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
@@ -491,6 +518,34 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 	}
 	return errs
+}
+
+// HarnessAttemptError returns the error of the model or the effort of
+// attempt, which uses the model connection of use, or nil (Spec 093
+// "Keys"). The load checks them when the attempt's provider is a literal;
+// set-up checks them once a provider that is a reference resolves.
+func HarnessAttemptError(use ir.HarnessModelConnection, attempt map[string]any) error {
+	if use.Model == "" {
+		return missingConnectionModel(use.Name)
+	}
+	if raw, ok := attempt["effort"]; ok {
+		return harnessEffortError(use.Provider, raw)
+	}
+	return nil
+}
+
+// harnessEffortError returns the error of the effort raw of an attempt of
+// provider on a model connection, or nil.
+func harnessEffortError(provider string, raw any) error {
+	effort, _ := raw.(string)
+	levels, limited := cliEffortLevels[provider]
+	switch {
+	case !slices.Contains(effortLevels, effort):
+		return fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", "))
+	case limited && !slices.Contains(levels, effort):
+		return effortUnsupported(provider, levels)
+	}
+	return nil
 }
 
 // harnessAttemptField returns the prefix of the keys of the attempt at
@@ -511,4 +566,62 @@ func adapterMissing(provider string) error {
 
 func effortUnsupported(provider string, levels []string) error {
 	return fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", provider, strings.Join(levels, ", "))
+}
+
+// ModelConnectionStep reports whether dag has a step named stepName, among
+// its steps, foreach bodies, and handlers, and, when each step of that name
+// uses the model connection conn, the model consumers by which each of them
+// uses it, one list per step (Spec 094 "Identity Checks"): chat.completion,
+// and the CLI of each harness.run attempt on conn, own, of a fallback entry,
+// or inherited from llm. The consumer of an attempt whose provider is a
+// reference is empty, since its CLI is known only once the reference
+// resolves. steps is nil when a step of that name does not use conn.
+//
+// The DAG of a run's snapshot holds no harness definitions, so an attempt
+// of a CLI counts only when the DAG declares conn for that CLI, as its load
+// did with the definitions: a custom harness named like a CLI with an
+// adapter declares none.
+func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps [][]string) {
+	declared := func(consumer string) bool {
+		return slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool {
+			return ref.Name == conn && slices.Contains(ref.Consumers, consumer)
+		})
+	}
+	uses := true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		var consumers []string
+		if slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
+			consumers = append(consumers, connection.ConsumerChatCompletion)
+		}
+		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
+			if use.Name == conn && (use.Provider == "" || declared(use.Provider)) && !slices.Contains(consumers, use.Provider) {
+				consumers = append(consumers, use.Provider)
+			}
+		}
+		uses = uses && len(consumers) > 0
+		steps = append(steps, consumers)
+	})
+	if !uses {
+		return found, nil
+	}
+	return found, steps
+}
+
+// ReferenceModelConnection reports whether a harness.run step of dag, among
+// its steps, foreach bodies, and handlers, whose provider is a reference
+// takes the model connection conn from llm (Spec 093 "Keys"). Such a step
+// declares no connection, since its CLI is known only once the reference
+// resolves, and checks the connection then.
+func ReferenceModelConnection(dag *ir.DAG, conn string) bool {
+	takes := false
+	walkSteps(dag, func(step ir.Step, _ string) {
+		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
+			takes = takes || (use.Provider == "" && use.Name == conn)
+		}
+	})
+	return takes
 }

@@ -8,7 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, PipeReader, Read};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,6 +21,15 @@ use super::{Paths, os};
 
 /// The port that the first start takes when it is free.
 pub(super) const FIRST_PORT: u16 = 8080;
+/// The addresses at which another listener would share a port with the
+/// service. macOS and Windows let a bind on one succeed beside a listener
+/// on another, so each is probed.
+const PROBED_ADDRESSES: [IpAddr; 4] = [
+    IpAddr::V4(Ipv4Addr::LOCALHOST),
+    IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    IpAddr::V6(Ipv6Addr::LOCALHOST),
+    IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+];
 /// The prefix of the variables that Dagu reads.
 const DAGU_PREFIX: &str = "DAGU_";
 const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
@@ -107,8 +116,7 @@ pub(super) fn start(
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log);
-    os::detach(&mut command);
-    let mut child = command.spawn()?;
+    let mut child = os::spawn_detached(&mut command)?;
     // The service then holds the only write end, so the pipe ends once it
     // reports or exits.
     drop(report_end);
@@ -122,17 +130,19 @@ pub(super) fn start(
 
 /// Returns the environment of the service: the host's own without the
 /// variables Dagu reads, then the profile's settings and the credentials
-/// that credentials keeps, then the settings the host decides.
+/// that credentials keeps, then the settings the host decides. It also
+/// returns the names of the credentials that credentials could not read.
 pub(super) fn service_env(
     inherited: &[(OsString, OsString)],
     settings: &Settings,
     credentials: &dyn Credentials,
-) -> Vec<(OsString, OsString)> {
+) -> (Vec<(OsString, OsString)>, Vec<String>) {
     let mut env: Vec<(OsString, OsString)> = inherited
         .iter()
         .filter(|(name, _)| !is_dagu_variable(name))
         .cloned()
         .collect();
+    let mut unreadable = Vec::new();
     if let Some(profile) = &settings.profile {
         env.extend(
             profile
@@ -146,6 +156,7 @@ pub(super) fn service_env(
                 Ok(None) => eprintln!("Dagu Desktop service: the keychain keeps no {name}"),
                 Err(err) => {
                     eprintln!("Dagu Desktop service: cannot read {name} from the keychain: {err}");
+                    unreadable.push(name.clone());
                 }
             }
         }
@@ -159,7 +170,7 @@ pub(super) fn service_env(
     if cfg!(unix) {
         env.push((LOGIN_SHELL_PATH.into(), "always".into()));
     }
-    env
+    (env, unreadable)
 }
 
 /// Reports whether Dagu reads the variable name.
@@ -289,12 +300,25 @@ pub(super) fn read_report(pipe: PipeReader) -> Option<Report> {
         .ok()
 }
 
-/// Returns preferred when it is free on loopback, else 0, with which the
-/// service listens on a port the OS picks.
+/// Returns preferred when no process listens on it at a loopback or
+/// wildcard address of either IP family, else 0, with which the service
+/// listens on a port the OS picks.
 pub(super) fn free_port_or_any(preferred: u16) -> u16 {
-    match TcpListener::bind((Ipv4Addr::LOCALHOST, preferred)) {
-        Ok(_) => preferred,
-        Err(_) => 0,
+    let held = |address: IpAddr| {
+        TcpListener::bind((address, preferred)).is_err_and(|err| {
+            // Windows denies a port that another socket holds exclusively or
+            // that the system reserves. Other errors, such as on a host
+            // without IPv6, show no listener.
+            matches!(
+                err.kind(),
+                io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+            )
+        })
+    };
+    if PROBED_ADDRESSES.into_iter().any(held) {
+        0
+    } else {
+        preferred
     }
 }
 
@@ -323,11 +347,14 @@ mod tests {
     use super::*;
     use crate::service::settings::{Coordinator, Profile};
 
-    /// Keeps one credential.
+    /// Keeps one credential, and cannot read LOCKED.
     struct OneCredential;
 
     impl Credentials for OneCredential {
         fn get(&self, name: &str) -> Result<Option<String>, String> {
+            if name == "LOCKED" {
+                return Err("locked".to_owned());
+            }
             Ok((name == "API_TOKEN").then(|| "token-1".to_owned()))
         }
     }
@@ -340,14 +367,15 @@ mod tests {
             coordinator: Coordinator { enabled: true },
             profile: Some(Profile {
                 environment: [("DAGU_TZ".to_owned(), "Asia/Tokyo".to_owned())].into(),
-                credentials: vec!["API_TOKEN".to_owned(), "UNKEPT".to_owned()],
+                credentials: ["API_TOKEN", "UNKEPT", "LOCKED"].map(str::to_owned).into(),
                 ..Profile::default()
             }),
             ..Settings::default()
         };
 
-        let env = service_env(&inherited, &settings, &OneCredential);
+        let (env, unreadable) = service_env(&inherited, &settings, &OneCredential);
 
+        assert_eq!(unreadable, ["LOCKED"]);
         let mut expected = vec![
             ("PATH", "/usr/bin"),
             ("DAGU_TZ", "Asia/Tokyo"),
@@ -401,13 +429,55 @@ mod tests {
         );
     }
 
+    // A listener on either loopback or either wildcard holds the port, though
+    // macOS and Windows let a bind on another of those addresses succeed.
     #[test]
     fn free_port_or_any_avoids_a_taken_port() {
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
-        assert_eq!(free_port_or_any(port), 0);
-        drop(taken);
-        assert_eq!(free_port_or_any(port), port);
+        let addresses: [IpAddr; 4] = [
+            Ipv4Addr::LOCALHOST.into(),
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv6Addr::LOCALHOST.into(),
+            Ipv6Addr::UNSPECIFIED.into(),
+        ];
+        for address in addresses {
+            let port = free_port();
+            let taken = match TcpListener::bind((address, port)) {
+                Ok(listener) => listener,
+                // A host without IPv6 lacks the address, so nothing holds it.
+                Err(err) if err.kind() == io::ErrorKind::AddrNotAvailable => continue,
+                Err(err) => panic!("bind {address}: {err}"),
+            };
+            assert_eq!(free_port_or_any(port), 0, "{address} holds the port");
+            drop(taken);
+            assert!(freed(port), "{address} freed the port");
+        }
+    }
+
+    /// Reports whether the probe finds the port free within a second. A
+    /// process that another test spawns holds a copy of each open socket
+    /// until it starts its program, so a closed listener may keep the port
+    /// for a moment.
+    fn freed(port: u16) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while free_port_or_any(port) != port {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// Returns a port that the OS picks and that the probe finds free, since
+    /// a listener in the other IP family may hold the port the OS picks.
+    fn free_port() -> u16 {
+        (0..100)
+            .map(|_| {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.local_addr().unwrap().port()
+            })
+            .find(|&port| free_port_or_any(port) == port)
+            .expect("no free port")
     }
 
     #[test]

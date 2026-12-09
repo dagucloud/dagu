@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -76,9 +78,16 @@ type tokenKey struct {
 // again for the same token.
 const coordinatorTTLMargin = 2 * time.Second
 
+// errNoModelRelay fails a model connection whose binding comes from a
+// coordinator that does not relay the model requests of workers, so the step
+// fails before any request and uses no other credential.
+var errNoModelRelay = aigateway.Fail(aigateway.ReasonRelayUnavailable,
+	"the coordinator does not relay the model requests of workers; upgrade the coordinator")
+
 var (
-	_ runtime.Connections       = (*remoteConnections)(nil)
-	_ rtagent.ConnectionChecker = (*remoteConnections)(nil)
+	_ runtime.Connections        = (*remoteConnections)(nil)
+	_ rtagent.ConnectionChecker  = (*remoteConnections)(nil)
+	_ rtagent.ModelGatewaySource = (*remoteConnections)(nil)
 )
 
 func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) *remoteConnections {
@@ -96,22 +105,52 @@ func newRemoteConnections(client coordinator.ConnectionTokenClient, owner servic
 
 // Connection returns the binding of the connection named name, as the
 // connection that Token takes: its name, provider, services, every host
-// that may receive its token, its resource, and whether it allows token
-// export. A binding an earlier answer carried is reused; otherwise a
-// check-only request asks for it.
+// that may receive its token, its resource, whether it allows token
+// export, and the protocols of a model connection. A binding an earlier
+// answer carried is reused; otherwise a check-only request asks for it.
 func (c *remoteConnections) Connection(ctx context.Context, name string) (*connection.Connection, error) {
 	c.mu.Lock()
 	conn, ok := c.bindings[name]
 	c.mu.Unlock()
-	if ok {
-		return conn, nil
+	if !ok {
+		if _, err := c.call(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: name, CheckOnly: true}); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		conn = c.bindings[name]
+		c.mu.Unlock()
 	}
-	if _, err := c.call(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: name, CheckOnly: true}); err != nil {
-		return nil, err
+	// A coordinator that names no protocol of a model connection does not
+	// relay its requests.
+	if conn != nil && conn.Provider.HoldsModelKey() && conn.Model == nil {
+		return nil, fmt.Errorf("connection %q: %w", name, errNoModelRelay)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.bindings[name], nil
+	return conn, nil
+}
+
+// ModelGateway returns the gateway of the run's model requests: the
+// coordinator, which each request reaches over its own relay stream (Spec
+// 094 "Where the Gateway Runs"). It is nil when the coordinator client has
+// no relay call.
+func (c *remoteConnections) ModelGateway(_, dagName string) runtime.ModelGateway {
+	client, ok := c.client.(coordinator.ModelRelayClient)
+	if !ok {
+		return nil
+	}
+	return relayGateway{relay: coordinator.NewModelRelay(client, c.owner, c.run, c.claimToken), run: c.run, dagName: dagName}
+}
+
+// relayGateway is the model gateway of a run on a worker.
+type relayGateway struct {
+	relay   aigateway.Doer
+	run     coordinator.WorkerAttempt
+	dagName string
+}
+
+func (g relayGateway) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) runtime.ModelTransport {
+	return aigateway.NewTransport(g.relay, aigateway.Subject{
+		DAGName: g.dagName, StepName: step, WorkerID: g.run.WorkerID, AttemptKey: g.run.AttemptKey,
+	}, conn, protocol, stepLog)
 }
 
 // CheckConnection asks the coordinator to check ref. The coordinator reads
@@ -119,7 +158,9 @@ func (c *remoteConnections) Connection(ctx context.Context, name string) (*conne
 // also comes from. Under a coordinator that cannot check connections, the
 // check is skipped, and a step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
-	_, err := c.call(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: ref.Name, CheckOnly: true})
+	// The binding fails for a model connection that the coordinator does not
+	// relay, so the run ends before a step can use another credential.
+	_, err := c.Connection(ctx, ref.Name)
 	if errors.Is(err, errCoordinatorUpgrade) {
 		logger.Warn(ctx, "Connection is not checked before the run starts", tag.Name(ref.Name), tag.Error(err))
 		return nil
@@ -243,6 +284,14 @@ func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *c
 	}
 	for _, svc := range binding.GetServices() {
 		conn.Services = append(conn.Services, connection.Service{Name: svc.GetName(), Access: connection.Access(svc.GetAccess())})
+	}
+	// A model connection's binding names its protocols, so a step chooses
+	// one; the coordinator keeps the origins and the key.
+	if protocols := binding.GetModelProtocols(); len(protocols) > 0 {
+		conn.Model = &connection.ModelSettings{Protocols: make(map[connection.Protocol]connection.ModelProtocol, len(protocols))}
+		for _, protocol := range protocols {
+			conn.Model.Protocols[connection.Protocol(protocol)] = connection.ModelProtocol{}
+		}
 	}
 	return conn
 }

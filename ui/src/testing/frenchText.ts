@@ -33,6 +33,7 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'D',
   'DAG',
   'DAGU-XXXX-XXXX-XXXX-XXXX',
+  'Dagu Cloud',
   'Dagu v',
   'Date',
   'Dates',

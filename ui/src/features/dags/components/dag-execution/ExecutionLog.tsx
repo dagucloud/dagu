@@ -20,10 +20,11 @@ import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { downloadFromUrl, downloadFromForm } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -104,6 +105,7 @@ function ExecutionLog({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const config = useConfig();
   const { showToast } = useSimpleToast();
   const { preferences, updatePreference } = useUserPreferences();
@@ -405,19 +407,17 @@ function ExecutionLog({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
+    if (project) url.searchParams.set('project', project);
 
     try {
-      await downloadFromUrl(
-        url.toString(),
-        `${name}-${dagRunId}-scheduler.log`
-      );
+      await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }
-  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode]);
+  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, project, remoteNode]);
 
   const handleDownloadStepLogs = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
@@ -426,10 +426,18 @@ function ExecutionLog({
           : `${config.apiURL}/dag-runs/${name}/${dagRunId}/steps/log/download`;
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
-        downloadFromForm(url.toString());
-        showToast('Download requested. Check your browser downloads.', {
-          variant: 'info',
-        });
+        if (project) url.searchParams.set('project', project);
+        const outcome = await downloadFile(
+          url.toString(),
+          `${name}-${dagRunId}-steps.zip`,
+          'form'
+        );
+        // A browser saves out of sight; Dagu Desktop asked for the file.
+        if (outcome === 'started') {
+          showToast('Download requested. Check your browser downloads.', {
+            variant: 'info',
+          });
+        }
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Could not request download',
@@ -439,7 +447,16 @@ function ExecutionLog({
         button.disabled = false;
       }
     },
-    [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode, showToast]
+    [
+      config.apiURL,
+      name,
+      dagRunId,
+      dagRun,
+      isSubDAGRun,
+      project,
+      remoteNode,
+      showToast,
+    ]
   );
 
   // Show loading indicator only on initial load

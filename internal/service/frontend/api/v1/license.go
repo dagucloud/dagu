@@ -96,7 +96,7 @@ func (a *API) ActivateLicense(ctx context.Context, request api.ActivateLicenseRe
 
 	var expiry *string
 	if !result.Expiry.IsZero() {
-		s := result.Expiry.Format("2006-01-02T15:04:05Z")
+		s := stringutil.FormatTimeSeconds(result.Expiry)
 		expiry = &s
 	}
 
@@ -450,6 +450,9 @@ func (a *API) licenseMonitoring(ctx context.Context) (api.LicenseMonitoring, err
 	}
 	if !status.RunsPausedUntil.IsZero() {
 		monitoring.RunsPausedUntil = ptrOf(status.RunsPausedUntil)
+	}
+	if status.LastRefusal != "" {
+		monitoring.LastRefusal, monitoring.LastRefusalAt = ptrOf(status.LastRefusal), ptrOf(status.LastRefusalAt)
 	}
 	if a.config != nil && a.config.Cloud.Audit != "" {
 		monitoring.AuditLevel = api.LicenseAuditLevel(a.config.Cloud.Audit)

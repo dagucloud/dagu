@@ -137,6 +137,28 @@ func TestAPIProjectSettings(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, body)
 }
 
+// TestAPICalendarInUseAcrossProjects proves Spec 102 "Server-Wide and
+// Project State": calendars are server-wide, so a calendar that a DAG of
+// another project than the default one uses is not deleted, and the
+// refusal names the DAG with its project.
+func TestAPICalendarInUseAcrossProjects(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	// The install has no library directory, which holds no DAGs then.
+	calendars := filepath.Join(in.home, "calendars")
+	require.NoError(t, os.MkdirAll(calendars, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(calendars, "trading-days.yaml"), []byte("holidays: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "settle.yaml"),
+		[]byte("calendar: trading-days\nschedule: \"0 9 * * *\"\nsteps:\n  - run: \"true\"\n"), 0o600))
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	code, body := authorized(t, http.MethodDelete, base+"/calendars/trading-days", "", "")
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "used by DAG settle (project intraday)")
+	require.FileExists(t, filepath.Join(calendars, "trading-days.yaml"))
+}
+
 // startProjectsServer starts dagu server on in and waits until every
 // project's stores are open.
 func startProjectsServer(t *testing.T, in projectsInstall) (*harness.Process, string) {

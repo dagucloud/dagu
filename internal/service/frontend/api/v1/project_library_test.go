@@ -211,6 +211,21 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 		WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
 	assert.Contains(t, errorMessage(t, resp), "until its DAG named etl can be read")
+
+	// So does one that migration blocked for its workspace label, which a
+	// direct lookup still answers with 404.
+	writeProjectSpec(t, server, "default", "etl", "labels:\n  - workspace: nowhere\n"+libraryTestDAG)
+	etl, err := filepath.EvalSymlinks(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	registry := projectregistry.New(server.Config.Paths.DataDir)
+	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{etl: "workspace=nowhere"}, nil))
+	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
+	assert.Contains(t, errorMessage(t, resp), `could not place its workspace label "workspace=nowhere"`)
+	resp = projectGet(t, server, adminToken, "/api/v1/dags/etl")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), errorMessage(t, resp))
+	require.NoError(t, registry.RecordUnsettled(context.Background(), nil, nil))
 	require.NoError(t, os.Remove(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml")))
 
 	// Without library, a name the project lacks never starts the library
@@ -238,6 +253,38 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	resp = projectGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+}
+
+// With library=true, a save reaches the library DAG of the name, also in a
+// project with a DAG of that name, and only an admin's save does.
+func TestProjectParam_LibrarySave(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupLibraryServer(t)
+	const saved = "steps:\n  - id: saved\n    run: echo saved\n"
+	put := func(token, path string) *test.Response {
+		return server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{Spec: saved}).WithBearerToken(token).Send(t)
+	}
+
+	resp := put(adminToken, "/api/v1/dags/etl/spec?project=infra&library=true")
+	require.Equal(t, http.StatusOK, resp.Response.StatusCode(), errorMessage(t, resp))
+	library, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, saved, string(library))
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	own, err := os.ReadFile(filepath.Join(paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, projectTestDAG, string(own))
+
+	// A name the library lacks is not found, though the project has it.
+	resp = put(adminToken, "/api/v1/dags/report/spec?project=infra&library=true")
+	assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), errorMessage(t, resp))
+
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+	resp = put(developer.Key, "/api/v1/dags/etl/spec?project=infra&library=true")
+	require.Equal(t, http.StatusForbidden, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "only an admin changes it")
 }
 
 // Without paths.alt_dags_dir, library=true answers 404 and says how to set

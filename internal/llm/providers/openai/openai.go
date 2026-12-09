@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -166,7 +167,11 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		chatReq.Temperature = req.Temperature
 	}
 	if req.MaxTokens != nil {
-		chatReq.MaxTokens = req.MaxTokens
+		if usesMaxCompletionTokens(req.Model) {
+			chatReq.MaxCompletionTokens = req.MaxTokens
+		} else {
+			chatReq.MaxTokens = req.MaxTokens
+		}
 	}
 	if req.TopP != nil {
 		chatReq.TopP = req.TopP
@@ -199,7 +204,7 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	if req.Thinking != nil && req.Thinking.Enabled {
 		chatReq.ReasoningEffort = string(reasoningEffort(req.Thinking.Effort))
 
-		// For reasoning models, use max_completion_tokens instead of max_tokens
+		// Thinking requests always use max_completion_tokens instead of max_tokens
 		if req.MaxTokens != nil {
 			chatReq.MaxCompletionTokens = req.MaxTokens
 			chatReq.MaxTokens = nil
@@ -397,4 +402,19 @@ type streamChunk struct {
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
 	Usage *chatusage.Usage `json:"usage,omitempty"`
+}
+
+// usesMaxCompletionTokens reports whether the model rejects max_tokens on
+// chat completions and needs max_completion_tokens: the o-series and GPT-5
+// or later. Other IDs, such as custom deployments, keep max_tokens.
+func usesMaxCompletionTokens(model string) bool {
+	if reasoningModelPattern.MatchString(model) {
+		return true
+	}
+	match := gptVersionPattern.FindStringSubmatch(model)
+	if match == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(match[1])
+	return major >= 5
 }

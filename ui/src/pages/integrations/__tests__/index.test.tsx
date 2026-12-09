@@ -4,10 +4,20 @@
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import IntegrationsPage from '..';
+
+const useCanManageWebhooksMock = vi.fn();
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanManageWebhooks: () => useCanManageWebhooksMock(),
+}));
+
+beforeEach(() => {
+  useCanManageWebhooksMock.mockReturnValue(true);
+});
 
 function renderPage(connectionsEnabled: boolean) {
   const setTitle = vi.fn();
@@ -59,5 +69,14 @@ describe('IntegrationsPage', () => {
       screen.queryByRole('link', { name: /connections/i })
     ).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /webhooks/i })).toBeVisible();
+  });
+
+  it('leaves out Webhooks for users who cannot manage them', () => {
+    useCanManageWebhooksMock.mockReturnValue(false);
+    renderPage(true);
+
+    expect(
+      screen.queryByRole('link', { name: /webhooks/i })
+    ).not.toBeInTheDocument();
   });
 });

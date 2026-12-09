@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,14 +18,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"golang.org/x/text/unicode/norm"
 )
 
 // InPlace returns the registry's records of the files that run in place.
 // projectsDir is paths.projects_dir, which holds the DAG directory of each
 // project other than the default one. A record ends, and is removed from
 // the registry, once the project's DAG directory gets a DAG of the same
-// name. These records see only part of that: a DAG file of the recorded
-// file's name at the top of the directory.
+// name. These records see only part of that, a DAG file of the recorded
+// file's name at the top of the directory, and the project's DAG store
+// ends the rest with EndInPlace.
 func (r *Registry) InPlace(projectsDir string) project.InPlaceRecords {
 	return &inPlaceRecords{registry: r, projectsDir: projectsDir}
 }
@@ -41,30 +44,45 @@ type inPlaceRecords struct {
 	stamp   fileStamp
 	entries []entry
 	loaded  bool
+	// unsettled indexes the unsettled-label records of the entries last
+	// read by clean path, and unsettledFolded by foldPath, a record that
+	// does not load winning over a hidden one. A match by foldPath counts
+	// only for the same file.
+	unsettled       map[string]unsettledFile
+	unsettledFolded map[string]unsettledFile
+	// inPlaceFolded indexes by foldPath the files that the entries last
+	// read record to run in place. A match counts only for the same file.
+	inPlaceFolded map[string][]inPlaceFile
+}
+
+// inPlaceFile is a file recorded to run in place as the project of entry.
+type inPlaceFile struct {
+	entry entry
+	path  string
 }
 
 var _ project.InPlaceRecords = (*inPlaceRecords)(nil)
 
 func (rec *inPlaceRecords) InPlaceOwner(ctx context.Context, path string) (string, error) {
-	entries, err := rec.load()
-	if err != nil {
+	if _, err := rec.load(); err != nil {
 		return "", err
 	}
-	for _, e := range entries {
-		for _, file := range e.inPlace {
-			if !samePath(file, path) {
-				continue
-			}
-			ended, err := rec.ended(e.Name, file)
-			if err != nil {
-				return "", err
-			}
-			if !ended {
-				return e.Name, nil
-			}
-			rec.end(ctx, e, []string{file})
-			return "", nil
+	rec.mu.Lock()
+	files := rec.inPlaceFolded[foldPath(path)]
+	rec.mu.Unlock()
+	for _, file := range files {
+		if !samePath(file.path, path) {
+			continue
 		}
+		ended, err := rec.ended(file.entry.Name, file.path)
+		if err != nil {
+			return "", err
+		}
+		if !ended {
+			return file.entry.Name, nil
+		}
+		rec.end(ctx, file.entry, []string{file.path})
+		return "", nil
 	}
 	return "", nil
 }
@@ -107,6 +125,85 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 		}
 	}
 	return found, nil
+}
+
+func (rec *inPlaceRecords) EndInPlace(ctx context.Context, name string, paths []string) error {
+	entries, err := rec.load()
+	if err != nil {
+		return err
+	}
+	i := indexByName(entries, name)
+	if i < 0 {
+		return nil
+	}
+	var ended []string
+	for _, file := range entries[i].inPlace {
+		if slices.ContainsFunc(paths, func(path string) bool { return samePath(path, file) }) {
+			ended = append(ended, file)
+		}
+	}
+	if len(ended) == 0 {
+		return nil
+	}
+	return rec.registry.endInPlace(ctx, entries[i].ID, ended)
+}
+
+func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+	file, ok, err := rec.unsettledFile(path)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return file.label, file.hideOnly, nil
+}
+
+func (rec *inPlaceRecords) EndUnsettled(ctx context.Context, path string) error {
+	file, ok, err := rec.unsettledFile(path)
+	if err != nil || !ok {
+		return err
+	}
+	return rec.registry.endUnsettled(ctx, file.path)
+}
+
+func (rec *inPlaceRecords) MigratedProject(_ context.Context, label string) (string, error) {
+	entries, err := rec.load()
+	if err != nil || label == "" {
+		return "", err
+	}
+	// A label that is one workspace's name and another project's names the
+	// project made from that workspace.
+	for _, e := range entries {
+		if e.MigratedFrom == label {
+			return e.Name, nil
+		}
+	}
+	for _, e := range entries {
+		if e.MigratedFrom != "" && strings.EqualFold(e.Name, label) {
+			return e.Name, nil
+		}
+	}
+	return "", nil
+}
+
+// unsettledFile returns the unsettled-label record of the file at path.
+func (rec *inPlaceRecords) unsettledFile(path string) (unsettledFile, bool, error) {
+	if _, err := rec.load(); err != nil {
+		return unsettledFile{}, false, err
+	}
+	path = filepath.Clean(path)
+	rec.mu.Lock()
+	file, ok := rec.unsettled[path]
+	folded := false
+	if !ok {
+		file, ok = rec.unsettledFolded[foldPath(path)]
+		folded = ok
+	}
+	rec.mu.Unlock()
+	// Another spelling of a recorded path is the recorded file only where
+	// the file system ignores case or Unicode form.
+	if !ok || (folded && !samePath(path, file.path)) {
+		return unsettledFile{}, false, nil
+	}
+	return file, true, nil
 }
 
 // live returns the files of the records of e that have not ended, and
@@ -157,6 +254,24 @@ func (rec *inPlaceRecords) load() ([]entry, error) {
 		return nil, err
 	}
 	rec.entries, rec.stamp, rec.loaded = entries, stamp, true
+	rec.inPlaceFolded = make(map[string][]inPlaceFile)
+	for _, e := range entries {
+		for _, file := range e.inPlace {
+			key := foldPath(file)
+			rec.inPlaceFolded[key] = append(rec.inPlaceFolded[key], inPlaceFile{entry: e, path: file})
+		}
+	}
+	rec.unsettled = make(map[string]unsettledFile)
+	rec.unsettledFolded = make(map[string]unsettledFile)
+	if i := indexByName(entries, project.DefaultName); i >= 0 {
+		for _, file := range entries[i].unsettled {
+			rec.unsettled[filepath.Clean(file.path)] = file
+			folded := foldPath(file.path)
+			if other, ok := rec.unsettledFolded[folded]; !ok || other.hideOnly {
+				rec.unsettledFolded[folded] = file
+			}
+		}
+	}
 	return entries, nil
 }
 
@@ -218,13 +333,14 @@ func ignoresCase() bool {
 }
 
 // samePath reports whether a and b name one file. Paths that differ only
-// in case name one file where the file system ignores case.
+// in case or Unicode form name one file where the file system ignores
+// that difference, as macOS does for both.
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
 	if a == b {
 		return true
 	}
-	if !strings.EqualFold(a, b) {
+	if foldPath(a) != foldPath(b) {
 		return false
 	}
 	ai, err := os.Stat(a)
@@ -233,4 +349,10 @@ func samePath(a, b string) bool {
 	}
 	bi, err := os.Stat(b)
 	return err == nil && os.SameFile(ai, bi)
+}
+
+// foldPath returns the clean path in lower case and composed Unicode form,
+// alike for paths that differ only in case or form.
+func foldPath(path string) string {
+	return strings.ToLower(norm.NFC.String(filepath.Clean(path)))
 }

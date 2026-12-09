@@ -5,6 +5,9 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -77,6 +80,8 @@ export const baseGerman = {
     'Nur Admins können Kanäle für lokale Befehle ändern oder testen.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
+  'Set the rules of the selected project.':
+    'Regeln des ausgewählten Projekts festlegen.',
   'Set Global defaults and workspace overrides.':
     'Globale Vorgaben und Abweichungen für Arbeitsbereiche festlegen.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -105,10 +110,12 @@ export const baseGerman = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Ein Kanal allein sendet nichts. Für den Versand eine Regel einrichten.',
   'Go to Rules': 'Zu den Regeln',
-  'Choose where workflow updates go and when they are sent.':
-    'Wählen, wohin Ablauf-Meldungen gehen und wann sie gesendet werden.',
+  'Choose where this server sends workflow updates, and when.':
+    'Wählen, wohin dieser Server Ablauf-Meldungen sendet und wann.',
   'Applies to': 'Gilt für',
   'Global defaults': 'Globale Vorgaben',
+  'Used unless a workflow has its own rules.':
+    'Gilt, sofern der Ablauf keine eigenen Regeln hat.',
   'Used unless a workspace or workflow has its own rules.':
     'Gilt, sofern Arbeitsbereich oder Ablauf keine eigenen Regeln haben.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -158,6 +165,7 @@ export const baseGerman = {
     'Eine Regel je Kanal. Für jedes Ziel mehrere Ereignisse wählbar.',
   'All changes saved': 'Alle Änderungen gespeichert',
   'Rules take effect after saving.': 'Regeln gelten nach dem Speichern.',
+  'Project rules saved': 'Regeln des Projekts gespeichert',
   'Global rules saved': 'Globale Regeln gespeichert',
   'Workspace rules saved': 'Regeln des Arbeitsbereichs gespeichert',
   'Workspace now inherits Global rules':
@@ -490,6 +498,8 @@ export const baseGerman = {
   Connection: 'Verbindung',
   'Connection disabled': 'Verbindung aus',
   Connections: 'Verbindungen',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Projekts oder Ablaufs gewählt.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Verbindungen werden einmal eingerichtet und dann von der globalen, Arbeitsbereichs- oder Ablauf-Störungsweiterleitung gewählt.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -510,6 +520,8 @@ export const baseGerman = {
   Create: 'Anlegen',
   'Create a channel before adding notification routes.':
     'Vor dem Hinzufügen von Benachrichtigungswegen einen Kanal anlegen.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Projekt.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Arbeitsbereich, dann Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -593,6 +605,8 @@ export const baseGerman = {
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Default route for workflows without workflow overrides.':
+    'Standardweg für Abläufe ohne eigene Abweichung.',
   'Default route for workflows without workspace or workflow overrides.':
     'Standardweg für Abläufe ohne Abweichung für Arbeitsbereich oder Ablauf.',
   'Default sender': 'Standardabsender',
@@ -698,6 +712,8 @@ export const baseGerman = {
   'Edit workflow': 'Ablauf bearbeiten',
   Edited: 'Bearbeitet',
   'Effective Inherited Routes': 'Wirksame geerbte Wege',
+  'Effective order is workflow, then project.':
+    'Reihenfolge: Ablauf, dann Projekt.',
   'Effective order is workflow, workspace, then Global.':
     'Reihenfolge: Ablauf, Arbeitsbereich, dann Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -843,6 +859,8 @@ export const baseGerman = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Vorgaben des Projekts {project}, die seine Abläufe erben',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -979,7 +997,6 @@ export const baseGerman = {
   'Loading API keys...': 'API-Schlüssel werden geladen …',
   'Loading artifacts...': 'Artefakte werden geladen …',
   'Loading audit logs...': 'Prüfprotokolle werden geladen …',
-  'Loading workflow...': 'Ablauf wird geladen …',
   'Loading diff...': 'Unterschiede werden geladen …',
   'Loading event feed...': 'Ereignisliste wird geladen …',
   'Loading image preview...': 'Bildvorschau wird geladen …',
@@ -1569,6 +1586,8 @@ export const baseGerman = {
   'No error recorded': 'Kein Fehler aufgezeichnet',
   'Run of {time}': 'Lauf von {time}',
   'Backfill {id}': 'Nachholen {id}',
+  'This run belongs to project {project}':
+    'Dieser Lauf gehört zum Projekt {project}',
   Slot: 'Termin',
   'the latest fire': 'der letzte Start',
   'from the clock': 'von der Uhr',
@@ -1698,6 +1717,8 @@ export const baseGerman = {
     'Fehlende Einträge aus dem Abgleich entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Projekts erben?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Diese Abweichung für den Ablauf entfernen und Benachrichtigungsregeln von Arbeitsbereich oder Global erben?',
   Rename: 'Umbenennen',
@@ -2092,6 +2113,8 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
@@ -2446,6 +2469,7 @@ export const baseGerman = {
   '{title} column': 'Spalte {title}',
   '{workspace} overrides layered on top of global defaults':
     'Abweichungen von {workspace} über den globalen Vorgaben',
+  '{project} project': 'Projekt {project}',
   '{workspace} workspace': 'Arbeitsbereich {workspace}',
   '{workspace} override': 'Abweichung {workspace}',
   'Actions for {name}': 'Aktionen für {name}',
@@ -2532,6 +2556,8 @@ export const baseGerman = {
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
   'Supporting files': 'Zusatzdateien',
+  'A2A publishing file': 'A2A-Veröffentlichungsdatei',
+  'A2A publishing files': 'A2A-Veröffentlichungsdateien',
   synced: 'abgeglichen',
   viewer: 'Betrachter',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2698,6 +2724,7 @@ export const baseGerman = {
   'Retrying steps': 'Schritte werden wiederholt',
   'Failed steps': 'Fehlgeschlagene Schritte',
   'Partial Success': 'Teilweise erfolgreich',
+  '{project} project rules': 'Regeln des Projekts {project}',
   'Global rules': 'Globale Regeln',
   '{workspace} workspace rules': 'Regeln des Arbeitsbereichs {workspace}',
   'No events': 'Keine Ereignisse',
@@ -2820,8 +2847,8 @@ export const baseGerman = {
   'Disconnect this server': 'Diesen Server trennen',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'Bezahlfunktionen sind auf diesem Server nicht mehr verfügbar, sein Platz in der Dagu Console wird für einen anderen Server frei. Vorhandene API-Schlüssel bleiben aktiv.',
-  'Could not start connecting to Dagu Console.':
-    'Verbindung zur Dagu Console konnte nicht gestartet werden.',
+  'Could not start connecting to Dagu Cloud.':
+    'Verbindung zu Dagu Cloud konnte nicht gestartet werden.',
   'Could not cancel the request. Try again.':
     'Anfrage konnte nicht abgebrochen werden. Erneut versuchen.',
   'Expires in {time}': 'Läuft ab in {time}',
@@ -2871,22 +2898,66 @@ export const baseGerman = {
   'Choose what this server reports': 'Wählen, was dieser Server meldet',
   'Choose what to report': 'Wählen, was gemeldet wird',
   'Dismiss monitoring notice': 'Überwachungshinweis ausblenden',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console zeigt den Zustand dieses Servers auf der Seite Server. Mit Laufstatus schickt sie bei einem gescheiterten Ablauf auch Besitzern und Admins des Arbeitsbereichs eine E-Mail.',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console zeigt den Zustand dieses Servers auf der Seite Server und benachrichtigt, wenn der Server ausfällt. Mit Laufstatus benachrichtigt sie auch, wenn ein Workflow fehlschlägt.',
   'What to report': 'Was gemeldet wird',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Sendet Dagu-Version, Betriebssystem, Architektur, Startzeit des Prozesses, Anzahl der Dienste (Scheduler mit Scheduler-Sperre und angemeldete Coordinators), den letzten Takt des Schedulers und ob er pausiert ist, wie weit der Fernzugriff Aufrufe aus der Dagu Cloud zulässt und – mit Bezahltarif oder Testphase – CPU- und Speicherauslastung, Systemlast und Füllstand der Platte mit dem Datenverzeichnis.',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'Sendet die Zustandsfelder und dazu den Status jedes beendeten obersten Laufs mit den Namen fehlgeschlagener Schritte (bis zu 50) und dem Auslöser sowie die Liste wartender und laufender Läufe. Jeder Lauf wird gesendet als DAG-Name, Lauf-ID, Versuchs-ID, Status, Auslöser sowie Einreihe-, Start- und Endzeit, mit bis zu 200 seiner Schritte, jeweils mit Name, Status, Start- und Endzeit und Anzahl der Wiederholungen. Außerdem der nächste Lauf jedes geplanten DAG und ob sein letzter geplanter Lauf gestartet ist, sowie jede Warteschlange mit Läufen: Name, Anzahl wartender und laufender Läufe, wie viele gleichzeitig laufen dürfen, wann der nächste eingereiht wurde und warum er nicht startet, wenn er auf einen Worker wartet. Keine Parameter, Protokolle oder Ausgaben.',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Jede Meldung enthält auch, was diesen Server ausweist und anmeldet, wie bei der Lizenzprüfung: Protokollversion, Lizenz-ID, Server-ID, Heartbeat-Geheimnis und die gewählte Stufe. Mit Laufstatus enthält sie außerdem die Position des Melders und, falls Ereignisse verloren gingen, den Zeitpunkt des Verlusts. Beim Abschalten geht eine letzte Meldung nur mit Ausweis, Anmeldung und der Wahl Aus raus, damit die Dagu Console die Überwachung als aus zeigt.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Nie gesendet: vollständige Protokolle, Ausgaben, Parameter, Umgebung, Schrittbefehle, DAG-YAML, Zeitplan-Ausdrücke und die Werte von Ablauf-Geheimnissen.',
-  'Health and run status (recommended)': 'Zustand und Laufstatus (empfohlen)',
+  Health: 'Zustand',
+  'Run status': 'Laufstatus',
+  'Error messages': 'Fehlermeldungen',
+  'Dagu sends no telemetry.': 'Dagu sendet keine Telemetrie.',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'Erhalten Sie eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Kostenlos für einen Server.',
+  'Remote MCP through Dagu Cloud': 'Remote-MCP über Dagu Cloud',
+  'Remote MCP': 'Remote-MCP',
+  'Remote MCP role': 'Remote-MCP-Rolle',
+  'Off: MCP calls are refused': 'Aus: MCP-Aufrufe werden abgelehnt',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP-Clients verbinden sich per OAuth mit Dagu Cloud. Dagu Cloud leitet ihre Aufrufe über eine ausgehende Verbindung dieses Servers weiter, daher sind weder eine öffentliche IP noch ein offener Port nötig.',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Für Remote-MCP erforderlich. 14 Tage, keine Karte nötig. Enthält außerdem SSO, RBAC, Audit-Logs, Incident-Routing sowie CPU-, Speicher- und Festplattenüberwachung.',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 Tage, keine Karte nötig. Enthält Remote-MCP, SSO, RBAC, Audit-Logs, Incident-Routing sowie CPU-, Speicher- und Festplattenüberwachung.',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu-Version, Betriebssystem, Laufzeit und Dienststatus',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU-, Speicher- und Festplattennutzung, mit bezahltem Plan oder Testphase',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG- und Schrittnamen, Lauf-IDs, Status, Auslöser und Zeiten',
+  'Queues, next scheduled runs, and workers':
+    'Warteschlangen, nächste geplante Läufe und Worker',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Fehlermeldungen fehlgeschlagener Schritte, je bis zu 2 KB, Secrets maskiert',
+  'Never sent': 'Nie gesendet',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Logs, Ausgaben, Parameter, Umgebung, Befehle, DAG-YAML und Secret-Werte',
+  'Viewer: read DAGs, runs, and logs': 'Betrachter: DAGs, Läufe und Logs lesen',
+  'Operator: also run DAGs': 'Operator: auch DAGs ausführen',
+  'Developer: also edit DAGs and run any command':
+    'Entwickler: auch DAGs bearbeiten und beliebige Befehle ausführen',
+  'What is sent?': 'Was wird gesendet?',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
+  'Dagu Cloud alerts': 'Dagu-Cloud-Warnungen',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
+    'Überwacht diesen Server von außen und benachrichtigt Sie, wenn er ausfällt oder ein Workflow fehlschlägt. Kostenlos für einen Server.',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'Dieser Server meldet nichts an Dagu Cloud, daher sendet Dagu Cloud keine Warnungen.',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'Benachrichtigt, wenn dieser Server ausfällt. Melden Sie den Laufstatus, um auch fehlgeschlagene Workflows zu erhalten.',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    'Sendet Besitzern und Admins des Arbeitsbereichs eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt.',
+  Alerts: 'Warnungen',
+  'Manage alerts': 'Warnungen verwalten',
+  "Email to the workspace's owners and admins":
+    'E-Mail an Besitzer und Admins des Arbeitsbereichs',
+  'Email, Slack, Teams, PagerDuty, and webhooks':
+    'E-Mail, Slack, Teams, PagerDuty und Webhooks',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    'Benachrichtigt die in Dagu Console festgelegten E-Mail-Adressen und Kanäle, etwa Slack, Teams, PagerDuty und Webhooks, wenn dieser Server ausfällt, ein Workflow fehlschlägt oder ein geplanter Lauf nicht startet.',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    'Ein bezahlter Plan oder eine Testphase ergänzt Benachrichtigungen, wenn ein geplanter Lauf nicht startet oder zu lange läuft, und zeigt alle Ihre Server an einem Ort.',
   'Health, run status, and error messages':
     'Zustand, Laufstatus und Fehlermeldungen',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    'Sendet alles von Zustand und Laufstatus und dazu, warum jeder gescheiterte Lauf scheiterte: die Fehlermeldungen von bis zu 5 fehlgeschlagenen Schritten und Handlern oder die des Laufs selbst, jeweils die letzten 2 KB. Der Fehler eines Schritts kann mit den letzten stderr-Zeilen enden, die Werte von Ablauf-Geheimnissen sind dabei maskiert.',
   'Not now': 'Nicht jetzt',
   '{plan} plan': 'Tarif {plan}',
   'License error': 'Lizenzfehler',
@@ -2898,17 +2969,19 @@ export const baseGerman = {
   'Not reporting': 'Meldet nicht',
   'Not reporting since {time}': 'Meldet nicht seit {time}',
   'Run history paused until {time}': 'Laufverlauf pausiert bis {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console hat die um {time} gesendete Meldung abgelehnt: {reason}',
   '{level}, last report {time}': '{level}, letzte Meldung {time}',
   Server: 'Server',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'Lizenz, Verbindung zur Dagu Console, Überwachung und Fernzugriff für diesen Server.',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP für diesen Server.',
   'Connected to {workspace}.': 'Mit {workspace} verbunden.',
-  'Connected to Dagu Console.': 'Mit Dagu Console verbunden.',
+  'Connected to Dagu Cloud.': 'Mit Dagu Cloud verbunden.',
   'License activated.': 'Lizenz aktiviert.',
   Disconnected: 'Getrennt',
   'Not connected': 'Nicht verbunden',
   'Copy license ID': 'Lizenz-ID kopieren',
-  'Could not connect to Dagu Console': 'Keine Verbindung zur Dagu Console',
+  'Could not connect to Dagu Cloud': 'Keine Verbindung zu Dagu Cloud',
   'Danger zone': 'Gefahrenbereich',
   'Use a license key': 'Lizenzschlüssel verwenden',
   'Use a different license key': 'Anderen Lizenzschlüssel verwenden',
@@ -2940,29 +3013,10 @@ export const baseGerman = {
   Free: 'Kostenlos',
   'Included in Team and Pro': 'In Team und Pro enthalten',
   'Connect to Dagu Cloud': 'Mit Dagu Cloud verbinden',
-  'Use this server from MCP clients': 'Diesen Server aus MCP-Clients nutzen',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP-Clients erreichen diesen Server über den MCP-Endpunkt der Dagu Cloud, bis zur hier gewählten Rolle. Braucht einen Bezahltarif oder eine Testphase.',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'Das setzt cloud.remote_access in der Serverkonfiguration. Dort ändern und Dagu neu starten.',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'Fernzugriff braucht einen Bezahltarif oder eine Testphase. Ohne lehnt die Dagu Cloud MCP-Aufrufe ab.',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console zeigt Läufe, Fehler und Trends dieses Servers und schickt dir eine E-Mail, wenn ein Ablauf scheitert oder der Server nicht mehr meldet.',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console zeigt den Zustand dieses Servers und schickt dir eine E-Mail, wenn er nicht mehr meldet.',
-  'Reporting starts as soon as the server connects.':
-    'Die Meldungen beginnen, sobald der Server verbunden ist.',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    'Kostenlos für einen Server: Meldung alle 5 Minuten, 7 Tage Laufverlauf. Bezahlfunktionen bleiben aus.',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    'Kostenlos für einen Server, mit 14 Tagen Bezahlfunktionen. Nach der Testphase: Meldung alle 5 Minuten, 7 Tage Laufverlauf.',
   'Connect for free': 'Kostenlos verbinden',
   'Connect and start trial': 'Verbinden und Testphase starten',
-  'Also try paid features free for 14 days':
-    'Auch die Bezahlfunktionen 14 Tage kostenlos testen',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'MCP-Zugriff aus Claude und ChatGPT, Prüfprotokolle, rollenbasierter Zugriff, Single Sign-on sowie Chat- und Webhook-Warnungen. Keine Karte nötig; die kostenlose Überwachung bleibt nach der Testphase.',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console überwacht diesen Server nicht mehr, sein kostenloser Platz wird für einen anderen Server frei.',
   'The Free plan supports up to 2 API keys.':
@@ -3112,10 +3166,6 @@ export const baseGerman = {
   'Retried {count}×': '{count}× wiederholt',
   'Get an email if this server stops':
     'E-Mail erhalten, wenn dieser Server ausfällt',
-  'Alerts from this server stop if the server goes down.':
-    'Fällt der Server aus, kommen von ihm keine Warnungen mehr.',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console schickt dir eine E-Mail, wenn ein Ablauf scheitert oder dieser Server nicht mehr meldet. Kostenlos für einen Server.',
   'Set up for free': 'Kostenlos einrichten',
   'Getting started': 'Erste Schritte',
   'Run a workflow': 'Ablauf ausführen',
@@ -3123,54 +3173,50 @@ export const baseGerman = {
   'Put a workflow on a schedule': 'Ablauf zeitgesteuert ausführen',
   'Get alerted when something fails':
     'Benachrichtigung erhalten, wenn etwas scheitert',
-  'The retry example fails once, then succeeds on its retry.':
-    'Das Wiederholungsbeispiel scheitert einmal und gelingt bei der Wiederholung.',
   'Start a workflow from the Workflows page.':
     'Einen Ablauf auf der Seite Abläufe starten.',
   'Define steps in YAML. Each step runs a command.':
     'Schritte in YAML definieren. Jeder Schritt führt einen Befehl aus.',
-  'A schedule runs a workflow while no one is watching.':
-    'Ein Zeitplan führt einen Ablauf aus, auch wenn niemand zusieht.',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'E-Mail von der Dagu Console erhalten, wenn ein Ablauf scheitert oder dieser Server ausfällt, oder Fehler an einen Benachrichtigungskanal senden.',
-  'Send failures to Slack, email, or a webhook.':
-    'Fehler an Slack, E-Mail oder einen Webhook senden.',
-  'Open the retry example': 'Beispiel zur Wiederholung öffnen',
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
-  'Add a notification channel': 'Benachrichtigungskanal hinzufügen',
   'Connect an account': 'Konto verbinden',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
   'Open Connections': 'Verbindungen öffnen',
-  'Connect an AI app': 'KI-App verbinden',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Claude, ChatGPT oder einen Coding-Agenten hier per MCP Abläufe ausführen und bearbeiten lassen.',
-  'Use from Claude or ChatGPT': 'Aus Claude oder ChatGPT nutzen',
-  'Set up a coding agent': 'Coding-Agent einrichten',
-  'Could not change remote access.':
-    'Fernzugriff konnte nicht geändert werden.',
-  'Remote access': 'Fernzugriff',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'Stellt die MCP-Werkzeuge dieses Servers über den MCP-Endpunkt der Dagu Cloud bereit. Der Server verbindet sich nach außen zur Dagu Cloud, es wird kein eingehender Port geöffnet.',
-  'MCP calls are refused.': 'MCP-Aufrufe werden abgelehnt.',
-  'MCP calls read DAGs, runs, and logs.':
-    'MCP-Aufrufe lesen DAGs, Läufe und Protokolle.',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP-Aufrufe lesen DAGs, Läufe und Protokolle und starten, wiederholen und stoppen Läufe.',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP-Aufrufe ändern auch DAG-Definitionen und können so jeden Befehl auf diesem Rechner ausführen.',
-  'Remote access status unavailable': 'Status des Fernzugriffs nicht verfügbar',
+  'Connect an MCP client': 'MCP-Client verbinden',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    'Das mitgelieferte Beispiel simuliert einen instabilen API-Aufruf: Er schlägt einmal fehl und gelingt beim automatischen erneuten Versuch.',
+  'Open the sample': 'Beispiel öffnen',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': 'Benachrichtigungskanal',
+  'Local MCP': 'Lokales MCP',
+  'Free for one server': 'Kostenlos für einen Server',
+  'Paid plan or trial': 'Bezahlter Plan oder Testphase',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'Überwacht diesen Server von außen: benachrichtigt, wenn er ausfällt oder ein Workflow fehlschlägt.',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'Dieser Server sendet Fehler selbst an Slack, Teams, Telegram, E-Mail oder einen Webhook.',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    'Clients, die diesen Server erreichen, etwa Claude Code, verbinden sich mit einem API-Schlüssel.',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'Clients überall, etwa ChatGPT, verbinden sich über Dagu Cloud mit OAuth. Kein offener Port und keine öffentliche IP.',
+  'Create an API key': 'API-Schlüssel erstellen',
+  'Set up remote MCP': 'Remote-MCP einrichten',
+  'Create a workflow': 'Workflow erstellen',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    'Fügen Sie dem YAML des Workflows einen Cron-Zeitplan hinzu. Der Scheduler startet ihn pünktlich.',
+  'Could not change remote MCP.': 'Remote-MCP konnte nicht geändert werden.',
+  'Remote MCP status unavailable': 'Remote-MCP-Status nicht verfügbar',
   Access: 'Zugriff',
   Approvals: 'Freigaben',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'MCP-Aufrufe Benutzeraufgaben erledigen lassen. Braucht Operator- oder Entwickler-Zugriff.',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'MCP-Aufrufe Benutzeraufgaben erledigen lassen. Braucht die Rolle Operator oder Entwickler.',
   On: 'An',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'Diese setzen cloud.remote_access und cloud.remote_approvals in der Serverkonfiguration. Dort ändern und Dagu neu starten.',
   Connected: 'Verbunden',
   'Connecting…': 'Verbinde…',
-  'Agent activity': 'Agent-Aktivität',
+  'Recent MCP calls': 'Letzte MCP-Aufrufe',
   'No calls from Dagu Cloud yet.': 'Noch keine Aufrufe aus der Dagu Cloud.',
   'MCP URL': 'MCP-URL',
   'Copy MCP URL': 'MCP-URL kopieren',
@@ -3194,30 +3240,23 @@ export const baseGerman = {
     'In deiner Testphase bis {date} enthalten. Tarif wählen, damit MCP-Clients weiter funktionieren.',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Diesen Server aus Claude, ChatGPT und anderen MCP-Clients nutzen',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'In deiner Testphase enthalten. Fernzugriff einschalten, dann die MCP-URL im Client eintragen.',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'In deinem Tarif enthalten. Fernzugriff einschalten, dann die MCP-URL im Client eintragen.',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    'Braucht einen Bezahltarif oder eine Testphase. Die 14-tägige Testphase ist kostenlos, ohne Karte.',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'Fernzugriff einschalten, dann die MCP-URL im Client eintragen.',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'In Ihrer Testphase enthalten. Schalten Sie Remote-MCP ein und fügen Sie dann die MCP-URL Ihrem Client hinzu.',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'In Ihrem Plan enthalten. Schalten Sie Remote-MCP ein und fügen Sie dann die MCP-URL Ihrem Client hinzu.',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    'Erfordert einen bezahlten Plan oder eine Testphase. Für die kostenlose 14-Tage-Testphase ist keine Karte nötig.',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'Schalten Sie Remote-MCP ein und fügen Sie dann die MCP-URL Ihrem Client hinzu.',
   'MCP calls need a paid plan or a trial':
     'MCP-Aufrufe brauchen einen Bezahltarif oder eine Testphase',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'Dagu Cloud lehnt Aufrufe an diesen Server ab, bis sein Arbeitsbereich einen hat. Die 14-tägige Testphase ist kostenlos, ohne Karte.',
-  'Choose remote access': 'Fernzugriff wählen',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'Dagu Cloud lehnt Aufrufe an diesen Server ab, bis sein Arbeitsbereich einen hat. Für die kostenlose 14-Tage-Testphase ist keine Karte nötig.',
+  'Choose the remote MCP role': 'Remote-MCP-Rolle wählen',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Die höchste Rolle, die ein Dagu-Cloud-Benutzer auf diesem Server bekommt. Dagu Cloud kann weniger gewähren, nie mehr.',
-  'Read DAGs, runs, and logs.': 'DAGs, Läufe und Protokolle lesen.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Auch Läufe vorhandener DAGs starten, einreihen, wiederholen und stoppen, mit allen Parametern, die diese DAGs annehmen.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Auch DAG-Definitionen ändern und Inline-Definitionen ausführen. DAG-Schritte führen Befehle aus – damit läuft also jeder Befehl auf diesem Rechner.',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    'Aufrufe erreichen nie Terminal, Benutzer, API-Schlüssel, Lizenz oder diese Einstellungen. Jeder trägt eine kurzlebige Bestätigung, die Dagu Cloud nur für diesen Aufruf signiert. Fernzugriff ausschalten schließt die Verbindung und beendet laufende Aufrufe.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Entwickler erlaubt den erreichten Dagu-Cloud-Benutzern, jeden Befehl auf diesem Rechner auszuführen, als der Benutzer, unter dem Dagu läuft. Nur wählen, wo du ihnen hier auch eine Shell geben würdest.',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    'Aufrufe erreichen nie Terminal, Benutzer, API-Schlüssel, Lizenz oder diese Einstellungen. Jeder trägt eine kurzlebige Bestätigung, die Dagu Cloud nur für diesen Aufruf signiert. Remote-MCP ausschalten schließt die Verbindung und beendet laufende Aufrufe.',
   'Workspaces are removed in v3.0': 'Arbeitsbereiche entfallen in v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'Diese Einstellungen des Arbeitsbereichs gelten dann nicht mehr; auf Arbeitsbereiche beschränkte Benutzer und API-Schlüssel werden zu Betrachtern.',
@@ -3439,5 +3478,8 @@ export const german = {
   ...workerAdminMessages.de,
   ...inventoryMessages.de,
   ...connectionMessages.de,
+  ...projectMessages.de,
+  ...libraryMessages.de,
+  ...gitSyncMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;

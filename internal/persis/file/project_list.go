@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -66,9 +67,15 @@ func (s *ServerStores) ProjectState(ctx context.Context, p project.Project) (Pro
 // folder of a path set apart. A state directory is never attached to a
 // project by its name.
 func (s *ServerStores) UnattachedStateDirs(ctx context.Context, registry project.Registry) ([]UnattachedStateDir, error) {
+	return unattachedStateDirs(ctx, s.cfg, registry)
+}
+
+// unattachedStateDirs is UnattachedStateDirs of the state directories that
+// cfg places.
+func unattachedStateDirs(ctx context.Context, cfg *config.Config, registry project.Registry) ([]UnattachedStateDir, error) {
 	// The default project's record directories lie in every root that
 	// holds state directories.
-	defaults, err := s.cfg.ProjectPaths(project.DefaultName)
+	defaults, err := cfg.ProjectPaths(project.DefaultName)
 	if err != nil {
 		return nil, err
 	}

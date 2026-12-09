@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -65,6 +67,34 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
 		assert.ErrorContains(t, err, `untrusted step "verify": untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user`)
+	}
+}
+
+// A trusted step and a step without isolation get an empty private folder
+// in the system temp folder, which the remove func removes with all it
+// holds.
+func TestTempDir(t *testing.T) {
+	t.Parallel()
+
+	for name, step := range map[string]*Step{"Trusted": nil, "IsolationOff": {name: "verify"}} {
+		dir, remove, err := step.TempDir("dagu-test-")
+		require.NoError(t, err, name)
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err, name)
+		assert.Empty(t, entries, name)
+		if goruntime.GOOS != "windows" {
+			info, err := os.Stat(dir)
+			require.NoError(t, err, name)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), name)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600), name)
+		// A process of the step can leave a folder that its owner cannot write.
+		locked := filepath.Join(dir, "locked")
+		require.NoError(t, os.Mkdir(locked, 0o700), name)
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "history.jsonl"), []byte("{}"), 0o600), name)
+		require.NoError(t, os.Chmod(locked, 0o500), name)
+		require.NoError(t, remove(), name)
+		assert.NoDirExists(t, dir, name)
 	}
 }
 

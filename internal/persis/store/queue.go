@@ -41,6 +41,9 @@ type QueueStore struct {
 	col     persis.Collection
 	indices map[string]*queueReadIndexCache
 	mu      sync.Mutex
+	// projects is set in a store that keeps every project's items, whose
+	// indexes record each item's project.
+	projects bool
 }
 
 // NewQueueStore creates a QueueStore backed by col.
@@ -61,6 +64,9 @@ func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.Qu
 	if name == "" {
 		return fmt.Errorf("queue store: queue name is required")
 	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return fmt.Errorf("queue store: %w", err)
+	}
 	if dagRun.Name == "" || dagRun.ID == "" {
 		return fmt.Errorf("queue store: dag-run reference is required")
 	}
@@ -75,7 +81,7 @@ func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.Qu
 	if err != nil {
 		return err
 	}
-	s.addQueueIndexItemLocked(ctx, name, priority, itemID)
+	s.addQueueIndexItemLocked(ctx, name, priority, itemID, project, dagRun)
 	return nil
 }
 
@@ -92,6 +98,9 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity, project string) (bool, error) {
 	if name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
 		return false, errors.New("queue store: incomplete retry admission identity")
+	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return false, fmt.Errorf("queue store: %w", err)
 	}
 	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
 		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
@@ -129,7 +138,7 @@ func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, prio
 	}
 	// Reconcile the index even when a previous publisher stopped after Create.
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(priority, itemID)
+		return idx.append(priority, itemID, project, dagRun)
 	}); err != nil {
 		return false, fmt.Errorf("queue store: index retry admission: %w", err)
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
+	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,6 +59,26 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 			assert.Equal(t, tc.invalid, errors.Is(err, publicwebhook.ErrInvalidRun), err)
 		})
 	}
+}
+
+// The cap on a webhook's deliveries counts the runs waiting on its DAG's
+// queue. A DAG whose runs resolve their own queues has no one queue, so its
+// runs waiting on any queue count, and those of other DAGs do not.
+func TestWebhookRunsQueuedInQueuesFromParams(t *testing.T) {
+	f := newQueueFixture(t)
+	for _, item := range []struct{ queue, dag, id string }{
+		{"bench-a", "device-dag", "run-1"},
+		{"bench-b", "device-dag", "run-2"},
+		{"bench-a", "other-dag", "run-3"},
+	} {
+		require.NoError(t, f.queueStore.Enqueue(f.ctx, item.queue, queuedomain.QueuePriorityLow, ir.NewDAGRunRef(item.dag, item.id)))
+	}
+	runs := &webhookRuns{queueStore: f.queueStore}
+	dag := &ir.DAG{Name: "device-dag", Queue: "bench-${params.DEVICE_ID}"}
+
+	queued, err := runs.Queued(f.ctx, &auth.Webhook{DAGName: "device-dag"}, dag)
+	require.NoError(t, err)
+	assert.Equal(t, 2, queued)
 }
 
 // The relay the scheduler holds takes the public webhooks of every project

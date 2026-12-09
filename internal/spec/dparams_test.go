@@ -798,3 +798,176 @@ params:
 	assert.Equal(t, []string{"region"}, dag.DeferredParams)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
+
+func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-queue
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(""), DeferAllParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region"}, dag.DeferredParams)
+	assert.Equal(t, "bench-${params.region}", dag.Queue)
+}
+
+// A load that defers evals still evaluates the base config's params when the
+// queue the DAG resolves, its own or else the base's, reads a value. Each
+// eval that would fail shows it stayed deferred.
+func TestInlineParamDefs_BaseDynamicQueueDeferral(t *testing.T) {
+	t.Parallel()
+
+	writeBase := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "base.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	t.Run("StaticChildQueueSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-static
+queue: static-q
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "static-q", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+
+	t.Run("InheritedBaseDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-inherited
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("ChildDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: base-static
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-dynamic
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("WithQueueOverrideSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-override
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals(), WithQueue("manual"))
+		require.NoError(t, err)
+		assert.Equal(t, "manual", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+}
+
+func TestInlineParamDefs_EvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	dir := t.TempDir()
+	backtickMarker := filepath.Join(dir, "dagu-param-backtick")
+	subshellMarker := filepath.Join(dir, "dagu-param-subshell")
+	backtickPayload := "`touch \"" + backtickMarker + "\"`"
+	subshellPayload := "$(touch \"" + subshellMarker + "\")"
+
+	yaml := []byte(`
+name: eval-injection-guard
+params:
+  - name: payload
+    default: ""
+  - name: braced_payload
+    default: ""
+  - name: from_unbraced
+    eval: "$payload"
+  - name: from_braced
+    eval: "${braced_payload}"
+  - name: from_backtick_cmd
+    eval: "` + "`" + `printf '%s' \"$payload\"` + "`" + `"
+  - name: from_subshell_cmd
+    eval: "$(printf '%s' \"${braced_payload}\")"
+  - name: from_param_ref_cmd
+    eval: "` + "`" + `printf '%s' \"${params.braced_payload}\"` + "`" + `"
+`)
+
+	paramsJSON, err := json.Marshal(map[string]string{
+		"payload":        backtickPayload,
+		"braced_payload": subshellPayload,
+	})
+	require.NoError(t, err)
+
+	dag, err := LoadYAML(
+		context.Background(),
+		yaml,
+		WithParams(string(paramsJSON)),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "from_unbraced="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_braced="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_backtick_cmd="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_subshell_cmd="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_param_ref_cmd="+subshellPayload)
+	assert.NoFileExists(t, backtickMarker)
+	assert.NoFileExists(t, subshellMarker)
+}

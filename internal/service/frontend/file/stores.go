@@ -145,6 +145,7 @@ func initStores(
 		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.ProjectWiki = wikis.projectStore
+		stores.ProjectWikiDir = wikis.dirOf
 	}
 	if cfg.ProjectsEnabled {
 		// A delete edits the grants through the stores the API serves, so

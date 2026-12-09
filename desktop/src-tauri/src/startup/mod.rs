@@ -21,7 +21,9 @@
 //!     |
 //!     v
 //!   records an imported profile; the background service runs it, once
-//!   registered with the OS service manager (Linux: service::systemd)
+//!   registered with the OS service manager (Linux: service::systemd,
+//!   macOS: service::agent, Windows: service::task), and starts again
+//!   when Quit stopped it
 //!     |
 //!     v
 //!   once it is ready, binds the desktop user (setup); the welcome panel
@@ -82,18 +84,36 @@ enum Choice {
     Cancel,
 }
 
-/// Decides, on a thread of its own, whether the app runs the profile, and
-/// tells the user when it cannot decide.
+/// Why the app quits at startup, before it runs or shows a profile.
+enum Quit {
+    /// The user cancelled a question.
+    Cancelled,
+    /// The start failed, for this reason in words for the user.
+    Failed(String),
+}
+
+impl From<String> for Quit {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+/// Decides, on a thread of its own, whether the app runs the profile. When
+/// the user cancels, or the start fails, the app quits once the user
+/// dismisses the reason; the background service keeps running.
 pub(crate) fn begin(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
-        if let Err(err) = start(&app) {
-            tell(&app, err);
+        if let Err(quit) = start(&app) {
+            if let Quit::Failed(reason) = quit {
+                ask(&app, reason, MessageButtons::Ok);
+            }
+            app.exit(0);
         }
     });
 }
 
-fn start(app: &AppHandle) -> Result<(), String> {
+fn start(app: &AppHandle) -> Result<(), Quit> {
     let desktop = service::desktop_folder()
         .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
     let recorded = settings::read(&service::settings_file(&desktop))
@@ -119,6 +139,8 @@ fn start(app: &AppHandle) -> Result<(), String> {
         let decision = decide(&desktop, &candidate, &locator)?;
         match decision {
             Decision::Open => {
+                // The service may still be stopping after a Quit.
+                start_after_quit(app);
                 window::reload(app);
                 tray::poll_now(app);
                 return Ok(());
@@ -137,12 +159,13 @@ fn start(app: &AppHandle) -> Result<(), String> {
                     separate: true,
                 };
             }
-            Choice::Cancel => return Ok(()),
+            Choice::Cancel => return Err(Quit::Cancelled),
         }
     }
     if let Candidate::Imported { report, .. } = &candidate {
         import::record(&desktop, report)?;
     }
+    start_after_quit(app);
     // The background service runs the recorded profile once the OS service
     // manager starts its host.
     #[cfg(target_os = "linux")]
@@ -152,6 +175,17 @@ fn start(app: &AppHandle) -> Result<(), String> {
             app,
             format!("Cannot register the Dagu Desktop service. {err}"),
         ),
+    }
+    #[cfg(target_os = "macos")]
+    match service::agent::register() {
+        Ok(registration) => tray::show_registration(app, registration),
+        Err(err) => tell(app, err),
+    }
+    #[cfg(windows)]
+    {
+        service::task::ensure()
+            .map_err(|err| format!("Cannot register the Dagu Desktop service. {err}"))?;
+        tray::show_registration(app, service::Registration::Registered);
     }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
@@ -167,6 +201,13 @@ fn start(app: &AppHandle) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Starts Dagu again when Quit stopped it.
+fn start_after_quit(app: &AppHandle) {
+    if let Err(err) = tray::start_after_quit() {
+        tell(app, format!("Cannot start Dagu again. {err}"));
+    }
 }
 
 /// Binds the desktop user of the profile that locator finds in the Desktop
@@ -287,7 +328,12 @@ fn ask_user(app: &AppHandle, candidate: &Candidate, decision: &Decision) -> Choi
 /// profile unless it is the separate one.
 fn not_eligible(app: &AppHandle, message: &str, separate: bool) -> Choice {
     if separate {
-        tell(app, format!("Dagu Desktop cannot run Dagu. {message}."));
+        // The app quits on Cancel, so the message waits for the user.
+        ask(
+            app,
+            format!("Dagu Desktop cannot run Dagu. {message}."),
+            MessageButtons::Ok,
+        );
         return Choice::Cancel;
     }
     let message = format!(

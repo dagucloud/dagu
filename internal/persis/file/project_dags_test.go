@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -72,6 +73,47 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(weather.Paths.DAGsDir, "cleanup.yaml"), []byte("steps: [\n"), 0o600))
 	err = weather.CheckStart(context.Background(), cleanup)
 	assert.ErrorContains(t, err, `library DAG `+cleanup+` cannot start in project "weather": read its DAG named cleanup in `+weather.Paths.DAGsDir)
+}
+
+// An explicit start of a file that migration recorded as not loading until
+// its workspace label is settled is refused, and the error names the
+// label. A file recorded as hidden only starts, since a start by path is
+// made with no user.
+func TestProjectStoresCheckStartUnsettled(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
+	library := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "typo.yaml"))
+	server := persisfile.NewServerStores(cfg)
+	defaultProject := openProject(t, cfg, server, project.DefaultName)
+	labelled := "labels:\n  - workspace: nowhere\n" + libraryTestDAG
+	typo := filepath.Join(cfg.Paths.DAGsDir, "typo.yaml")
+	gone := filepath.Join(cfg.Paths.DAGsDir, "gone.yaml")
+	for _, path := range []string{typo, gone} {
+		require.NoError(t, os.WriteFile(path, []byte(labelled), 0o600))
+	}
+	resolved := func(path string) string {
+		real, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+		return real
+	}
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	require.NoError(t, registry.RecordUnsettled(ctx, map[string]string{resolved(typo): "workspace=nowhere"}, nil))
+
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, typo), `could not place its workspace label "workspace=nowhere"`)
+	// The blocked file still shadows the library DAG of its name.
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, library), `could not place its workspace label "workspace=nowhere"`)
+
+	require.NoError(t, registry.RecordUnsettled(ctx, nil, map[string]string{resolved(gone): "workspace=nowhere"}))
+	assert.NoError(t, defaultProject.CheckStart(ctx, gone))
+	assert.NoError(t, defaultProject.CheckStart(ctx, typo), "a later record replaces the earlier one")
+
+	// A label that names a project made from a v2 workspace is refused too.
+	_, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "payments", MigratedFrom: "payments"})
+	require.NoError(t, err)
+	pay := filepath.Join(cfg.Paths.DAGsDir, "pay.yaml")
+	require.NoError(t, os.WriteFile(pay, []byte("labels:\n  - workspace: payments\n"+libraryTestDAG), 0o600))
+	assert.ErrorContains(t, defaultProject.CheckStart(ctx, pay), `its workspace label names project "payments"`)
 }
 
 // A file symlink out of the DAG directory loads as before while projects
@@ -149,6 +191,65 @@ func TestProjectStoresBaseConfig(t *testing.T) {
 	}
 }
 
+// A project made from a v2 workspace reads its base config in v2's order,
+// paths.base_config and then the workspace's, until base.yaml in its DAG
+// directory exists. From then on that file alone applies, without opening
+// the stores again.
+func TestProjectStoresMigratedBaseConfig(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	writeBaseConfigWith(t, cfg.Paths.BaseConfig, "default", "max_active_runs: 3\n")
+	writeBaseConfigWith(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts",
+		"max_active_runs: 5\n")
+	billing, err := projectregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
+		project.CreateInput{Name: "billing", MigratedFrom: "accounts"})
+	require.NoError(t, err)
+	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), billing, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "invoice.yaml"))
+
+	loads := map[string]func() (*ir.DAG, error){
+		"metadata": func() (*ir.DAG, error) { return stores.DAGRepository.GetMetadata(ctx, "invoice") },
+		"details": func() (*ir.DAG, error) {
+			return stores.DAGRepository.GetDetails(ctx, "invoice", persis.DAGLoadOptions{})
+		},
+	}
+	for name, load := range loads {
+		dag, err := load()
+		require.NoError(t, err, name)
+		assert.ElementsMatch(t, []string{"FROM_DEFAULT=yes", "FROM_ACCOUNTS=yes"}, dag.Env, name)
+		assert.Equal(t, 5, dag.MaxActiveRuns, name)
+	}
+
+	writeBaseConfig(t, filepath.Join(stores.Paths.DAGsDir, "base.yaml"), "billing")
+	for name, load := range loads {
+		dag, err := load()
+		require.NoError(t, err, name)
+		assert.Equal(t, []string{"FROM_BILLING=yes"}, dag.Env, name)
+		assert.NotEqual(t, 5, dag.MaxActiveRuns, name)
+	}
+}
+
+// A project made from a v2 workspace whose name broke v2's workspace name
+// rules, as default does, reads paths.base_config alone, as v2 did.
+func TestProjectStoresMigratedReservedName(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	legacy, err := projectregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
+		project.CreateInput{Name: "legacy", MigratedFrom: "default"})
+	require.NoError(t, err)
+	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), legacy, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "cleanup.yaml"))
+
+	dag, err := stores.DAGRepository.GetMetadata(ctx, "cleanup")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"FROM_DEFAULT=yes"}, dag.Env)
+}
+
 // Where the file system ignores case, a project's base config is no DAG by
 // any spelling of its name or path.
 func TestProjectStoresBaseConfigIgnoresCase(t *testing.T) {
@@ -170,6 +271,12 @@ func TestProjectStoresBaseConfigIgnoresCase(t *testing.T) {
 // writeBaseConfig writes a base config that sets FROM_<SOURCE> to yes.
 func writeBaseConfig(t *testing.T, path, source string) {
 	t.Helper()
+	writeBaseConfigWith(t, path, source, "")
+}
+
+// writeBaseConfigWith is writeBaseConfig with extra appended to the file.
+func writeBaseConfigWith(t *testing.T, path, source, extra string) {
+	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"+extra), 0o600))
 }

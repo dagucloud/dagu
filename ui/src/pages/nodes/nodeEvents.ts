@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { getAuthHeaders } from '@/lib/authHeaders';
 import { handleAuthResponse } from '@/lib/authSession';
+import { postStream } from '@/lib/postStream';
 
 /** The endpoints that answer with a stream of node events. */
 export type NodeEventPath =
@@ -11,24 +11,24 @@ export type NodeEventPath =
   | `/inventories/${string}/node-tests`;
 
 /**
- * Posts body to a node test or trust endpoint and reads its server-sent
- * event stream: onResult gets each `result` event as it arrives, and the
- * promise resolves with the closing `done` event. A refused request, or a
- * stream that ends without `done`, rejects.
+ * Posts body to a node test or trust endpoint of project, or of the default
+ * project when empty, and reads its server-sent event stream: onResult gets
+ * each `result` event as it arrives, and the promise resolves with the
+ * closing `done` event. A refused request, or a stream that ends without
+ * `done`, rejects.
  */
 export async function postNodeEvents<Result, Done>(
   apiURL: string,
   path: NodeEventPath,
   body: unknown,
   onResult: (result: Result) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  project = ''
 ): Promise<Done> {
-  const response = await fetch(`${apiURL}${path}`, {
-    method: 'POST',
-    headers: getAuthHeaders({ Accept: 'text/event-stream' }),
-    body: JSON.stringify(body),
-    signal,
-  });
+  const query = project
+    ? `?${new URLSearchParams({ project }).toString()}`
+    : '';
+  const response = await postStream(`${apiURL}${path}${query}`, body, signal);
   handleAuthResponse(response);
   if (!response.ok || !response.body) {
     throw new Error(await refusalMessage(response));

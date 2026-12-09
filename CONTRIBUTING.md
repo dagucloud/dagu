@@ -7,7 +7,7 @@ You do not need to understand the whole repository before making a useful first 
 ## First 15 Minutes
 
 1. Fork the repository and clone it locally.
-2. Pick a small issue, then comment on it to claim the work. Use the [Discord server](https://discord.gg/gpahPUjGRk) if you have questions or get stuck for 20 minutes; that is expected.
+2. Pick a small issue, then comment on it to claim the work. Ask in [Discussions](https://github.com/dagucloud/dagu/discussions) if you have questions or get stuck for 20 minutes; that is expected.
 3. Choose the track closest to your change:
 
 | Track | Start with | First check |

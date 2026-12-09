@@ -35,7 +35,7 @@ const connectionTimeLayout = "2006-01-02 15:04 MST"
 var (
 	connectionWorkspaceFlag = commandLineFlag{
 		name:  "workspace",
-		usage: "Workspace that owns the connection (default: global, the connections of DAGs without a workspace label)",
+		usage: "Workspace that owns the connection while projects are off (default: global, the connections of DAGs without a workspace label)",
 	}
 	connectionYesFlag = commandLineFlag{
 		name:      "yes",
@@ -43,12 +43,15 @@ var (
 		usage:     "Remove without asking",
 		isBool:    true,
 	}
+	// errConnectionWorkspaceInProjects refuses --workspace while projects
+	// are on, when a project owns the connections.
+	errConnectionWorkspaceInProjects = errors.New("--workspace is not used while projects are on: a project owns its connections, and --project names it")
 )
 
 // Connection returns the command group for connections (Spec 107 §CLI). It
 // stays hidden while connections are experimental.
 func Connection() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
 		Hidden:  true,
@@ -61,8 +64,6 @@ Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this
 host's configuration describes, which must be running. No command prints
 a client secret, API key, refresh token, or access token.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(connectionProvidersCommand())
@@ -81,11 +82,12 @@ a client secret, API key, refresh token, or access token.`,
 }
 
 // connectionCLI is what a connection subcommand works with: the API of the
-// context's server, the workspace it acts in, and the terminal.
+// context's server, the owner of the connections it acts on, and the
+// terminal.
 type connectionCLI struct {
-	client    *remoteClient
-	workspace string
-	term      *connectionTerm
+	client *remoteClient
+	owner  connectionOwner
+	term   *connectionTerm
 	// localServer is the API base URL of this host's server when the local
 	// context is selected, or empty for a remote context.
 	localServer string
@@ -129,11 +131,20 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
 	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime}
 	if flag := ctx.Command.Flags().Lookup(connectionWorkspaceFlag.name); flag != nil {
-		c.workspace = strings.TrimSpace(flag.Value.String())
+		c.owner.workspace = strings.TrimSpace(flag.Value.String())
 	}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
+	}
+	// While projects are on, a project owns connections, and a command acts
+	// in the project that --project, $DAGU_PROJECT, or the current
+	// directory addresses.
+	if ctx.Config.ProjectsEnabled {
+		if c.owner.workspace != "" {
+			return nil, errConnectionWorkspaceInProjects
+		}
+		c.owner.project = ctx.project.Name
 	}
 	client, base, err := localServerClient(ctx, ctx.Config)
 	if err != nil {
@@ -323,11 +334,17 @@ func (c *connectionCLI) explain(err error) error {
 }
 
 // command returns the dagu connection command that runs sub on the
-// connection named name in this CLI's workspace, on this CLI's server.
+// connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
 	s := "dagu connection " + sub + " " + name
-	if c.workspace != "" {
-		s += " --workspace " + c.workspace
+	if c.owner.workspace != "" {
+		s += " --workspace " + c.owner.workspace
+	}
+	// The project is named even when it is the default one, since
+	// $DAGU_PROJECT or the directory may address another where the command
+	// runs.
+	if c.owner.project != "" {
+		s += " --" + projectFlag.name + " " + c.owner.project
 	}
 	return s + c.contextFlag()
 }
@@ -488,11 +505,11 @@ refreshes its tool catalog; any other service reads its REST profile.
 Fails when any service fails.`,
 		Args: cobra.ExactArgs(1),
 	}, []commandLineFlag{connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
-		conn, err := c.client.connection(ctx, c.workspace, args[0])
+		conn, err := c.client.connection(ctx, c.owner, args[0])
 		if err != nil {
 			return err
 		}
-		probes, err := c.client.testConnection(ctx, c.workspace, conn.Name)
+		probes, err := c.client.testConnection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return err
 		}
@@ -548,7 +565,7 @@ other servers that use the same client can lose access.`,
 // remove removes the connection named name after saying who else may lose
 // access, and asks first unless yes.
 func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
 	}
@@ -574,7 +591,7 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 			return errors.New("nothing removed")
 		}
 	}
-	if err := c.client.deleteConnection(ctx, c.workspace, conn.Name); err != nil {
+	if err := c.client.deleteConnection(ctx, c.owner, conn.Name); err != nil {
 		return err
 	}
 	c.term.printf("Connection %s was removed.\n", conn.Name)

@@ -148,10 +148,19 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	server := ctx.serverStores
+	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
+	// Only migration records files that run in place.
+	if p.MigratedFrom != "" {
+		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
+	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers)
+		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	if err != nil {
+		return scheduler.Dependencies{}, err
+	}
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
+		append(managerOpts, runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
@@ -289,13 +298,13 @@ func unitEventDedupeBytes(ctx *Context) int {
 // newEntryReader returns the reader of the DAG files in dagsDir that the
 // scheduler schedules. A non-nil watchers gives it a share of that file
 // watcher rather than one of its own.
-func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared) scheduler.EntryReader {
-	opts := []filedag.EntryReaderOption{
+func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
+	opts := append([]filedag.EntryReaderOption{
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
-		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
-	}
+		filedag.SkipRoots(ctx.Config.DiscoverySkipRootsFor(dagsDir)),
+	}, extra...)
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
 	}

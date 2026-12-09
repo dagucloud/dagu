@@ -155,6 +155,52 @@ describe('SSEManager', () => {
     unsubscribe();
   });
 
+  // A stream reads the topics of one project: every subscriber of a project
+  // shares its stream, another project opens its own, and a stream closes
+  // once unused.
+  it('opens one stream per project', () => {
+    const manager = new SSEManager();
+    const callbacks = {
+      onData: () => undefined,
+      onStateChange: () => undefined,
+    };
+    const leaveOps = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+    const leaveInfra = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'infra'
+    );
+    const leaveOpsRun = manager.subscribe(
+      '/events/dag-runs/etl/r1',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+
+    expect(
+      MockEventSource.instances.map((source) =>
+        new URL(source.url).searchParams.get('project')
+      )
+    ).toEqual(['ops', 'infra']);
+
+    leaveOps();
+    leaveOpsRun();
+    // The grace period of an unused stream.
+    vi.advanceTimersByTime(2000);
+    expect(MockEventSource.instances[0]!.close).toHaveBeenCalled();
+    expect(MockEventSource.instances[1]!.close).not.toHaveBeenCalled();
+    leaveInfra();
+  });
+
   it('keeps a fresh topic pending until the server acknowledges the subscription', async () => {
     const manager = new SSEManager();
     const primaryStates: SSEConnectionState[] = [];

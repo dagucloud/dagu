@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -44,6 +45,10 @@ type Service struct {
 	// projectsEnabled keeps a DAG's workspace label from choosing the
 	// policies its DAG policy inherits.
 	projectsEnabled bool
+	// project names the project whose runs the service reports.
+	project string
+	// projectID is the ID of that project.
+	projectID string
 }
 
 type DeliveryRetryConfig struct {
@@ -118,6 +123,17 @@ func WithDeliveryRetry(cfg DeliveryRetryConfig) Option {
 func WithProjectsEnabled(enabled bool) Option {
 	return func(s *Service) {
 		s.projectsEnabled = enabled
+	}
+}
+
+// WithProject names the project whose runs the service reports, by its ID
+// and name. While projects are on, links to a run's page name it, so that
+// they open there, and the incidents of a project other than the default
+// one are kept apart from other projects' by its ID.
+func WithProject(id, name string) Option {
+	return func(s *Service) {
+		s.projectID = id
+		s.project = name
 	}
 }
 
@@ -367,7 +383,7 @@ func (s *Service) SendProviderTest(ctx context.Context, providerID string, opts 
 		MessageTemplate:     "Dagu test incident",
 		DescriptionTemplate: "This is a test incident from Dagu.\n{{run.link}}",
 	}
-	dedupKey := renderIncidentTemplate(policy.DedupKeyTemplate, event, s.publicURL())
+	dedupKey := renderIncidentTemplate(policy.DedupKeyTemplate, event, s.runLinks())
 	result := &TestResult{
 		ProviderID:   provider.ID,
 		ProviderName: provider.Name,
@@ -595,7 +611,7 @@ func (s *Service) deliverIncidentEvent(
 	if effective := s.effectivePolicySetForEvent(ctx, event); policySetID(effective) != policySetID(policySet) {
 		return true
 	}
-	dedupKey := systemDedupKey(provider.ID, event)
+	dedupKey := s.dedupKey(provider.ID, event)
 	if dedupKey == "" {
 		s.logger.Warn("Incident dedup key is empty",
 			slog.String("policy_id", policy.ID),
@@ -945,15 +961,30 @@ func parseStateDestinationID(value string) parsedStateDestination {
 	}
 }
 
-func systemDedupKey(providerID string, event chatbridge.NotificationEvent) string {
+// dedupKey returns the key that identifies the incident of event's DAG at
+// the provider of providerID. DAG names repeat across projects, so while
+// projects are on, the key of a project other than the default one names
+// the project's ID. The default project's keys, and every key while
+// projects are off, name no project, so they equal the keys sent before
+// projects were turned on.
+func (s *Service) dedupKey(providerID string, event chatbridge.NotificationEvent) string {
+	var projectID string
+	if s.projectsEnabled && !strings.EqualFold(s.project, project.DefaultName) {
+		projectID = s.projectID
+	}
+	return systemDedupKey(providerID, projectID, event)
+}
+
+func systemDedupKey(providerID, projectID string, event chatbridge.NotificationEvent) string {
 	if providerID == "" || event.Status == nil || event.Status.Name == "" {
 		return ""
 	}
-	canonical := strings.Join([]string{
-		"provider", providerID,
-		"workspace", eventWorkspaceName(event),
-		"dag", event.Status.Name,
-	}, "\x00")
+	parts := []string{"provider", providerID}
+	if projectID != "" {
+		parts = append(parts, "project", projectID)
+	}
+	parts = append(parts, "workspace", eventWorkspaceName(event), "dag", event.Status.Name)
+	canonical := strings.Join(parts, "\x00")
 	sum := sha256.Sum256([]byte(canonical))
 	return "dagu:v1:" + hex.EncodeToString(sum[:16])
 }
@@ -1007,10 +1038,10 @@ func (s *Service) sendPagerDuty(
 	}
 	if action == providerActionTrigger {
 		payload["payload"] = map[string]any{
-			"summary":        pagerDutySummary(renderIncidentTemplate(policy.MessageTemplate, event, s.publicURL())),
+			"summary":        pagerDutySummary(renderIncidentTemplate(policy.MessageTemplate, event, s.runLinks())),
 			"source":         "Dagu",
 			"severity":       string(policy.Severity),
-			"custom_details": incidentCustomDetails(event, s.publicURL()),
+			"custom_details": incidentCustomDetails(event, s.runLinks()),
 		}
 	}
 	body, err := json.Marshal(payload)
@@ -1065,8 +1096,8 @@ func (s *Service) sendSolarWinds(
 		"event_id": dedupKey,
 	}
 	if action == providerActionTrigger {
-		payload["message"] = renderIncidentTemplate(policy.MessageTemplate, event, s.publicURL())
-		payload["description"] = renderIncidentTemplate(policy.DescriptionTemplate, event, s.publicURL())
+		payload["message"] = renderIncidentTemplate(policy.MessageTemplate, event, s.runLinks())
+		payload["description"] = renderIncidentTemplate(policy.DescriptionTemplate, event, s.runLinks())
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -1287,8 +1318,8 @@ func (s *Service) testEvent() chatbridge.NotificationEvent {
 
 var incidentTemplateTokenRE = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
 
-func renderIncidentTemplate(template string, event chatbridge.NotificationEvent, publicURL string) string {
-	values := incidentTemplateValues(event, publicURL)
+func renderIncidentTemplate(template string, event chatbridge.NotificationEvent, links runLinks) string {
+	values := incidentTemplateValues(event, links)
 	return incidentTemplateTokenRE.ReplaceAllStringFunc(template, func(token string) string {
 		matches := incidentTemplateTokenRE.FindStringSubmatch(token)
 		if len(matches) != 2 {
@@ -1298,7 +1329,7 @@ func renderIncidentTemplate(template string, event chatbridge.NotificationEvent,
 	})
 }
 
-func incidentTemplateValues(event chatbridge.NotificationEvent, publicURL string) map[string]string {
+func incidentTemplateValues(event chatbridge.NotificationEvent, links runLinks) map[string]string {
 	values := map[string]string{"event.type": string(event.Type)}
 	if !event.ObservedAt.IsZero() {
 		values["event.observedAt"] = event.ObservedAt.Format(time.RFC3339)
@@ -1325,8 +1356,8 @@ func incidentTemplateValues(event chatbridge.NotificationEvent, publicURL string
 	values["workspace"] = workspaceName
 	values["worker.id"] = status.WorkerID
 	values["eventType"] = string(event.Type)
-	runPath := incidentRunPath(status)
-	runURL := incidentRunURL(publicURL, runPath)
+	runPath := links.run(status)
+	runURL := links.url(runPath)
 	runLink := ""
 	if runURL != "" {
 		runLink = "Run: " + runURL
@@ -1373,6 +1404,42 @@ func incidentRunPath(status *ir.DAGRunStatus) string {
 	return base + "?" + query.Encode()
 }
 
+// runLinks builds the links that an incident gives to the pages of runs.
+type runLinks struct {
+	publicURL string
+	// project names the project of the runs, or is empty to name none.
+	project string
+}
+
+// runLinks returns the links of the service's runs, which name their
+// project only while projects are on.
+func (s *Service) runLinks() runLinks {
+	links := runLinks{publicURL: s.publicURL()}
+	if s.projectsEnabled {
+		links.project = s.project
+	}
+	return links
+}
+
+// run returns the path of the page of the run status reports, with
+// ?project= naming the project of the runs, or "" when status names no run.
+func (l runLinks) run(status *ir.DAGRunStatus) string {
+	path := incidentRunPath(status)
+	if path == "" || l.project == "" {
+		return path
+	}
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + "project=" + url.QueryEscape(l.project)
+}
+
+// url returns the link to path, or "" without a public URL.
+func (l runLinks) url(path string) string {
+	return incidentRunURL(l.publicURL, path)
+}
+
 func incidentRunURL(publicURL, runPath string) string {
 	if runPath == "" {
 		return ""
@@ -1399,11 +1466,11 @@ func normalizeIncidentPublicURL(rawURL string) string {
 	return parsed.String()
 }
 
-func incidentCustomDetails(event chatbridge.NotificationEvent, publicURL string) map[string]any {
+func incidentCustomDetails(event chatbridge.NotificationEvent, links runLinks) map[string]any {
 	if event.Status == nil {
 		return map[string]any{}
 	}
-	runPath := incidentRunPath(event.Status)
+	runPath := links.run(event.Status)
 	details := map[string]any{
 		"dag":        event.Status.Name,
 		"dagRunId":   event.Status.DAGRunID,
@@ -1416,7 +1483,7 @@ func incidentCustomDetails(event chatbridge.NotificationEvent, publicURL string)
 	if runError := event.Status.ErrorText(); runError != "" {
 		details["error"] = runError
 	}
-	if runURL := incidentRunURL(publicURL, runPath); runURL != "" {
+	if runURL := links.url(runPath); runURL != "" {
 		details["runUrl"] = runURL
 	}
 	return details

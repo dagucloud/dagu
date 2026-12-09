@@ -281,7 +281,7 @@ func moveSecrets(
 			} else {
 				own = append(own, rec)
 			}
-		} else if layer, ok := layers[s.Secret.ID]; s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "") {
+		} else if globalSecret(s, layers) {
 			byID[rec.ID] = s
 			if isProfile {
 				globalProfile = append(globalProfile, rec)
@@ -313,6 +313,14 @@ func ownSecret(s storedSecret, ws string, layers map[string]string) (storedSecre
 	}
 	own.Workspace = secret.GlobalWorkspace
 	return storedSecret{Secret: &own, Versions: s.Versions}, true
+}
+
+// globalSecret reports whether s is a global secret that each project made
+// from a workspace gets a copy of: one that no workspace's profile defaults
+// point at by layers.
+func globalSecret(s storedSecret, layers map[string]string) bool {
+	layer, ok := layers[s.Secret.ID]
+	return s.Secret.Workspace == secret.GlobalWorkspace && (!ok || layer == "")
 }
 
 func workspaceDefaultsRefPrefix(ws string) string {
@@ -510,7 +518,7 @@ func routeSet(ctx context.Context, store notification.Store, scope notification.
 func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet {
 	var set notification.RouteSet
 	switch {
-	case own != nil && !own.InheritGlobal:
+	case !inheritsRoutes(own):
 		set = *own
 	case global != nil:
 		set = *global
@@ -519,6 +527,12 @@ func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet 
 	}
 	set.Scope, set.Workspace, set.InheritGlobal = notification.RouteScopeGlobal, "", true
 	return &set
+}
+
+// inheritsRoutes reports whether v2 sent the events of a workspace whose
+// route set was own by the global routes.
+func inheritsRoutes(own *notification.RouteSet) bool {
+	return own == nil || own.InheritGlobal
 }
 
 // movePolicies gives to the incident policies v2 applied to workspace ws's
@@ -629,7 +643,7 @@ func policySet(ctx context.Context, store incident.Store, scope incident.PolicyS
 func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 	var set incident.PolicySet
 	switch {
-	case own != nil && !own.InheritParent:
+	case !inheritsPolicies(own):
 		set = *own
 	case global != nil:
 		set = *global
@@ -638,6 +652,12 @@ func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 	}
 	set.Scope, set.Workspace, set.DAGName, set.InheritParent = incident.PolicyScopeGlobal, "", "", false
 	return &set
+}
+
+// inheritsPolicies reports whether v2 applied the global policies to the
+// events of a workspace whose policy set was own.
+func inheritsPolicies(own *incident.PolicySet) bool {
+	return own == nil || own.InheritParent
 }
 
 // removeWorkspaceSettings removes workspace ws's secrets that moved maps to

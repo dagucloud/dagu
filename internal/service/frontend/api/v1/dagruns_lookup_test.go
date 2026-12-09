@@ -27,13 +27,17 @@ func TestDAGRunLookupStatus(t *testing.T) {
 	server := test.SetupServer(t)
 	ctx := t.Context()
 	const name = "lookup_dag"
+	// statusless is a DAG whose only run holds no status yet.
+	const statusless = "statusless_dag"
 	spec := "steps:\n  - name: s\n    run: echo ok\n"
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: name, Spec: &spec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
+	for _, dagName := range []string{name, statusless} {
+		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+			Name: dagName, Spec: &spec,
+		}).ExpectStatus(http.StatusCreated).Send(t)
+	}
 
-	dag := &ir.DAG{Name: name, YamlData: []byte(spec)}
-	create := func(runID string, root ir.DAGRunRef, write bool) {
+	create := func(dagName, runID string, root ir.DAGRunRef, write bool) {
+		dag := &ir.DAG{Name: dagName, YamlData: []byte(spec)}
 		attempt, err := server.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runID,
 			persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
 		require.NoError(t, err)
@@ -61,13 +65,14 @@ func TestDAGRunLookupStatus(t *testing.T) {
 		require.True(t, found)
 	}
 
-	create("no-status", ir.DAGRunRef{}, false)
-	create("corrupt", ir.DAGRunRef{}, true)
+	create(name, "no-status", ir.DAGRunRef{}, false)
+	create(name, "corrupt", ir.DAGRunRef{}, true)
 	corrupt("corrupt")
-	create("parent", ir.DAGRunRef{}, true)
-	create("sub-no-status", ir.NewDAGRunRef(name, "parent"), false)
-	create("sub-corrupt", ir.NewDAGRunRef(name, "parent"), true)
+	create(name, "parent", ir.DAGRunRef{}, true)
+	create(name, "sub-no-status", ir.NewDAGRunRef(name, "parent"), false)
+	create(name, "sub-corrupt", ir.NewDAGRunRef(name, "parent"), true)
 	corrupt("sub-corrupt")
+	create(statusless, "only", ir.DAGRunRef{}, false)
 
 	// Suffixes of the read routes that depend on the run status.
 	statusRoutes := []string{
@@ -77,11 +82,21 @@ func TestDAGRunLookupStatus(t *testing.T) {
 	}
 	rootRoutes := append([]string{
 		"/sub-dag-runs", "/steps/s/outputs", "/steps/s/samples", "/steps/s/events", "/steps/s/availability",
+		"/dequeue",
 	}, statusRoutes...)
+
+	// Suffixes of the routes that accept "latest" for the run ID.
+	latestRoutes := []string{"", "/spec", "/outputs", "/artifacts", "/steps/s/outputs", "/steps/s/samples"}
 
 	check := func(t *testing.T, path string, want int) {
 		t.Helper()
 		resp := server.Client().Get(path).Send(t)
+		assert.Equal(t, want, resp.Response.StatusCode(), path)
+	}
+	retry := func(t *testing.T, dagName, runID string, want int) {
+		t.Helper()
+		path := "/api/v1/dag-runs/" + dagName + "/" + runID + "/retry"
+		resp := server.Client().Post(path, api.RetryDAGRunJSONRequestBody{DagRunId: runID}).Send(t)
 		assert.Equal(t, want, resp.Response.StatusCode(), path)
 	}
 	root := "/api/v1/dag-runs/" + name + "/"
@@ -96,10 +111,12 @@ func TestDAGRunLookupStatus(t *testing.T) {
 		}
 		check(t, "/api/v1/dags/"+name+"/dag-runs/absent", http.StatusNotFound)
 		// "latest" of a DAG that never ran is absent too.
-		for _, route := range []string{"", "/spec", "/outputs", "/artifacts"} {
+		for _, route := range latestRoutes {
 			check(t, "/api/v1/dag-runs/never_ran/latest"+route, http.StatusNotFound)
 		}
 		assert.Equal(t, http.StatusNotFound, server.Client().Delete(root+"absent").Send(t).Response.StatusCode())
+		retry(t, name, "absent", http.StatusNotFound)
+		retry(t, "never_ran", "latest", http.StatusNotFound)
 	})
 
 	t.Run("NoStatus", func(t *testing.T) {
@@ -111,6 +128,14 @@ func TestDAGRunLookupStatus(t *testing.T) {
 		}
 		check(t, "/api/v1/dags/"+name+"/dag-runs/no-status", http.StatusInternalServerError)
 		assert.Equal(t, http.StatusInternalServerError, server.Client().Delete(root+"no-status").Send(t).Response.StatusCode())
+		retry(t, name, "no-status", http.StatusInternalServerError)
+		// The latest run of a DAG that has a run is not absent, even before
+		// that run writes its first status.
+		for _, route := range latestRoutes {
+			check(t, "/api/v1/dag-runs/"+statusless+"/latest"+route, http.StatusInternalServerError)
+		}
+		check(t, "/api/v1/dags/"+statusless+"/dag-runs/latest", http.StatusInternalServerError)
+		retry(t, statusless, "latest", http.StatusInternalServerError)
 	})
 
 	t.Run("Corrupt", func(t *testing.T) {

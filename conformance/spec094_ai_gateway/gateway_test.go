@@ -7,6 +7,7 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -27,9 +28,9 @@ import (
 
 const modelKey = "sk-ant-conformance-gateway-key"
 
-// provider is a fake Anthropic provider that records the key of each
-// request and answers with status, or with a stream whose text echoes the
-// key.
+// provider is a fake provider that records the key of each request, in
+// x-api-key or as a bearer key, and answers with status, or with a stream
+// whose text echoes the key.
 type provider struct {
 	status int
 
@@ -39,21 +40,27 @@ type provider struct {
 
 func (p *provider) start(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.mu.Lock()
-		p.keys = append(p.keys, r.Method+" "+r.URL.Path+" "+r.Header.Get("X-Api-Key"))
-		p.mu.Unlock()
-		if p.status != 0 {
-			http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`, p.status)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: content_block_delta\n"+
-			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done `+r.Header.Get("X-Api-Key")+`"}}`+"\n\n"+
-			"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(p.serve))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("X-Api-Key")
+	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		key = bearer
+	}
+	p.mu.Lock()
+	p.keys = append(p.keys, r.Method+" "+r.URL.Path+" "+key)
+	p.mu.Unlock()
+	if p.status != 0 {
+		http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`, p.status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, "event: content_block_delta\n"+
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done `+key+`"}}`+"\n\n"+
+		"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
 }
 
 func (p *provider) requests() []string {
@@ -68,16 +75,22 @@ func (p *provider) requests() []string {
 // on, and the connection store.
 func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]string, connection.Store, *connection.Connection) {
 	t.Helper()
+	return modelHome(t, "anthropic-main", map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
+	}, allowedModels)
+}
+
+// modelHome is gatewayHome for the model connection name that serves
+// endpoints.
+func modelHome(t *testing.T, name string, endpoints map[connection.Protocol]connection.ModelEndpoint, allowedModels []string) ([]string, connection.Store, *connection.Connection) {
+	t.Helper()
 	ctx := context.Background()
 	home := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	endpoints := map[connection.Protocol]connection.ModelEndpoint{
-		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
-	}
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: "ops", Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints), AllowedModels: allowedModels},
 	})
 	require.NoError(t, err)
@@ -95,16 +108,33 @@ func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]strin
 func expectNoKey(t *testing.T, dirs ...string) {
 	t.Helper()
 	for _, dir := range dirs {
-		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := fileutil.ReadFile(path)
-			require.NoError(t, err)
-			require.NotContains(t, string(data), modelKey, path)
-			return nil
-		}))
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, modelKey, path)
+		})
 	}
+}
+
+// eachFile calls visit with each file under dir and its text. It passes over
+// a file that a running service removes during the walk, and lock files,
+// which hold nothing and which Windows does not let others read while a
+// running service holds the lock.
+func eachFile(t *testing.T, dir string, visit func(path, text string)) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
+			return err
+		}
+		data, err := fileutil.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		require.NoError(t, err)
+		visit(path, string(data))
+		return nil
+	}))
 }
 
 // A chat.completion step that names a model connection runs in a local run:

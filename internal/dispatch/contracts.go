@@ -5,6 +5,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -145,10 +146,17 @@ type DispatchRequest struct {
 	AdmissionReservationToken string
 }
 
+// ErrCoordinatorUnavailable reports a call that no coordinator can serve now:
+// none answered, or the one that answered asked for a retry. The state the
+// call asked about is unknown, not absent.
+var ErrCoordinatorUnavailable = errors.New("coordinator unavailable")
+
 // Dispatcher defines distributed DAG run operations.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, req DispatchRequest) error
 	Cleanup(ctx context.Context) error
+	// GetDAGRunStatus returns an error wrapping ErrCoordinatorUnavailable
+	// when no coordinator can serve the lookup now.
 	GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*DAGRunStatusResult, error)
 	RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error
 }

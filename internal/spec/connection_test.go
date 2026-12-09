@@ -5,6 +5,7 @@ package spec_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -294,6 +295,28 @@ steps:
   - action: chat.completion
     with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
 `, want: []string{spec.ConnectionConsumerModel}},
+		// A DAG with a fallback to claude on a model connection goes only to
+		// a worker that runs the claude adapter.
+		{name: "ClaudeFallback", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: copilot
+      prompt: Review.
+      fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
+`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+		// A DAG with codex on a model connection goes only to a worker that
+		// runs the codex adapter.
+		{name: "CodexAndClaude", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: codex
+      connection: openai-team
+      model: gpt-5
+      prompt: Review.
+      fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
+`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -365,6 +388,96 @@ steps:
 			assert.Equal(t, tt.want.Model, got.Model)
 			assert.Equal(t, tt.want.Models, got.Models)
 		})
+	}
+}
+
+// A step name names the connection when each step of that name, in the
+// steps, the foreach bodies, and the handlers, uses it, and the consumers
+// are those of the steps' uses: chat.completion, or the CLI of each
+// harness.run attempt, own, of a fallback entry, or taken from llm, with ""
+// for a provider that is a reference (Spec 094 "Identity Checks"). The
+// coordinator reads the DAG of the run's snapshot, which keeps no harness
+// definitions, so a custom harness named like a CLI with an adapter, which
+// passes connection as a flag, does not use the connection there either.
+func TestModelConnectionStep(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(context.Background(), []byte(`
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+harnesses:
+  codex: {binary: my-agent}
+steps:
+  - id: ask
+    action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+  - id: loop
+    foreach:
+      items: [a, b]
+      steps:
+        - id: inner
+          action: chat.completion
+          with:
+            prompt: Hi.
+            model:
+              - {provider: openai, name: gpt-4o}
+              - {connection: anthropic-main, name: claude-sonnet-4-6}
+  - id: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5}]
+  - id: inherited
+    action: harness.run
+    untrusted: true
+    with: {provider: claude, prompt: Review.}
+  - id: reference
+    action: harness.run
+    untrusted: true
+    with: {provider: "${CLI}", prompt: Review.}
+  - id: signed_in
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
+  - id: custom
+    action: harness.run
+    with: {provider: codex, connection: anthropic-main, prompt: Review.}
+handler_on:
+  exit:
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Bye.}
+`))
+	require.NoError(t, err)
+	data, err := json.Marshal(loaded)
+	require.NoError(t, err)
+	var dag *ir.DAG
+	require.NoError(t, json.Unmarshal(data, &dag))
+	for _, tt := range []struct {
+		step, conn string
+		found      bool
+		consumers  []string
+	}{
+		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
+		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
+		{step: "ask", conn: "openai-team", found: true},
+		{step: "onExit", conn: "anthropic-main", found: true},
+		{step: "missing", conn: "anthropic-main"},
+		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
+		{step: "inherited", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "reference", conn: "anthropic-main", found: true, consumers: []string{""}},
+		// A trusted step uses the CLI's own sign-in, not llm.connection.
+		{step: "signed_in", conn: "anthropic-main", found: true},
+		{step: "custom", conn: "anthropic-main", found: true},
+	} {
+		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
+		assert.Equal(t, tt.found, found, tt.step)
+		var want [][]string
+		if tt.consumers != nil {
+			want = [][]string{tt.consumers}
+		}
+		assert.Equal(t, want, steps, tt.step+" "+tt.conn)
 	}
 }
 
@@ -659,7 +772,18 @@ steps:
 			assert.Equal(t, []ir.ConnectionRef{
 				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
 			}, dag.Connections)
-			assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
+			consumers := []string{spec.ConnectionConsumerModel}
+			switch tt.want.Provider {
+			case "claude":
+				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
+			case "codex":
+				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
+			case "opencode":
+				consumers = append(consumers, spec.ConnectionConsumerModelOpenCode)
+			case "pi":
+				consumers = append(consumers, spec.ConnectionConsumerModelPi)
+			}
+			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
 				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
 		})
@@ -685,6 +809,8 @@ steps:
 	assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
 	assert.Equal(t, []ir.HarnessModelConnection{{Name: "openai-team", Model: "gpt-5", Inherited: true}},
 		ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+	assert.True(t, spec.ReferenceModelConnection(dag, "openai-team"))
+	assert.False(t, spec.ReferenceModelConnection(dag, "anthropic-main"))
 }
 
 // A trusted step uses the CLI's own sign-in without its own connection, a
@@ -810,16 +936,51 @@ steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, model: m, settings: ./s.json, prompt: Review.}
 `, wantErr: conflict + ` "settings"`},
+		{name: "ClaudeSettingSources", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, setting_sources: "user,project", prompt: Review.}
+`, wantErr: conflict + ` "setting_sources"`},
+		// The flag of the key carries the value after "=", so the key still
+		// names the option.
+		{name: "ClaudeSettingsAssignment", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: m, "settings=./s.json": true, prompt: Review.}
+`, wantErr: conflict + ` "settings=./s.json"`},
 		{name: "CodexLocalProvider", yaml: `
 steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: m, local_provider: ollama, prompt: Review.}
 `, wantErr: conflict},
+		// An app server of codex has a provider and a credential of its own.
+		{name: "CodexRemote", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, remote: "ws://host:4500", prompt: Review.}
+`, wantErr: conflict + ` "remote"`},
+		{name: "CodexRemoteAuthTokenEnv", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, remote_auth_token_env: TOKEN, prompt: Review.}
+`, wantErr: conflict + ` "remote_auth_token_env"`},
 		{name: "OpenCodeManaged", yaml: `
 steps:
   - action: harness.run
     with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
 `, wantErr: conflict + ` "managed"`},
+		// Project-local files of pi can register another provider.
+		{name: "PiApprove", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, approve: true, prompt: Review.}
+`, wantErr: conflict + ` "approve"`},
+		// An extension can register a provider of its own name dagu.
+		{name: "PiExtension", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: pi, connection: openai-team, model: m, extension: ./override.ts, prompt: Review.}
+`, wantErr: conflict + ` "extension"`},
 		{name: "FallbackAttach", yaml: `
 steps:
   - action: harness.run

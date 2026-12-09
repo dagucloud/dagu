@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,6 +34,9 @@ type ResolveRuntimeParamsOptions struct {
 	Skills []ir.SkillEntry
 	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
 	DeferEvals bool
+	// QueueOverride names the run's queue in place of the DAG's queue field:
+	// see WithQueue.
+	QueueOverride string
 }
 
 // QuoteRuntimeParams quotes persisted params so values containing spaces survive
@@ -168,6 +172,9 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	}
 	if opts.DeferEvals {
 		loadOpts = append(loadOpts, DeferParamEvals())
+	}
+	if opts.QueueOverride != "" {
+		loadOpts = append(loadOpts, WithQueue(opts.QueueOverride))
 	}
 	if len(dag.BaseConfigData) > 0 {
 		loadOpts = append(loadOpts, WithBaseConfigContent(dag.BaseConfigData))
@@ -384,12 +391,7 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 // declared entry name. Only enforced when at least one entry has a non-empty,
 // non-numeric Name (the DAG declares named params).
 func rejectUnknownNamedParamsForEntries(entries []dagParamEntry, overrides []paramPair) error {
-	declaredNames := make(map[string]struct{})
-	for _, e := range entries {
-		if e.Name != "" && !isPositionalName(e.Name) {
-			declaredNames[e.Name] = struct{}{}
-		}
-	}
+	declaredNames := namedParamNames(entries)
 	if len(declaredNames) == 0 {
 		return nil
 	}
@@ -418,6 +420,53 @@ func rejectUnknownNamedParamsForEntries(entries []dagParamEntry, overrides []par
 		quotedNames(unknown),
 		strings.Join(accepted, ", "),
 	)
+}
+
+// namedParamNames returns the names of the entries that are not positional.
+func namedParamNames(entries []dagParamEntry) map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, e := range entries {
+		if e.Name != "" && !isPositionalName(e.Name) {
+			names[e.Name] = struct{}{}
+		}
+	}
+	return names
+}
+
+// acceptsParam reports whether a run of the DAG can pass the named param. A
+// name the DAG or its base config declares and an internal runtime param
+// always pass. Any other name passes unless the DAG declares named params, or
+// an inline schema that allows no other property and no pattern the name
+// matches. An external schema decides as the run's params are validated, so
+// any name passes the plan.
+func (p *dagParamPlan) acceptsParam(name string) bool {
+	if isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
+		return true
+	}
+	switch p.kind {
+	case dagParamKindExternalSchema:
+		return true
+	case dagParamKindInlineSchema:
+		_, declared := p.schemaProperties[name]
+		return declared || !p.schemaClosed || p.schemaPatternAllows(name)
+	case dagParamKindLegacy:
+		declared := namedParamNames(p.entries)
+		_, ok := declared[name]
+		return ok || len(declared) == 0
+	}
+	return true
+}
+
+// schemaPatternAllows reports whether a patternProperties entry of the schema
+// may allow the named param. A pattern Go cannot compile allows it.
+func (p *dagParamPlan) schemaPatternAllows(name string) bool {
+	for _, pattern := range p.schemaPatterns {
+		re, err := regexp.Compile(pattern)
+		if err != nil || re.MatchString(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // splitPassThroughOverridePairs separates the overrides that skip the DAG's

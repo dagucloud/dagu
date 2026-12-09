@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -278,9 +279,10 @@ func newCoordinator(
 	var (
 		connections connection.Store
 		tokens      broker.Source
+		models      *aigateway.Gateway
 	)
 	if cfg.ConnectionsEnabled {
-		connections, tokens = coordinatorConnections(ctx)
+		connections, tokens, models = coordinatorConnections(ctx)
 	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
@@ -300,6 +302,7 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
+		ModelGateway:              models,
 		Projects:                  coordinatorProjectSource(cfg, projects),
 		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,
@@ -453,13 +456,14 @@ func coordinatorJoinReadiness(cfg *config.Config, peerCA *coordinator.PeerCA) co
 	return readiness
 }
 
-// coordinatorConnections returns the connection store and the token broker
-// that answer runs on workers, or nils when the store cannot be opened. The
+// coordinatorConnections returns the connection store, the token broker,
+// and the model gateway that answer runs on workers, or nils when the store
+// cannot be opened. The
 // coordinator runs for long, so its broker caches no token and reads the
 // token state on each request.
-func coordinatorConnections(ctx *Context) (connection.Store, broker.Source) {
+func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aigateway.Gateway) {
 	if ctx.serverStores == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, err := ctx.serverStores.ConnectionStore()
 	if err == nil {
@@ -470,11 +474,16 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source) {
 			OnStatusChange: ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record,
 		})
 		if err == nil {
-			return store, tokens
+			// The gateway of the model requests of steps on workers reads
+			// the keys through the same broker (Spec 094).
+			var models *aigateway.Gateway
+			if models, err = aigateway.New(aigateway.Config{Keys: tokens}); err == nil {
+				return store, tokens, models
+			}
 		}
 	}
 	logger.Warn(ctx, "Connections are unavailable to runs on workers", tag.Error(err))
-	return nil, nil
+	return nil, nil, nil
 }
 
 // coordinatorPeerAuth checks the peer token on coordinator calls: the

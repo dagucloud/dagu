@@ -22,6 +22,11 @@ var (
 	ErrDAGAlreadyExists = errors.New("DAG already exists")
 	ErrDAGNotFound      = errors.New("DAG is not found")
 	ErrDAGReadOnly      = errors.New("DAG definition is read-only")
+	// ErrDAGBlocked reports a DAG file that exists but does not load until
+	// its owner settles it, as one whose workspace label migration could
+	// not place in a project. An error that matches it also matches
+	// ErrDAGNotFound.
+	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
 	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
 	// test file, which is never a DAG.
 	ErrDAGNameReserved = errors.New("the .test suffix is reserved for workflow test files")
@@ -90,8 +95,9 @@ type DAGDefinitionStore interface {
 	// reports false when no saved listing can be read.
 	SavedServiceDAGNames() ([]string, bool)
 	// SavedServiceDAGs is SavedServiceDAGNames with the listing item of each
-	// DAG instead of its name.
-	SavedServiceDAGs() ([]DAGListItem, bool)
+	// DAG instead of its name, leaving out the DAGs the caller of ctx may
+	// not read, as Catalog does.
+	SavedServiceDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
@@ -108,7 +114,10 @@ type DAGLoadOptions struct {
 
 // DAGRepositoryOptions configures DAG specification loading.
 type DAGRepositoryOptions struct {
-	BaseConfigPath         string
+	BaseConfigPath string
+	// BaseConfigFallback is the base config while BaseConfigPath does not
+	// exist; see spec.WithBaseConfigFallback.
+	BaseConfigFallback     []string
 	WorkspaceBaseConfigDir string
 	// DAGsDir lets a definition that has no file find the skills directory.
 	DAGsDir string

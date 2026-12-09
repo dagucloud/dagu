@@ -48,6 +48,7 @@ type Options struct {
 	FileCache              *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	SearchPaths            []string                 // Additional search paths for DAG files
 	BaseConfigPath         string                   // Optional base config file applied when loading DAGs
+	BaseConfigFallback     []string                 // Base config files applied while BaseConfigPath does not exist
 	WorkspaceBaseConfigDir string                   // Optional directory containing workspace base configs
 	Calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
 	SkipExamples           bool                     // Skip creating example DAGs
@@ -169,6 +170,14 @@ func WithBaseConfig(path string) Option {
 	}
 }
 
+// WithBaseConfigFallback sets the base config files that apply while the
+// base config file does not exist; see spec.WithBaseConfigFallback.
+func WithBaseConfigFallback(files ...string) Option {
+	return func(o *Options) {
+		o.BaseConfigFallback = files
+	}
+}
+
 // WithWorkspaceBaseConfigDir sets the directory containing workspace base configs.
 func WithWorkspaceBaseConfigDir(dir string) Option {
 	return func(o *Options) {
@@ -227,6 +236,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		fileCache:              options.FileCache,
 		searchPaths:            searchPaths,
 		baseConfigPath:         options.BaseConfigPath,
+		baseConfigFallback:     options.BaseConfigFallback,
 		workspaceBaseConfigDir: options.WorkspaceBaseConfigDir,
 		calendars:              options.Calendars,
 		skipExamples:           options.SkipExamples,
@@ -251,9 +261,11 @@ type Store struct {
 	fileCache              *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	searchPaths            []string                 // Additional search paths for DAG files
 	baseConfigPath         string                   // Optional base config file applied when loading DAGs
+	baseConfigFallback     []string                 // Base config files applied while baseConfigPath does not exist
 	workspaceBaseConfigDir string                   // Optional directory containing workspace base configs
 	calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	baseConfigState        string                   // Empty until first load so indexes from previous processes are invalidated
+	baseConfigState        string                   // Base configs as of the last metadata cache check
+	indexBaseConfigState   string                   // Empty until first index check so indexes from previous processes are invalidated
 	calendarsState         string                   // Calendar files as of the last index check
 	skipExamples           bool                     // Skip creating example DAGs
 	recursive              bool                     // Discover DAG definitions in subdirectories
@@ -329,18 +341,28 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 
 // SavedServiceDAGs is SavedServiceDAGNames with the listing item of each DAG.
 // It builds the items of the service DAGs alone, so its cost does not grow
-// with the other DAGs.
-func (store *Store) SavedServiceDAGs() ([]persis.DAGListItem, bool) {
+// with the other DAGs. It reports false when the unsettled-label records
+// cannot be read, so the caller builds a full listing.
+func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
 	}
 	items := make([]persis.DAGListItem, 0)
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
 		if entry.RestartPolicy == "" {
 			continue
 		}
-		if item := store.listItem(entry); item.RestartPolicy.Enabled() {
+		item := store.listItem(entry)
+		if !item.RestartPolicy.Enabled() {
+			continue
+		}
+		leftOut, _, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return nil, false
+		}
+		if !leftOut {
 			items = append(items, item)
 		}
 	}
@@ -418,8 +440,19 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 		Items:  make([]persis.DAGListItem, 0, len(catalog.entries)),
 		Issues: append([]string(nil), catalog.errors...),
 	}
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
-		result.Items = append(result.Items, store.listItem(entry))
+		item := store.listItem(entry)
+		leftOut, issue, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return persis.DAGCatalog{}, err
+		}
+		if issue != "" {
+			result.Issues = append(result.Issues, issue)
+		}
+		if !leftOut {
+			result.Items = append(result.Items, item)
+		}
 	}
 	return result, nil
 }
@@ -440,6 +473,9 @@ func (store *Store) defaultLoadOptions(opts ...spec.LoadOption) []spec.LoadOptio
 	if store.baseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(store.baseConfigPath))
 	}
+	if len(store.baseConfigFallback) > 0 {
+		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(store.baseConfigFallback...))
+	}
 	if store.workspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(store.workspaceBaseConfigDir))
 	}
@@ -457,15 +493,30 @@ func (store *Store) refreshBaseConfigState() string {
 	if store.baseConfigPath == "" && store.workspaceBaseConfigDir == "" {
 		return store.baseConfigState
 	}
-	state := describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir)
+	state := describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir) +
+		describeBaseConfigFallbackState(store.baseConfigPath, store.baseConfigFallback)
 	if state != store.baseConfigState {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
 		}
-		store.resetIndex()
 		store.baseConfigState = state
 	}
 	return store.baseConfigState
+}
+
+// refreshIndexBaseConfigState removes the saved index when the base configs
+// changed since the last index check, the first check in a process included:
+// the index records no base configs, and another process may have saved it
+// under others. A metadata read does not use the index, so it leaves the
+// index alone.
+func (store *Store) refreshIndexBaseConfigState() {
+	state := store.refreshBaseConfigState()
+	store.baseConfigMu.Lock()
+	defer store.baseConfigMu.Unlock()
+	if state != store.indexBaseConfigState {
+		store.resetIndex()
+		store.indexBaseConfigState = state
+	}
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -567,6 +618,20 @@ func describeBaseConfigStateSet(basePath, workspaceDir string) string {
 	return strings.Join(parts, "|")
 }
 
+// describeBaseConfigFallbackState describes the base config files that
+// apply while the file at basePath does not exist. It is empty while that
+// file exists, since the files do not apply then, and without any files.
+func describeBaseConfigFallbackState(basePath string, files []string) string {
+	if len(files) == 0 || describeBaseConfigState(basePath) != "missing" {
+		return ""
+	}
+	var state strings.Builder
+	for _, file := range files {
+		state.WriteString("|fallback=" + describeBaseConfigState(file))
+	}
+	return state.String()
+}
+
 func describeBaseConfigState(path string) string {
 	if path == "" {
 		return ""
@@ -639,9 +704,13 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("failed to read DAGs directory %s: %w", store.baseDir, err)
 		}
+		unsettled := unsettledFilter{store: store}
 		for _, id := range ids {
 			if entry, ok := catalog.byStem[id]; ok {
 				dag := dagindex.DAGFromEntry(entry, store.baseDir)
+				if leftOut, _, err := unsettled.check(ctx, dag); err != nil || leftOut {
+					continue
+				}
 				spec.BindScheduleCalendars(dag.Schedule, store.calendars)
 				dags[id] = dag
 			}
@@ -849,7 +918,7 @@ func (store *Store) ensureDirExist() error {
 // loadIndex returns the index entries of the DAG files, which a scan begun at
 // scannedAt found, and saves them when they differ from the saved index.
 func (store *Store) loadIndex(ctx context.Context, files []DiscoveredFile, scannedAt time.Time) ([]*indexv1.DAGIndexEntry, error) {
-	store.refreshBaseConfigState()
+	store.refreshIndexBaseConfigState()
 	store.refreshCalendarsState()
 
 	store.indexMu.Lock()
@@ -1150,6 +1219,11 @@ func locateDAGInDirectories(
 			}
 			if resolved.ExternalSymlink && (!symlinks || confined) {
 				externalSymlinkDisabled = true
+				continue
+			}
+			// As discovery does, leave out a link into a skip root outside
+			// the directory, such as the publishing directory.
+			if resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(skipRoots, resolved.ResolvedPath) {
 				continue
 			}
 			return resolved, nil

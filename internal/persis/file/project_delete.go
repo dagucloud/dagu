@@ -101,8 +101,8 @@ type ProjectWiki interface {
 // project.ErrDeleteRefused while the project has a run that is not
 // finished, a git checkout tracks files in its DAG directory, its DAG
 // directory or a state directory holds a protected path, the registry records a file that runs
-// in place as the project's, its in-place wiki folder holds pages, or a
-// live process does not release it in time. A refused delete changes
+// in place as the project's, its in-place wiki folder holds pages, it owns
+// connections, or a live process does not release it in time. A refused delete changes
 // nothing, and removes the mark it set. A delete that fails while removing
 // keeps the mark, and a later delete of the project finishes it.
 func DeleteProject(
@@ -279,6 +279,16 @@ func checkDeletable(
 		// same name; removing the file leaves it.
 		return fmt.Errorf("%w: the registry records %s as a file that runs in place as its own; move it into %s first",
 			project.ErrDeleteRefused, files[0], paths.DAGsDir)
+	}
+	// Removing a connection revokes its tokens; removing the project's
+	// directories would not.
+	conns, err := projectConnectionNames(paths)
+	if err != nil {
+		return err
+	}
+	if len(conns) > 0 {
+		return fmt.Errorf("%w: it owns the connections %s; remove them first",
+			project.ErrDeleteRefused, strings.Join(conns, ", "))
 	}
 	if p.MigratedFrom != "" && opts.Wiki != nil {
 		holds, err := opts.Wiki.InPlacePages(ctx, p)
@@ -510,15 +520,21 @@ func removeStateDir(dir string, p project.Project) error {
 const setApartDirName = ".projects"
 
 // linkedState returns the state that the links migration made for p, a
-// migrated project, lead to: each of p's state roots that is a link to
-// where migratedStateTarget places it for the default project's same root,
-// on another file system, and that records no other project. A link
-// that leads anywhere else is not followed. A folder whose record cannot
-// be read refuses the delete.
+// migrated project, lead to, as migrationLinks finds it.
 func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
 	if p.MigratedFrom == "" {
 		return nil, nil
 	}
+	return migrationLinks(cfg, paths, p)
+}
+
+// migrationLinks returns the state that the links migration made for p
+// lead to: each of p's state roots that is a link to where
+// migratedStateTarget places it for the default project's same root, on
+// another file system, and that records no other project. A link that
+// leads anywhere else is not followed. A folder whose record cannot be
+// read refuses the delete.
+func migrationLinks(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
 	defaults, err := cfg.ProjectPaths(project.DefaultName)
 	if err != nil {
 		return nil, err

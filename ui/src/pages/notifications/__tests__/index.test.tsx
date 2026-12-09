@@ -15,7 +15,13 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
+import type { Project } from '@/lib/project';
 import { NotificationEventType } from '@/api/v1/schema';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 
 vi.hoisted(() => {
   vi.stubGlobal('getConfig', () => ({
@@ -29,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   commandChannelsEnabled: true,
   connectionsEnabled: false,
   isAdmin: false,
+  projectsEnabled: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -45,6 +52,8 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
+  useCanChangeNotificationChannels: () =>
+    !mocks.projectsEnabled || mocks.isAdmin,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
   useIsAdmin: () => mocks.isAdmin,
 }));
@@ -57,8 +66,8 @@ vi.mock('@/hooks/useConnectionAttention', () => ({
   }),
 }));
 
-vi.mock('@/components/MonitoringOffer', () => ({
-  MonitoringOffer: () => <p>Monitoring offer</p>,
+vi.mock('@/components/CloudAlerts', () => ({
+  CloudAlerts: () => <p>Dagu Cloud alerts</p>,
 }));
 
 import NotificationsPage, {
@@ -196,7 +205,9 @@ function renderRulesPage(
             } as never
           }
         >
-          <NotificationRulesPage />
+          <ProjectContext.Provider value={projectContext()}>
+            <NotificationRulesPage />
+          </ProjectContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -208,11 +219,26 @@ function renderRulesPage(
   };
 }
 
+// The project state of the selected node: projects on, with payments
+// selected, when mocks.projectsEnabled is set.
+function projectContext(): ProjectContextValue {
+  return {
+    enabled: mocks.projectsEnabled,
+    projects: [{ name: 'payments', displayName: 'Payments' } as Project],
+    loaded: true,
+    error: null,
+    project: mocks.projectsEnabled ? 'payments' : '',
+    selectProject: () => undefined,
+    refresh: () => undefined,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
   mocks.connectionsEnabled = false;
+  mocks.projectsEnabled = false;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -1106,6 +1132,24 @@ describe('NotificationRulesPage', () => {
     }
   );
 
+  // A refetch that fails replaces the rules with its error, and one that
+  // succeeds brings them back.
+  it('shows a load error after the rules loaded and recovers', () => {
+    const { changeScope } = renderRulesPage();
+    const loaded = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string, init: object) =>
+      path === '/notification-routes/global'
+        ? { error: { message: 'Rules are unavailable' }, isLoading: false }
+        : loaded(path, init)
+    );
+    changeScope();
+    expect(screen.getByText('Rules are unavailable')).toBeInTheDocument();
+
+    mocks.useQuery.mockImplementation(loaded);
+    changeScope();
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+  });
+
   it('loads operational defaults for saved routes without events', () => {
     renderRulesPage([], []);
 
@@ -1151,6 +1195,50 @@ describe('NotificationRulesPage', () => {
       'href',
       '/notification-channels'
     );
+  });
+
+  // While projects are on, only admins change channels, which serve every
+  // project, so a project developer edits rules without channel controls.
+  it('leaves channel controls to admins while projects are on', async () => {
+    mocks.projectsEnabled = true;
+    mocks.isAdmin = false;
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+    expect(
+      screen.queryByRole('link', { name: 'Manage channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Test channel' })
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('link', {
+        name: 'Add channel',
+      })
+    ).not.toBeInTheDocument();
+  });
+
+  // While projects are on, the selected project's rules stand in for Global
+  // ones, and no workspace layer exists.
+  it('names the selected project while projects are on', async () => {
+    mocks.projectsEnabled = true;
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(screen.getByLabelText('Applies to')).toHaveTextContent(
+      'Payments project'
+    );
+    expect(
+      screen.getByText('Used unless a workflow has its own rules.')
+    ).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Project rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {
@@ -1283,6 +1371,19 @@ describe('NotificationRulesPage', () => {
     expect(mocks.client.PUT).not.toHaveBeenCalled();
   });
 
+  // A desktop session does not reload by itself while a rule edit is unsaved.
+  it('holds an unsaved rule edit until it is cancelled', async () => {
+    const user = userEvent.setup();
+    renderRulesPage();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    expect(hasUnsavedEdits()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(hasUnsavedEdits()).toBe(false);
+  });
+
   it('deletes a rule through its menu and can undo the deletion', async () => {
     const user = userEvent.setup();
     renderRulesPage();
@@ -1297,18 +1398,19 @@ describe('NotificationRulesPage', () => {
     ).toBeChecked();
   });
 
-  // Rules deliver nothing once the server itself is down.
-  it('offers external monitoring while no rule exists', async () => {
-    const user = userEvent.setup();
+  // Rules deliver nothing once the server itself is down, so both tabs show
+  // what Dagu Cloud emails about, with or without rules.
+  it('shows Dagu Cloud alerts beside the rules and channels', () => {
+    renderPage();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
+
     renderRulesPage();
-    expect(screen.queryByText('Monitoring offer')).not.toBeInTheDocument();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Rule actions for slack-test' })
-    );
-    await user.click(screen.getByRole('menuitem', { name: 'Delete rule' }));
-
-    expect(screen.getByText('Monitoring offer')).toBeVisible();
+    renderChannelsPage({});
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
   });
 
   it('retains edits when saving fails', async () => {

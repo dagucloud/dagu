@@ -20,7 +20,6 @@
 
   async function load() {
     const view = await invoke('read_settings');
-    element('open-at-login').checked = view.openAtLogin;
     if (!portEdited) {
       element('port').value = view.port ?? '';
     }
@@ -48,6 +47,7 @@
     }
     element('mcp-section').hidden = clients.length === 0;
     element('remove').hidden = !view.removable;
+    element('remove-app').textContent = view.removeLabel;
   }
 
   // Runs command, then says done and shows the settings again, or says
@@ -63,9 +63,6 @@
     }
   }
 
-  element('open-at-login').addEventListener('change', (event) =>
-    run('save_open_at_login', { enabled: event.target.checked }, 'Saved.'),
-  );
   element('port').addEventListener('input', () => {
     portEdited = true;
   });

@@ -49,6 +49,7 @@ var _ executor.NodeStatusDeterminer = (*harnessExecutor)(nil)
 var _ executor.PushBackAware = (*harnessExecutor)(nil)
 var _ executor.PushBackPreviousStdoutAware = (*harnessExecutor)(nil)
 var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
+var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 
 const failedStdoutTailLimit = 1024
 
@@ -61,6 +62,9 @@ type providerConfig struct {
 	required   bool
 	modeReason string
 	skillAgent string
+	// connection is the model connection of an attempt of a CLI with an
+	// adapter, or "".
+	connection string
 }
 
 type containerRunResult struct {
@@ -95,6 +99,7 @@ type harnessExecutor struct {
 	repeatCheck            *executor.RepeatCheck
 	agentSession           *ir.AgentSession
 	progressCallback       func()
+	maskSecrets            func(values ...string)
 	managedHost            opencodehost.Config
 	promptSubmitted        bool
 	determinedStatus       ir.NodeStatus
@@ -240,6 +245,12 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 		sharedContainerCancel()
 	}
 	return stopErr
+}
+
+// SetSecretMasker implements executor.SecretMaskerAware: the step's logs
+// and outputs mask the relay secret of each attempt on a model connection.
+func (e *harnessExecutor) SetSecretMasker(mask func(values ...string)) {
+	e.maskSecrets = mask
 }
 
 func (e *harnessExecutor) SetPushBackContext(inputs map[string]string, iteration int) {
@@ -486,8 +497,22 @@ func rootContainerConfigured(ctx context.Context) bool {
 }
 
 // runHostSubprocessOnce runs the agent CLI as a host subprocess (the
-// non-container path). Unchanged from the original runOnce behavior.
+// non-container path). An attempt on a model connection runs it through the
+// relay of the attempt.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
+	stderr := e.stderrWriter()
+	var conn *modelConnection
+	if cfg.connection != "" {
+		var err error
+		if conn, err = e.startModelConnection(ctx, cfg); err != nil {
+			e.exitCode = 1
+			return nil, err
+		}
+		defer conn.close(ctx)
+		stderr = conn.stepLog
+		cfg.flags = conn.flags(cfg.flags)
+	}
+
 	e.mu.Lock()
 	// Checked under the lock that registers the backend, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -497,7 +522,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
+	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
 	e.stderrTail = tw
 	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.script)
 	if err != nil {
@@ -520,6 +545,9 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		e.mu.Unlock()
 		return nil, err
 	}
+	if conn != nil {
+		cmd.Env = conn.environ(cmd.Env)
+	}
 
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -530,7 +558,11 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 
-	return e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	if err != nil && conn != nil {
+		return out, conn.failed(err)
+	}
+	return out, err
 }
 
 func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {
@@ -1126,7 +1158,8 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("harness: prompt files must be resolved before executor creation")
 	}
 	env := runtime.GetEnv(ctx)
-	if err := refuseModelConnection(step, env.DAG); err != nil {
+	uses, err := checkModelConnections(ctx, step, env.DAG)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1149,6 +1182,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
+	for _, use := range uses {
+		cliAdapters[use.Provider].options(&configs[use.Attempt], use)
+	}
 
 	prompt := extractPrompt(step)
 	if len(skills) > 0 {
@@ -1163,7 +1199,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt = skillPrompt(prompt, skills)
 	}
 
-	return &harnessExecutor{
+	e := &harnessExecutor{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		step:    step,
@@ -1172,40 +1208,11 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt:  prompt,
 		script:  step.Script,
 		workDir: env.WorkingDir,
-	}, nil
-}
-
-// errNoModelGateway refuses a model connection: an adapter points the CLI at
-// the model gateway of Spec 094, which this version does not run.
-var errNoModelGateway = errors.New("the model gateway is not available in this version of Dagu, so a harness.run step cannot use a model connection yet")
-
-// refuseModelConnection fails a step that uses a model connection in any of
-// its attempts, own or inherited from the DAG's llm block, before any CLI
-// starts, so that no attempt runs with the CLI's own sign-in or another
-// credential. The step's provider has resolved, so the option_conflict
-// checks of an attempt whose provider was a reference run here.
-func refuseModelConnection(step ir.Step, dag *ir.DAG) error {
-	var defs ir.HarnessDefinitions
-	var llm *ir.LLMConfig
-	inContainer := step.Container != nil
-	if dag != nil {
-		defs, llm = dag.Harnesses, dag.LLM
-		inContainer = inContainer || dag.Container != nil
 	}
-	uses := ir.HarnessModelConnections(step, defs, llm)
-	if len(uses) == 0 {
-		return nil
+	if step.AgentRun != nil {
+		return newAgentHarness(ctx, e)
 	}
-	attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
-	for _, use := range uses {
-		if keys := ir.HarnessConflictingOptions(use.Provider, attempts[use.Attempt]); len(keys) > 0 {
-			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessOptionConflict(use, keys[0]))
-		}
-		if inContainer {
-			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessContainerConflict(use))
-		}
-	}
-	return fmt.Errorf("step %q: connection %q: %w", step.Name, uses[0].Name, errNoModelGateway)
+	return e, nil
 }
 
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited

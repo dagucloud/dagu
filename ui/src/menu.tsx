@@ -37,6 +37,8 @@ import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
 import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
+import { ProjectSelector } from './components/project/ProjectSelector';
+import { useProjects } from './contexts/ProjectContext';
 import { LanguageSelector } from './components/LanguageSelector';
 import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
@@ -51,8 +53,9 @@ import {
   useCommandPalette,
 } from './components/command-palette/CommandPaletteProvider';
 
-// The Connections item shows a badge while a connection needs reconnecting
-// or its sign-in ends within two days.
+// The Integrations item shows a badge, and opens Connections, while a
+// connection needs reconnecting or its sign-in ends within two days.
+const INTEGRATIONS_PATH = '/integrations';
 const CONNECTIONS_PATH = '/connections';
 const NOTIFICATIONS_PATH = '/notifications';
 const NOTIFICATION_CHANNELS_PATH = '/notification-channels';
@@ -491,6 +494,7 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
+  const { enabled: projectsOn } = useProjects();
   const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
@@ -519,11 +523,13 @@ export const mainListItems = React.forwardRef<
       },
     ] as const
   ).filter((reason) => reason.count > 0);
-  const connectionsItem =
+  const integrationsItem: Partial<
+    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
+  > =
     attentionReasons.length > 0
       ? {
           to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
-          activePaths: [CONNECTIONS_PATH],
+          navKey: INTEGRATIONS_PATH,
           badge: {
             title: attentionReasons
               .map((reason) => t(reason.title, { count: reason.count }))
@@ -567,8 +573,8 @@ export const mainListItems = React.forwardRef<
     ...section,
     items: section.items.map(
       (item): NavigationLink & Pick<NavItemProps, 'navKey' | 'badge'> =>
-        item.to === CONNECTIONS_PATH
-          ? { ...item, ...connectionsItem }
+        item.to === INTEGRATIONS_PATH
+          ? { ...item, ...integrationsItem }
           : item.to === NOTIFICATIONS_PATH
             ? { ...item, ...notificationsItem }
             : item
@@ -666,24 +672,28 @@ export const mainListItems = React.forwardRef<
 
             return (
               <div className="space-y-2">
-                <WorkspaceSelector
-                  workspaces={workspaces ?? []}
-                  workspaceSelection={
-                    workspaceSelection ?? defaultWorkspaceSelection()
-                  }
-                  onSelectWorkspace={(selection) =>
-                    void selectWorkspace?.(selection)
-                  }
-                  onCreate={async (name) => {
-                    await createWorkspace?.(name);
-                  }}
-                  onDelete={async (id) => {
-                    await deleteWorkspace?.(id);
-                  }}
-                  canWrite={canWrite && isOpen}
-                  variant="sidebar"
-                  collapsed={!isOpen}
-                />
+                {projectsOn ? (
+                  <ProjectSelector collapsed={!isOpen} />
+                ) : (
+                  <WorkspaceSelector
+                    workspaces={workspaces ?? []}
+                    workspaceSelection={
+                      workspaceSelection ?? defaultWorkspaceSelection()
+                    }
+                    onSelectWorkspace={(selection) =>
+                      void selectWorkspace?.(selection)
+                    }
+                    onCreate={async (name) => {
+                      await createWorkspace?.(name);
+                    }}
+                    onDelete={async (id) => {
+                      await deleteWorkspace?.(id);
+                    }}
+                    canWrite={canWrite && isOpen}
+                    variant="sidebar"
+                    collapsed={!isOpen}
+                  />
+                )}
                 {selectableRemoteNodes.length > 1 && (
                   <div className="px-1">
                     <Select

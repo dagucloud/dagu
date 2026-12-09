@@ -26,12 +26,14 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import dayjs from '@/lib/dayjs';
+import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -39,6 +41,7 @@ import {
   EyeOff,
   FileCode,
   GitBranch,
+  Pencil,
   RefreshCw,
   Settings,
   Trash2,
@@ -62,6 +65,7 @@ import { DiffModal } from './DiffModal';
 import { ForgetDialog } from './ForgetDialog';
 import { MoveDialog } from './MoveDialog';
 import { RowActionMenu } from './RowActionMenu';
+import { SyncSettingsDialog } from './SyncSettingsDialog';
 import {
   createSyncKindCounts,
   normalizeSyncItemKind,
@@ -167,6 +171,7 @@ export default function GitSyncPage() {
   const [isPulling, setIsPulling] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
+  const [editingSettings, setEditingSettings] = useState(false);
   const [publishModal, setPublishModal] = useState<{
     open: boolean;
     itemId?: string;
@@ -231,11 +236,23 @@ export default function GitSyncPage() {
   );
 
   // Fetch sync config
-  const { data: configData } = useQuery('/sync/config', {
+  const {
+    data: configData,
+    error: configError,
+    mutate: mutateConfig,
+  } = useQuery('/sync/config', {
     params: {
       query: { remoteNode },
     },
   });
+
+  // A project other than the default one keeps its own git sync settings,
+  // which admins change here. The default project's are git_sync's.
+  const { enabled: projectsOn, project, projects } = useProjects();
+  const ownsSyncSettings = projectsOn && project !== DEFAULT_PROJECT_NAME;
+  const canEditSettings = isAdmin && ownsSyncSettings;
+  const projectLabel =
+    projects.find((p) => p.name === project)?.displayName || project;
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = configData as SyncConfigResponse | undefined;
@@ -426,6 +443,35 @@ export default function GitSyncPage() {
       showError(err instanceof Error ? err.message : 'Discard failed');
     }
   };
+
+  const handleSettingsSaved = (saved: SyncConfigResponse) => {
+    // The saved settings, so that a dialog opened at once starts from them.
+    void mutateConfig(saved);
+    setEditingSettings(false);
+    void mutateStatus();
+    if (saved.warnings?.length) {
+      showError(
+        saved.warnings.join('\n'),
+        undefined,
+        ts('The settings are saved, with a warning')
+      );
+    } else {
+      showToast(ts('Git sync settings saved'));
+    }
+  };
+
+  const settingsDialog = canEditSettings && (
+    <SyncSettingsDialog
+      open={editingSettings}
+      config={config}
+      configError={configError}
+      onRetry={() => void mutateConfig()}
+      remoteNode={remoteNode}
+      projectName={projectLabel}
+      onClose={() => setEditingSettings(false)}
+      onSaved={handleSettingsSaved}
+    />
+  );
 
   const handleTestConnection = async () => {
     try {
@@ -660,6 +706,37 @@ export default function GitSyncPage() {
   }
 
   // Not configured state
+  if (!status.enabled && ownsSyncSettings) {
+    return (
+      <>
+        <EmptyState
+          headingLevel={1}
+          icon={<GitBranch />}
+          title={ts('Git sync is off for {project}', {
+            project: projectLabel,
+          })}
+          description={
+            canEditSettings
+              ? ts(
+                  'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.'
+                )
+              : ts(
+                  'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.'
+                )
+          }
+          action={
+            canEditSettings && (
+              <Button onClick={() => setEditingSettings(true)}>
+                <Settings className="h-4 w-4" />
+                {ts('Set up Git sync')}
+              </Button>
+            )
+          }
+        />
+        {settingsDialog}
+      </>
+    );
+  }
   if (!status.enabled) {
     return (
       <EmptyState
@@ -1123,6 +1200,20 @@ export default function GitSyncPage() {
                 )}
               </span>
             </div>
+            {canEditSettings && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full mt-2"
+                onClick={() => {
+                  setShowConfig(false);
+                  setEditingSettings(true);
+                }}
+              >
+                <Pencil className="h-4 w-4" />
+                {ts('Edit settings')}
+              </Button>
+            )}
             {isAdmin && (
               <Button
                 variant="outline"
@@ -1136,6 +1227,7 @@ export default function GitSyncPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {settingsDialog}
 
       {/* Publish Modal */}
       <Dialog

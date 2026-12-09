@@ -1,14 +1,16 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The stream adapter: server-sent events and WebSockets of the window's
-//! pages, relayed between the local socket and a Tauri channel, since the
-//! custom protocol cannot stream (RFC 033 §Desktop window).
+//! The stream adapter: server-sent events, WebSockets, and streamed
+//! responses of the window's pages, relayed between the local socket and a
+//! Tauri channel, since the custom protocol cannot stream (RFC 033 §Desktop
+//! window).
 //!
 //! ```text
 //! page --- open_event_source / open_web_socket ---> relay thread ---> socket
+//!   |      post_stream, then pull_stream per chunk      |
 //!   ^                                                   |
-//!   +------------- channel: StreamEvent ----------------+
+//!   +------------- channel: events ---------------------+
 //! ```
 //!
 //! The core closes the streams of a page when the page closes them, when it
@@ -16,17 +18,17 @@
 //! tells the core that a page went away.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::http::HeaderValue;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{State, Url, Webview};
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
@@ -35,11 +37,25 @@ use tungstenite::protocol::{Role, WebSocket};
 
 use super::http;
 use super::os::Socket;
+use super::policy;
+use super::protocol::DROPPED_RESPONSE_HEADERS;
 use super::socket::Locator;
 
 /// The header that carries the generation a page pinned (Spec 110,
 /// Generation), the only header a page passes to a stream.
-const GENERATION_HEADER: &str = "dagu-desktop-generation";
+pub(super) const GENERATION_HEADER: &str = "dagu-desktop-generation";
+/// The routes under the API path that answer a POST with a stream of node
+/// events, the only ones that post_stream sends.
+const NODE_EVENT_ROUTES: &[&str] = &[
+    "/node-connection-tests",
+    "/node-host-keys",
+    "/inventories/*/node-tests",
+];
+/// The only query parameter of a node event route.
+const PROJECT_PARAMETER: &str = "project";
+/// The most bytes of a response body that one pull of a page reads.
+const CHUNK_SIZE: usize = 16 << 10;
+const CLOSED: &str = "The stream is closed";
 /// How long the core waits for the server to answer the close of a
 /// WebSocket before it shuts the connection down.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -74,6 +90,27 @@ pub(super) enum StreamEvent {
     },
 }
 
+/// What a page learns of a streamed response, besides the chunks of its
+/// body, which arrive as bytes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum ResponseEvent {
+    /// The status and headers, which come first.
+    Head {
+        status: u16,
+        headers: Vec<(String, String)>,
+    },
+    /// The end of the body.
+    End,
+    Error {
+        message: String,
+    },
+}
+
 /// The open streams of every page.
 #[derive(Default)]
 pub(super) struct Streams {
@@ -89,6 +126,8 @@ struct Entry {
     socket: Option<Socket>,
     /// What the page sends on a WebSocket.
     outgoing: Option<Sender<Outgoing>>,
+    /// The pulls of a streamed response, each of which asks for a chunk.
+    pulls: Option<SyncSender<()>>,
 }
 
 enum Outgoing {
@@ -97,10 +136,10 @@ enum Outgoing {
 }
 
 /// A stream request of a page.
-struct StreamRequest {
+pub(super) struct StreamRequest {
     /// The path and query of the stream.
-    target: String,
-    generation: Option<HeaderValue>,
+    pub(super) target: String,
+    pub(super) generation: Option<HeaderValue>,
 }
 
 /// Opens the server-sent event stream of url for the page, and returns the
@@ -115,7 +154,7 @@ pub(super) fn open_event_source(
     events: Channel<StreamEvent>,
 ) -> Result<u32, String> {
     let request = StreamRequest::new(&url, &headers)?;
-    let id = streams.reserve(webview.label(), None);
+    let id = streams.reserve(webview.label(), None, None);
     let (streams, locator) = (streams.inner().clone(), locator.inner().clone());
     thread::spawn(move || {
         let result = relay_events(&streams, &locator, id, &request, &events);
@@ -142,7 +181,7 @@ pub(super) fn open_web_socket(
 ) -> Result<u32, String> {
     let request = StreamRequest::new(&url, &headers)?;
     let (sender, outgoing) = mpsc::channel();
-    let id = streams.reserve(webview.label(), Some(sender));
+    let id = streams.reserve(webview.label(), Some(sender), None);
     let (streams, locator) = (streams.inner().clone(), locator.inner().clone());
     thread::spawn(move || {
         let result = relay_messages(&streams, &locator, id, &request, outgoing, &events);
@@ -160,6 +199,52 @@ pub(super) fn open_web_socket(
         }
     });
     Ok(id)
+}
+
+/// Sends a POST of body, JSON, to url, a node event route on the window's
+/// origin, and returns the ID of its stream. The response arrives on
+/// events: its head, then a chunk of its body, as bytes, for each
+/// pull_stream of the page, and then its end. A refusal arrives the same
+/// way, with the status and body that the server gave.
+#[tauri::command]
+pub(super) fn post_stream(
+    webview: Webview,
+    streams: State<'_, Arc<Streams>>,
+    locator: State<'_, Arc<Locator>>,
+    url: String,
+    headers: HashMap<String, String>,
+    body: String,
+    events: Channel,
+) -> Result<u32, String> {
+    let request = StreamRequest::new(&url, &headers)?;
+    serde_json::from_str::<serde::de::IgnoredAny>(&body)
+        .map_err(|err| format!("The body is not JSON: {err}"))?;
+    let (pulls, pulled) = mpsc::sync_channel(1);
+    let id = streams.reserve(webview.label(), None, Some(pulls));
+    let (streams, locator) = (streams.inner().clone(), locator.inner().clone());
+    thread::spawn(move || {
+        stream_response(
+            &streams,
+            &locator,
+            id,
+            &request,
+            body.as_bytes(),
+            &pulled,
+            &events,
+        );
+    });
+    Ok(id)
+}
+
+/// Asks for the next chunk of the body of the streamed response id of the
+/// page.
+#[tauri::command]
+pub(super) fn pull_stream(
+    webview: Webview,
+    streams: State<'_, Arc<Streams>>,
+    id: u32,
+) -> Result<(), String> {
+    streams.pull(webview.label(), id)
 }
 
 /// Sends data as a text message on the WebSocket id of the page.
@@ -202,12 +287,18 @@ impl Streams {
     }
 
     /// Records a new stream of webview and returns its ID.
-    fn reserve(&self, webview: &str, outgoing: Option<Sender<Outgoing>>) -> u32 {
+    fn reserve(
+        &self,
+        webview: &str,
+        outgoing: Option<Sender<Outgoing>>,
+        pulls: Option<SyncSender<()>>,
+    ) -> u32 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let entry = Entry {
             webview: webview.to_owned(),
             socket: None,
             outgoing,
+            pulls,
         };
         self.open.lock().unwrap().insert(id, entry);
         id
@@ -244,6 +335,21 @@ impl Streams {
         sender
             .send(message)
             .map_err(|_| "The WebSocket is closed".to_owned())
+    }
+
+    /// Asks the relay of the streamed response id of webview for a chunk.
+    fn pull(&self, webview: &str, id: u32) -> Result<(), String> {
+        let open = self.open.lock().unwrap();
+        let pulls = open
+            .get(&id)
+            .filter(|entry| entry.webview == webview)
+            .and_then(|entry| entry.pulls.as_ref())
+            .ok_or(CLOSED)?;
+        match pulls.try_send(()) {
+            // A pull that the relay has not taken yet asks for the chunk.
+            Ok(()) | Err(TrySendError::Full(())) => Ok(()),
+            Err(TrySendError::Disconnected(())) => Err(CLOSED.to_owned()),
+        }
     }
 
     fn close(self: &Arc<Self>, webview: &str, id: u32, code: Option<u16>, reason: String) {
@@ -288,7 +394,7 @@ impl Entry {
 impl StreamRequest {
     /// Returns the request for url, an address on the window's origin, with
     /// the generation of headers.
-    fn new(url: &str, headers: &HashMap<String, String>) -> Result<Self, String> {
+    pub(super) fn new(url: &str, headers: &HashMap<String, String>) -> Result<Self, String> {
         let url = Url::parse(url).map_err(|err| format!("Invalid stream URL: {err}"))?;
         if !super::is_window_url(&url) {
             return Err("A stream must be on the window's origin".to_owned());
@@ -348,6 +454,109 @@ fn relay_events(
         Ok(())
     };
     read().map_err(|err| err.to_string())
+}
+
+/// Relays the response of stream id to events until it ends, and tells the
+/// page why it failed unless the page closed it first.
+fn stream_response(
+    streams: &Streams,
+    locator: &Locator,
+    id: u32,
+    request: &StreamRequest,
+    body: &[u8],
+    pulled: &Receiver<()>,
+    events: &Channel,
+) {
+    let result = relay_response(streams, locator, id, request, body, pulled, events);
+    if streams.end(id)
+        && let Err(message) = result
+    {
+        send_response_event(events, &ResponseEvent::Error { message });
+    }
+}
+
+/// Relays the response to a POST of body for request to events: the head at
+/// once, and then a chunk of the body for each pull, so that the core reads
+/// no more of the body than the page asked for. It ends when the body ends
+/// or the page closes the stream.
+fn relay_response(
+    streams: &Streams,
+    locator: &Locator,
+    id: u32,
+    request: &StreamRequest,
+    body: &[u8],
+    pulled: &Receiver<()>,
+    events: &Channel,
+) -> Result<(), String> {
+    let connection = locator.connect().map_err(|err| err.0)?;
+    if !is_node_event_target(&request.target, &connection.api_path) {
+        return Err(format!("{} does not stream node events", request.target));
+    }
+    let socket = connection.socket;
+    if !streams.attach(id, &socket).map_err(|err| err.to_string())? {
+        return Ok(());
+    }
+    let mut headers: Vec<(&str, &[u8])> = vec![
+        ("Accept", b"text/event-stream".as_slice()),
+        ("Content-Type", b"application/json".as_slice()),
+    ];
+    if let Some(generation) = &request.generation {
+        headers.push((GENERATION_HEADER, generation.as_bytes()));
+    }
+    let read = || -> io::Result<()> {
+        http::write_request(&mut &socket, "POST", &request.target, &headers, body, true)?;
+        let mut reader = BufReader::new(&socket);
+        let head = http::read_head(&mut reader)?;
+        let headers = head
+            .headers
+            .iter()
+            .filter(|(name, _)| {
+                !DROPPED_RESPONSE_HEADERS
+                    .iter()
+                    .any(|dropped| name.eq_ignore_ascii_case(dropped))
+            })
+            .map(|(name, value)| (name.clone(), String::from_utf8_lossy(value).into_owned()))
+            .collect();
+        let status = head.status;
+        if !send_response_event(events, &ResponseEvent::Head { status, headers }) {
+            return Ok(());
+        }
+        let mut body = http::body(reader, &head, "POST")?;
+        let mut chunk = vec![0; CHUNK_SIZE];
+        while pulled.recv().is_ok() {
+            let read = body.read(&mut chunk)?;
+            if read == 0 {
+                send_response_event(events, &ResponseEvent::End);
+                break;
+            }
+            let data = InvokeResponseBody::Raw(chunk[..read].to_vec());
+            if events.send(data).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    };
+    read().map_err(|err| err.to_string())
+}
+
+/// Reports whether target, a path with its query, is a node event route of
+/// the API at api_path, with no query parameter but the project.
+fn is_node_event_target(target: &str, api_path: &str) -> bool {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut parameters = query.split('&').filter(|parameter| !parameter.is_empty());
+    let project = parameters
+        .next()
+        .is_none_or(|parameter| parameter.split('=').next() == Some(PROJECT_PARAMETER));
+    project
+        && parameters.next().is_none()
+        && policy::is_api_route(path, api_path, NODE_EVENT_ROUTES)
+}
+
+/// Sends event as JSON on events, and reports whether the page still
+/// listens.
+fn send_response_event(events: &Channel, event: &ResponseEvent) -> bool {
+    let json = serde_json::to_string(event).expect("an event is JSON");
+    events.send(InvokeResponseBody::Json(json)).is_ok()
 }
 
 /// Relays the WebSocket of request between outgoing and events until it
@@ -517,5 +726,249 @@ mod tests {
                 "lastEventId": "7",
             })
         );
+    }
+
+    #[test]
+    fn node_event_targets_are_the_node_test_routes() {
+        for target in [
+            "/api/v1/node-connection-tests",
+            "/api/v1/node-host-keys?project=ops",
+            "/api/v1/inventories/inv1/node-tests?project=",
+        ] {
+            assert!(is_node_event_target(target, "/api/v1"), "{target}");
+        }
+        assert!(is_node_event_target(
+            "/dagu/api/v1/node-host-keys",
+            "/dagu/api/v1/"
+        ));
+        for target in [
+            "/api/v1/node-connection-tests?project=a&project=b",
+            "/api/v1/node-connection-tests?remoteNode=web01",
+            "/api/v1/node-connection-tests?project=a&x=1",
+            "/api/v1/inventories//node-tests",
+            "/api/v1/inventories/a/b/node-tests",
+            "/api/v1/auth/login",
+            "/api/v1/dags",
+            "/node-connection-tests",
+        ] {
+            assert!(!is_node_event_target(target, "/api/v1"), "{target}");
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod socket_tests {
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::super::socket::testing::{Desktop, PROFILE, Received};
+    use super::*;
+
+    /// The label of the page of the tests.
+    const PAGE: &str = "dagu-0";
+    /// How long a test waits for the relay.
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    const RESULT: &str = "event: result\ndata: {\"node\":\"web01\"}\n\n";
+    const DONE: &str = "event: done\ndata: {}\n\n";
+
+    /// Answers with each event in a chunk of its own.
+    fn node_events(_: &Received) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{RESULT}\r\n{:x}\r\n{DONE}\r\n0\r\n\r\n",
+            RESULT.len(),
+            DONE.len()
+        )
+        .into_bytes()
+    }
+
+    /// Answers with a body of many chunks.
+    fn large(_: &Received) -> Vec<u8> {
+        let body = "x".repeat(64 * CHUNK_SIZE);
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    /// Answers too late for any test.
+    fn silent(_: &Received) -> Vec<u8> {
+        thread::sleep(Duration::from_secs(60));
+        Vec::new()
+    }
+
+    /// What the page of a test receives.
+    #[derive(Debug, PartialEq)]
+    enum Message {
+        Event(Value),
+        Chunk(Vec<u8>),
+    }
+
+    /// A page that posted to path, as post_stream does.
+    struct Page {
+        streams: Arc<Streams>,
+        id: u32,
+        received: Receiver<InvokeResponseBody>,
+        /// Receives once the relay ends.
+        ended: Receiver<()>,
+    }
+
+    impl Page {
+        fn post(desktop: &Desktop, path: &str) -> Self {
+            let streams = Arc::new(Streams::default());
+            let (pulls, pulled) = mpsc::sync_channel(1);
+            let id = streams.reserve(PAGE, None, Some(pulls));
+            let (sender, received) = mpsc::channel();
+            let events = Channel::new(move |body| {
+                let _ = sender.send(body);
+                Ok(())
+            });
+            let headers = HashMap::from([(GENERATION_HEADER.to_owned(), "g1".to_owned())]);
+            let url = format!("{}{path}", super::super::ORIGIN);
+            let request = StreamRequest::new(&url, &headers).unwrap();
+            let (locator, relaying) = (desktop.locator(), Arc::clone(&streams));
+            let (end, ended) = mpsc::channel();
+            thread::spawn(move || {
+                let body = br#"{"nodes":["web01"]}"#;
+                stream_response(&relaying, &locator, id, &request, body, &pulled, &events);
+                let _ = end.send(());
+            });
+            Self {
+                streams,
+                id,
+                received,
+                ended,
+            }
+        }
+
+        fn next(&self) -> Message {
+            match self.received.recv_timeout(TIMEOUT).unwrap() {
+                InvokeResponseBody::Json(json) => {
+                    Message::Event(serde_json::from_str(&json).unwrap())
+                }
+                InvokeResponseBody::Raw(data) => Message::Chunk(data),
+            }
+        }
+
+        fn pull(&self) {
+            self.streams.pull(PAGE, self.id).unwrap();
+        }
+
+        fn close(&self) {
+            self.streams.close(PAGE, self.id, None, String::new());
+        }
+
+        /// Waits for the relay to end, and returns what the page received
+        /// that it did not read.
+        fn end(self) -> Vec<InvokeResponseBody> {
+            self.ended
+                .recv_timeout(TIMEOUT)
+                .expect("the relay did not end");
+            self.received.try_iter().collect()
+        }
+    }
+
+    #[test]
+    fn post_stream_relays_the_head_then_a_chunk_per_pull() {
+        let desktop = Desktop::new(PROFILE, node_events);
+        let page = Page::post(&desktop, "/api/v1/node-connection-tests?project=ops");
+
+        let Message::Event(head) = page.next() else {
+            panic!("the head comes first");
+        };
+        assert_eq!(head["kind"], "head");
+        assert_eq!(head["status"], 200);
+        let headers = head["headers"].as_array().unwrap();
+        assert!(headers.contains(&json!(["Content-Type", "text/event-stream"])));
+        assert!(
+            !headers
+                .iter()
+                .any(|header| header[0].as_str() == Some("Transfer-Encoding"))
+        );
+        let mut chunks = Vec::new();
+        loop {
+            page.pull();
+            match page.next() {
+                Message::Chunk(data) => chunks.push(String::from_utf8(data).unwrap()),
+                Message::Event(event) => {
+                    assert_eq!(event, json!({ "kind": "end" }));
+                    break;
+                }
+            }
+        }
+        assert_eq!(chunks, [RESULT, DONE]);
+        assert!(page.end().is_empty());
+
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("POST /api/v1/node-connection-tests?project=ops "),
+            "{}",
+            request.head
+        );
+        for header in [
+            "Accept: text/event-stream\r\n",
+            "Content-Type: application/json\r\n",
+            "dagu-desktop-generation: g1\r\n",
+        ] {
+            assert!(request.head.contains(header), "{}", request.head);
+        }
+        assert_eq!(request.body, br#"{"nodes":["web01"]}"#);
+    }
+
+    // A page that does not read holds the server back: the core reads a
+    // chunk of the body for each pull, however much the server has sent.
+    #[test]
+    fn post_stream_reads_only_what_the_page_pulls() {
+        let desktop = Desktop::new(PROFILE, large);
+        let page = Page::post(&desktop, "/api/v1/inventories/inv1/node-tests");
+        assert!(matches!(page.next(), Message::Event(head) if head["kind"] == "head"));
+
+        for _ in 0..2 {
+            page.pull();
+            let Message::Chunk(data) = page.next() else {
+                panic!("a pull reads a chunk");
+            };
+            assert!(!data.is_empty() && data.len() <= CHUNK_SIZE);
+        }
+        page.close();
+
+        assert!(page.end().is_empty());
+    }
+
+    // A page that aborts while the server has not answered gets nothing
+    // more, and the relay ends at once.
+    #[test]
+    fn post_stream_closes_before_the_response_starts() {
+        let desktop = Desktop::new(PROFILE, silent);
+        let page = Page::post(&desktop, "/api/v1/node-host-keys");
+        while page.streams.open.lock().unwrap()[&page.id].socket.is_none() {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        page.close();
+
+        assert!(page.end().is_empty());
+    }
+
+    #[test]
+    fn post_stream_refuses_other_routes() {
+        let desktop = Desktop::new(PROFILE, node_events);
+        let page = Page::post(&desktop, "/api/v1/dags?project=ops");
+
+        let Message::Event(error) = page.next() else {
+            panic!("a refusal is an event");
+        };
+        assert_eq!(error["kind"], "error");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("does not stream node events")
+        );
+        assert!(page.end().is_empty());
+        assert!(desktop.received.try_recv().is_err());
     }
 }

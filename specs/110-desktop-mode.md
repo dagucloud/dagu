@@ -142,8 +142,8 @@ The binary reads these members and ignores every other one:
 
 | Member | Read by | Section |
 | --- | --- | --- |
-| `profile.configFile` | A desktop binary | [Profile Resolution](#profile-resolution) |
-| `profile.paths` | A desktop binary | [Profile Resolution](#profile-resolution) |
+| `profile.configFile` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
+| `profile.paths` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
 | `desktopUser` | The desktop service | [Desktop User](#desktop-user) |
 | `storeKeys` | A process in desktop mode | [Store Key](#store-key) |
 
@@ -211,8 +211,10 @@ variable, and goes on with the desktop profile:
 
 Rules:
 
-- A binary without the marker resolves as before this spec, and does not
-  read `profile`.
+- The desktop service resolves its profile as a desktop binary does,
+  whatever binary runs it.
+- Another process of a binary without the marker resolves as before this
+  spec, and does not read `profile`.
 - `dagu desktop report` resolves as a binary without the marker, whatever
   binary runs it, as [Profile Report](#profile-report) states.
 - A run in desktop mode takes its profile from the process that launched
@@ -379,9 +381,10 @@ Rules:
   the next start, behave as when a `start-all` restarts before this spec.
 - Closing the lifeline while a [migration waits](#migration-wait) ends the
   wait. Nothing is migrated.
-- Outside this spec, these still end runs: a reboot or logout, the end of
-  the session of a managed OpenCode host for its agent steps, and a worker
-  that cancels a dispatched run when its coordinator stays away.
+- Outside this spec, these still end runs: a reboot, a logout on macOS
+  and Windows or on Linux without lingering, the end of the session of a
+  managed OpenCode host for its agent steps, and a worker that cancels a
+  dispatched run when its coordinator stays away.
 
 #### Launch Record
 
@@ -816,7 +819,9 @@ executable's content.
 ### Install Ownership
 
 A file named `install-owner` in the folder of the executable names who
-installed it. Its content, without surrounding white space, is one of:
+installed it. For an executable in `Contents/MacOS` of a macOS app bundle,
+which holds only code, the file is in `Contents/Resources` of the bundle.
+Its content, without surrounding white space, is one of:
 
 | Value | Installed by | Instruction |
 | --- | --- | --- |
@@ -905,6 +910,10 @@ Rules:
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
   It migrates nothing.
+- Where the [runtime-folder](#eligibility) verdict rules out every
+  profile, such as for a socket path longer than the OS allows, no desktop
+  service runs, so the desktop CLI and runs in desktop mode migrate as
+  other processes do.
 - Other processes migrate as before this spec.
 
 ### Web UI in a Desktop Session
@@ -922,10 +931,16 @@ A page that the Dagu Desktop window loads is in a desktop session.
   selection. Password changes and remote nodes are available in the
   browser.
 - On `401` with code `auth.desktop_session_changed`, the page shows
-  `Dagu restarted. Reload to continue.` with a Reload action, and keeps
-  what it shows until the user reloads.
+  `Dagu restarted. Reload to continue.` with a Reload action, and reloads
+  itself once, unless it holds unsaved edits; then it keeps what it shows
+  until the user reloads. A page whose server-sent event stream fails
+  sends `GET <api>/auth/me` with its pinned value, so an idle page learns
+  of a restart without waiting for its next request.
 - Server-sent events and the terminal go through the transport that the
   app gives the page, not `EventSource` or `WebSocket`.
+- Node test results also go through that transport, so each result shows
+  when its node finishes. A download asks where to save the file and
+  saves nothing when the user cancels.
 - Outside a desktop session, the web UI behaves as before this spec.
 
 ### MCP Bridge
@@ -997,11 +1012,18 @@ In the desktop service:
 
 On Windows:
 
-- The desktop service launches runs outside every job object, so ending
-  the host's task or its job ends no run.
+- The desktop service launches runs outside every job object that keeps
+  the processes its members start, so ending the host's task or its job
+  ends no run.
 - When it starts, the desktop service checks whether it runs inside a job
-  object. If it does, it keeps every admission path closed, as
-  [Lifeline](#lifeline) states, with the message
+  object. A job that sets `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, which
+  lets its processes start others outside it, does not count when it is
+  the innermost job of the service; some Windows sessions place every
+  process of the user in such a job. Windows shows a process only the
+  limits of its innermost job, so a job that holds that one and keeps the
+  processes its members start goes unseen. Inside any other job, the service
+  keeps every admission path closed, as [Lifeline](#lifeline) states,
+  with the message
   `Run isolation unavailable`, and logs
   `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
   Health reports `admission: closed`. The web UI and the API keep working.
@@ -1067,7 +1089,7 @@ Other operating systems run no such check.
 | `dagu mcp` finds a server of another profile | `The local socket <path> belongs to another profile` |
 | The server refuses a request of `dagu mcp` without a JSON-RPC reply, as for an invalid key | `Dagu answered <status>`, then `: <reason>` when the server gives one |
 | A coordinator with own certificates in the desktop service | `Dagu Desktop runs the coordinator with built-in TLS only: remove peer.cert_file and peer.key_file` |
-| Windows, inside a job object | `Run isolation unavailable` |
+| Windows, inside a job object that keeps the processes its members start | `Run isolation unavailable` |
 | `dagu upgrade`, `desktop` | `Installed with Dagu Desktop. Update from Dagu Desktop.` |
 | `dagu upgrade`, `apt` | `Installed with apt. Update with apt.` |
 | `dagu upgrade`, `dnf` | `Installed with dnf. Update with dnf.` |
@@ -1099,11 +1121,11 @@ Other operating systems run no such check.
 | `POST <api>/auth/setup` in the desktop service | `403` |
 | A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
-| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing |
+| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing; migrates when the runtime folder rules out every profile |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |
-| The desktop service inside a job object on Windows | Admission stays closed; health reports why |
+| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health reports why |
 | `dagu upgrade` with an `install-owner` marker | Exits with code 1, changing nothing |
 
 ## Examples

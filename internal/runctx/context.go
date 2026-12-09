@@ -272,6 +272,9 @@ type contextOptions struct {
 	workDir            string
 	webhookPayloadFile string
 	artifactDir        string
+	// wikiDir is the wiki directory of the run's project, or empty for the
+	// configured one.
+	wikiDir string
 }
 
 // ContextOption configures optional parameters for NewContext.
@@ -333,6 +336,15 @@ func WithWorkerID(workerID string) ContextOption {
 func WithProject(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Project = name
+	}
+}
+
+// WithWikiDir sets the wiki directory of the run's project. Each step gets
+// its DAG's directory there as DAG_WIKI_DIR, in place of the one under the
+// configured wiki directory. An empty dir keeps the configured one.
+func WithWikiDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.wikiDir = dir
 	}
 }
 
