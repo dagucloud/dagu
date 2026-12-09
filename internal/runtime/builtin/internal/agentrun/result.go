@@ -190,12 +190,14 @@ func integralText(text string) (string, bool) {
 	if digits == "" {
 		return "0", true
 	}
-	scale := -len(fraction)
+	// The exponent fits 32 bits and the text is far shorter than 2^31, so
+	// the scale arithmetic in int64 cannot overflow.
+	scale := -int64(len(fraction))
 	if hasExponent {
-		exp, err := strconv.Atoi(exponent)
+		exp, err := strconv.ParseInt(exponent, 10, 32)
 		if err != nil {
-			// An exponent beyond the int range: an integral value far above
-			// 64 bits, or a fraction far below 1.
+			// An exponent beyond 32 bits: an integral value far above 64
+			// bits, or a fraction far below 1.
 			return strings.Repeat("9", maxIntegerDigits+1), !strings.HasPrefix(exponent, "-")
 		}
 		scale += exp
@@ -206,9 +208,9 @@ func integralText(text string) (string, bool) {
 	switch {
 	case scale < 0:
 		return "", false
-	case len(digits)+scale > maxIntegerDigits:
+	case int64(len(digits))+scale > maxIntegerDigits:
 		return strings.Repeat("9", maxIntegerDigits+1), true
 	default:
-		return sign + digits + strings.Repeat("0", scale), true
+		return sign + digits + strings.Repeat("0", int(scale)), true
 	}
 }

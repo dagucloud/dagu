@@ -175,7 +175,8 @@ func TestCheckExactIntegers(t *testing.T) {
 	line, err = open.Check([]byte(`{"n":2.5e3}`))
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":2.5e3}`, string(line))
-	for _, raw := range []string{`{"n":1e30}`, `{"n":18446744073709551616.0}`, `{"n":1e400}`, `{"n":1e99999999999999999999}`} {
+	for _, raw := range []string{`{"n":1e30}`, `{"n":18446744073709551616.0}`, `{"n":1e400}`, `{"n":1e99999999999999999999}`,
+		`{"n":1e2147483647}`, `{"n":1e9223372036854775807}`, `{"n":0.5e-2147483648}`} {
 		_, err = open.Check([]byte(raw))
 		require.NotNil(t, err, raw)
 		assert.Equal(t, ReasonSchemaMismatch, err.Reason, raw)
