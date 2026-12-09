@@ -321,7 +321,9 @@ replicas, and for runs on workers that share no filesystem with the server.
 
 A project is the boundary that owns connections. Before v3.0 a project is
 a workspace, and the `.global` workspace serves DAGs without a `workspace`
-label. From v3.0 a project is a project of Spec 102.
+label. From v3.0, and while `experimental_projects` is on before it, a
+project is a project of Spec 102, and the default project holds the
+connections that `.global` held.
 
 An OAuth app, or app, is a client registration at a provider that several
 connections share.
@@ -367,10 +369,12 @@ A worker has neither.
   a session's tokens are stored only encrypted, with the server's key:
   `DAGU_ENCRYPTION_KEY`, or `auth/encryption_key` in `<data_dir>`.
 - No record of this spec is stored in the secret store.
-- Before v3.0 every connection is in these collections, keyed by its
-  project and name. From v3.0 a project's connections are in its state
-  directory, as [v3.0](#v30) describes. The notification connection stays
-  in `<data_dir>`.
+- While projects are off, every connection is in these collections, keyed
+  by its workspace and name. While projects are on, a project's
+  connections, their token state, and their catalogs are in
+  `connections/`, `connection-tokens/`, and `connection-catalogs/` of its
+  `settings/` directory, keyed by name, as [v3.0](#v30) describes. The
+  OAuth apps and the notification connection stay in `<data_dir>`.
 
 #### OAuth App
 
@@ -555,6 +559,9 @@ A worker has neither.
   and to nothing else.
 - A `.global` connection serves only DAGs without a `workspace` label. It
   is not a fallback for any other workspace, unlike a `.global` secret.
+- While projects are on, a run uses its project's connections, locally and
+  on a worker, and a DAG's `workspace` label chooses none. `.global` is no
+  owner: its connections are the default project's.
 - A connection is never shared or copied between projects. A project that
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
@@ -589,12 +596,17 @@ A worker has neither.
 
 #### v3.0
 
-- The v3.0 migration moves each connection, with its token state and
-  catalogs, into its project's state directory. A `.global` connection
-  moves into the default project.
+- RFC 003's migration moves each workspace's connections, with their token
+  state and catalogs, into the `settings/` directory of the project made
+  from the workspace, and the `.global` connections into the default
+  project's. It moves them also on a data directory that an earlier start
+  with projects on migrated, and whether `experimental_connections` is on
+  or off.
+- The migration's report and its preview list each directory of
+  connections that moves.
 - The migration copies no connection. Each connection exists once after it,
   and its refresh keeps working.
-- The notification connection stays server-wide.
+- The notification connection and the OAuth apps stay server-wide.
 
 ### Providers
 
@@ -1400,6 +1412,8 @@ connection. Mail accounts and `smtp` are not checked here; see
 - A DAG that declares no connection reads no connection record.
 - A DAG whose `workspace` labels are malformed or name two workspaces fails
   each check, since it names no project. It never resolves in `.global`.
+  While projects are on, the run's project decides, and the labels are not
+  read. A missing connection's error names the project.
 - A workflow test case (Spec 101) runs no admission check and reads no
   connection record, as no secret resolves through its provider under test.
 
@@ -1587,9 +1601,12 @@ an event, so a first connect from `pending` sends none.
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
-- A `workspace` parameter qualifies `{name}`. The notification connection
-  has the same paths under `/notification-settings/connection` in place of
-  `/connections/{name}`.
+- A `workspace` parameter qualifies `{name}`. While projects are on, a
+  `project` parameter does instead, as on a project's other paths, and the
+  caller's role in that project applies. `workspace` must then be omitted
+  or `global`, and a response names `global` as each connection's
+  workspace. The notification connection has the same paths under
+  `/notification-settings/connection` in place of `/connections/{name}`.
 - The notification settings' SMTP block takes `connection`, with the role
   the rest of the settings need.
 - No response includes a client secret, key, refresh token, or access
