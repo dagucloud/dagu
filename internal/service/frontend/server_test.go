@@ -1393,7 +1393,7 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	stream := func(connectionsOn bool, topic string) string {
 		return firstTopicEvent(t, &Server{
 			config:       &config.Config{ConnectionsEnabled: connectionsOn},
-			apiV1:        &apiv1.API{},
+			apiV1:        projectsAPI(t),
 			eventService: eventstore.New(nil),
 		}, topic)
 	}

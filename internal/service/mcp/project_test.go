@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -77,11 +79,17 @@ func TestRunWatcherDropsEndedSessions(t *testing.T) {
 	t.Parallel()
 
 	const uri = "dagu://runs/etl/r1"
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
+	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "dag-runs")
 	svc := &Service{
+		// No run r1 is stored, so each poll fails; polling errors must not
+		// end the watcher.
+		api: frontendapi.New(nil, persisfile.NewDAGRunRepository(cfg), nil, nil, runtime.Manager{}, cfg, nil, nil,
+			prometheus.NewRegistry(), nil, withDefaultProject(t)),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		// No API answers here; polling errors must not end the watcher.
-		watchMaxErrors: math.MaxInt,
+		watchMaxErrors:    math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
