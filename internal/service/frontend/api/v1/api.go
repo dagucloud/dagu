@@ -67,7 +67,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/go-chi/chi/v5"
@@ -166,16 +165,15 @@ type API struct {
 	openCodeHost         *opencodehost.Host
 	// admission refuses the requests that would admit a run while it is
 	// closed; nil admits them.
-	admission            *intake.Gate
-	workspaceDeprecation deprecation.Sources
-	serviceDAGFailures   failureStreaks
-	serviceDAGReads      serviceDAGDirectoryReads
-	activities           activityCache
-	activityReads        singleflight.Group
-	runChanges           runChanges
-	restartBackoffStore  schedulerstate.RestartBackoffStore
-	periodStore          schedulerstate.PeriodStore
-	process              serverProcess // What health reports of the server process
+	admission           *intake.Gate
+	serviceDAGFailures  failureStreaks
+	serviceDAGReads     serviceDAGDirectoryReads
+	activities          activityCache
+	activityReads       singleflight.Group
+	runChanges          runChanges
+	restartBackoffStore schedulerstate.RestartBackoffStore
+	periodStore         schedulerstate.PeriodStore
+	process             serverProcess // What health reports of the server process
 	// socketUser gives the user that a request on the local socket without
 	// a credential acts as, or is nil.
 	socketUser frontendauth.SocketUser
@@ -522,14 +520,6 @@ func WithArtifactRepository(ar *persis.ArtifactRepository) APIOption {
 func WithWorkspaceStore(s workspace.Store) APIOption {
 	return func(a *API) {
 		a.workspaceStore = s
-	}
-}
-
-// WithWorkspaceDeprecation sets where the workspace settings that v3.0 stops
-// applying are read from.
-func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
-	return func(a *API) {
-		a.workspaceDeprecation = src
 	}
 }
 

@@ -52,9 +52,6 @@ type Config struct {
 	// found the value of each peer.* key, coordinator.enabled, and
 	// coordinator.host.
 	Sources map[string]ValueSource
-	// WorkspaceAccessKeys lists the workspace access keys the configuration
-	// sets. v3.0 reads them as their project equivalents until v3.1.
-	WorkspaceAccessKeys []string
 	// ConnectionsEnabled turns connections on. It comes from the
 	// undocumented experimental_connections key and is off by default.
 	ConnectionsEnabled bool
