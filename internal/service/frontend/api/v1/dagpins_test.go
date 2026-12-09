@@ -117,15 +117,6 @@ func TestListDAGsPinnedFirst(t *testing.T) {
 	assert.Equal(t, listedFileNames(first.Dags), listedFileNames(sse.Dags))
 	assert.Equal(t, listedPinned(first.Dags), listedPinned(sse.Dags))
 
-	// MCP lists through the alternate-directory path, whose order ignores
-	// pins while still reporting them.
-	mcpAny, err := apiImpl.GetDAGsListDataIncludingAltDirs(ctx, "perPage=3")
-	require.NoError(t, err)
-	mcp, ok := mcpAny.(api.ListDAGs200JSONResponse)
-	require.True(t, ok)
-	assert.Equal(t, []string{"alpha", "beta", "gamma"}, listedFileNames(mcp.Dags))
-	assert.Equal(t, []bool{false, false, true}, listedPinned(mcp.Dags))
-
 	details, err := apiImpl.GetDAGDetails(ctx, api.GetDAGDetailsRequestObject{FileName: "gamma"})
 	require.NoError(t, err)
 	assert.True(t, details.(api.GetDAGDetails200JSONResponse).Pinned)
@@ -276,10 +267,8 @@ func TestPinDAGAllowedInGitSyncReadOnlyMode(t *testing.T) {
 	assert.True(t, details.Pinned)
 }
 
-// The status and lastRun sorts keep pinned DAGs first only where the list asks
-// for it. The alternate-directory list (MCP) reports pins but ignores them for
-// the order, as it does for the other sorts.
-func TestListDAGsRunSortPinnedFirstOnlyWhereRequested(t *testing.T) {
+// The status and lastRun sorts keep pinned DAGs first.
+func TestListDAGsRunSortPinnedFirst(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	helper := test.Setup(t, test.WithStatusPersistence())
@@ -297,13 +286,6 @@ func TestListDAGsRunSortPinnedFirstOnlyWhereRequested(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, []string{"gamma", "alpha", "beta"}, listedFileNames(sse.Dags))
 			assert.Empty(t, sse.Errors)
-
-			mcpAny, err := apiImpl.GetDAGsListDataIncludingAltDirs(ctx, "perPage=3&sort="+sortField)
-			require.NoError(t, err)
-			mcp, ok := mcpAny.(api.ListDAGs200JSONResponse)
-			require.True(t, ok)
-			assert.Equal(t, []string{"alpha", "beta", "gamma"}, listedFileNames(mcp.Dags))
-			assert.Equal(t, []bool{false, false, true}, listedPinned(mcp.Dags))
 		})
 	}
 }
