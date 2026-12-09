@@ -263,14 +263,16 @@ func (a *agentHarness) readStream(ctx context.Context, spool *os.File, relaySecr
 }
 
 // openStreamFile opens the stream file next to the stdout log of the step
-// for append, so it keeps the stream of each retry. It returns nil when the
-// step has no stdout log or the file does not open.
+// for append, so it keeps the stream of each retry. It opens the file as
+// Dagu opens the stdout log, so it passes no link that an untrusted step
+// made. It returns nil when the step has no stdout log or the file does not
+// open.
 func openStreamFile(ctx context.Context) *os.File {
 	stdout := runtime.AllEnvsMap(ctx)[runenv.EnvKeyDAGRunStepStdoutFile]
 	if stdout == "" {
 		return nil
 	}
-	file, err := os.OpenFile(stdout+agentStreamSuffix, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the path of the stdout log of the step
+	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		logger.Warn(ctx, "Failed to open the stream file of the agent", tag.Error(err))
 		return nil
