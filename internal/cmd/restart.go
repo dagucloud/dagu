@@ -58,9 +58,11 @@ func runRestart(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get dag-run ID: %w", err)
 	}
+	// A file that cannot be read, as one that is gone, names its runs by
+	// its file name, so its runs still restart from their snapshots.
 	name, err := extractDAGName(ctx, args[0])
 	if err != nil {
-		return fmt.Errorf("failed to extract DAG name: %w", err)
+		name = args[0]
 	}
 
 	// The scheduler follows the current definition, so it decides whether the
