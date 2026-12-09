@@ -235,8 +235,8 @@ The runtime folder is `run/` in the Desktop folder.
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
   folder, private when they are missing. A server that takes no
-  [profile lock](#profile-lock) uses it only when it exists, so installs
-  without Dagu Desktop get no new folder.
+  [profile lock](#profile-lock), and the [MCP bridge](#mcp-bridge), use it
+  only when it exists, so installs without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
