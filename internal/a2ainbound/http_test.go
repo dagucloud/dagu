@@ -115,6 +115,7 @@ type rig struct {
 	backend *fakeBackend
 	srv     *httptest.Server
 	dir     string
+	agents  *Server
 }
 
 func newRig(t *testing.T, maxWait time.Duration) *rig {
@@ -147,11 +148,12 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 			next.ServeHTTP(w, req.WithContext(WithSubject(req.Context(), who)))
 		})
 	})
+	r.Get("/.well-known/ai-catalog.json", agents.Catalog)
 	r.Get("/a2a/agents/{id}/.well-known/agent-card.json", agents.Card)
 	r.Post("/a2a/agents/{id}", agents.Message)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
-	return &rig{backend: backend, srv: srv, dir: dir}
+	return &rig{backend: backend, srv: srv, dir: dir, agents: agents}
 }
 
 type rpcResponse struct {

@@ -2,13 +2,13 @@
 
 ## Status
 
-Partially implemented: the AI Catalog and the release gate of RFC 036 (service-account key rotation) are pending.
+Partially implemented: the release gate of RFC 036 (service-account key rotation) is pending.
 
 ## Scope
 
-This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
+This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
 
-It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define the AI Catalog, `ListTasks`, streaming, push notifications, extended or public cards, or multi-turn tasks.
+It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, streaming, push notifications, extended or public cards, or multi-turn tasks.
 
 ## Behavior
 
@@ -20,8 +20,9 @@ All paths are under the server's base path.
 | --- | --- |
 | `GET /a2a/agents/{id}/.well-known/agent-card.json` | Agent Card |
 | `POST /a2a/agents/{id}` | A2A 1.0 JSON-RPC |
+| `GET /.well-known/ai-catalog.json` | AI Catalog v0.9 |
 
-- While `a2a.enabled` is false, every path under `/a2a/` answers HTTP 404, not the UI.
+- While `a2a.enabled` is false, every path under `/a2a/` and the AI Catalog path answer HTTP 404, not the UI.
 - `{id}` is the base name of a publishing file. An unknown agent, an invalid publishing file, and a deleted file answer HTTP 404 on both paths, so a client cannot tell an invalid file from a missing agent; an operator finds the reason with `dagu validate` on the file or in the server log. Every request loads the agent's DAG once, as a REST enqueue does; the handler does not load it again. Deleting the file revokes both paths and deletes no run.
 - Agent lookup precedes the body limit: an unknown agent answers 404 whatever the body. For an existing agent, a request body over 1 MiB is refused with HTTP 413 before any parsing or admission, except that a caller who may not run the agent gets 404.
 - The JSON-RPC handler is the SDK's `a2asrv.NewJSONRPCHandler` with a Dagu-owned `RequestHandler`. The server keeps no task state of its own.
@@ -38,7 +39,7 @@ All paths are under the server's base path.
 
 | Operation | Needs |
 | --- | --- |
-| Agent Card, `SendMessage` | permission to run the agent's DAG, as REST enqueue |
+| Agent Card, AI Catalog entry, `SendMessage` | permission to run the agent's DAG, as REST enqueue |
 | `GetTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
@@ -56,6 +57,15 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
 - `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
+
+### AI Catalog
+
+`GET /.well-known/ai-catalog.json` (under the base path) answers an AI Catalog v0.9 document as `application/json` with `Cache-Control: private, no-store`. It needs the same credentials as the Agent Card.
+
+- The document is `{"specVersion":"0.9","host":{"displayName":"Dagu"},"entries":[...]}`. `entries` is `[]` when there is none, never null.
+- Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
+- It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once per change of the file.
+- An unreadable publishing directory answers HTTP 500.
 
 ### SendMessage
 
