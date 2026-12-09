@@ -7,7 +7,7 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `dags`, `max_tool_calls` and `mcp_servers`. A DAG with such a step
+built-in `claude`, and the keys `max_tool_calls` and `mcp_servers`. A DAG with such a step
 does not load, so Dagu never saves, queues or runs it.
 
 The checks are:
@@ -36,10 +36,11 @@ The checks are:
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the refusals of the step, such as
-`key "dags" of agent.run is not supported by this version of Dagu yet`.
+`key "skills" of agent.run is not supported by this version of Dagu yet`.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
-of `tools.builtin` and an MCP config that has no server, the adapter of `claude` of
+of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
+no server, the adapter of `claude` of
 [Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
@@ -55,8 +56,14 @@ no longer the version that the run names fails the attempt with `skills_mount`, 
 the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
 there with `skills_mount` before its CLI starts.
 
-Not implemented: the tool bridge and the MCP gateway of the step; the other admission errors of
-Spec 093; the UI contract; and the conformance tests in `conformance/spec091_agent_node/`.
+The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
+authentication, list and call, names and limits, with the default of 100 calls in an attempt. Each
+DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
+the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks).
+
+Not implemented: the key `max_tool_calls`, the check at start and the record of the tool bridge; the
+MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
+conformance tests in `conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).

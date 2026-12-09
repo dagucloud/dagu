@@ -17,7 +17,9 @@ to that user. On another system, an untrusted step runs only with `untrusted.iso
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
 `dagu validate` and in a run. Dagu runs an `agent.run` step of the provider `claude` ([Spec
-091](091-agent-node.md#status)), so such a run has steps that are untrusted by default.
+091](091-agent-node.md#status)), so such a run has steps that are untrusted by default. A child run
+of a tool call of its tool bridge is trusted, and its trusted steps get the protections of
+[Protections for later trusted steps](#protections-for-later-trusted-steps).
 Until Dagu decides whether a step that runs its process in a container or on another host is
 trusted, `dagu validate` rejects such a step in a DAG with an agent node: a step with `container` or
 `nodes`, a step that the DAG `container` or the DAG `ssh` runs, a step with `docker.run`,
