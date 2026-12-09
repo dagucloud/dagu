@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
@@ -138,6 +138,7 @@ function ConnectionView({
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess(connection.workspace);
   const { enabled: projectsEnabled } = useProjects();
+  const projectLabel = useProjectLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -306,7 +307,9 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
-          {!projectsEnabled && (
+          {projectsEnabled ? (
+            <Detail label={ts('Project')}>{projectLabel}</Detail>
+          ) : (
             <Detail label={ts('Workspace')}>
               {connection.workspace === GLOBAL_WORKSPACE
                 ? ts('Global')
