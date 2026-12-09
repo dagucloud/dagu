@@ -28,6 +28,11 @@
 //!     v
 //!   once it is ready, binds the desktop user (setup); the welcome panel
 //!   opens after an import
+//!     |
+//!     v
+//!   the socket accepts the desktop user -----> the window shows Dagu
+//!   no bind can let the window sign in ------> the browser shows Dagu in its place
+//!   else, as when the user cancelled --------> the window closes; Open Dagu binds again
 //! ```
 //!
 //! Until Dagu Desktop runs a profile, settings.json records none, so each
@@ -41,6 +46,7 @@ pub(crate) mod welcome;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
@@ -53,12 +59,18 @@ use crate::tray;
 use crate::window::{self, Locator};
 use decision::Decision;
 use import::{Report, Verdict};
+use setup::Bind;
 use welcome::Welcome;
 
 const USE_THIS_PROFILE: &str = "Use This Profile";
 const USE_SEPARATE_PROFILE: &str = "Use a Separate Profile";
 const RUN_WORKFLOWS: &str = "Run Them in the Background";
 const CANCEL: &str = "Cancel";
+
+/// Whether the profile has no builtin sign-in, as setup found, so that only
+/// the browser shows Dagu (Spec 110, Eligibility). Each start finds out
+/// again.
+static BROWSER_ONLY: AtomicBool = AtomicBool::new(false);
 
 /// The profile that the app considers.
 enum Candidate {
@@ -141,7 +153,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
             Decision::Open => {
                 // The service may still be stopping after a Quit.
                 start_after_quit(app);
-                window::reload(app);
+                show_dagu(app, &locator, false);
                 tray::poll_now(app);
                 return Ok(());
             }
@@ -200,7 +212,64 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
             },
         );
     }
+    // After the welcome panel, so that a window that closes does not end an
+    // app without a tray.
+    show_dagu(app, &locator, false);
     Ok(())
+}
+
+/// Opens Dagu, as Open Dagu does. While the socket does not accept the
+/// desktop user, it binds one first, which asks an administrator to sign
+/// in.
+pub(crate) fn open(app: &AppHandle) {
+    let locator = Arc::clone(&app.state::<Arc<Locator>>());
+    if locator
+        .report()
+        .is_ok_and(|report| report.refused.is_some())
+        && can_bind()
+        && let Ok(desktop) = service::desktop_folder()
+    {
+        bind_desktop_user(app, &desktop, &locator);
+    }
+    show_dagu(app, &locator, true);
+}
+
+/// Shows Dagu where it works, with asked when the user asked for it. The
+/// windows of Dagu show it once the socket accepts the desktop user, or say
+/// why Dagu is not available. Otherwise none can sign in, so they close,
+/// and when no bind can let one sign in, the browser shows Dagu in their
+/// place.
+fn show_dagu(app: &AppHandle, locator: &Locator, asked: bool) {
+    match locator.report() {
+        Ok(report) if report.refused.is_some() => {
+            let closed = window::close(app);
+            if (closed || asked) && !can_bind() {
+                open_in_browser(app, report.url);
+            }
+        }
+        _ if asked => window::show(app),
+        _ => window::reload(app),
+    }
+}
+
+/// Reports whether a bind can let the window sign in: Dagu Desktop's
+/// service runs the profile, which has builtin sign-in as far as setup
+/// found.
+fn can_bind() -> bool {
+    !BROWSER_ONLY.load(Ordering::Relaxed)
+        && service::send(Command::Status)
+            .is_ok_and(|status| !matches!(status.state, State::Stopped | State::Failed))
+}
+
+/// Opens Dagu in the browser at url, the address of its server.
+fn open_in_browser(app: &AppHandle, url: Option<String>) {
+    let opened = match url {
+        Some(url) => window::open(url).map_err(|err| format!("Cannot open the browser: {err}")),
+        None => Err("The window cannot sign in, and Dagu has no browser address now.".to_owned()),
+    };
+    if let Err(err) = opened {
+        tell(app, err);
+    }
 }
 
 /// Starts Dagu again when Quit stopped it.
@@ -211,17 +280,25 @@ fn start_after_quit(app: &AppHandle) {
 }
 
 /// Binds the desktop user of the profile that locator finds in the Desktop
-/// folder desktop once its service is ready, unless one is bound, and shows
-/// the window signed in. It tells the user why it cannot, and returns the
-/// username it bound.
+/// folder desktop once its service is ready, unless one is bound or the
+/// profile has no builtin sign-in. It tells the user why it cannot, and
+/// returns the username it bound.
 fn bind_desktop_user(app: &AppHandle, desktop: &Path, locator: &Locator) -> Option<String> {
-    let username = setup::bind(desktop, locator, &Keychain, &mut prompt::credentials)
-        .unwrap_or_else(|err| {
+    if BROWSER_ONLY.load(Ordering::Relaxed) {
+        return None;
+    }
+    match setup::bind(desktop, locator, &Keychain, &mut prompt::credentials) {
+        Ok(Bind::Bound(username)) => Some(username),
+        Ok(Bind::Unbound) => None,
+        Ok(Bind::NoSignIn) => {
+            BROWSER_ONLY.store(true, Ordering::Relaxed);
+            None
+        }
+        Err(err) => {
             tell(app, err);
             None
-        });
-    window::reload(app);
-    username
+        }
+    }
 }
 
 /// Binds the desktop user, on a thread of its own, once the service that
@@ -236,7 +313,9 @@ fn bind_after_restart(app: &AppHandle) {
         };
         // The window shows the restarted service, bound or not.
         setup::ready(&locator);
-        let Some(username) = bind_desktop_user(&app, &desktop, &locator) else {
+        let username = bind_desktop_user(&app, &desktop, &locator);
+        show_dagu(&app, &locator, false);
+        let Some(username) = username else {
             return;
         };
         if let Some(welcome) = app.try_state::<Mutex<Welcome>>() {

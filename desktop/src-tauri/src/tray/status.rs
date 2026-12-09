@@ -162,8 +162,10 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
     let health = seen.server.map(|server| &server.health);
     let migrating = health.is_some_and(|health| health.status.as_deref() == Some(MIGRATING));
     let refused = seen.server.and_then(|server| server.refused.as_deref());
+    // Dagu runs whether or not the window can sign in, which only the
+    // notice below tells.
     let answered = match health {
-        Some(_) if migrating || refused.is_some() => Web::Starting,
+        Some(_) if migrating => Web::Starting,
         Some(_) => Web::Ready,
         None => Web::Stopped,
     };
@@ -482,13 +484,14 @@ mod tests {
         check(&running, Some(&migrating), None, starting, waiting);
         let no_runs = "Dagu starts no runs: Run isolation unavailable";
         check(&running, Some(&isolation), None, ready, no_runs);
+        // Dagu runs while the window cannot sign in, as under basic
+        // authentication or before the desktop user is bound.
         let refused = Report {
             refused: Some("Unauthorized".to_owned()),
             ..active.clone()
         };
         let no_user = "The window cannot sign in: Unauthorized";
-        let starting = (Web::Starting, Scheduler::Active);
-        check(&running, Some(&refused), None, starting, no_user);
+        check(&running, Some(&refused), None, ready, no_user);
 
         let mut unreachable = Observation {
             host: Err("The Dagu Desktop service is not running."),

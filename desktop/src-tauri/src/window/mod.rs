@@ -83,11 +83,11 @@ pub(crate) fn run(hidden: bool) {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = build(
         builder
-            // A second start of the app shows the window of the first.
+            // A second start of the app opens Dagu as the first shows it.
             .plugin(tauri_plugin_single_instance::init(|app, args, _| {
                 if !args.iter().any(|arg| arg == tray::HIDDEN) {
                     let app = app.clone();
-                    thread::spawn(move || show(&app));
+                    thread::spawn(move || startup::open(&app));
                 }
             }))
             .plugin(crate::update::plugin())
@@ -213,6 +213,18 @@ pub(crate) fn reload(app: &AppHandle) {
             let _ = window.reload();
         }
     }
+}
+
+/// Closes each window of Dagu, as when none can sign in, and reports
+/// whether one was open.
+pub(crate) fn close(app: &AppHandle) -> bool {
+    let mut closed = false;
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            closed |= window.close().is_ok();
+        }
+    }
+    closed
 }
 
 /// Gives builder the WebView2 settings that every window of the app shares:
