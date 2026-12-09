@@ -140,6 +140,10 @@ func (stopDAGRunProcRepository) ListAlive(context.Context, string) ([]ir.DAGRunR
 	return nil, nil
 }
 
+func (stopDAGRunProcRepository) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
+	return nil, nil
+}
+
 func (stopDAGRunProcRepository) IsAttemptAlive(context.Context, string, ir.DAGRunRef, string) (bool, error) {
 	return false, nil
 }

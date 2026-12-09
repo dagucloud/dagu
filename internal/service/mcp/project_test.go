@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -58,6 +59,76 @@ func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {
 	require.True(t, watching())
 	require.NoError(t, svc.unsubscribe(ctx, &mcpsdk.UnsubscribeRequest{Session: subscriber, Params: &mcpsdk.UnsubscribeParams{URI: uri}}))
 	require.False(t, watching())
+}
+
+// A session client (before revision 2026-07-28) that ends without
+// unsubscribing leaves the watcher, and the watcher stops once no subscribed
+// session is still connected. The SDK does not call the unsubscribe handler
+// for a session that ends. Connected sessions, including a 2026-07-28 client
+// listening for the URI, keep the watcher.
+func TestRunWatcherDropsEndedSessions(t *testing.T) {
+	t.Parallel()
+
+	const uri = "dagu://runs/etl/r1"
+	svc := &Service{
+		watchers:          make(map[string]*resourceWatcher),
+		watchPollInterval: 10 * time.Millisecond,
+		// No API answers here; polling errors must not end the watcher.
+		watchMaxErrors: math.MaxInt,
+	}
+	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
+		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
+		SubscribeHandler:   svc.subscribe,
+		UnsubscribeHandler: svc.unsubscribe,
+	})
+	ctx := context.Background()
+	connect := func(version string) *mcpsdk.ClientSession {
+		serverTransport, clientTransport := mcpsdk.NewInMemoryTransports()
+		serverSession, err := svc.server.Connect(ctx, serverTransport, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = serverSession.Close() })
+		client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
+		session, err := client.Connect(ctx, clientTransport, &mcpsdk.ClientSessionOptions{ProtocolVersion: version})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	ending, staying, listening := connect(sessionRevision), connect(sessionRevision), connect("")
+	for _, session := range []*mcpsdk.ClientSession{ending, staying, listening} {
+		require.NoError(t, session.Subscribe(ctx, &mcpsdk.SubscribeParams{URI: uri}))
+	}
+	subscribers := func() (int, bool) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		watcher, ok := svc.watchers[uri]
+		if !ok {
+			return 0, false
+		}
+		return len(watcher.sessions), true
+	}
+	hasSubscribers := func(want int) func() bool {
+		return func() bool {
+			count, watching := subscribers()
+			return watching && count == want
+		}
+	}
+	// The listening client subscribes from a stream it opens in the
+	// background.
+	require.Eventually(t, hasSubscribers(3), testConnectTimeout, 10*time.Millisecond)
+
+	require.NoError(t, ending.Close())
+	require.Eventually(t, hasSubscribers(2), testConnectTimeout, 10*time.Millisecond)
+	// Many polls later, the connected sessions are all still there.
+	time.Sleep(100 * time.Millisecond)
+	require.True(t, hasSubscribers(2)())
+
+	require.NoError(t, staying.Close())
+	require.Eventually(t, hasSubscribers(1), testConnectTimeout, 10*time.Millisecond)
+	require.NoError(t, listening.Close())
+	require.Eventually(t, func() bool {
+		_, watching := subscribers()
+		return !watching
+	}, testConnectTimeout, 10*time.Millisecond)
 }
 
 // Backfill actions take project as every other action does, and refuse

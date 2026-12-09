@@ -112,14 +112,14 @@ func connectionListCommand() *cobra.Command {
 	})
 }
 
-// list prints the workspace's connections.
+// list prints the connections of this CLI's owner.
 func (c *connectionCLI) list(ctx context.Context) error {
-	conns, err := c.client.connections(ctx, c.workspace)
+	conns, err := c.client.connections(ctx, c.owner)
 	if err != nil {
 		return err
 	}
 	if len(conns) == 0 {
-		c.term.printf("No connections in workspace %s. Add one with '%s'.\n", orGlobal(c.workspace), c.command("add", "google"))
+		c.term.printf("No connections in %s. Add one with '%s'.\n", c.owner.label(), c.command("add", "google"))
 		return nil
 	}
 	// Model connections have no account or services, so they get a table
@@ -204,7 +204,7 @@ func connectionShowCommand() *cobra.Command {
 // show prints one connection, and how to grant the scopes its services
 // lack.
 func (c *connectionCLI) show(ctx context.Context, name string) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
-		{"Workspace", conn.Workspace},
+		c.ownerRow(conn),
 		{"Provider", string(conn.Provider)},
 		{"App", app},
 		{"Status", status},
@@ -250,12 +250,21 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	return nil
 }
 
+// ownerRow labels the owner of conn: the project this CLI acts in, or the
+// workspace that holds conn.
+func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
+	if c.owner.project != "" {
+		return labeledValue{"Project", c.owner.project}
+	}
+	return labeledValue{"Workspace", conn.Workspace}
+}
+
 // showModel prints a model connection, which has no app, account, or
 // scopes, and says how to replace a rejected key.
 func (c *connectionCLI) showModel(conn *api.Connection, status string) {
 	printLabeled(c.term.out, "", append([]labeledValue{
 		{"Name", conn.Name},
-		{"Workspace", conn.Workspace},
+		c.ownerRow(conn),
 		{"Provider", string(conn.Provider)},
 		{"Status", status},
 	}, modelRows(conn)...))
@@ -288,7 +297,7 @@ again. Fails when a service's tools could not be listed.`,
 // tools prints the MCP tools of the connection's services, or of server
 // alone when it is set, as a table or as JSON.
 func (c *connectionCLI) tools(ctx context.Context, name, server string, asJSON bool) error {
-	resp, raw, err := c.client.connectionTools(ctx, c.workspace, name, server)
+	resp, raw, err := c.client.connectionTools(ctx, c.owner, name, server)
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
 		// The server goes on listing a stale catalog after the request
 		// ends, so a later request reads the new listing.
@@ -348,11 +357,9 @@ func toolErrors(resp *api.ConnectionToolsResponse) error {
 }
 
 func connectionAppsCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "apps",
 		Short: "List and remove the OAuth apps that connections use",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(connectionCommand(&cobra.Command{
 		Use:   "list",
@@ -433,12 +440,17 @@ func printable(s string) string {
 	}, s)
 }
 
-// orGlobal names the workspace that an empty --workspace selects.
-func orGlobal(workspace string) string {
-	if workspace == "" {
-		return "global"
+// label names o in a message: its project, else its workspace, global
+// when --workspace names none.
+func (o connectionOwner) label() string {
+	switch {
+	case o.project != "":
+		return "project " + o.project
+	case o.workspace == "":
+		return "workspace global"
+	default:
+		return "workspace " + o.workspace
 	}
-	return workspace
 }
 
 // serviceList prints services as --services takes them.

@@ -101,6 +101,7 @@ type Definition struct {
 	EventStore *EventStoreDef `mapstructure:"event_store"`
 	Webhooks   *WebhooksDef   `mapstructure:"webhooks"`
 	SSE        *SSEDef        `mapstructure:"sse"`
+	A2A        *A2ADef        `mapstructure:"a2a"`
 	GitSync    *GitSyncDef    `mapstructure:"git_sync"`
 	Tunnel     *TunnelDef     `mapstructure:"tunnel"`
 	License    *LicenseDef    `mapstructure:"license"`
@@ -306,6 +307,7 @@ type PathsDef struct {
 	EventStoreDir      string `mapstructure:"event_store_dir"`
 	BaseConfig         string `mapstructure:"base_config"`
 	CalendarsDir       string `mapstructure:"calendars_dir"`
+	A2ADir             string `mapstructure:"a2a_dir"`
 	AltDagsDir         string `mapstructure:"alt_dags_dir"`
 	DAGRunsDir         string `mapstructure:"dag_runs_dir"`
 	DAGRunWorkDir      string `mapstructure:"dag_run_work_dir"`
@@ -552,6 +554,12 @@ type EventStoreDef struct {
 // WebhooksDef configures webhook trigger endpoints.
 type WebhooksDef struct {
 	MaxPayloadSize *int `mapstructure:"max_payload_size"` // Default: 1MiB
+}
+
+// A2ADef configures publishing workflows as A2A agents.
+type A2ADef struct {
+	Enabled *bool   `mapstructure:"enabled"`  // Default: false
+	MaxWait *string `mapstructure:"max_wait"` // Default: 30s
 }
 
 // SSEDef configures multiplexed SSE streaming.

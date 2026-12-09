@@ -127,7 +127,7 @@ func (svc *Service) listConnections(ctx context.Context, workspace, rawQuery str
 		first := 1
 		page = &first
 	}
-	resp, err := svc.api.ListConnections(ctx, daguapi.ListConnectionsRequestObject{
+	resp, err := svc.apiIn(ctx).ListConnections(ctx, daguapi.ListConnectionsRequestObject{
 		Params: daguapi.ListConnectionsParams{Workspace: optionalWorkspace(workspace), Page: page, PerPage: number("perPage")},
 	})
 	if err != nil {
@@ -148,7 +148,7 @@ func (svc *Service) listConnections(ctx context.Context, workspace, rawQuery str
 // catalogs. A caller who may not list tools gets the connection without
 // them.
 func (svc *Service) getConnection(ctx context.Context, name, workspace string) (connectionView, error) {
-	resp, err := svc.api.GetConnection(ctx, daguapi.GetConnectionRequestObject{
+	resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{
 		Name:   name,
 		Params: daguapi.GetConnectionParams{Workspace: optionalWorkspace(workspace)},
 	})
@@ -160,7 +160,7 @@ func (svc *Service) getConnection(ctx context.Context, name, workspace string) (
 		return connectionView{}, fmt.Errorf("unexpected connection response %T", resp)
 	}
 	view := toConnectionView(daguapi.Connection(r))
-	tools, err := svc.api.StoredConnectionTools(ctx, name, optionalWorkspace(workspace))
+	tools, err := svc.apiIn(ctx).StoredConnectionTools(ctx, name, optionalWorkspace(workspace))
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.HTTPStatus == http.StatusForbidden {
 		view.ToolsOmitted = toolsNeedDeveloper
 		return view, nil

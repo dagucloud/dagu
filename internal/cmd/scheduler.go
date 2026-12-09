@@ -155,8 +155,12 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
 		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	if err != nil {
+		return scheduler.Dependencies{}, err
+	}
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
+		append(managerOpts, runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
@@ -299,7 +303,7 @@ func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, ba
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
-		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
+		filedag.SkipRoots(ctx.Config.DiscoverySkipRootsFor(dagsDir)),
 	}, extra...)
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))

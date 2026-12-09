@@ -36,9 +36,10 @@ const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
 /// Steps get the `PATH` of the login shell (Spec 109).
 const LOGIN_SHELL_PATH: &str = "DAGU_LOGIN_SHELL_PATH";
 /// The variables that the AppImage runtime sets for the app; `APPDIR` names
-/// the mounted image.
+/// the mounted image, and `APPIMAGE` the image file.
 const APPDIR: &str = "APPDIR";
-const APPIMAGE_VARIABLES: [&str; 4] = [APPDIR, "APPIMAGE", "ARGV0", "OWD"];
+const APPIMAGE: &str = "APPIMAGE";
+const APPIMAGE_VARIABLES: [&str; 4] = [APPDIR, APPIMAGE, "ARGV0", "OWD"];
 /// Separates the entries of a list of paths in a variable.
 const PATH_LIST_SEPARATOR: &str = ":";
 /// Ends the file name of a launch record in the runtime folder.
@@ -130,17 +131,19 @@ pub(super) fn start(
 
 /// Returns the environment of the service: the host's own without the
 /// variables Dagu reads, then the profile's settings and the credentials
-/// that credentials keeps, then the settings the host decides.
+/// that credentials keeps, then the settings the host decides. It also
+/// returns the names of the credentials that credentials could not read.
 pub(super) fn service_env(
     inherited: &[(OsString, OsString)],
     settings: &Settings,
     credentials: &dyn Credentials,
-) -> Vec<(OsString, OsString)> {
+) -> (Vec<(OsString, OsString)>, Vec<String>) {
     let mut env: Vec<(OsString, OsString)> = inherited
         .iter()
         .filter(|(name, _)| !is_dagu_variable(name))
         .cloned()
         .collect();
+    let mut unreadable = Vec::new();
     if let Some(profile) = &settings.profile {
         env.extend(
             profile
@@ -154,6 +157,7 @@ pub(super) fn service_env(
                 Ok(None) => eprintln!("Dagu Desktop service: the keychain keeps no {name}"),
                 Err(err) => {
                     eprintln!("Dagu Desktop service: cannot read {name} from the keychain: {err}");
+                    unreadable.push(name.clone());
                 }
             }
         }
@@ -167,7 +171,7 @@ pub(super) fn service_env(
     if cfg!(unix) {
         env.push((LOGIN_SHELL_PATH.into(), "always".into()));
     }
-    env
+    (env, unreadable)
 }
 
 /// Reports whether Dagu reads the variable name.
@@ -223,6 +227,24 @@ pub(super) fn without_appimage(inherited: Vec<(OsString, OsString)>) -> Vec<(OsS
             Some((name, kept.join(PATH_LIST_SEPARATOR).into()))
         })
         .collect()
+}
+
+/// Returns the image of the AppImage that runs the app at executable, a path
+/// with its links resolved.
+#[cfg(target_os = "linux")]
+pub(super) fn appimage(executable: &Path) -> Option<PathBuf> {
+    let mount = std::env::var_os(APPDIR).and_then(|mount| fs::canonicalize(mount).ok());
+    image_of(executable, std::env::var_os(APPIMAGE), mount.as_deref())
+}
+
+/// Returns image, which the AppImage runtime names, when the app at
+/// executable runs from mount, where the runtime mounted the image. An
+/// AppImage also passes its variables to the programs it starts, such as
+/// the shell of a terminal app, and those run outside its mount.
+#[cfg(any(target_os = "linux", test))]
+fn image_of(executable: &Path, image: Option<OsString>, mount: Option<&Path>) -> Option<PathBuf> {
+    let (image, mount) = (image?, mount?);
+    executable.starts_with(mount).then(|| image.into())
 }
 
 /// Returns a new launch ID: letters, digits, and hyphens, unique per host.
@@ -344,11 +366,14 @@ mod tests {
     use super::*;
     use crate::service::settings::{Coordinator, Profile};
 
-    /// Keeps one credential.
+    /// Keeps one credential, and cannot read LOCKED.
     struct OneCredential;
 
     impl Credentials for OneCredential {
         fn get(&self, name: &str) -> Result<Option<String>, String> {
+            if name == "LOCKED" {
+                return Err("locked".to_owned());
+            }
             Ok((name == "API_TOKEN").then(|| "token-1".to_owned()))
         }
     }
@@ -361,14 +386,15 @@ mod tests {
             coordinator: Coordinator { enabled: true },
             profile: Some(Profile {
                 environment: [("DAGU_TZ".to_owned(), "Asia/Tokyo".to_owned())].into(),
-                credentials: vec!["API_TOKEN".to_owned(), "UNKEPT".to_owned()],
+                credentials: ["API_TOKEN", "UNKEPT", "LOCKED"].map(str::to_owned).into(),
                 ..Profile::default()
             }),
             ..Settings::default()
         };
 
-        let env = service_env(&inherited, &settings, &OneCredential);
+        let (env, unreadable) = service_env(&inherited, &settings, &OneCredential);
 
+        assert_eq!(unreadable, ["LOCKED"]);
         let mut expected = vec![
             ("PATH", "/usr/bin"),
             ("DAGU_TZ", "Asia/Tokyo"),
@@ -419,6 +445,30 @@ mod tests {
                 ("LANG", "C.UTF-8"),
                 ("OTHER", "/tmp/.mount_dagu2/x"),
             ])
+        );
+    }
+
+    // The app of a package started from the terminal of another AppImage
+    // inherits the variables of that AppImage.
+    #[test]
+    fn image_of_needs_the_app_in_the_mount() {
+        let mount = Path::new("/tmp/.mount_dagu1");
+        assert_eq!(
+            image_of(
+                &mount.join("usr/bin/dagu-desktop"),
+                Some("/home/a/Dagu.AppImage".into()),
+                Some(mount)
+            ),
+            Some(PathBuf::from("/home/a/Dagu.AppImage"))
+        );
+
+        assert_eq!(
+            image_of(
+                Path::new("/usr/lib/dagu-desktop/dagu-desktop"),
+                Some("/home/a/WezTerm.AppImage".into()),
+                Some(Path::new("/tmp/.mount_WezTer1"))
+            ),
+            None
         );
     }
 

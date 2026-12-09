@@ -458,6 +458,19 @@ export function APIKeyFormModal({
                     <I18nText text={'MCP'} />
                   </span>
                 </label>
+                <label className="flex items-center gap-2 rounded-md border border-border p-2 text-sm">
+                  <Checkbox
+                    checked={allowedSurfaces.includes(
+                      APIKeyAllowedSurfaces.a2a
+                    )}
+                    onCheckedChange={(checked) =>
+                      toggleSurface(APIKeyAllowedSurfaces.a2a, checked === true)
+                    }
+                  />
+                  <span>
+                    <I18nText text={'A2A'} />
+                  </span>
+                </label>
               </div>
             </div>
 

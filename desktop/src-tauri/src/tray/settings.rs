@@ -16,7 +16,9 @@ use rfd::MessageButtons;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-use super::{login, poll_now, restart, save, tell};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::login;
+use super::{poll_now, restart, save, tell};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings};
 #[cfg(target_os = "linux")]
@@ -63,7 +65,6 @@ const CANCEL: &str = "Cancel";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
-    open_at_login: bool,
     port: Option<u16>,
     /// The address a browser opens, while TCP listens.
     url: Option<String>,
@@ -72,6 +73,12 @@ pub(crate) struct View {
     coordinator_address: Option<String>,
     /// The CA certificate that workers verify the coordinator with.
     ca_file: Option<PathBuf>,
+    /// The desktop user, as whom browsers sign in, while Dagu answers.
+    username: Option<String>,
+    /// Whether browsers sign in with the browser password that the app
+    /// keeps, as setup created the desktop user, rather than with the
+    /// user's own.
+    browser_password: bool,
     /// Whether the app installs the command line tool and sets up MCP
     /// clients, as on macOS and Linux.
     command_line_tool: bool,
@@ -86,24 +93,20 @@ pub(crate) struct View {
 
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
-    super::window_opening(app);
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-        .title(TITLE)
-        .inner_size(SIZE.0, SIZE.1)
-        .resizable(false)
-        .center()
-        .devtools(cfg!(debug_assertions))
-        // The page loads nothing but its own files.
-        .on_navigation(is_page);
-    #[cfg(windows)]
-    let builder = window::shared_settings(builder);
-    if let Err(err) = builder.build() {
+    let shown = window::present(app.get_webview_window(LABEL), || {
+        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
+            .title(TITLE)
+            .inner_size(SIZE.0, SIZE.1)
+            .resizable(false)
+            .center()
+            .devtools(cfg!(debug_assertions))
+            // The page loads nothing but its own files.
+            .on_navigation(is_page);
+        #[cfg(windows)]
+        let builder = window::shared_settings(builder);
+        builder.build()
+    });
+    if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open Settings: {err}");
     }
 }
@@ -121,7 +124,12 @@ fn is_page(url: &Url) -> bool {
 pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<View, String> {
     let settings = read()?;
     let report = locator.report().ok();
+    let username = settings
+        .desktop_user
+        .as_ref()
+        .and_then(|_| locator.desktop_username().ok());
     Ok(View {
+        username,
         #[cfg(unix)]
         mcp_clients: crate::tools::mcp::clients(),
         ..view(
@@ -151,13 +159,6 @@ pub(crate) async fn save_coordinator(app: AppHandle, enabled: bool) -> Result<()
     restart()?;
     poll_now(&app);
     Ok(())
-}
-
-/// Saves whether the app starts at login, and makes it so.
-#[tauri::command]
-pub(crate) async fn save_open_at_login(enabled: bool) -> Result<(), String> {
-    save(|settings| settings::set_open_at_login(settings, enabled))?;
-    login::apply(enabled).map_err(|err| format!("Cannot change the login item: {err}"))
 }
 
 /// Shows the peer token in a native dialog.
@@ -191,13 +192,16 @@ pub(crate) async fn show_browser_password(app: AppHandle) -> Result<(), String> 
 }
 
 /// Sets a new browser password once the user confirms in a native dialog,
-/// keeps it in the keychain, and shows it.
+/// keeps it in the keychain, and shows it. Only a desktop user that setup
+/// created has one: the app never changes the password of an account that
+/// the user brought.
 #[tauri::command]
 pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String> {
     let user_id = read()?
         .desktop_user
+        .filter(|user| user.created)
         .map(|user| user.user_id)
-        .ok_or("Dagu Desktop has no desktop user yet.")?;
+        .ok_or("Dagu Desktop sets only the password of a desktop user that it created.")?;
     let message =
         "Set a new browser password?\n\nBrowsers then sign in with the new password only.";
     let buttons = MessageButtons::OkCancelCustom(CHANGE.to_owned(), CANCEL.to_owned());
@@ -311,12 +315,16 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
-        open_at_login: settings.open_at_login.unwrap_or(true),
         port: settings.port,
         url,
         coordinator: settings.coordinator.enabled,
         coordinator_address,
         ca_file,
+        username: None,
+        browser_password: settings
+            .desktop_user
+            .as_ref()
+            .is_some_and(|user| user.created),
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
@@ -403,7 +411,6 @@ mod tests {
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
         assert_eq!(page["port"], 8080);
-        assert_eq!(page["openAtLogin"], true);
         let ca = coordinator.join("peer-ca.crt");
         assert_eq!(page["caFile"], ca.to_str().unwrap());
         assert!(!page.to_string().contains("generated-1"));

@@ -992,7 +992,7 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 // project's data while projects are on, as its REST path takes project.
 func readTargetTakesProject(target string) bool {
 	switch target {
-	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetConnections, readTargetConnection:
+	case readTargetReferences, readTargetReference, readTargetWorkbook:
 		return false
 	default:
 		return true
@@ -1050,6 +1050,10 @@ func validateReadProject(input *readInput) *readToolError {
 				"or omit it to search every project you can see.")
 		}
 		input.acrossProjects = input.Project == "" && !input.Library
+	case input.Target == readTargetConnections || input.Target == readTargetConnection:
+		if input.Workspace != "" {
+			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while projects are on: a project owns its connections, so name it with project.")
+		}
 	}
 	return nil
 }

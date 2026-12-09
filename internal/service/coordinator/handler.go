@@ -996,17 +996,9 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 }
 
 func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {
-	loadOpts := taskDefinitionLoadOptions(task)
-	if task.Params != "" {
-		loadOpts = append(loadOpts, spec.WithParams(task.Params))
-	} else if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
-		previousStatus, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-		if err != nil {
-			return nil, fmt.Errorf("decode previous task status: %w", err)
-		}
-		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
-			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
-		}
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
 	}
 	if sourceFile != "" {
 		return spec.LoadYAMLAt(ctx, definition, sourceFile, loadOpts...)
@@ -1026,6 +1018,26 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}
 	return loadOpts
+}
+
+// taskDefinitionLoadOptionsWithParams returns the task's load options with
+// its admitted queue and its run's params: the task's own, else on a retry
+// those of the run it retries.
+func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadOption, error) {
+	loadOpts := append(taskDefinitionLoadOptions(task), spec.WithQueue(task.QueueName))
+	if task.Params != "" {
+		return append(loadOpts, spec.WithParams(task.Params)), nil
+	}
+	if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
+		previousStatus, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+		if err != nil {
+			return nil, fmt.Errorf("decode previous task status: %w", err)
+		}
+		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
+			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
+		}
+	}
+	return loadOpts, nil
 }
 
 func dispatchBindErrorCode(err error) codes.Code {
@@ -1119,7 +1131,11 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, nil
 	}
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -1333,7 +1349,11 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	// The child of a command step with nodes runs that step alone.
 	if err == nil && task.NodeStep != "" {
 		dag, err = dag.NodeStepChild(task.NodeStep)
@@ -1595,7 +1615,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval())...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -3358,6 +3378,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// A worker's failure report is built from the task and lacks these.
 	if latestStatus.RetryDisabled {
 		dagRunStatus.RetryDisabled = true
+	}
+	if dagRunStatus.A2AContextID == "" {
+		dagRunStatus.A2AContextID = latestStatus.A2AContextID
 	}
 	if dagRunStatus.TriggerSubject == nil {
 		dagRunStatus.TriggerSubject = latestStatus.TriggerSubject

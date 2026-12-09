@@ -28,6 +28,7 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
+import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
 import {
   ProjectProvider,
@@ -1351,7 +1352,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/event-logs"
                                             element={
                                               <ManagerElement>
-                                                <EventLogsPage />
+                                                <LogTabs>
+                                                  <EventLogsPage />
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />
@@ -1359,9 +1362,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/audit-logs"
                                             element={
                                               <ManagerElement>
-                                                <LicensedRoute feature="audit">
-                                                  <AuditLogsPage />
-                                                </LicensedRoute>
+                                                <LogTabs>
+                                                  <LicensedRoute feature="audit">
+                                                    <AuditLogsPage />
+                                                  </LicensedRoute>
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />

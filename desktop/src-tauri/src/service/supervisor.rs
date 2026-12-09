@@ -17,13 +17,16 @@
 //! An exit that the host did not ask for, from `starting` or `running`,
 //! counts as a failure. `start` clears the failures and leaves `failed`.
 //! `restart` stops the service and starts it again, so that it reads the
-//! settings again, and leaves the desired state as it is.
+//! settings again, and leaves the desired state as it is. A service that
+//! started without credentials that the keychain could not give restarts,
+//! or starts again once failed, when the keychain gives one.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::process::{ChildStdin, ExitStatus};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -105,6 +108,11 @@ pub(super) struct Supervisor {
     failures: VecDeque<Instant>,
     /// When to start the service next.
     start_at: Option<Instant>,
+    /// Whether credentials tells when the keychain may give a credential
+    /// that it could not, once the supervisor asked.
+    watching: Option<bool>,
+    /// The credentials that the keychain could not give the latest service.
+    unreadable: Arc<Mutex<Vec<String>>>,
 }
 
 /// The service that the supervisor started.
@@ -126,6 +134,9 @@ enum Event {
         launch_id: String,
         status: io::Result<ExitStatus>,
     },
+    /// The keychain gives these credentials, which it could not give the
+    /// latest service.
+    KeychainOpened(Vec<String>),
 }
 
 impl Requests {
@@ -168,6 +179,8 @@ impl Supervisor {
             predecessor,
             failures: VecDeque::new(),
             start_at: None,
+            watching: None,
+            unreadable: Arc::default(),
         };
         if desired == DesiredState::Running {
             supervisor.schedule_start(Instant::now());
@@ -202,6 +215,7 @@ impl Supervisor {
                 }
                 Event::Reported { launch_id, report } => self.reported(&launch_id, report),
                 Event::Exited { launch_id, status } => self.exited(&launch_id, status),
+                Event::KeychainOpened(opened) => self.keychain_opened(opened),
             }
         }
     }
@@ -292,12 +306,20 @@ impl Supervisor {
             .unwrap_or_else(|| launch::free_port_or_any(launch::FIRST_PORT));
         let id = launch::new_id();
         launch::record(&self.paths, &id)?;
-        let env = launch::service_env(&self.inherited_env, &settings, self.credentials.as_ref());
+        let (env, unreadable) =
+            launch::service_env(&self.inherited_env, &settings, self.credentials.as_ref());
         let Launch {
             mut child,
             lifeline,
             report,
         } = launch::start(&self.paths, &id, port, env)?;
+        *self
+            .unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = unreadable.clone();
+        if !unreadable.is_empty() {
+            self.watch_keychain(&unreadable);
+        }
         self.status = Status {
             state: State::Starting,
             pid: Some(child.id()),
@@ -323,6 +345,65 @@ impl Supervisor {
             });
         });
         Ok(())
+    }
+
+    /// Has credentials tell when the keychain may give unreadable, the
+    /// credentials that the service started without, unless it tells
+    /// already.
+    fn watch_keychain(&mut self, unreadable: &[String]) {
+        if self.watching.is_none() {
+            let sender = self.sender.clone();
+            let unreadable = Arc::clone(&self.unreadable);
+            // It reads on the thread of the watch, so that a keychain that
+            // does not answer delays no command.
+            let changed = move |keychain: &dyn Credentials| {
+                let names = unreadable
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let opened: Vec<String> = names
+                    .into_iter()
+                    .filter(|name| matches!(keychain.get(name), Ok(Some(_))))
+                    .collect();
+                if !opened.is_empty() {
+                    let _ = sender.send(Event::KeychainOpened(opened));
+                }
+            };
+            self.watching = Some(self.credentials.watch(Box::new(changed)));
+        }
+        if self.watching == Some(true) {
+            eprintln!(
+                "Dagu Desktop service: Dagu starts without {}, which the keychain cannot give yet, and restarts once it can",
+                unreadable.join(", ")
+            );
+        }
+    }
+
+    /// Restarts the service, as the app's restart does, once the keychain
+    /// gives opened, credentials that the latest service started without,
+    /// also after it failed, as without a credential that Dagu needs.
+    fn keychain_opened(&mut self, mut opened: Vec<String>) {
+        // A service that stops to start again, or waits to start, reads the
+        // keychain when it starts.
+        let starting = self.start_at.is_some()
+            || (self.service.as_ref()).is_some_and(|service| service.lifeline.is_none());
+        if self.desired != DesiredState::Running || starting {
+            return;
+        }
+        let unreadable = self
+            .unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        opened.retain(|name| unreadable.contains(name));
+        drop(unreadable);
+        if opened.is_empty() {
+            return;
+        }
+        eprintln!(
+            "Dagu Desktop service: the keychain opened; Dagu restarts with {}",
+            opened.join(", ")
+        );
+        let _ = self.handle(Command::Restart);
     }
 
     fn is_current(&self, launch_id: &str) -> bool {
@@ -425,6 +506,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use serde_json::Value;
 
@@ -467,9 +549,43 @@ exit 1
         }
     }
 
+    type Changed = Box<dyn Fn(&dyn Credentials) + Send>;
+
+    /// A keychain that keeps Secret's credentials, and gives them only once
+    /// the test opens it and calls back.
+    #[derive(Clone, Default)]
+    struct Locked {
+        open: Arc<AtomicBool>,
+        changed: Arc<Mutex<Option<Changed>>>,
+    }
+
+    impl Credentials for Locked {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            if !self.open.load(Ordering::SeqCst) {
+                return Err("locked".to_owned());
+            }
+            Secret.get(name)
+        }
+
+        fn watch(&self, changed: Changed) -> bool {
+            *self.changed.lock().unwrap() = Some(changed);
+            true
+        }
+    }
+
     /// Starts a host on the Desktop folder dir, with dagu as its `dagu` and
     /// settings as its settings file, and returns its runtime folder.
     fn start_host(dir: &Path, dagu: &str, settings: &str) -> PathBuf {
+        start_host_with(dir, dagu, settings, Box::new(Secret))
+    }
+
+    /// Starts a host as start_host does, with credentials as its keychain.
+    fn start_host_with(
+        dir: &Path,
+        dagu: &str,
+        settings: &str,
+        credentials: Box<dyn Credentials>,
+    ) -> PathBuf {
         let executable = dir.join("bin").join("dagu");
         fs::create_dir(dir.join("bin")).unwrap();
         fs::write(&executable, dagu).unwrap();
@@ -482,7 +598,7 @@ exit 1
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("DAGU_PORT".into(), "1".into()),
         ];
-        let (supervisor, requests) = Supervisor::new(paths, inherited, Box::new(Secret));
+        let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
         ipc::serve(listener, move |command, _| requests.send(command));
         thread::spawn(move || supervisor.run());
         run
@@ -566,6 +682,53 @@ exit 1
             read_json(&dir.0.join("settings.json"))["desiredState"],
             "stopped"
         );
+    }
+
+    // At boot the keychain is locked: the service starts without the
+    // credential, and restarts with it once the keychain opens.
+    #[test]
+    fn restarts_once_the_keychain_opens() {
+        let dir = TestDir::new();
+        let keychain = Locked::default();
+        let settings = r#"{"profile": {"credentials": ["API_TOKEN"]}}"#;
+        let run = start_host_with(&dir.0, SERVING_DAGU, settings, Box::new(keychain.clone()));
+        let env = || fs::read_to_string(dir.0.join("bin").join("env")).unwrap();
+        let launch_id = || read_json(&dir.0.join("service-launch.json"))["launchId"].clone();
+
+        wait_for(&run, "running");
+
+        assert!(!env().contains(SECRET));
+        let locked_launch = launch_id();
+        keychain.open.store(true, Ordering::SeqCst);
+        (keychain.changed.lock().unwrap().as_ref().unwrap())(&keychain);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while launch_id() == locked_launch {
+            assert!(Instant::now() < deadline, "the host did not restart");
+            thread::sleep(Duration::from_millis(50));
+        }
+        wait_for(&run, "running");
+        assert!(
+            env()
+                .lines()
+                .any(|line| line == format!("API_TOKEN={SECRET}"))
+        );
+    }
+
+    // Dagu fails without a credential that it needs, such as the store key,
+    // and starts again once the keychain gives it.
+    #[test]
+    fn starts_after_failing_once_the_keychain_opens() {
+        let dir = TestDir::new();
+        let keychain = Locked::default();
+        let settings = r#"{"profile": {"credentials": ["API_TOKEN"]}}"#;
+        let needs_token = SERVING_DAGU.replacen('\n', "\n[ -n \"$API_TOKEN\" ] || exit 1\n", 1);
+        let run = start_host_with(&dir.0, &needs_token, settings, Box::new(keychain.clone()));
+
+        wait_for(&run, "failed");
+        keychain.open.store(true, Ordering::SeqCst);
+        (keychain.changed.lock().unwrap().as_ref().unwrap())(&keychain);
+
+        wait_for(&run, "running");
     }
 
     #[test]

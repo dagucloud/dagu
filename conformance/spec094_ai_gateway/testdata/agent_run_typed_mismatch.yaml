@@ -1,0 +1,17 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: answer.txt
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [reject] }
+      required: [verdict]
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.

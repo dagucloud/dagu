@@ -257,12 +257,6 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -285,6 +279,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			inline:         true,
 			workerSelector: workerSelector,
 		}); err != nil {
@@ -298,6 +293,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			targetNodes:    targetNodes,
 		})
@@ -426,9 +422,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		return nil, err
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
-	}
 	workerSelector, err := applyWorkerSelectorOverride(dag, request.Body.WorkerSelector)
 	if err != nil {
 		return nil, err
@@ -440,15 +433,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
-	}
-
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
 	}
 
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
@@ -472,6 +456,8 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		params:         params,
 		dagRunID:       dagRunId,
 		nameOverride:   valueOf(request.Body.Name),
+		queueOverride:  valueOf(request.Body.Queue),
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
@@ -701,7 +687,10 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 		return nil, func() {}, fmt.Errorf("failed to write spec to temp file: %w", err)
 	}
 
-	loadOpts := append(a.dagsDirLoadOptions(), extraLoadOpts...)
+	// Each caller resolves the DAG again with the run's params, which this
+	// load lacks, so the queue waits for them.
+	loadOpts := append([]spec.LoadOption{spec.DeferQueue()}, a.dagsDirLoadOptions()...)
+	loadOpts = append(loadOpts, extraLoadOpts...)
 	if name != nil && *name != "" {
 		loadOpts = append(loadOpts, spec.WithName(*name))
 	}
@@ -4168,6 +4157,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	workerSelector map[string]string,
 	targetNodes []string,
 	slot *requestedSlot,
+	adjust ...func(*intake.QueueRequest),
 ) error {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: target.baseConfig,
@@ -4209,7 +4199,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	queuedDAG := dag.Clone()
 	queuedDAG.Location = ""
 
-	queued, err := intake.EnqueueRun(ctx, intake.QueueRequest{
+	req := intake.QueueRequest{
 		DAGRunRepository:        target.runs,
 		QueueStore:              target.queue,
 		DAG:                     queuedDAG,
@@ -4225,7 +4215,11 @@ func (a *API) enqueuePreparedDAGRunIn(
 		BoundWorker:             worker,
 		ScheduleTime:            slot.scheduleTimeOrEmpty(),
 		ScheduleWindow:          slot.windowOrZero(),
-	})
+	}
+	for _, f := range adjust {
+		f(&req)
+	}
+	queued, err := intake.EnqueueRun(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -5956,6 +5950,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 	}
 
 	loadOpts := []spec.LoadOption{
+		spec.DeferQueue(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),

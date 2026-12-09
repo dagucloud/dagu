@@ -57,7 +57,7 @@ func newNotificationService(
 	return notificationservice.New(store, dagRepository, append(base, opts...)...)
 }
 
-func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectName string) *chatbridge.NotificationMonitor {
+func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectID, projectName string) *chatbridge.NotificationMonitor {
 	if deps.IncidentStore == nil || deps.IncidentState == nil {
 		return nil
 	}
@@ -76,7 +76,7 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectName strin
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
 		incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-		incidentservice.WithProject(projectName),
+		incidentservice.WithProject(projectID, projectName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()
 	monitorConfig.UrgentWindow = time.Second

@@ -1,0 +1,643 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build !windows
+
+package intg_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/intake"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const a2aDAGSpec = `params:
+  - name: PROMPT
+    type: string
+outputs:
+  answer: ${say.outputs.answer}
+steps:
+  - id: say
+    run: printf 'answer=%s\n' "$PROMPT" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: answer
+`
+
+const a2aFailingSpec = `params:
+  - name: PROMPT
+    type: string
+steps:
+  - name: boom
+    run: echo "secret-internal-detail" >&2; exit 3
+`
+
+type a2aEnv struct {
+	server test.Server
+	admin  string
+	dir    string
+	// admission admits runs until a test closes it.
+	admission *intake.Gate
+}
+
+type a2aKey struct {
+	secret string
+	id     string
+}
+
+func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2aEnv {
+	t.Helper()
+	admission := new(intake.Gate)
+	server := test.SetupServer(t,
+		test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.Server.Auth.Mode = config.AuthModeBuiltin
+			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
+			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
+			cfg.Server.Audit.Enabled = true
+			cfg.Server.PublicURL = "http://dagu.example.test"
+			cfg.Server.A2A = config.A2AConfig{Enabled: enabled, MaxWait: 2 * time.Second}
+			cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+			for _, mutate := range mutators {
+				mutate(cfg)
+			}
+		}),
+		test.WithServerOptions(
+			frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC, license.FeatureAudit)),
+			frontend.WithAPIOption(apiv1.WithAdmission(admission)),
+		),
+	)
+	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{Username: "admin", Password: "adminpass"}).
+		ExpectStatus(http.StatusOK).Send(t)
+	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "admin", Password: "adminpass"}).
+		ExpectStatus(http.StatusOK).Send(t)
+	var login api.LoginResponse
+	resp.Unmarshal(t, &login)
+
+	env := &a2aEnv{server: server, admin: login.Token, dir: server.Config.Paths.A2ADir, admission: admission}
+	require.NoError(t, os.MkdirAll(env.dir, 0o750))
+	env.writeDAG(t, "hello", a2aDAGSpec)
+	env.writeDAG(t, "boom", a2aFailingSpec)
+	env.publish(t, "hello", "dag: hello\ntext_param: PROMPT\n")
+	return env
+}
+
+func (e *a2aEnv) writeDAG(t *testing.T, name, spec string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(e.server.Config.Paths.DAGsDir, name+".yaml"), []byte(spec), 0o600))
+}
+
+func (e *a2aEnv) publish(t *testing.T, id, body string) {
+	t.Helper()
+	path := filepath.Join(e.dir, id+".yaml")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	// Distinguish the edit from the cached parse of the previous content.
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(path, old, old))
+}
+
+func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
+	t.Helper()
+	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: role}).
+		WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
+	var body api.UserResponse
+	resp.Unmarshal(t, &body)
+	return body.User.Id
+}
+
+func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) a2aKey {
+	t.Helper()
+	req := api.CreateAPIKeyRequest{
+		Name: name, Role: role, AllowedSurfaces: surfaces,
+		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
+	}
+	if ownerID != "" {
+		req.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
+		req.OwnerUserId = &ownerID
+	} else {
+		req.ServiceAccountName = &name
+	}
+	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
+	var body api.CreateAPIKeyResponse
+	resp.Unmarshal(t, &body)
+	return a2aKey{secret: body.Key, id: body.ApiKey.Id}
+}
+
+func (e *a2aEnv) get(t *testing.T, path, token string, status int) *test.Response {
+	t.Helper()
+	req := e.server.Client().Get(path).ExpectStatus(status)
+	if token != "" {
+		req = req.WithBearerToken(token)
+	}
+	return req.Send(t)
+}
+
+// waitState polls GetTask in the test goroutine until the task has the state,
+// and returns it. A JSON-RPC error or a timeout fails the test at once.
+func (e *a2aEnv) waitState(t *testing.T, agent string, key a2aKey, id, state string) a2aTask {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		task := taskFrom(t, e.rpc(t, agent, key.secret, "GetTask", map[string]any{"id": id}))
+		if task.Status.State == state {
+			return task
+		}
+		require.True(t, time.Now().Before(deadline), "task %s stayed %s, want %s", id, task.Status.State, state)
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// rpcRaw is rpc without test assertions, for use off the test goroutine.
+func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return nil, err
+	}
+	url := fmt.Sprintf("http://%s:%d/a2a/agents/%s", e.server.Config.Server.Host, e.server.Config.Server.Port, agent)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+type a2aReply struct {
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func (e *a2aEnv) rpc(t *testing.T, agent, token, method string, params any) a2aReply {
+	t.Helper()
+	req := e.server.Client().Post("/a2a/agents/"+agent, map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).
+		WithHeader("A2A-Version", "1.0").ExpectStatus(http.StatusOK)
+	if token != "" {
+		req = req.WithBearerToken(token)
+	}
+	var out a2aReply
+	req.Send(t).Unmarshal(t, &out)
+	return out
+}
+
+func a2aMessage(id string, data map[string]any, extra map[string]any) map[string]any {
+	msg := map[string]any{"messageId": id, "role": "ROLE_USER", "parts": []any{map[string]any{"data": data, "mediaType": "application/json"}}}
+	maps.Copy(msg, extra)
+	return map[string]any{"message": msg, "configuration": map[string]any{"returnImmediately": true}}
+}
+
+type a2aTask struct {
+	ID        string `json:"id"`
+	ContextID string `json:"contextId"`
+	Status    struct {
+		State   string          `json:"state"`
+		Message json.RawMessage `json:"message"`
+	} `json:"status"`
+	Artifacts []struct {
+		ArtifactID string `json:"artifactId"`
+		Parts      []struct {
+			Data json.RawMessage `json:"data"`
+		} `json:"parts"`
+	} `json:"artifacts"`
+}
+
+func taskFrom(t *testing.T, r a2aReply) a2aTask {
+	t.Helper()
+	require.Nil(t, r.Error, "unexpected JSON-RPC error %+v", r.Error)
+	var wrapped struct {
+		Task a2aTask `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal(r.Result, &wrapped))
+	if wrapped.Task.ID != "" {
+		return wrapped.Task
+	}
+	var task a2aTask
+	require.NoError(t, json.Unmarshal(r.Result, &task))
+	return task
+}
+
+func requireRPCError(t *testing.T, r a2aReply, code int) {
+	t.Helper()
+	require.NotNil(t, r.Error, "expected JSON-RPC error %d, got result %s", code, r.Result)
+	assert.Equal(t, code, r.Error.Code)
+}
+
+const (
+	codeInvalidParams  = -32602
+	codeTaskNotFound   = -32001
+	codeNotCancelable  = -32002
+	codeUnsupportedOps = -32004
+)
+
+func TestA2ADisabledRoutesReturn404(t *testing.T) {
+	env := newA2AEnv(t, false)
+	resp := env.get(t, "/a2a/agents/hello/.well-known/agent-card.json", "", http.StatusNotFound)
+	assert.NotContains(t, resp.Body, "<html")
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{}).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
+func TestA2AAuthentication(t *testing.T) {
+	env := newA2AEnv(t, true)
+	card := "/a2a/agents/hello/.well-known/agent-card.json"
+	a2aKey := env.key(t, "agent", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	legacy := env.key(t, "legacy", api.UserRoleAdmin, "", api.CreateAPIKeyRequestAllowedSurfacesRestApi, api.CreateAPIKeyRequestAllowedSurfacesMcp)
+
+	env.get(t, card, "", http.StatusUnauthorized)
+	env.get(t, card, "dagu_invalid", http.StatusUnauthorized)
+	env.get(t, card, legacy.secret, http.StatusUnauthorized)
+	env.get(t, card, env.admin, http.StatusUnauthorized)
+	env.server.Client().Get(card).WithBasicAuth("admin", "adminpass").ExpectStatus(http.StatusUnauthorized).Send(t)
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{}).ExpectStatus(http.StatusUnauthorized).Send(t)
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{}).WithBearerToken(legacy.secret).ExpectStatus(http.StatusUnauthorized).Send(t)
+
+	// Each refusal leaves the audit entry REST leaves for its own, marked as
+	// an A2A request, with the key when it was valid.
+	type denial struct{ action, reason, credential, keyID, path string }
+	var logs api.AuditLogsResponse
+	env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Unmarshal(t, &logs)
+	var denials []denial
+	for _, entry := range logs.Entries {
+		if deref(entry.Source) != "a2a" {
+			continue
+		}
+		assert.Equal(t, "a2a", deref(entry.Surface))
+		assert.Equal(t, "a2a_request", deref(entry.ResourceType))
+		assert.Equal(t, "denied", deref(entry.Result))
+		assert.NotEmpty(t, deref(entry.IpAddress), "refusal %s has no client IP", entry.Action)
+		var details struct {
+			Reason string `json:"denial_reason"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(deref(entry.Details)), &details))
+		denials = append(denials, denial{entry.Action, details.Reason, deref(entry.CredentialType), deref(entry.CredentialId), deref(entry.ResourceId)})
+	}
+	rpcPath := "/a2a/agents/hello"
+	assert.ElementsMatch(t, []denial{
+		{"auth_request_denied", "missing_credentials", "none", "", card},
+		{"api_key_request_denied", "auth_failed", "api_key", "", card},
+		{"api_key_request_denied", "api_key_surface_denied", "api_key", legacy.id, card},
+		{"auth_request_denied", "auth_failed", "jwt", "", card},
+		{"auth_request_denied", "auth_failed", "basic", "", card},
+		{"auth_request_denied", "missing_credentials", "none", "", rpcPath},
+		{"api_key_request_denied", "api_key_surface_denied", "api_key", legacy.id, rpcPath},
+	}, denials)
+
+	var got struct {
+		Version             string `json:"version"`
+		SupportedInterfaces []struct {
+			URL string `json:"url"`
+		} `json:"supportedInterfaces"`
+	}
+	env.get(t, card, a2aKey.secret, http.StatusOK).Unmarshal(t, &got)
+	assert.Equal(t, "http://dagu.example.test/a2a/agents/hello", got.SupportedInterfaces[0].URL)
+	assert.NotEmpty(t, got.Version)
+	env.get(t, "/a2a/agents/nope/.well-known/agent-card.json", a2aKey.secret, http.StatusNotFound)
+
+	// The A2A surface does not open REST, and REST keys keep working.
+	env.get(t, "/api/v1/dags", a2aKey.secret, http.StatusForbidden)
+	env.get(t, "/api/v1/dags", legacy.secret, http.StatusOK)
+
+	viewer := env.key(t, "viewer", api.UserRoleViewer, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	env.get(t, card, viewer.secret, http.StatusNotFound)
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": map[string]any{}}).
+		WithBearerToken(viewer.secret).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
+func TestA2ATaskLifecycle(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	bob := env.key(t, "bob", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+
+	send := func(id string, data map[string]any, extra map[string]any) a2aReply {
+		return env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage(id, data, extra))
+	}
+
+	first := taskFrom(t, send("m1", map[string]any{"PROMPT": "hi"}, map[string]any{"contextId": "ctx-1"}))
+	assert.Equal(t, "TASK_STATE_SUBMITTED", first.Status.State)
+	assert.Equal(t, "ctx-1", first.ContextID)
+
+	// A replay, with the same params, finds the same run and starts no other.
+	again := taskFrom(t, send("m1", map[string]any{"PROMPT": "hi"}, map[string]any{"contextId": "ctx-1"}))
+	assert.Equal(t, first.ID, again.ID)
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+
+	requireRPCError(t, send("m1", map[string]any{"PROMPT": "other"}, nil), codeInvalidParams)
+	requireRPCError(t, send("m3", map[string]any{"NOPE": "x"}, nil), codeInvalidParams)
+	cont := send("m4", map[string]any{"PROMPT": "x"}, map[string]any{"taskId": first.ID})
+	requireRPCError(t, cont, codeUnsupportedOps)
+	items, err = env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Len(t, items, 1, "invalid and unsupported messages start no run")
+
+	// The run is an ordinary, a2a-attributed, non-retryable run.
+	ref := ir.NewDAGRunRef("hello", first.ID)
+	status, err := env.server.DAGRunMgr.GetSavedStatus(env.server.Context, ref)
+	require.NoError(t, err)
+	assert.Equal(t, ir.TriggerTypeA2A, status.TriggerType)
+	assert.True(t, status.RetryDisabled)
+	require.NotNil(t, status.TriggerSubject)
+	assert.Equal(t, "service_account", status.TriggerSubject.Type)
+	assert.Equal(t, "ctx-1", status.A2AContextID)
+
+	// Other subjects cannot see or cancel it.
+	requireRPCError(t, env.rpc(t, "hello", bob.secret, "GetTask", map[string]any{"id": first.ID}), codeTaskNotFound)
+	requireRPCError(t, env.rpc(t, "hello", bob.secret, "CancelTask", map[string]any{"id": first.ID}), codeTaskNotFound)
+
+	test.ProcessQueuedInlineRun(t, env.server, "hello")
+	env.waitState(t, "hello", alice, first.ID, "TASK_STATE_COMPLETED")
+
+	done := taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": first.ID}))
+	require.Len(t, done.Artifacts, 1)
+	assert.Equal(t, "outputs", done.Artifacts[0].ArtifactID)
+	assert.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
+	assert.Equal(t, "ctx-1", done.ContextID)
+
+	// A replay after the run ended, as a client retrying a lost answer sends,
+	// answers with the finished task and queues nothing.
+	replayed := taskFrom(t, send("m1", map[string]any{"PROMPT": "hi"}, map[string]any{"contextId": "ctx-1"}))
+	assert.Equal(t, first.ID, replayed.ID)
+	assert.Equal(t, "TASK_STATE_COMPLETED", replayed.Status.State)
+	items, err = env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Empty(t, items)
+
+	// The persisted attributes survive the run's own status writes.
+	status, err = env.server.DAGRunMgr.GetSavedStatus(env.server.Context, ref)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Succeeded, status.Status)
+	assert.True(t, status.RetryDisabled)
+	assert.Equal(t, "ctx-1", status.A2AContextID)
+	require.NotNil(t, status.TriggerSubject)
+
+	// A terminal run cannot be canceled, and no surface retries it.
+	requireRPCError(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": first.ID}), codeNotCancelable)
+	env.server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/hello/%s/retry", first.ID), api.RetryDAGRunJSONRequestBody{DagRunId: first.ID}).
+		WithBearerToken(env.admin).ExpectStatus(http.StatusConflict).Send(t)
+
+	// Submission and cancellation are audited with the agent, run, and subject,
+	// and never with the credential or the message content.
+	audit := env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Body
+	assert.Contains(t, audit, "a2a_send_message")
+	assert.Contains(t, audit, first.ID)
+	assert.NotContains(t, audit, alice.secret)
+	assert.NotContains(t, audit, `"PROMPT"`)
+
+	for _, method := range []string{"ListTasks", "GetExtendedAgentCard", "CreateTaskPushNotificationConfig"} {
+		requireRPCError(t, env.rpc(t, "hello", alice.secret, method, map[string]any{}), codeUnsupportedOps)
+	}
+}
+
+// With projects on, the audit entries of a message and of its cancellation
+// name the default project, as the entries of the REST routes do.
+func TestA2AAuditNamesProject(t *testing.T) {
+	env := newA2AEnv(t, true, func(cfg *config.Config) { cfg.ProjectsEnabled = true })
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
+	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
+
+	var logs api.AuditLogsResponse
+	env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Unmarshal(t, &logs)
+	projects := map[string]string{}
+	for _, entry := range logs.Entries {
+		if deref(entry.Source) == "a2a" {
+			projects[entry.Action] = deref(entry.Project)
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"a2a_send_message": project.DefaultName,
+		"a2a_cancel_task":  project.DefaultName,
+		"dag_dequeue":      project.DefaultName,
+	}, projects)
+}
+
+func TestA2ACancelQueuedRunStaysReadable(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("q1", map[string]any{"PROMPT": "x"}, nil)))
+
+	canceled := taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, "TASK_STATE_CANCELED", canceled.Status.State)
+	read := taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, "TASK_STATE_CANCELED", read.Status.State)
+	assert.Empty(t, read.Artifacts)
+
+	replay := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("q1", map[string]any{"PROMPT": "x"}, nil)))
+	assert.Equal(t, task.ID, replay.ID)
+	assert.Equal(t, "TASK_STATE_CANCELED", replay.Status.State)
+	requireRPCError(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}), codeNotCancelable)
+}
+
+func TestA2AOwnershipDoesNotBypassPermissions(t *testing.T) {
+	env := newA2AEnv(t, true)
+	owner := env.user(t, "dev", api.UserRoleOperator)
+	write := env.key(t, "dev-operator", api.UserRoleOperator, owner, api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	read := env.key(t, "dev-viewer", api.UserRoleViewer, owner, api.CreateAPIKeyRequestAllowedSurfacesA2a)
+
+	task := taskFrom(t, env.rpc(t, "hello", write.secret, "SendMessage", a2aMessage("o1", map[string]any{"PROMPT": "x"}, nil)))
+	// The same user, with a key that can only read, reads but cannot cancel.
+	got := taskFrom(t, env.rpc(t, "hello", read.secret, "GetTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, task.ID, got.ID)
+	requireRPCError(t, env.rpc(t, "hello", read.secret, "CancelTask", map[string]any{"id": task.ID}), codeTaskNotFound)
+	// A new key of the same user keeps access to the task.
+	rotated := env.key(t, "dev-operator-2", api.UserRoleOperator, owner, api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	taskFrom(t, env.rpc(t, "hello", rotated.secret, "CancelTask", map[string]any{"id": task.ID}))
+}
+
+func TestA2AFailedTaskExposesNothing(t *testing.T) {
+	env := newA2AEnv(t, true)
+	env.publish(t, "boom", "dag: boom\n")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "boom", alice.secret, "SendMessage", a2aMessage("f1", map[string]any{"PROMPT": "x"}, nil)))
+	test.ProcessQueuedInlineRun(t, env.server, "boom")
+
+	got := env.waitState(t, "boom", alice, task.ID, "TASK_STATE_FAILED")
+	assert.Empty(t, got.Artifacts)
+	// The raw answer, metadata included, holds nothing of the failure.
+	raw := string(env.rpc(t, "boom", alice.secret, "GetTask", map[string]any{"id": task.ID}).Result)
+	assert.NotContains(t, raw, "secret-internal-detail")
+	assert.NotContains(t, raw, env.server.Config.Paths.DAGsDir)
+	assert.NotContains(t, raw, "metadata")
+}
+
+func TestA2ARetirementAndDeletion(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("r1", map[string]any{"PROMPT": "x"}, nil)))
+
+	env.publish(t, "hello", "dag: hello\ntext_param: PROMPT\nretired: true\n")
+	env.get(t, "/a2a/agents/hello/.well-known/agent-card.json", alice.secret, http.StatusNotFound)
+	requireRPCError(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("r2", map[string]any{"PROMPT": "x"}, nil)), codeUnsupportedOps)
+	replay := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("r1", map[string]any{"PROMPT": "x"}, nil)))
+	assert.Equal(t, task.ID, replay.ID)
+	taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": task.ID}))
+
+	require.NoError(t, os.Remove(filepath.Join(env.dir, "hello.yaml")))
+	env.get(t, "/a2a/agents/hello/.well-known/agent-card.json", alice.secret, http.StatusNotFound)
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": map[string]any{"id": task.ID}}).
+		WithBearerToken(alice.secret).ExpectStatus(http.StatusNotFound).Send(t)
+	env.get(t, fmt.Sprintf("/api/v1/dag-runs/hello/%s", task.ID), env.admin, http.StatusOK)
+}
+
+func TestA2ARequestBodyLimit(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	big := make([]byte, a2ainbound.MaxBodyBytes+1)
+	req, err := http.NewRequest(http.MethodPost,
+		fmt.Sprintf("http://%s:%d/a2a/agents/hello", env.server.Config.Server.Host, env.server.Config.Server.Port),
+		bytesReader(big))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+alice.secret)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
+
+func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// While Dagu admits no run, a new message is refused with the reason, as a
+// busy agent is, and queues nothing; a replay still answers with its task.
+func TestA2AClosedAdmissionRefusesNewMessages(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c1", map[string]any{"PROMPT": "x"}, nil)))
+
+	const reason = "Dagu is stopping and admits no new runs"
+	env.admission.Close(reason)
+	refused := env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c2", map[string]any{"PROMPT": "x"}, nil))
+	requireRPCError(t, refused, codeUnsupportedOps)
+	assert.Contains(t, refused.Error.Message, reason)
+
+	replay := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c1", map[string]any{"PROMPT": "x"}, nil)))
+	assert.Equal(t, task.ID, replay.ID)
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Len(t, items, 1, "the refused message queued no run")
+}
+
+func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+
+	const n = 8
+	bodies := make([][]byte, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range bodies {
+		wg.Go(func() {
+			<-start
+			bodies[i], errs[i] = env.rpcRaw(alice.secret, "hello", "SendMessage", a2aMessage("same", map[string]any{"PROMPT": "x"}, nil))
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	ids := make([]string, n)
+	for i := range bodies {
+		require.NoError(t, errs[i])
+		var out a2aReply
+		require.NoError(t, json.Unmarshal(bodies[i], &out))
+		ids[i] = taskFrom(t, out).ID
+		assert.Equal(t, ids[0], ids[i])
+	}
+	assert.NotEmpty(t, ids[0])
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+}
+
+func TestA2ACancelActiveRun(t *testing.T) {
+	env := newA2AEnv(t, true)
+	env.writeDAG(t, "hold", "params:\n  - name: PROMPT\n    type: string\nsteps:\n  - name: hold\n    run: sleep 60\n")
+	env.publish(t, "hold", "dag: hold\n")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hold", alice.secret, "SendMessage", a2aMessage("h1", map[string]any{"PROMPT": "x"}, nil)))
+	test.ProcessQueuedInlineRun(t, env.server, "hold")
+
+	env.waitState(t, "hold", alice, task.ID, "TASK_STATE_WORKING")
+	taskFrom(t, env.rpc(t, "hold", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
+	env.waitState(t, "hold", alice, task.ID, "TASK_STATE_CANCELED")
+}
+
+func TestA2ABlockingWaitReturnsCurrentTaskAtLimit(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	msg := a2aMessage("w1", map[string]any{"PROMPT": "x"}, nil)
+	delete(msg, "configuration")
+	started := time.Now()
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", msg))
+	elapsed := time.Since(started)
+	assert.Equal(t, "TASK_STATE_SUBMITTED", task.Status.State, "the queued run has not started")
+	assert.GreaterOrEqual(t, elapsed, 2*time.Second, "waits up to a2a.max_wait")
+	assert.Less(t, elapsed, 10*time.Second)
+}
+
+// A run whose attempt exists but whose status never appeared is never admitted
+// again: the replay answers InternalError and leaks nothing.
+func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	dag, err := env.server.DAGRepository.GetDetails(env.server.Context, "hello", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: "api_key:" + alice.id}, "stuck")
+	_, err = env.server.DAGRunRepository.CreateAttempt(env.server.Context, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	var out struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	env.server.Client().Post("/a2a/agents/hello", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
+		"params": a2aMessage("stuck", map[string]any{"PROMPT": "x"}, nil),
+	}).WithBearerToken(alice.secret).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &out)
+	require.NotNil(t, out.Error)
+	assert.Equal(t, -32603, out.Error.Code)
+	assert.Equal(t, "internal error", out.Error.Message)
+	assert.NotContains(t, out.Error.Message, "status")
+
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Empty(t, items, "no run is queued for the half-admitted message")
+}

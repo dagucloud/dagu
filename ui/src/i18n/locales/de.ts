@@ -80,6 +80,8 @@ export const baseGerman = {
     'Nur Admins können Kanäle für lokale Befehle ändern oder testen.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
+  'Set the rules of the selected project.':
+    'Regeln des ausgewählten Projekts festlegen.',
   'Set Global defaults and workspace overrides.':
     'Globale Vorgaben und Abweichungen für Arbeitsbereiche festlegen.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -112,6 +114,8 @@ export const baseGerman = {
     'Wählen, wohin dieser Server Ablauf-Meldungen sendet und wann.',
   'Applies to': 'Gilt für',
   'Global defaults': 'Globale Vorgaben',
+  'Used unless a workflow has its own rules.':
+    'Gilt, sofern der Ablauf keine eigenen Regeln hat.',
   'Used unless a workspace or workflow has its own rules.':
     'Gilt, sofern Arbeitsbereich oder Ablauf keine eigenen Regeln haben.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -161,6 +165,7 @@ export const baseGerman = {
     'Eine Regel je Kanal. Für jedes Ziel mehrere Ereignisse wählbar.',
   'All changes saved': 'Alle Änderungen gespeichert',
   'Rules take effect after saving.': 'Regeln gelten nach dem Speichern.',
+  'Project rules saved': 'Regeln des Projekts gespeichert',
   'Global rules saved': 'Globale Regeln gespeichert',
   'Workspace rules saved': 'Regeln des Arbeitsbereichs gespeichert',
   'Workspace now inherits Global rules':
@@ -493,6 +498,8 @@ export const baseGerman = {
   Connection: 'Verbindung',
   'Connection disabled': 'Verbindung aus',
   Connections: 'Verbindungen',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Projekts oder Ablaufs gewählt.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Verbindungen werden einmal eingerichtet und dann von der globalen, Arbeitsbereichs- oder Ablauf-Störungsweiterleitung gewählt.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -513,6 +520,8 @@ export const baseGerman = {
   Create: 'Anlegen',
   'Create a channel before adding notification routes.':
     'Vor dem Hinzufügen von Benachrichtigungswegen einen Kanal anlegen.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Projekt.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Arbeitsbereich, dann Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -596,6 +605,8 @@ export const baseGerman = {
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Default route for workflows without workflow overrides.':
+    'Standardweg für Abläufe ohne eigene Abweichung.',
   'Default route for workflows without workspace or workflow overrides.':
     'Standardweg für Abläufe ohne Abweichung für Arbeitsbereich oder Ablauf.',
   'Default sender': 'Standardabsender',
@@ -701,6 +712,8 @@ export const baseGerman = {
   'Edit workflow': 'Ablauf bearbeiten',
   Edited: 'Bearbeitet',
   'Effective Inherited Routes': 'Wirksame geerbte Wege',
+  'Effective order is workflow, then project.':
+    'Reihenfolge: Ablauf, dann Projekt.',
   'Effective order is workflow, workspace, then Global.':
     'Reihenfolge: Ablauf, Arbeitsbereich, dann Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -846,6 +859,8 @@ export const baseGerman = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Vorgaben des Projekts {project}, die seine Abläufe erben',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1702,6 +1717,8 @@ export const baseGerman = {
     'Fehlende Einträge aus dem Abgleich entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Projekts erben?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Diese Abweichung für den Ablauf entfernen und Benachrichtigungsregeln von Arbeitsbereich oder Global erben?',
   Rename: 'Umbenennen',
@@ -2096,6 +2113,8 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
@@ -2450,6 +2469,7 @@ export const baseGerman = {
   '{title} column': 'Spalte {title}',
   '{workspace} overrides layered on top of global defaults':
     'Abweichungen von {workspace} über den globalen Vorgaben',
+  '{project} project': 'Projekt {project}',
   '{workspace} workspace': 'Arbeitsbereich {workspace}',
   '{workspace} override': 'Abweichung {workspace}',
   'Actions for {name}': 'Aktionen für {name}',
@@ -2536,6 +2556,8 @@ export const baseGerman = {
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
   'Supporting files': 'Zusatzdateien',
+  'A2A publishing file': 'A2A-Veröffentlichungsdatei',
+  'A2A publishing files': 'A2A-Veröffentlichungsdateien',
   synced: 'abgeglichen',
   viewer: 'Betrachter',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2702,6 +2724,7 @@ export const baseGerman = {
   'Retrying steps': 'Schritte werden wiederholt',
   'Failed steps': 'Fehlgeschlagene Schritte',
   'Partial Success': 'Teilweise erfolgreich',
+  '{project} project rules': 'Regeln des Projekts {project}',
   'Global rules': 'Globale Regeln',
   '{workspace} workspace rules': 'Regeln des Arbeitsbereichs {workspace}',
   'No events': 'Keine Ereignisse',

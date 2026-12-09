@@ -497,11 +497,9 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 
 // loadDAGWithParams loads the DAG and its parameters from command arguments.
 // Parameters come from args after "--", else the --params flag, else stdin
-// when --params-stdin is enabled.
-func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, string, error) {
-	dagPath := args[0]
-
-	loadOpts := ctx.projectLoadOptions()
+// when --params-stdin is enabled. extraOpts join the load's options.
+func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts ...spec.LoadOption) (*ir.DAG, string, error) {
+	loadOpts := append([]spec.LoadOption(nil), extraOpts...)
 	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultName(
 			fileutil.TrimYAMLFileExtension(filepath.Base(definitionID)),
@@ -577,8 +575,7 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, 
 	// parameters. With projects off the check passes every file.
 	checked := false
 	if !isSubDAGRun && ctx.Config.ProjectsEnabled {
-		meta, err := spec.Load(ctx, dagPath, append(ctx.projectLoadOptions(),
-			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())...)
+		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
 			if err := ctx.projectStores.CheckStart(ctx, meta.Location); err != nil {
 				return nil, "", err
@@ -586,9 +583,9 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, 
 			checked = true
 		}
 	}
-	dag, err := spec.Load(ctx, dagPath, loadOpts...)
+	dag, err := ctx.loadDAGArg(args[0], loadOpts...)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to load DAG from %s: %w", dagPath, err)
+		return nil, "", fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 	}
 	// A child that dag.run started was resolved by its caller.
 	if !isSubDAGRun && !checked {

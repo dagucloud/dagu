@@ -31,10 +31,17 @@ const RECORDS_FOLDER: &str = "web-servers";
 /// The path of the REST API without `base_path` or `api_base_path`.
 const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
+/// The route of the user that a request acts as.
+const CURRENT_USER: &str = "auth/me";
 /// The route of API keys in the REST API, which MCP setup uses on macOS
 /// and Linux.
 #[cfg(unix)]
 const API_KEYS: &str = "api-keys";
+/// The route of the scheduler pause, which holds back the schedules of
+/// every DAG.
+const SCHEDULER_PAUSE: &str = "services/scheduler/pause";
+/// Why the app paused the scheduler, which the web UI shows.
+const PAUSE_REASON: &str = "Paused from Dagu Desktop";
 
 /// Why the window cannot reach Dagu, in words for the user.
 #[derive(Debug)]
@@ -179,6 +186,23 @@ pub(crate) struct Migration {
     pub(crate) waiting_for: Vec<String>,
 }
 
+/// The scheduler pause state that the server reports.
+#[derive(Deserialize)]
+struct SchedulerPause {
+    paused: bool,
+}
+
+/// The user that a request acts as, which the server reports.
+#[derive(Deserialize)]
+struct CurrentUser {
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct User {
+    username: String,
+}
+
 /// The error reply of the REST API.
 #[derive(Deserialize)]
 struct ApiError {
@@ -280,7 +304,7 @@ impl Locator {
     /// §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
         let (socket, server, health) = self.reach()?;
-        let target = format!("{}/auth/me", server.api_path.trim_end_matches('/'));
+        let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));
         Ok(Report {
             health,
             url: server.url,
@@ -312,6 +336,23 @@ impl Locator {
         self.report().ok()?.url
     }
 
+    /// Returns the username of the desktop user, as the server reads it.
+    pub(crate) fn desktop_username(&self) -> Result<String, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{CURRENT_USER}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        let current: CurrentUser =
+            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        Ok(current.user.username)
+    }
+
     /// Sets the password of the user user_id to password, as the desktop
     /// user, over a checked connection. Only the app sends this request;
     /// the window refuses it to pages.
@@ -326,6 +367,40 @@ impl Locator {
         );
         let body = serde_json::to_vec(&serde_json::json!({ "newPassword": password }))
             .map_err(|err| err.to_string())?;
+        call(&connection.socket, "POST", &target, &body)
+    }
+
+    /// Reports whether the scheduler is paused, as the desktop user.
+    pub(crate) fn scheduler_paused(&self) -> Result<bool, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{SCHEDULER_PAUSE}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        let pause: SchedulerPause =
+            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        Ok(pause.paused)
+    }
+
+    /// Pauses or resumes the scheduler as the desktop user, which needs
+    /// admin authority. A pause gives Dagu Desktop as its reason.
+    pub(crate) fn set_scheduler_paused(&self, paused: bool) -> Result<(), String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{SCHEDULER_PAUSE}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let body = if paused {
+            serde_json::json!({ "paused": true, "reason": PAUSE_REASON })
+        } else {
+            serde_json::json!({ "paused": false })
+        };
+        let body = serde_json::to_vec(&body).map_err(|err| err.to_string())?;
         call(&connection.socket, "POST", &target, &body)
     }
 

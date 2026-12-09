@@ -1,0 +1,108 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package harness
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// claudeInvocation is what the command of one attempt of an agent.run step
+// with the provider claude needs. A key of the step never becomes a free
+// flag of the CLI.
+type claudeInvocation struct {
+	prompt string
+	model  string
+	// effort is empty when the step has no key effort.
+	effort string
+	// system passes as written. It is empty when the step has no key
+	// system, or one that adds no text.
+	system string
+	// tools holds the tool keys of the step. It is nil when the step has
+	// none.
+	tools *ir.AgentCLIConfig
+	// mcpConfig is the path of the MCP config of the attempt.
+	mcpConfig string
+	// maxTurns is nil when the step has no key max_tool_iterations.
+	maxTurns *int
+	// jsonSchema is the output_schema of the step as one line of JSON. It
+	// is empty when the step has none.
+	jsonSchema string
+}
+
+// args returns the arguments in the order of Spec 091, "Flags of the claude
+// provider". A flag is absent when its key is absent. The CLI gets only the
+// built-in tools of the step, and loads only the settings of the empty config
+// directory of its attempt (Spec 093, "CLIs").
+func (c claudeInvocation) args() []string {
+	args := []string{
+		"-p", c.prompt,
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+	}
+	if c.model != "" {
+		args = append(args, "--model", c.model)
+	}
+	if c.effort != "" {
+		args = append(args, "--effort", c.effort)
+	}
+	if c.system != "" {
+		args = append(args, "--append-system-prompt", c.system)
+	}
+	args = append(args, c.toolArgs()...)
+	args = append(args, "--strict-mcp-config", "--mcp-config", c.mcpConfig)
+	if c.maxTurns != nil {
+		args = append(args, "--max-turns", strconv.Itoa(*c.maxTurns))
+	}
+	if c.jsonSchema != "" {
+		args = append(args, "--json-schema", c.jsonSchema)
+	}
+	return append(args, "--"+claudeSettingSourcesFlag, "user")
+}
+
+// toolArgs returns --tools with the built-in tools of the step, then the
+// allow and the deny rules of those tools (Spec 091, "Flags of the claude
+// provider"). Each rule is one argument. The shell tool is allowed only
+// through its patterns.
+func (c claudeInvocation) toolArgs() []string {
+	var names, allow, deny []string
+	if c.tools != nil && c.tools.Builtin != nil {
+		b := c.tools.Builtin
+		for _, tool := range []struct {
+			on    bool
+			names []string
+		}{
+			{b.Read, []string{"Read"}},
+			{b.Write, []string{"Write"}},
+			{b.Edit, []string{"Edit"}},
+			{b.Search, []string{"Grep", "Glob"}},
+		} {
+			if tool.on {
+				names = append(names, tool.names...)
+			}
+		}
+		allow = slices.Clone(names)
+		if b.Shell != nil {
+			names = append(names, "Bash")
+			for _, pattern := range b.Shell.Allow {
+				allow = append(allow, "Bash("+pattern+")")
+			}
+			for _, pattern := range b.Shell.Deny {
+				deny = append(deny, "Bash("+pattern+")")
+			}
+		}
+	}
+	args := []string{"--tools", strings.Join(names, ",")}
+	if len(allow) > 0 {
+		args = append(append(args, "--allowedTools"), allow...)
+	}
+	if len(deny) > 0 {
+		args = append(append(args, "--disallowedTools"), deny...)
+	}
+	return args
+}

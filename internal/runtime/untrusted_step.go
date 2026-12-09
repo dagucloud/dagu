@@ -5,12 +5,16 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -48,7 +52,73 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		env.Scope = env.Scope.WithEntries(map[string]string{"HOME": home, "TMPDIR": home}, cmnvalue.EnvSourceStepEnv)
 		ctx = WithEnv(ctx, env)
 	}
+	if session.Isolated() {
+		env, err = shareWebhookPayload(env, GetDAGContext(ctx).WebhookPayloadFile, func(path string) (string, error) {
+			return copyWebhookPayload(session, path)
+		})
+		if err != nil {
+			return ctx, nil, errors.Join(err, session.End(ctx))
+		}
+		ctx = WithEnv(ctx, env)
+	}
 	return ctx, session, nil
+}
+
+// shareWebhookPayload points WEBHOOK_PAYLOAD_FILE of an isolated step at a
+// copy of payloadFile that share returns: the restricted user cannot enter the
+// folder of the file of the worker. Only the file that the run made is shared.
+// A WEBHOOK_PAYLOAD_FILE that the workflow set to another path stays as it is,
+// so that neither the workflow nor the output of an untrusted step can name a
+// file of the worker for the restricted user to read.
+func shareWebhookPayload(env Env, payloadFile string, share func(path string) (string, error)) (Env, error) {
+	if payloadFile == "" {
+		return env, nil
+	}
+	if current, _ := env.Scope.Get(runenv.EnvKeyWebhookPayloadFile); current != payloadFile {
+		return env, nil
+	}
+	shared, err := share(payloadFile)
+	if err != nil {
+		return env, err
+	}
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyWebhookPayloadFile, shared, cmnvalue.EnvSourceStepEnv)
+	return env, nil
+}
+
+// copyWebhookPayload copies payloadFile into a new folder of session, which
+// the step's processes can read and cannot change, and returns the copy. The
+// folder of an isolated step is in its private folder, which the end of the
+// step removes.
+func copyWebhookPayload(session *untrusted.Step, payloadFile string) (string, error) {
+	dir, _, err := session.ReadOnlyDir("dagu-webhook-")
+	if err != nil {
+		return "", err
+	}
+	shared := filepath.Join(dir, "payload")
+	if err := copyFile(payloadFile, shared); err != nil {
+		return "", fmt.Errorf("copy the webhook payload file: %w", err)
+	}
+	if err := session.ShareReadOnly(shared); err != nil {
+		return "", err
+	}
+	return shared, nil
+}
+
+// copyFile copies the file src to the new file dst, which only its owner can
+// read.
+func copyFile(src, dst string) (err error) {
+	in, err := os.Open(src) //nolint:gosec // The payload file that the run made.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // A new file in a folder that the worker made.
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	_, err = io.Copy(out, in)
+	return err
 }
 
 // withTrustedHome gives a trusted step of an isolated run a private HOME when

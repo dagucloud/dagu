@@ -344,7 +344,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, scheduler.projectName())
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -525,16 +525,14 @@ func newScheduler(
 		Restart: func(ctx context.Context, entry DAGEntry, scheduleTime time.Time) error {
 			return dagExecutor.Restart(ctx, entry, scheduleTime)
 		},
-		Clock:           defaultClock,
-		Location:        timeLoc,
-		SlotSeed:        sc.slotSeed,
-		Events:          eventCh,
-		ProfileResolver: profileResolver,
-		QueuesEnabled:   queuesEnabled,
-		Enqueue:         enqueueFunc,
-		HasGlobalQueue: func(dag *ir.DAG) bool {
-			return cfg.FindQueueConfig(dag.ProcGroup()) != nil
-		},
+		Clock:             defaultClock,
+		Location:          timeLoc,
+		SlotSeed:          sc.slotSeed,
+		Events:            eventCh,
+		ProfileResolver:   profileResolver,
+		QueuesEnabled:     queuesEnabled,
+		Enqueue:           enqueueFunc,
+		HasGlobalQueue:    hasGlobalQueue(cfg, sc),
 		IsQueued:          isQueued,
 		RunExists:         runExists,
 		RecordSkippedSlot: dagRunRepository.RecordSkippedSlot,
@@ -1261,6 +1259,26 @@ func hasFreshLease(leases dispatch.DAGRunLeaseStore, staleAfter time.Duration) I
 			}
 		}
 		return false, nil
+	}
+}
+
+// hasGlobalQueue reports whether the queue a scheduled run is admitted to is
+// configured. A queue that reads values names that queue only once the run's
+// params resolve.
+func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
+	return func(ctx context.Context, dag *ir.DAG, params string) (bool, error) {
+		if !dag.QueuePerRun() {
+			return cfg.FindQueueConfig(dag.ProcGroup()) != nil, nil
+		}
+		// Without a configured queue, no run is admitted to one.
+		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
+			return false, nil
+		}
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		if err != nil {
+			return false, fmt.Errorf("resolve the queue of the run: %w", err)
+		}
+		return cfg.FindQueueConfig(resolved.ProcGroup()) != nil, nil
 	}
 }
 

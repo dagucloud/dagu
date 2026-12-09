@@ -324,6 +324,7 @@ func TestLoad_Env(t *testing.T) {
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -348,6 +349,7 @@ func TestLoad_Env(t *testing.T) {
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         filepath.Join(testPaths, "base.yaml"),
 			CalendarsDir:       filepath.Join(testPaths, "calendars"),
+			A2ADir:             filepath.Join(testPaths, "dags", "a2a"),
 			DAGRunsDir:         filepath.Join(testPaths, "runs"),
 			DAGRunWorkDir:      filepath.Join(testPaths, "data", "dag-run-work"),
 			ProcDir:            filepath.Join(testPaths, "proc"),
@@ -1299,6 +1301,7 @@ scheduler:
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -1321,6 +1324,7 @@ scheduler:
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         resolvedTestPath(t, "/var/dagu/base.yaml"),
 			CalendarsDir:       resolvedTestPath(t, "/var/dagu/calendars"),
+			A2ADir:             resolvedTestPath(t, "/var/dagu/dags/a2a"),
 			Executable:         resolvedTestPath(t, "/usr/local/bin/dagu"),
 			DAGRunsDir:         resolvedTestPath(t, "/var/dagu/data/dag-runs"),
 			DAGRunWorkDir:      resolvedTestPath(t, "/var/dagu/data/dag-run-work"),

@@ -144,7 +144,8 @@ The binary reads these members and ignores every other one:
 | --- | --- | --- |
 | `profile.configFile` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
 | `profile.paths` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
-| `desktopUser` | The desktop service | [Desktop User](#desktop-user) |
+| `desktopUser.storeId` | The desktop service | [Desktop User](#desktop-user) |
+| `desktopUser.userId` | The desktop service | [Desktop User](#desktop-user) |
 | `storeKeys` | A process in desktop mode | [Store Key](#store-key) |
 
 ```json
@@ -235,8 +236,8 @@ The runtime folder is `run/` in the Desktop folder.
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
   folder, private when they are missing. A server that takes no
-  [profile lock](#profile-lock) uses it only when it exists, so installs
-  without Dagu Desktop get no new folder.
+  [profile lock](#profile-lock), and the [MCP bridge](#mcp-bridge), use it
+  only when it exists, so installs without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
@@ -381,9 +382,10 @@ Rules:
   the next start, behave as when a `start-all` restarts before this spec.
 - Closing the lifeline while a [migration waits](#migration-wait) ends the
   wait. Nothing is migrated.
-- Outside this spec, these still end runs: a reboot or logout, the end of
-  the session of a managed OpenCode host for its agent steps, and a worker
-  that cancels a dispatched run when its coordinator stays away.
+- Outside this spec, these still end runs: a reboot, a logout on macOS
+  and Windows or on Linux without lingering, the end of the session of a
+  managed OpenCode host for its agent steps, and a worker that cancels a
+  dispatched run when its coordinator stays away.
 
 #### Launch Record
 
@@ -774,7 +776,10 @@ Rules:
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
 - When it starts, a server removes the records in both folders that name
-  its host and a process that no longer runs.
+  its host and a process that no longer runs, and the shared records of
+  other hosts whose process started more than 24 hours ago or that lack
+  `startedAt`. A server cannot check a process of another host, and that
+  host may never return, as with the pods of a shared volume.
 - A reader treats a record whose process no longer runs as absent.
 - The shared record is for information only. Other accounts or hosts may
   write its folder, so a reader never connects to a server because a shared
@@ -909,6 +914,10 @@ Rules:
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
   It migrates nothing.
+- Where the [runtime-folder](#eligibility) verdict rules out every
+  profile, such as for a socket path longer than the OS allows, no desktop
+  service runs, so the desktop CLI and runs in desktop mode migrate as
+  other processes do.
 - Other processes migrate as before this spec.
 
 ### Web UI in a Desktop Session
@@ -1116,7 +1125,7 @@ Other operating systems run no such check.
 | `POST <api>/auth/setup` in the desktop service | `403` |
 | A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
-| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing |
+| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing; migrates when the runtime folder rules out every profile |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |

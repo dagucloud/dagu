@@ -49,6 +49,7 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -238,12 +239,16 @@ function NotificationsTab({
   useEffect(() => {
     onDirtyChangeRef.current?.(hasUnsavedChanges);
   }, [hasUnsavedChanges]);
+  // While projects are on, the project's rules stand in for Global ones.
+  const projectLabel = useProjectLabel();
   const localizedRouteSourceLabel =
-    effectiveRouteSourceLabel === 'Global rules'
-      ? ts('Global rules')
-      : ts('{workspace} workspace rules', {
+    effectiveRouteSourceLabel !== 'Global rules'
+      ? ts('{workspace} workspace rules', {
           workspace: workspaceName ?? '',
-        });
+        })
+      : projectLabel
+        ? ts('{project} project rules', { project: projectLabel })
+        : ts('Global rules');
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [resetVisible, setResetVisible] = useState(false);
@@ -594,7 +599,9 @@ function NotificationsTab({
         >
           <I18nText
             text={
-              'Remove this workflow override and inherit workspace or Global notification rules?'
+              projectLabel
+                ? 'Remove this workflow override and inherit the project notification rules?'
+                : 'Remove this workflow override and inherit workspace or Global notification rules?'
             }
           />
         </ConfirmDialog>

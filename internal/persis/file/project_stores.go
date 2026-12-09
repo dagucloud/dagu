@@ -47,6 +47,8 @@ const (
 	// are on. Beside a runs directory set apart, as v2 keeps them, they
 	// could take the name of another project's runs directory.
 	ephemeralRunsDirName = "dag-runs-ephemeral"
+	// projectWikiDirName is the wiki directory in a project's DAG directory.
+	projectWikiDirName = "wiki"
 )
 
 // ProjectStores holds the stores of one project, each opened on the
@@ -131,6 +133,10 @@ func NewProjectStores(
 		calendars: server.Calendars,
 		records:   backend.Collection(persis.CollectionSchedulerState),
 		library:   cfg.Paths.AltDAGsDir,
+		// Creating a project makes its DAG directory, and only the default
+		// project's gets example DAGs. A directory gone later marks the
+		// project missing, so no repository of its DAGs makes it again.
+		unseeded: !isDefault,
 	}
 	if cfg.ProjectsEnabled {
 		dags.project, dags.owners = p.Name, server.owners
@@ -172,14 +178,7 @@ func NewProjectStores(
 	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
 	s.shareQueues(cfg, server, p)
 	s.projectState = s.StateStore
-	dagOpts := []DAGRepositoryOption{WithDAGFileCache(opts.DAGCache)}
-	if !isDefault {
-		// Creating a project makes its DAG directory. A directory gone
-		// later marks the project missing, so opening its stores must not
-		// make it again.
-		dagOpts = append(dagOpts, WithDAGSkipExamples(true), WithDAGSkipDirectoryCreation(true))
-	}
-	if s.DAGRepository, err = s.OpenDAGRepository(dagOpts...); err != nil {
+	if s.DAGRepository, err = s.OpenDAGRepository(WithDAGFileCache(opts.DAGCache)); err != nil {
 		return nil, fmt.Errorf("open the DAG store of project %s: %w", p.Name, err)
 	}
 	if cfg.ProjectsEnabled {
@@ -478,6 +477,30 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 func ProjectStorePaths(cfg *config.Config, name string) (config.ProjectPaths, error) {
 	paths, _, err := projectPaths(cfg, name)
 	return paths, err
+}
+
+// ProjectWikiDir returns the directory that holds the wiki pages of p, a
+// registered project other than the default one: wiki/ in its DAG
+// directory. For a project that migration made from a v2 workspace, it is
+// the workspace's directory under the default wiki directory until that
+// wiki/ exists, and inPlace is set.
+func ProjectWikiDir(cfg *config.Config, p project.Project) (dir string, inPlace bool, err error) {
+	paths, err := ProjectStorePaths(cfg, p.Name)
+	if err != nil {
+		return "", false, err
+	}
+	dir = filepath.Join(paths.DAGsDir, projectWikiDirName)
+	if p.MigratedFrom == "" {
+		return dir, false, nil
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && info.IsDir():
+		return dir, false, nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", false, fmt.Errorf("inspect %s: %w", dir, err)
+	}
+	return filepath.Join(cfg.Paths.WikiDir, p.MigratedFrom), true, nil
 }
 
 // ProjectSchedulerStateDir returns the directory of the project's scheduler

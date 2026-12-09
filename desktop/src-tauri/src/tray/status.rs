@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the tray shows of Dagu: the states of the web UI and the scheduler,
-//! and the failures of RFC 033 §Failures, from what the host and the server
-//! report.
+//! What the tray shows of Dagu: the status line of its menu, from the
+//! states of the web UI and the scheduler, and the failures of RFC 033
+//! §Failures, from what the host and the server report.
 
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ const ADMISSION_CLOSED: &str = "closed";
 const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
 const WHILE_OPEN: &str =
     "Without a systemd user manager, Dagu runs only while Dagu Desktop is open";
+const UNTIL_LOGOUT: &str = "Without lingering, Dagu runs only while you are logged in";
 
 /// The state of the web UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,15 @@ pub(super) enum Scheduler {
     Unknown,
 }
 
+/// The color of the dot before the status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dot {
+    Green,
+    Yellow,
+    Gray,
+    Red,
+}
+
 /// What the Stop or Start item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Control {
@@ -65,6 +75,9 @@ pub(super) struct View {
     pub(super) port_failed: bool,
     /// Stop or Start, or None while the host does not answer.
     pub(super) control: Option<Control>,
+    /// Whether the schedules are paused, while Dagu runs and tells the
+    /// desktop user; None disables Pause and Resume.
+    pub(super) paused: Option<bool>,
     pub(super) data_dir: Option<String>,
     /// How the OS service manager runs the host, so that the menu offers
     /// to switch to this installation or says that quitting stops Dagu.
@@ -105,6 +118,7 @@ impl Default for View {
             url: None,
             port_failed: false,
             control: None,
+            paused: None,
             data_dir: None,
             registration: Registration::default(),
             update: Offer::default(),
@@ -114,26 +128,31 @@ impl Default for View {
     }
 }
 
-impl Web {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Ready => "Dagu is ready",
-            Self::Starting => "Dagu is starting",
-            Self::Stopping => "Dagu is stopping",
-            Self::Stopped => "Dagu is stopped",
-            Self::Failed => "Dagu failed",
+impl View {
+    /// Returns the first line of the menu, with the color of its dot.
+    pub(super) fn status(&self) -> (Dot, &'static str) {
+        match self.web {
+            Web::Ready if self.paused == Some(true) => (Dot::Yellow, "Schedules are paused"),
+            Web::Ready => (Dot::Green, "Dagu is running"),
+            Web::Starting => (Dot::Yellow, "Dagu is starting"),
+            Web::Stopping => (Dot::Yellow, "Dagu is stopping"),
+            Web::Stopped => (Dot::Gray, "Dagu is stopped"),
+            Web::Failed => (Dot::Red, "Dagu failed"),
         }
     }
-}
 
-impl Scheduler {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Active => "Scheduler: active",
-            Self::Starting => "Scheduler: starting",
-            Self::Standby => "Scheduler: on standby",
-            Self::NotRunning => "Scheduler: not running",
-            Self::Unknown => "Scheduler: unknown",
+    /// Returns the line under the status line, while Dagu runs with a
+    /// scheduler that is not active.
+    pub(super) fn scheduler_line(&self) -> Option<&'static str> {
+        if self.web != Web::Ready {
+            return None;
+        }
+        match self.scheduler {
+            Scheduler::Active => None,
+            Scheduler::Starting => Some("Scheduler: starting"),
+            Scheduler::Standby => Some("Scheduler: on standby"),
+            Scheduler::NotRunning => Some("Scheduler: not running"),
+            Scheduler::Unknown => Some("Scheduler: unknown"),
         }
     }
 }
@@ -258,6 +277,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         Registration::Registered | Registration::NeedsApproval => {}
         Registration::Other(owner) => notices.push(format!("Dagu runs from {owner}")),
         Registration::WhileOpen => notices.push(WHILE_OPEN.to_owned()),
+        Registration::UntilLogout => notices.push(UNTIL_LOGOUT.to_owned()),
     }
     View {
         web,
@@ -266,6 +286,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         url,
         port_failed,
         control,
+        paused: None,
         data_dir: seen.data_dir.map(str::to_owned),
         registration: seen.registration,
         update: Offer::default(),
@@ -371,6 +392,7 @@ mod tests {
             url: Some("http://127.0.0.1:8080".to_owned()),
             port_failed: false,
             control: Some(Control::Stop),
+            paused: None,
             data_dir: Some("/data".to_owned()),
             registration: Registration::Registered,
             update: Offer::default(),
@@ -498,5 +520,38 @@ mod tests {
         );
         assert_eq!(view.url.as_deref(), Some("http://127.0.0.1:8090"));
         assert_eq!(view.notices, [OTHER_SERVER]);
+    }
+
+    // The status line names the state of Dagu with the color of its dot,
+    // and a second line shows a scheduler that a running Dagu does not run
+    // as usual.
+    #[test]
+    fn status_line() {
+        let check = |web, scheduler, paused, status, line| {
+            let view = View {
+                web,
+                scheduler,
+                paused,
+                ..View::default()
+            };
+
+            assert_eq!(view.status(), status, "{web:?}");
+            assert_eq!(view.scheduler_line(), line, "{web:?}");
+        };
+
+        let running = (Dot::Green, "Dagu is running");
+        check(Web::Ready, Scheduler::Active, Some(false), running, None);
+        let paused = (Dot::Yellow, "Schedules are paused");
+        check(Web::Ready, Scheduler::Active, Some(true), paused, None);
+        let standby = Some("Scheduler: on standby");
+        check(Web::Ready, Scheduler::Standby, None, running, standby);
+        let starting = (Dot::Yellow, "Dagu is starting");
+        check(Web::Starting, Scheduler::Starting, None, starting, None);
+        let stopping = (Dot::Yellow, "Dagu is stopping");
+        check(Web::Stopping, Scheduler::NotRunning, None, stopping, None);
+        let stopped = (Dot::Gray, "Dagu is stopped");
+        check(Web::Stopped, Scheduler::NotRunning, None, stopped, None);
+        let failed = (Dot::Red, "Dagu failed");
+        check(Web::Failed, Scheduler::NotRunning, None, failed, None);
     }
 }

@@ -68,6 +68,11 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 		}
 		for _, searchPath := range store.searchPaths[1:] {
 			altScan, err := Discover(searchPath, store.discoveryOptions(store.recursive))
+			// A search directory that does not exist, such as a library
+			// directory never created, holds no DAGs.
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

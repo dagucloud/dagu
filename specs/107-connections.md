@@ -184,7 +184,10 @@ Implemented so far:
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
-  `<public URL>/connections/<name>?workspace=<project>`. A channel that
+  `<public URL>/connections/<name>?workspace=<workspace>`, and
+  `<public URL>/connections/<name>?project=<project>` while projects are
+  on, where the CLI command it offers without a public URL takes
+  `--project` in place of `--workspace`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
   that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
@@ -321,7 +324,9 @@ replicas, and for runs on workers that share no filesystem with the server.
 
 A project is the boundary that owns connections. Before v3.0 a project is
 a workspace, and the `.global` workspace serves DAGs without a `workspace`
-label. From v3.0 a project is a project of Spec 102.
+label. From v3.0, and while `experimental_projects` is on before it, a
+project is a project of Spec 102, and the default project holds the
+connections that `.global` held.
 
 An OAuth app, or app, is a client registration at a provider that several
 connections share.
@@ -367,10 +372,12 @@ A worker has neither.
   a session's tokens are stored only encrypted, with the server's key:
   `DAGU_ENCRYPTION_KEY`, or `auth/encryption_key` in `<data_dir>`.
 - No record of this spec is stored in the secret store.
-- Before v3.0 every connection is in these collections, keyed by its
-  project and name. From v3.0 a project's connections are in its state
-  directory, as [v3.0](#v30) describes. The notification connection stays
-  in `<data_dir>`.
+- While projects are off, every connection is in these collections, keyed
+  by its workspace and name. While projects are on, a project's
+  connections, their token state, and their catalogs are in
+  `connections/`, `connection-tokens/`, and `connection-catalogs/` of its
+  `settings/` directory, keyed by name, as [v3.0](#v30) describes. The
+  OAuth apps and the notification connection stay in `<data_dir>`.
 
 #### OAuth App
 
@@ -555,6 +562,9 @@ A worker has neither.
   and to nothing else.
 - A `.global` connection serves only DAGs without a `workspace` label. It
   is not a fallback for any other workspace, unlike a `.global` secret.
+- While projects are on, a run uses its project's connections, locally and
+  on a worker, and a DAG's `workspace` label chooses none. `.global` is no
+  owner: its connections are the default project's.
 - A connection is never shared or copied between projects. A project that
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
@@ -589,12 +599,17 @@ A worker has neither.
 
 #### v3.0
 
-- The v3.0 migration moves each connection, with its token state and
-  catalogs, into its project's state directory. A `.global` connection
-  moves into the default project.
+- RFC 003's migration moves each workspace's connections, with their token
+  state and catalogs, into the `settings/` directory of the project made
+  from the workspace, and the `.global` connections into the default
+  project's. It moves them also on a data directory that an earlier start
+  with projects on migrated, and whether `experimental_connections` is on
+  or off.
+- The migration's report and its preview list each directory of
+  connections that moves.
 - The migration copies no connection. Each connection exists once after it,
   and its refresh keeps working.
-- The notification connection stays server-wide.
+- The notification connection and the OAuth apps stay server-wide.
 
 ### Providers
 
@@ -1400,6 +1415,8 @@ connection. Mail accounts and `smtp` are not checked here; see
 - A DAG that declares no connection reads no connection record.
 - A DAG whose `workspace` labels are malformed or name two workspaces fails
   each check, since it names no project. It never resolves in `.global`.
+  While projects are on, the run's project decides, and the labels are not
+  read. A missing connection's error names the project.
 - A workflow test case (Spec 101) runs no admission check and reads no
   connection record, as no secret resolves through its provider under test.
 
@@ -1539,6 +1556,10 @@ an event, so a first connect from `pending` sends none.
 - A connection's event goes through its project's notification routes. An
   app's event goes through the routes of each project with a connection on
   the app.
+- While projects are on, the event of a project's connection is recorded
+  in that project's event store and goes through that project's routes
+  alone, never the default project's. An app's event and the notification
+  connection's are recorded in the default project's store.
 - A channel gets at most one message per event, also when several routes
   reach it. A connection that stays broken while many runs fail sends one
   message per channel.
@@ -1587,9 +1608,12 @@ an event, so a first connect from `pending` sends none.
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
-- A `workspace` parameter qualifies `{name}`. The notification connection
-  has the same paths under `/notification-settings/connection` in place of
-  `/connections/{name}`.
+- A `workspace` parameter qualifies `{name}`. While projects are on, a
+  `project` parameter does instead, as on a project's other paths, and the
+  caller's role in that project applies. `workspace` must then be omitted
+  or `global`, and a response names `global` as each connection's
+  workspace. The notification connection has the same paths under
+  `/notification-settings/connection` in place of `/connections/{name}`.
 - The notification settings' SMTP block takes `connection`, with the role
   the rest of the settings need.
 - No response includes a client secret, key, refresh token, or access
@@ -1670,6 +1694,10 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- While projects are on, a command in the local context acts in the
+  project that `--project`, `DAGU_PROJECT`, or the current directory
+  addresses, as other commands do, and refuses `--workspace`. A command
+  in a remote context acts in the server's default project.
 - `--scopes` separates scopes with commas or spaces, and repeats; empty
   and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
@@ -1749,7 +1777,10 @@ dagu connection apps remove APP
 ### User Interface
 
 - A Connections page lists each connection the user can see in the current
-  project, with its name, provider, account, and status.
+  project, with its name, provider, account, and status. While projects
+  are on, the Connections page and the connection page read the page's
+  project, offer no workspace, and ignore a `workspace` an older link
+  names.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
 - The New connection gallery shows one tile per provider that
@@ -1770,7 +1801,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
   that expires within two days or has expired. Its dot is a warning when
-  no connection needs reconnecting.
+  no connection needs reconnecting. While projects are on, it counts the
+  connections of the page's project.
 - For a connected connection whose refresh token expiry the provider
   reported, of any provider, the Connections page and the connection page
   show the time left, as a warning within the same two days.

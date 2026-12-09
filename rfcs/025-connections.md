@@ -346,10 +346,13 @@ no other workspace.
   a name is the key, so a project created later under a deleted one's name
   would otherwise inherit its connections.
 - **v3.0.** RFC 003's migration moves each connection, with its token state
-  and catalogs, into its project's state directory, and a `.global` one
-  into the default project. The notification connection stays
-  server-wide. Nothing is copied, unlike global secrets, which the
-  migration copies into each project (`rfcs/003-projects.md:737`).
+  and catalogs, into its project's `settings/` directory, and a `.global`
+  one into the default project. The notification connection and the OAuth
+  apps stay server-wide. Nothing is copied, unlike global secrets, which
+  the migration copies into each project (`rfcs/003-projects.md:737`).
+  While `experimental_projects` is on, these rules hold before v3.0: the
+  API, the UI, the CLI, and a run address a connection by its project, and
+  `.global` is the default project's.
 
 This follows Spec 102: a project owns its connections as it owns its
 secrets, and the notification connection is server-wide infrastructure, as

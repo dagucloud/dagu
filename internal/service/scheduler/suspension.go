@@ -15,7 +15,7 @@ func isSchedulerManagedTriggerType(triggerType ir.TriggerType) bool {
 	case ir.TriggerTypeScheduler, ir.TriggerTypeCatchUp, ir.TriggerTypeRetry, ir.TriggerTypeRestart:
 		return true
 	case ir.TriggerTypeUnknown, ir.TriggerTypeManual, ir.TriggerTypeWebhook, ir.TriggerTypeSubDAG, ir.TriggerTypeFile,
-		ir.TriggerTypeBackfill:
+		ir.TriggerTypeBackfill, ir.TriggerTypeA2A:
 		return false
 	}
 	return false

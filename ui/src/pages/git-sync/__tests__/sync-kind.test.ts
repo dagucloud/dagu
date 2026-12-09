@@ -16,6 +16,7 @@ describe('sync-kind', () => {
     expect(syncKindFilters).toEqual([
       'dag',
       'calendar',
+      'a2a-publishing',
       'doc',
       'doc-asset',
       'file',
@@ -39,5 +40,8 @@ describe('sync-kind', () => {
     expect(normalizeSyncItemKind(SyncItemKind.doc_asset)).toBe('doc-asset');
     expect(normalizeSyncItemKind(SyncItemKind.file)).toBe('file');
     expect(normalizeSyncItemKind(SyncItemKind.calendar)).toBe('calendar');
+    expect(normalizeSyncItemKind(SyncItemKind.a2a_publishing)).toBe(
+      'a2a-publishing'
+    );
   });
 });

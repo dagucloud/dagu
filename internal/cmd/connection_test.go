@@ -26,6 +26,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // The authorization code and state that the fake provider redirects with.
@@ -128,7 +129,7 @@ func testConnectionCLI(client *remoteClient, input io.Reader, browser func(strin
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, workspace: "ops", term: t, sessionLifetime: sessionLifetime}, out
+	return &connectionCLI{client: client, owner: connectionOwner{workspace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
@@ -226,6 +227,30 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --workspace ops")
 	assert.NotContains(t, printed, fakeCode)
 	assert.NotContains(t, printed, fakeState)
+}
+
+// In a project, the API reports a connection under the workspace global,
+// so the duplicate warning names the project instead.
+func TestConnectionAddPasteInProject(t *testing.T) {
+	t.Parallel()
+	pasted := "http://127.0.0.1:1/oauth/callback?code=" + url.QueryEscape(fakeCode) + "&state=" + fakeState
+	replies := pasteReplies()
+	for _, key := range []string{"POST /connections", "POST /connections/work/authorization/confirm"} {
+		conn := replies[key].(api.Connection)
+		conn.Workspace = "global"
+		replies[key] = conn
+	}
+	fake, client := newFakeConnectionAPI(t, replies)
+	c, out := testConnectionCLI(client, strings.NewReader("\n"+pasted+"\ny\n"), nil)
+	c.owner = connectionOwner{project: "ops"}
+
+	err := c.addGoogle(context.Background(), googleAddRequest{
+		name: "work", services: testServices, agent: true, appRef: "google-agent", noBrowser: true,
+	})
+
+	require.NoError(t, err, out.String())
+	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
+	assert.Contains(t, out.String(), "Warning: work-google in ops already holds ops@example.com on this client.")
 }
 
 // Declining the account cancels the session, and the new connection stays
@@ -664,4 +689,44 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "http://localhost:8080/api/v1", base, host)
 	}
+}
+
+// While projects are on, a command in the local context acts on the
+// connections of the project it addresses, names that project, and
+// refuses --workspace.
+func TestConnectionCLIInProject(t *testing.T) {
+	t.Parallel()
+	conn := testModelConnection()
+	conn.Workspace = "global"
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /api/v1/connections":                api.ConnectionListResponse{Connections: []api.Connection{}},
+		"GET /api/v1/connections/anthropic-main": conn,
+	})
+	served, err := url.Parse(client.baseURL)
+	require.NoError(t, err)
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Server.Host = served.Hostname()
+	cfg.Server.Port, err = strconv.Atoi(served.Port())
+	require.NoError(t, err)
+	command := &cobra.Command{}
+	command.Flags().String(connectionWorkspaceFlag.name, "", "")
+	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, project: project.Project{Name: "ops"}}
+
+	c, err := newConnectionCLI(ctx)
+	require.NoError(t, err)
+	out := &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.list(ctx))
+	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
+	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops'.\n", out.String())
+
+	out = &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.show(ctx, "anthropic-main"))
+	assert.Regexp(t, `Project:\s+ops\n`, out.String())
+	assert.NotContains(t, out.String(), "Workspace:")
+
+	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
+	_, err = newConnectionCLI(ctx)
+	assert.ErrorIs(t, err, errConnectionWorkspaceInProjects)
 }

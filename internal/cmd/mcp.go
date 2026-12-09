@@ -4,6 +4,8 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,6 +19,9 @@ import (
 // mcpAPIKeyEnv names the variable that holds the API key of dagu mcp, which
 // stays out of the command line that other users can list.
 const mcpAPIKeyEnv = "DAGU_MCP_API_KEY" //nolint:gosec // This is an environment variable name, not a credential.
+
+// errNoRuntimeFolder reports a runtime folder that no server has created.
+var errNoRuntimeFolder = errors.New("no server has created the runtime folder")
 
 // MCP returns dagu mcp, which relays an MCP client on standard input and
 // output to the server of the profile on the local socket.
@@ -53,23 +58,43 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	folder, err := desktop.OpenRuntimeFolder()
-	if err != nil {
+	// A runtime folder that breaks its rules stops the bridge before it
+	// connects.
+	if _, err := desktop.OpenExistingRuntimeFolder(); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return mcpbridge.Run(ctx, mcpbridge.Options{
-		APIKey: key,
-		Locator: mcpbridge.Socket{
-			Path:    folder.SocketPath(id),
-			Records: discovery.Private(folder.Path()),
-			Profile: id,
-		},
+		APIKey:      key,
+		Locator:     runtimeSocket{profile: id},
 		In:          cmd.InOrStdin(),
 		Out:         cmd.OutOrStdout(),
 		Diagnostics: cmd.ErrOrStderr(),
 	})
+}
+
+// runtimeSocket locates the server of the local socket of a profile. It
+// opens the runtime folder only once a server has created it, so dagu mcp
+// creates no Desktop folder and still finds a server that starts later.
+type runtimeSocket struct {
+	profile desktop.ProfileID
+}
+
+// Locate implements mcpbridge.Locator.
+func (s runtimeSocket) Locate(ctx context.Context) (*mcpbridge.Server, error) {
+	folder, err := desktop.OpenExistingRuntimeFolder()
+	if err != nil {
+		return nil, err
+	}
+	if folder == nil {
+		return nil, errNoRuntimeFolder
+	}
+	return mcpbridge.Socket{
+		Path:    folder.SocketPath(s.profile),
+		Records: discovery.Private(folder.Path()),
+		Profile: s.profile,
+	}.Locate(ctx)
 }
 
 // errMCPKeyNotSet reports dagu mcp without an API key.

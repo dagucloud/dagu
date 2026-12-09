@@ -21,3 +21,5 @@ Using the Dagu CLI or server as a separate program is different from importing t
 ## Dependencies
 
 Third-party libraries linked into Dagu binaries must be available under a license compatible with `GPL-3.0-or-later` that also permits the separate embedding license above: permissive licenses such as BSD, MIT, or Apache-2.0, or file-level copyleft licenses such as MPL-2.0, which some existing dependencies use. Strong copyleft dependencies (GPL, LGPL, AGPL) are not accepted. The spreadsheet engine `github.com/xuri/excelize/v2` (BSD-3-Clause) follows this rule, as do the PDF reader `github.com/klippa-app/go-pdfium` (MIT), which carries PDFium (BSD-3-Clause) as WebAssembly, and the WebAssembly runtime `github.com/tetratelabs/wazero` (Apache-2.0).
+
+The menu icons of Dagu Desktop in `desktop/src-tauri/icons/menu/` are drawn from Lucide 0.525.0 (https://lucide.dev, ISC). Its license is in that folder's `LICENSE`.

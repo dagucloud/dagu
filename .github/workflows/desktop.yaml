@@ -95,12 +95,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # libfuse2 and xvfb run the AppImage for the service check.
+      # libfuse2 and xvfb run the AppImage for the service check. As on a
+      # desktop, polkit lets the app turn on lingering, and the user bus
+      # and GNOME Keyring give the service a keychain.
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb \
+            policykit-1 dbus-user-session gnome-keyring
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
@@ -210,7 +213,8 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: sh packaging/macos/check-service.sh "src-tauri/target/$TARGET/release/bundle/macos/Dagu Desktop.app"
 
-      # Enables a systemd user unit, which only a hosted runner may do.
+      # Enables a systemd user unit and lingering, which only a hosted
+      # runner may do.
       - name: Check the background service
         if: runner.os == 'Linux'
         working-directory: desktop

@@ -166,9 +166,6 @@ func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegis
 	}
 
 	if err := normalizeActionStep(normalized, raw, registry); err != nil {
-		if action, _ := raw["action"].(string); strings.TrimSpace(action) == agentRunAction {
-			return nil, ir.ErrorList{err, agentRunRefusal()}
-		}
 		return nil, err
 	}
 	return normalized, nil

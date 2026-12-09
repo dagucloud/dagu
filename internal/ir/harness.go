@@ -222,13 +222,13 @@ type HarnessModelConnection struct {
 }
 
 // HarnessModelConnections returns the model connections that step uses when
-// it is a harness.run step, one for each attempt that uses one (Spec 093
-// "Keys"). An attempt whose provider has an adapter, or is a reference, uses
-// its own connection, or on an untrusted step, which never uses the CLI's
-// own sign-in, the connection of dagLLM, the DAG-level llm block. A custom
-// harness and a built-in CLI with no adapter use none.
+// it is a harness.run step, an agent.run step included, one for each attempt
+// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter,
+// or is a reference, uses its own connection, or on an untrusted step, which
+// never uses the CLI's own sign-in, the connection of dagLLM, the DAG-level
+// llm block. A custom harness and a built-in CLI with no adapter use none.
 func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig) []HarnessModelConnection {
-	if step.ExecutorConfig.Type != "harness" || step.AgentRun != nil {
+	if step.ExecutorConfig.Type != "harness" {
 		return nil
 	}
 	var uses []HarnessModelConnection

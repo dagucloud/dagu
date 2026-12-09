@@ -746,6 +746,22 @@ func TestCatalogIncludingSearchPaths(t *testing.T) {
 	require.Equal(t, filepath.Join(searchDir, "alt-dag.yaml"), altDAG.Location)
 }
 
+// A search directory that does not exist, such as a library directory that
+// was never created, holds no DAGs.
+func TestCatalogIncludingMissingSearchPath(t *testing.T) {
+	baseDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "base-dag.yaml"), []byte("name: base-dag\nsteps: []\n"), 0600))
+
+	for _, recursive := range []bool{false, true} {
+		store := NewStore(baseDir, WithSearchPaths([]string{filepath.Join(t.TempDir(), "library")}),
+			WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+		catalog, err := store.CatalogIncludingSearchPaths(context.Background())
+		require.NoError(t, err, "recursive=%v", recursive)
+		require.Len(t, catalog.Items, 1)
+		assert.Equal(t, "base-dag", catalog.Items[0].ID)
+	}
+}
+
 func TestGetSpecAllowsExplicitSearchPaths(t *testing.T) {
 	baseDir := t.TempDir()
 	searchDir := t.TempDir()
