@@ -597,22 +597,26 @@ function WikiPage() {
     remoteNode,
     project: project || undefined,
   })}`;
-  // Tabs saved by v2 are keyed by its workspace selection. The default
-  // project's wiki holds the pages v2 showed for all workspaces, and a
-  // project made from a workspace holds that workspace's pages.
-  const v2Selection = !project || project === 'default' ? 'all' : project;
-  const v2TabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
-    userId: user?.id ?? 'anonymous',
-    remoteNode,
-    workspace: `workspace:${v2Selection}`,
-  })}`;
+  // Tabs saved by v2 are keyed by its workspace selection, and each names
+  // the workspace of its page. The default project's wiki holds the pages
+  // of no workspace, which v2 showed for all workspaces, and a project made
+  // from a workspace holds that workspace's pages.
+  const v2Workspace = !project || project === 'default' ? null : project;
+  const v2TabStorage = {
+    key: `dagu_wiki_tabs:${JSON.stringify({
+      userId: user?.id ?? 'anonymous',
+      remoteNode,
+      workspace: `workspace:${v2Workspace ?? 'all'}`,
+    })}`,
+    workspace: v2Workspace,
+  };
 
   return (
     <UnsavedChangesProvider>
       <WikiPageTabProvider
         key={wikiTabStorageKey}
         storageKey={wikiTabStorageKey}
-        previousStorageKey={v2TabStorageKey}
+        previous={v2TabStorage}
       >
         <h1 className="sr-only">
           <I18nText text={'Wiki'} />

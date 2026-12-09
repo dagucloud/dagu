@@ -112,8 +112,9 @@ describe('WikiPageTabProvider', () => {
   });
 
   // Tabs and drafts saved under a v2 workspace selection survive the
-  // upgrade to the project key.
-  it('restores tabs and drafts from the previous storage key', () => {
+  // upgrade to the project key. A tab v2 opened in another workspace names
+  // a page of that workspace's project, so it is not restored here.
+  it('restores tabs and drafts of its workspace from the previous storage key', () => {
     const previousKey = 'dagu_wiki_tabs:v2';
     const storageKey = 'dagu_wiki_tabs:v3';
     localStorage.setItem(
@@ -121,10 +122,19 @@ describe('WikiPageTabProvider', () => {
       JSON.stringify({
         tabs: [
           { id: 'kept', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
+          {
+            id: 'other',
+            wikiPagePath: 'runbooks/deploy',
+            title: 'Deploy',
+            workspace: 'ops',
+          },
         ],
-        activeTabId: 'kept',
-        drafts: [['kept', 'unsaved draft']],
-        unsavedTabIds: ['kept'],
+        activeTabId: 'other',
+        drafts: [
+          ['kept', 'unsaved draft'],
+          ['other', 'ops draft'],
+        ],
+        unsavedTabIds: ['kept', 'other'],
       })
     );
 
@@ -132,15 +142,18 @@ describe('WikiPageTabProvider', () => {
       wrapper: ({ children }: { children: React.ReactNode }) => (
         <WikiPageTabProvider
           storageKey={storageKey}
-          previousStorageKey={previousKey}
+          previous={{ key: previousKey, workspace: null }}
         >
           {children}
         </WikiPageTabProvider>
       ),
     });
 
-    expect(result.current.activeTabId).toBe('kept');
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['kept']);
+    expect(result.current.activeTabId).toBeNull();
     expect(result.current.getDraft('kept')).toBe('unsaved draft');
+    expect(result.current.getDraft('other')).toBeUndefined();
+    expect(result.current.isTabUnsaved('other')).toBe(false);
     expect(localStorage.getItem(storageKey)).not.toBeNull();
   });
 

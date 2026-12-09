@@ -62,7 +62,16 @@ export function useWikiPageTabContext() {
 type StoredWikiPageTab = Omit<WikiPageTab, 'wikiPagePath'> & {
   wikiPagePath?: string;
   docPath?: string;
+  // The workspace v2 opened the page in; null for a page of no workspace.
+  workspace?: string | null;
 };
+
+/** Tabs that v2 stored for a workspace selection. */
+interface PreviousWikiTabStorage {
+  key: string;
+  /** Workspace whose tabs belong here; null keeps the tabs of no workspace. */
+  workspace: string | null;
+}
 
 interface StoredTabState {
   tabs: StoredWikiPageTab[];
@@ -92,19 +101,18 @@ function legacyStorageKey(storageKey: string): string | null {
 
 function readStoredTabState(
   storageKey: string,
-  previousStorageKey?: string
+  previous?: PreviousWikiTabStorage
 ): StoredTabState | null {
   try {
     const legacyKey = legacyStorageKey(storageKey);
     const current = localStorage.getItem(storageKey);
+    const own = current ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
     const stored =
-      current ??
-      (legacyKey ? localStorage.getItem(legacyKey) : null) ??
-      (previousStorageKey ? localStorage.getItem(previousStorageKey) : null);
+      own ?? (previous ? localStorage.getItem(previous.key) : null);
     if (!stored) return null;
 
     const parsed = JSON.parse(stored) as StoredTabState;
-    const normalized: StoredTabState = {
+    let normalized: StoredTabState = {
       ...parsed,
       tabs: (parsed.tabs ?? [])
         .map(({ docPath, ...tab }) => ({
@@ -113,6 +121,9 @@ function readStoredTabState(
         }))
         .filter((tab) => tab.wikiPagePath !== ''),
     };
+    if (own === null && previous) {
+      normalized = keepWorkspaceTabs(normalized, previous.workspace);
+    }
     if (current === null) {
       localStorage.setItem(storageKey, JSON.stringify(normalized));
     }
@@ -121,6 +132,28 @@ function readStoredTabState(
     // Ignore parse errors
   }
   return null;
+}
+
+// keepWorkspaceTabs keeps the tabs of state that v2 opened in workspace,
+// with their drafts and unsaved marks. A tab of another workspace names a
+// page that has moved to that workspace's project.
+function keepWorkspaceTabs(
+  state: StoredTabState,
+  workspace: string | null
+): StoredTabState {
+  const tabs = state.tabs
+    .filter((tab) => (tab.workspace ?? null) === workspace)
+    .map((tab) => ({ ...tab, workspace: undefined }));
+  const ids = new Set(tabs.map((tab) => tab.id));
+  return {
+    tabs,
+    activeTabId:
+      state.activeTabId && ids.has(state.activeTabId)
+        ? state.activeTabId
+        : null,
+    drafts: state.drafts?.filter(([key]) => ids.has(draftTabIdFromKey(key))),
+    unsavedTabIds: state.unsavedTabIds?.filter((id) => ids.has(id)),
+  };
 }
 
 function writeStoredTabState(storageKey: string, state: StoredTabState): void {
@@ -133,9 +166,9 @@ function writeStoredTabState(storageKey: string, state: StoredTabState): void {
 
 function restoreWikiPageTabState(
   storageKey: string,
-  previousStorageKey?: string
+  previous?: PreviousWikiTabStorage
 ): WikiPageTabState {
-  const stored = readStoredTabState(storageKey, previousStorageKey);
+  const stored = readStoredTabState(storageKey, previous);
   const tabs = (stored?.tabs ?? []) as WikiPageTab[];
   const activeTabId =
     stored?.activeTabId && tabs.some((tab) => tab.id === stored.activeTabId)
@@ -177,16 +210,16 @@ function draftKeyMatchesTabId(key: string, tabId: string): boolean {
 export function WikiPageTabProvider({
   children,
   storageKey = STORAGE_KEY,
-  previousStorageKey,
+  previous,
 }: {
   children: React.ReactNode;
   storageKey?: string;
-  /** Where the same tabs were stored before storageKey; read while storageKey holds none. */
-  previousStorageKey?: string;
+  /** Where v2 stored these tabs; read while storageKey holds none. */
+  previous?: PreviousWikiTabStorage;
 }) {
   const { setHasUnsavedChanges } = useUnsavedChanges();
   const [state, setState] = useState<WikiPageTabState>(() =>
-    restoreWikiPageTabState(storageKey, previousStorageKey)
+    restoreWikiPageTabState(storageKey, previous)
   );
   const stateRef = useRef(state);
   stateRef.current = state;
