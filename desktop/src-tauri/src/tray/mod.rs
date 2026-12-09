@@ -43,7 +43,7 @@ use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
 use crate::update::{self, Offer};
-use crate::window::{self, Locator, Report};
+use crate::window::{self, Locator};
 use icons::Icon;
 pub(crate) use port::listens;
 use status::{Control, Observation, View, Web};
@@ -443,8 +443,7 @@ fn observe(
     // the profile while the host does not answer.
     let server = match &host {
         Ok(status) if matches!(status.state, State::Stopped | State::Failed) => None,
-        Ok(status) => locator.report().ok().or_else(|| migrating(locator, status)),
-        Err(_) => locator.report().ok(),
+        _ => locator.report().ok(),
     };
     let port = settings.as_ref().and_then(|settings| settings.port);
     let holder = match (&host, port) {
@@ -468,21 +467,6 @@ fn observe(
         view.paused = locator.scheduler_paused().ok();
     }
     view
-}
-
-/// Returns the report of the service that the host started, while it waits
-/// to migrate and has no discovery record yet.
-fn migrating(locator: &Locator, host: &service::Status) -> Option<Report> {
-    let health = locator
-        .service_health(host.instance_id.as_deref()?)
-        .ok()
-        .filter(|health| health.status.as_deref() == Some(status::MIGRATING))?;
-    Some(Report {
-        health,
-        url: host.url.clone(),
-        coordinator: None,
-        refused: None,
-    })
 }
 
 /// Shows view in the menu and the tooltip, when it changed.

@@ -11,8 +11,6 @@ use crate::service::{Registration, State, Status};
 use crate::update::Offer;
 use crate::window::Report;
 
-/// The health status of a server that waits to migrate its state.
-pub(super) const MIGRATING: &str = "migrating";
 /// How long Dagu has to be ready after a handoff before the tray says it
 /// is not.
 pub(super) const HANDOFF_READY: Duration = Duration::from_secs(60);
@@ -160,7 +158,7 @@ impl View {
 /// Returns what the tray shows for what a poll found.
 pub(super) fn describe(seen: &Observation<'_>) -> View {
     let health = seen.server.map(|server| &server.health);
-    let migrating = health.is_some_and(|health| health.status.as_deref() == Some(MIGRATING));
+    let migrating = health.is_some_and(|health| health.migrating());
     let refused = seen.server.and_then(|server| server.refused.as_deref());
     let answered = match health {
         Some(_) if migrating || refused.is_some() => Web::Starting,
