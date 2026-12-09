@@ -215,7 +215,7 @@ data:
 {{- else }}
           group_mappings: {}
 {{- end }}
-{{- include "dagu.projectAccess" (dict "path" "auth.oidc.roleMapping" "roleMapping" .Values.auth.oidc.roleMapping "v2Default" "all") | nindent 10 }}
+{{- include "dagu.projectAccess" (dict "path" "auth.oidc.roleMapping" "roleMapping" .Values.auth.oidc.roleMapping "v2Default" "all" "requireDefault" true) | nindent 10 }}
 {{- end }}
 {{- if .Values.auth.proxy.enabled }}
       proxy:

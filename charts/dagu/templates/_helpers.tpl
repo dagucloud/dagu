@@ -48,12 +48,16 @@ only when set, so Dagu's defaults apply otherwise. defaultProjectAccess wins
 over defaultWorkspaceAccess, which helm upgrade --reuse-values carries over
 from an older chart's defaults. workspaceMappings renders beside the default
 access that charts before 2.1.0 gave it, v2Default, unless another default
-access is set, since Dagu needs one beside the mappings.
+access is set, since Dagu needs one beside the mappings. With
+requireDefault, as OIDC needs, projectMappings needs a default access.
 */ -}}
 {{- define "dagu.projectAccess" -}}
 {{- $rm := .roleMapping -}}
 {{- if and $rm.projectMappings $rm.workspaceMappings }}
 {{- fail (printf "%s: set projectMappings or workspaceMappings, not both" .path) }}
+{{- end }}
+{{- if and .requireDefault $rm.projectMappings (not $rm.defaultProjectAccess) (not $rm.defaultWorkspaceAccess) }}
+{{- fail (printf "%s: projectMappings needs defaultProjectAccess, all or none" .path) }}
 {{- end }}
 {{- with $rm.projectMappings }}
 project_mappings:
