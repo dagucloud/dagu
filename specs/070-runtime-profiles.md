@@ -15,8 +15,8 @@ entries interact with a DAG's own `env:` and `secrets:` fields.
 This spec covers how a runtime profile's variables and secrets are composed
 into a DAG-run's environment, across two layers:
 
-- Project defaults, set once per project and applied to every run of a DAG
-  of that project ([Spec 102](102-projects.md#settings)).
+- Project defaults, set once per project and applied to every run in that
+  project ([Spec 102](102-projects.md#settings)).
 - The explicitly selected profile, one of the profiles of the run's
   project, named by `--profile`, the `profile` field on `POST /dag-runs`, or
   (for a webhook-triggered run) the `X-Dagu-Profile` header or the profile
