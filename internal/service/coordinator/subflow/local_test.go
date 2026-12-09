@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
@@ -688,10 +689,13 @@ func TestLocalRunNamesTheRecordedAttempt(t *testing.T) {
 			}
 		}
 	}()
-	runID, result, _ = runIn(ctx, fmt.Sprintf("name: recorded-cancelled\nsteps:\n  - name: work\n    run: touch %s && sleep 60\n", test.PosixQuote(marker)), true)
+	commands := intgharness.PortableCommands()
+	runID, result, _ = runIn(ctx, fmt.Sprintf("name: recorded-cancelled\nsteps:\n  - name: work\n    run: |\n      %s\n      %s\n",
+		commands.WriteFile(marker, "started"), commands.Sleep(time.Minute)), true)
 	require.NotNil(t, result)
 	persisted, err := th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
 	require.NoError(t, err)
+	require.Equal(t, ir.Aborted, persisted.Status, "the cancel of the parent ended the child")
 	require.Equal(t, persisted.AttemptID, result.AttemptID, "a cancel of the parent does not drop the record")
 
 	runID, result, err = runIn(th.Context, "name: recorded-default\nsteps:\n  - name: work\n    run: echo ok\n", false)
