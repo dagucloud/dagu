@@ -275,6 +275,8 @@ func TestV2SettingsPathsAreGone(t *testing.T) {
 		code, body := authorized(t, http.MethodGet, base+path, "", "")
 		require.Equal(t, http.StatusNotFound, code, "%s: %s", path, body)
 	}
+	code, body := authorized(t, http.MethodPut, base+"/profiles/_global/variables/TIER", "", `{"value":"v2"}`)
+	require.Equal(t, http.StatusNotFound, code, body)
 	for path, want := range map[string]int{
 		"/notification-routes/project": http.StatusOK,
 		"/incident-policies/project":   http.StatusForbidden,

@@ -625,6 +625,11 @@ func (a *API) getRuntimeProfileForView(ctx context.Context, name string) (*profi
 		return nil, err
 	}
 	trimmed := strings.TrimSpace(name)
+	// The stored name of the project's defaults is no runtime profile; its
+	// paths are under /profiles/_defaults.
+	if profilepkg.IsInheritedStorageName(trimmed) {
+		return nil, profilepkg.ErrNotFound
+	}
 	if err := profilepkg.ValidateName(trimmed); err != nil {
 		return nil, err
 	}
