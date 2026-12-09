@@ -498,6 +498,8 @@ export const baseGerman = {
   Connection: 'Verbindung',
   'Connection disabled': 'Verbindung aus',
   Connections: 'Verbindungen',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Projekts oder Ablaufs gewählt.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Verbindungen werden einmal eingerichtet und dann von der globalen, Arbeitsbereichs- oder Ablauf-Störungsweiterleitung gewählt.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -518,6 +520,8 @@ export const baseGerman = {
   Create: 'Anlegen',
   'Create a channel before adding notification routes.':
     'Vor dem Hinzufügen von Benachrichtigungswegen einen Kanal anlegen.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Projekt.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Arbeitsbereich, dann Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -855,6 +859,8 @@ export const baseGerman = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Vorgaben des Projekts {project}, die seine Abläufe erben',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1711,6 +1717,8 @@ export const baseGerman = {
     'Fehlende Einträge aus dem Abgleich entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Projekts erben?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Diese Abweichung für den Ablauf entfernen und Benachrichtigungsregeln von Arbeitsbereich oder Global erben?',
   Rename: 'Umbenennen',
@@ -2105,6 +2113,8 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
@@ -2714,6 +2724,7 @@ export const baseGerman = {
   'Retrying steps': 'Schritte werden wiederholt',
   'Failed steps': 'Fehlgeschlagene Schritte',
   'Partial Success': 'Teilweise erfolgreich',
+  '{project} project rules': 'Regeln des Projekts {project}',
   'Global rules': 'Globale Regeln',
   '{workspace} workspace rules': 'Regeln des Arbeitsbereichs {workspace}',
   'No events': 'Keine Ereignisse',

@@ -500,6 +500,8 @@ export const baseFrench = {
   Connection: 'Connexion',
   'Connection disabled': 'Connexion désactivée',
   Connections: 'Connexions',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents du projet ou du workflow.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents global, d’espace de travail ou de workflow.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -520,6 +522,8 @@ export const baseFrench = {
   Create: 'Créer',
   'Create a channel before adding notification routes.':
     'Créez un canal avant d’ajouter des routes de notification.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis projet.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis espace de travail, puis Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -863,6 +867,8 @@ export const baseFrench = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Valeurs par défaut du projet {project} héritées par ses workflows',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1734,6 +1740,8 @@ export const baseFrench = {
     'Retirer les éléments manquants du suivi de synchronisation',
   'Remove the license from this machine and return to community mode.':
     'Retirer la licence de cette machine et repasser en mode community.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Supprimer la surcharge du workflow et hériter des règles de notification du projet\u00a0?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Supprimer la surcharge du workflow et hériter des règles de notification de l’espace de travail ou de Global\u00a0?',
   Rename: 'Renommer',
@@ -2136,6 +2144,8 @@ export const baseFrench = {
     'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Cette surcharge du workflow remplace les règles de l’espace de travail et de Global pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This DAG uses': 'Ce DAG utilise',
@@ -2761,6 +2771,7 @@ export const baseFrench = {
   'Retrying steps': 'Étapes en nouvelle tentative',
   'Failed steps': 'Étapes en échec',
   'Partial Success': 'Succès partiel',
+  '{project} project rules': 'Règles du projet {project}',
   'Global rules': 'Règles globales',
   '{workspace} workspace rules': 'Règles de l’espace de travail {workspace}',
   'No events': 'Aucun événement',

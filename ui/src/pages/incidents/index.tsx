@@ -171,6 +171,7 @@ function IncidentSectionTabs({
 }
 
 function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
+  const projectLabel = useProjectLabel();
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -181,7 +182,9 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={
-                'Connections are configured once, then selected by Global, workspace, or workflow incident routing.'
+                projectLabel
+                  ? 'Connections are configured once, then selected by project or workflow incident routing.'
+                  : 'Connections are configured once, then selected by Global, workspace, or workflow incident routing.'
               }
             />
           </p>

@@ -484,6 +484,8 @@ export const baseEnglish = {
   Connection: 'Connection',
   'Connection disabled': 'Connection disabled',
   Connections: 'Connections',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Connections are configured once, then selected by project or workflow incident routing.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Connections are configured once, then selected by Global, workspace, or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -504,6 +506,8 @@ export const baseEnglish = {
   Create: 'Create',
   'Create a channel before adding notification routes.':
     'Create a channel before adding notification routes.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -834,6 +838,8 @@ export const baseEnglish = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    '{project} project defaults inherited by its workflows',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1688,6 +1694,8 @@ export const baseEnglish = {
     'Remove missing items from sync tracking',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Remove this workflow override and inherit the project notification rules?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Remove this workflow override and inherit workspace or Global notification rules?',
   Rename: 'Rename',
@@ -2080,6 +2088,8 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
@@ -2684,6 +2694,7 @@ export const baseEnglish = {
   'Retrying steps': 'Retrying steps',
   'Failed steps': 'Failed steps',
   'Partial Success': 'Partial Success',
+  '{project} project rules': '{project} project rules',
   'Global rules': 'Global rules',
   '{workspace} workspace rules': '{workspace} workspace rules',
   'No events': 'No events',

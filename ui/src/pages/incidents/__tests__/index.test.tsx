@@ -29,7 +29,8 @@ vi.mock('@/components/ui/simple-toast', async (importOriginal) => ({
   useSimpleToast: () => ({ showToast: vi.fn() }),
 }));
 
-import IncidentsPage, { IncidentPoliciesPage } from '..';
+import IncidentsPage, { IncidentPoliciesPage, IncidentProvidersPage } from '..';
+import { WithProjectsOn } from '@/test/projects';
 
 function renderPage() {
   const setTitle = vi.fn();
@@ -109,5 +110,28 @@ describe('IncidentPoliciesPage', () => {
     expect(screen.getAllByText('Payments project')).toHaveLength(2);
     expect(screen.queryByText('Global')).not.toBeInTheDocument();
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+  });
+});
+
+describe('IncidentProvidersPage', () => {
+  // While projects are on, project and workflow routing select connections.
+  it('leaves Global and workspace routing out while projects are on', () => {
+    render(
+      <MemoryRouter>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <WithProjectsOn>
+            <IncidentProvidersPage />
+          </WithProjectsOn>
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(
+        'Connections are configured once, then selected by project or workflow incident routing.'
+      )
+    ).toBeVisible();
   });
 });

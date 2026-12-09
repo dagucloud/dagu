@@ -475,6 +475,8 @@ export const baseChinese = {
   Connection: '连接',
   'Connection disabled': '连接已禁用',
   Connections: '连接',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '连接只需配置一次，随后通过项目或工作流事件路由进行选择。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '连接只需配置一次，随后通过全局、工作区或工作流事件路由进行选择。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -495,6 +497,8 @@ export const baseChinese = {
   Create: '创建',
   'Create a channel before adding notification routes.':
     '在添加通知路由之前，请先创建频道。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是项目。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是工作区，最后是全局。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -816,6 +820,8 @@ export const baseChinese = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
+  '{project} project defaults inherited by its workflows':
+    '{project} 项目的默认设置，由其工作流继承',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -1645,6 +1651,8 @@ export const baseChinese = {
   'Remove missing items from sync tracking': '从同步跟踪中移除缺失项',
   'Remove the license from this machine and return to community mode.':
     '从此机器移除许可证并返回社区模式。',
+  'Remove this workflow override and inherit the project notification rules?':
+    '移除此工作流覆盖并继承项目通知规则？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     '移除此工作流覆盖并继承工作区或全局通知规则？',
   Rename: '重命名',
@@ -2024,6 +2032,8 @@ export const baseChinese = {
     '此工作流不在所选工作区中。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     '此工作流覆盖没有目标。在覆盖存在期间，继承的规则不会被使用。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     '此工作流覆盖将替换未来运行的工作区和全局规则。发送测试以立即验证投递。',
   'This DAG uses': '此 DAG 使用',
@@ -2611,6 +2621,7 @@ export const baseChinese = {
   'Retrying steps': '重试中的步骤',
   'Failed steps': '失败的步骤',
   'Partial Success': '部分成功',
+  '{project} project rules': '{project} 项目规则',
   'Global rules': '全局规则',
   '{workspace} workspace rules': '{workspace} 工作区规则',
   'No events': '无事件',
