@@ -303,16 +303,17 @@ func saveStream(ctx context.Context, stdout string, spool *os.File, masker *mask
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	// The step is the only writer of the file. A handle without O_APPEND
+	// writes at the end as well, and Windows can truncate it.
+	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("open the stream file: %w", err)
 	}
 	start, err := file.Seek(0, io.SeekEnd)
 	if err == nil {
-		err = appendMasked(file, spool, masker)
-	}
-	if err != nil {
-		err = errors.Join(err, file.Truncate(start))
+		if err = appendMasked(file, spool, masker); err != nil {
+			err = errors.Join(err, file.Truncate(start))
+		}
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("write the stream file: %w", err)
