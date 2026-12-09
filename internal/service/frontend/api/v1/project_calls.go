@@ -14,11 +14,6 @@ import (
 // as the REST dispatch does, so the handlers answer such a call as they
 // answer the REST request that names the same project.
 
-// ProjectsEnabled reports whether calls address projects.
-func (a *API) ProjectsEnabled() bool {
-	return a.projectAPIs != nil && a.projectRequests != nil
-}
-
 // InProject returns the API that serves the project called name, the
 // default project when name is empty, and ctx carrying the caller's access
 // to that project, so the handlers called on that API check the caller's
