@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// agentRunRefused is the end of the error that refuses an agent.run step.
-const agentRunRefused = "agent.run is not supported by this version of Dagu yet: Dagu checks the step but cannot run it"
+// agentRunNotYet is the end of an error that refuses a part of an agent.run
+// step that this version checks and does not run yet.
+const agentRunNotYet = "of agent.run is not supported by this version of Dagu yet"
 
 // loadAgentRun loads the DAG with its build errors attached, so that a test
 // can read the compiled form of a refused step. It returns the build errors,
-// or nil when there is none. Each agent.run step is refused after its checks,
-// so the last error of a DAG with one is a refusal.
+// or nil when there is none.
 func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 	t.Helper()
 	dag, err := spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
@@ -31,20 +31,19 @@ func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 	if len(dag.BuildErrors) == 0 {
 		return dag, nil
 	}
-	if strings.Contains(yamlText, "action: agent.run") {
-		last := dag.BuildErrors[len(dag.BuildErrors)-1]
-		require.True(t, strings.HasSuffix(last.Error(), agentRunRefused), "the refusal comes last: %v", last)
-	}
 	return dag, errors.Join(dag.BuildErrors...)
 }
 
 // requireRefusedOnly checks that each agent.run step passed its checks: the
-// only errors are the refusals of the steps.
+// only errors, when there are any, refuse a part of a step that this version
+// does not run yet.
 func requireRefusedOnly(t *testing.T, err error, msgAndArgs ...any) {
 	t.Helper()
-	require.Error(t, err, msgAndArgs...)
+	if err == nil {
+		return
+	}
 	for line := range strings.SplitSeq(err.Error(), "\n") {
-		require.Regexp(t, `^field '(steps|handler_on)\.[^']+\.action': `+regexp.QuoteMeta(agentRunRefused)+`$`, line, msgAndArgs...)
+		require.Regexp(t, `^field '(steps|handler_on)\.[^']+': .*`+regexp.QuoteMeta(agentRunNotYet), line, msgAndArgs...)
 	}
 }
 
@@ -87,15 +86,15 @@ steps:
 	assert.Nil(t, step.LLM, "the step is not a chat step")
 }
 
-// A step with no key for the limits gets their defaults: 100 tool calls and no
-// limit of turns.
+// A step with no key for the limits sets none: the tool bridge applies its
+// default, and the CLI has no limit of turns.
 func TestAgentRunDefaults(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello }")
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	run := dag.Steps[0].AgentRun
-	assert.Equal(t, 100, run.MaxToolCalls)
+	assert.Zero(t, run.MaxToolCalls)
 	assert.Nil(t, run.MaxToolIterations)
 }
 
@@ -433,6 +432,11 @@ func TestAgentRunModelKeys(t *testing.T) {
 	assert.Equal(t, "cle1", run.Connection)
 	assert.Equal(t, "sonnet", run.Model)
 	assert.Equal(t, "high", run.Effort)
+	// The compiled step runs on the connection, which the DAG declares for
+	// the CLI.
+	assert.Equal(t, "cle1", dag.Steps[0].ExecutorConfig.Config["connection"])
+	require.Len(t, dag.Connections, 1)
+	assert.Equal(t, []string{"claude"}, dag.Connections[0].Consumers)
 
 	for _, with := range []string{
 		"{ provider: codex, connection: openai-team, model: gpt-x, effort: max, prompt: hello }",
@@ -812,45 +816,87 @@ steps:
 	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
-// No version runs agent.run yet, so the load of a DAG with the action fails,
-// with one refusal for each agent.run step: in the steps and in a handler. A
-// step with other errors gets its refusal after them.
+// A step of the built-in claude loads, in the steps and in a handler. A step
+// with another provider, or with a key whose runtime comes later, is refused
+// with an error that names the provider or the key, in the steps and in a
+// handler. A step with other errors gets its refusals after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
-	const yamlText = `
+	dag, err := loadAgentRun(t, t.TempDir(), `
 handler_on:
   exit:
     action: agent.run
-    with: { provider: claude, prompt: report }
+    with: { provider: claude, connection: cle1, model: sonnet, prompt: report }
 steps:
   - id: review
     action: agent.run
-    with: { provider: claude, prompt: review }
-`
-	_, err := spec.LoadYAML(t.Context(), []byte(yamlText))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), agentRunRefused)
-
-	dag, err := loadAgentRun(t, t.TempDir(), yamlText)
-	requireRefusedOnly(t, err)
-	assert.Len(t, dag.BuildErrors, 2)
+    with: { provider: claude, prompt: review, system: be brief, effort: high, max_tool_iterations: 3 }
+`)
+	require.NoError(t, err)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
 
-	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: claude }")
-	require.Error(t, err)
-	assert.Equal(t, 1, strings.Count(err.Error(), agentRunRefused))
-	assert.Less(t, strings.Index(err.Error(), "agent.run needs a prompt"), strings.Index(err.Error(), agentRunRefused))
+	for _, tc := range []struct{ head, with, want string }{
+		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
+		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
+		{"", "provider: claude\n      dags: [{ name: lookup }]", `field 'steps.s.with.dags': key "dags" ` + agentRunNotYet},
+		{"", "provider: claude\n      tools: { builtin: { read: true } }", `field 'steps.s.with.tools': key "tools" ` + agentRunNotYet},
+		{"", "provider: claude\n      max_tool_calls: 100", `field 'steps.s.with.max_tool_calls': key "max_tool_calls" ` + agentRunNotYet},
+	} {
+		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
+		require.EqualError(t, err, tc.want, tc.with)
+		require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
+	}
 
-	// The refusal also follows an error outside the with block, and an
-	// error that stops the step before its with block is read.
+	_, err = loadAgentRun(t, t.TempDir(), `
+steps:
+  - id: s
+    action: agent.run
+    output_schema: { type: object, additionalProperties: false, properties: { v: { type: string } } }
+    with: { provider: claude, prompt: hello }
+`)
+	require.EqualError(t, err, `field 'steps.s.output_schema': key "output_schema" `+agentRunNotYet)
+
+	// A key refuses by its presence, also with a value that compiles to
+	// nothing.
+	for _, tc := range []struct{ with, key string }{
+		{"dags: []", "dags"}, {"skills: []", "skills"}, {"tools: {}", "tools"},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+tc.with+" }")
+		require.ErrorContains(t, err, `field 'with.`+tc.key+`': key "`+tc.key+`" `+agentRunNotYet, tc.with)
+	}
+
+	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report }\n")
+	require.ErrorContains(t, err, `field 'handler_on.exit.with.provider': the provider "codex" `+agentRunNotYet)
+
+	// The refusals also follow an error of the with block and an error
+	// outside it.
 	for _, tc := range []struct{ step, failure string }{
-		{"timeout_sec: -1\n    with: { provider: claude, prompt: hello }", "timeout_sec must be >= 0"},
-		{"with: hello", "with must be an object"},
+		{"with: { provider: codex }", "agent.run needs a prompt"},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", "timeout_sec must be >= 0"},
 	} {
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
-		assert.Contains(t, err.Error(), tc.failure, tc.step)
-		assert.Equal(t, 1, strings.Count(err.Error(), agentRunRefused), tc.step)
+		assert.Less(t, strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), `the provider "codex" `+agentRunNotYet), tc.step)
+	}
+}
+
+// The output tool_calls of an agent.run step lists the tool calls of its
+// agent, so the step cannot declare an output of that name in any form, nor
+// publish the keys of its decoded stdout.
+func TestAgentRunReservesToolCalls(t *testing.T) {
+	t.Parallel()
+	for _, outputs := range []string{
+		"outputs:\n      - name: tool_calls",
+		"output:\n      tool_calls:\n        value: none",
+		// stdout.outputs takes precedence at run time, and the structured
+		// output still publishes its value.
+		"output:\n      tool_calls:\n        value: none\n    stdout:\n      outputs:\n        field: summary",
+		"stdout:\n      outputs:\n        field: tool_calls",
+		// The keys of the decoded stdout can be any name.
+		"stdout:\n      outputs:\n        decode: json",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+"\n    with: { provider: claude, prompt: hello }\n")
+		require.ErrorContains(t, err, `field 'steps.s.outputs': the output "tool_calls" of an agent.run step lists the tool calls of its agent`, outputs)
 	}
 }
