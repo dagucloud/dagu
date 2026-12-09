@@ -3,7 +3,7 @@
 
 import { ClipboardList, Lock, ScrollText } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, matchPath, useLocation } from 'react-router-dom';
 import { useHasFeature } from '@/hooks/useLicense';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -33,7 +33,7 @@ export function LogTabs({ children }: { children: ReactNode }): ReactElement {
         className="inline-flex shrink-0 items-center self-start border-b border-border"
       >
         {tabs.map(({ to, label, Icon, locked }) => {
-          const active = pathname === to;
+          const active = matchPath(to, pathname) !== null;
           return (
             <Link
               key={to}
@@ -48,7 +48,12 @@ export function LogTabs({ children }: { children: ReactNode }): ReactElement {
             >
               <Icon className="size-4" />
               {label}
-              {locked && <Lock aria-hidden className="size-3.5" />}
+              {locked && (
+                <>
+                  <Lock aria-hidden className="size-3.5" />
+                  <span className="sr-only">{`, ${ts('Not included')}`}</span>
+                </>
+              )}
             </Link>
           );
         })}

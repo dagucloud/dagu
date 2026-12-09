@@ -11,6 +11,7 @@ import { LogTabs } from '../LogTabs';
 vi.mock('@/hooks/useLicense', () => ({ useHasFeature: () => false }));
 
 describe('LogTabs', () => {
+  // The lock that marks a license without audit logs is read out too.
   it('links both log pages and marks the open one', () => {
     render(
       <UserPreferencesProvider>
@@ -32,10 +33,9 @@ describe('LogTabs', () => {
     expect(tabs.getByRole('link', { name: 'Events' })).not.toHaveAttribute(
       'aria-current'
     );
-    expect(tabs.getByRole('link', { name: 'Audit Logs' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    );
+    expect(
+      tabs.getByRole('link', { name: 'Audit Logs, Not included' })
+    ).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Audit page')).toBeVisible();
   });
 });
