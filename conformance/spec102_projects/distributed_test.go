@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,18 +21,23 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 )
 
 // weatherID is the ID newLibraryInstall registers project weather under.
 const weatherID = "5b0c43a2-5f0e-4f55-9d0a-4a8f3c1c2e11"
 
+// onWorker makes a DAG's steps run on a worker labeled gpu.
+const onWorker = "worker_selector:\n  gpu: \"true\"\n"
+
 // workerDAG returns a DAG whose one step runs on a worker labeled gpu and
 // writes the path of its run's log to marker, which shows where it ran.
 func workerDAG(marker string) string {
-	return fmt.Sprintf("worker_selector:\n  gpu: \"true\"\nsteps:\n  - id: mark\n    run: echo \"$DAG_RUN_LOG_FILE\" > %q\n", marker)
+	return onWorker + fmt.Sprintf("steps:\n  - id: mark\n    run: echo \"$DAG_RUN_LOG_FILE\" > %q\n", marker)
 }
 
 // TestDistributedProjectRuns proves Spec 102 "Distributed Execution": a
@@ -234,6 +240,134 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 	in.run(nil, "status", "gpu").ExpectNonZeroExitCode()
 }
 
+// TestWorkerDAGRunResolvesInProject proves RFC 003 criterion 12 and Spec
+// 102 "Distributed Execution": a dag.run inside a run of weather on a
+// worker resolves in weather, then the library. The caller's child is
+// weather's, not the default project's DAG of that name in the worker's own
+// dags_dir; its shared is the library's; and its call of cleanup, which
+// only the default project has, fails.
+func TestWorkerDAGRunResolvesInProject(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := t.TempDir()
+	// Each DAG writes the value that tells where it was found to the file
+	// named after it.
+	mark := func(name, value string) string {
+		return fmt.Sprintf("steps:\n  - id: mark\n    run: printf %s > '%s'\n", value, filepath.ToSlash(filepath.Join(out, name)))
+	}
+	marked := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(out, name))
+		require.NoError(t, err)
+		return string(data)
+	}
+	in.write(t, "dags/child.yaml", mark("child", "default"))
+	in.write(t, "dags/cleanup.yaml", mark("cleanup", "default"))
+	in.write(t, "projects/weather/child.yaml", mark("child", "weather"))
+	in.write(t, "library/shared.yaml", mark("shared", "library"))
+	call := func(target string) string {
+		return fmt.Sprintf("  - id: %[1]s\n    action: dag.run\n    with:\n      dag: %[1]s\n", target)
+	}
+	in.write(t, "projects/weather/caller.yaml", workerDAG(filepath.Join(out, "caller"))+call("child")+call("shared"))
+	in.write(t, "projects/weather/stray.yaml", onWorker+callerOf("cleanup"))
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.run(nil, "start", "--project", "weather", "caller").ExpectExitCode(0)
+	ranOn(t, filepath.Join(out, "caller"), "@project-"+weatherID)
+	require.Equal(t, "weather", marked("child"))
+	require.Equal(t, "library", marked("shared"))
+
+	stray := in.run(nil, "start", "--project", "weather", "stray")
+	stray.ExpectNonZeroExitCode()
+	requireOutput(t, stray, `DAG cleanup is in neither project "weather" nor the library`)
+	require.NoFileExists(t, filepath.Join(out, "cleanup"))
+}
+
+// TestWorkerReadsTaskProject proves RFC 003 criterion 37 and Spec 102
+// "Distributed Execution": a step of weather's run on a worker reads
+// weather's secret, profile default, and DAG state through the
+// coordinator, where the default project holds other values of the same
+// names.
+func TestWorkerReadsTaskProject(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := t.TempDir()
+	in.write(t, "dags/setter.yaml", setStateDAG("owner", "default", "global"))
+	in.write(t, "projects/weather/setter.yaml", setStateDAG("owner", "weather", "global"))
+	in.write(t, "projects/weather/reader.yaml", onWorker+"secrets:\n  - name: TOKEN\n    ref: api/token\n"+
+		stateDAG(filepath.Join(out, "state.json"), "owner", "global")+fmt.Sprintf(
+		"  - id: settings\n    run: printf '%%s|%%s' \"$TOKEN\" \"$TIER\" > '%s'; echo \"$DAG_RUN_LOG_FILE\" > '%s'\n",
+		filepath.ToSlash(filepath.Join(out, "settings")), filepath.ToSlash(filepath.Join(out, "ran"))))
+
+	in.serve(t, nil, func(base string) {
+		for _, project := range []string{"default", "weather"} {
+			query := "?project=" + project
+			// The server opens weather's stores after it reports healthy.
+			var code int
+			var body string
+			require.Eventually(t, func() bool {
+				code, body = post(t, base+"/secrets"+query, "", fmt.Sprintf(
+					`{"ref":"api/token","providerType":"dagu-managed","value":"%s-token"}`, project))
+				return code != http.StatusServiceUnavailable
+			}, harness.WaitTimeout(t), 100*time.Millisecond)
+			require.Equal(t, http.StatusCreated, code, body)
+			code, body = authorized(t, http.MethodPut, base+"/profiles/_global/variables/TIER"+query, "",
+				fmt.Sprintf(`{"value":%q}`, project))
+			require.Equal(t, http.StatusOK, code, body)
+		}
+	})
+	in.run(nil, "start", "setter").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "setter").ExpectExitCode(0)
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.run(nil, "start", "--project", "weather", "reader").ExpectExitCode(0)
+	ranOn(t, filepath.Join(out, "ran"), "@project-"+weatherID)
+	settings, err := os.ReadFile(filepath.Join(out, "settings"))
+	require.NoError(t, err)
+	require.Equal(t, "weather-token|weather", string(settings))
+	require.Equal(t, map[string]string{"global": "weather"}, stateFound(t, filepath.Join(out, "state.json")))
+}
+
+// TestCoordinatorRefusesCallWithoutProject proves RFC 003 criterion 37 and
+// Spec 102 "Distributed Execution" for a call that names no project. A
+// worker that holds a task of weather fetches the task's DAG through the
+// coordinator with a call that names weather, and is refused one that
+// names no project, which would address the default project's DAG of that
+// name.
+func TestCoordinatorRefusesCallWithoutProject(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	markers := t.TempDir()
+	in.write(t, "dags/gpu.yaml", workerDAG(filepath.Join(markers, "default")))
+	in.write(t, "projects/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
+	_, port := startCoordinator(t, in)
+	worker := startHandWorker(t, port, handWorker{id: "gpu-new", projects: true})
+	weather := in.dagu.StartWithEnv(in.env, "start", "--project", "weather", "gpu")
+	t.Cleanup(weather.Stop)
+
+	task := worker.nextTask(t)
+	require.Equal(t, weatherID, task.GetProject().GetProjectId())
+	ack, err := worker.client.AckTaskClaim(t.Context(), &coordinatorv1.AckTaskClaimRequest{
+		WorkerId: worker.id, ClaimToken: task.GetClaimToken(), AttemptKey: task.GetAttemptKey(),
+	})
+	require.NoError(t, err)
+	require.True(t, ack.GetAccepted(), ack.GetError())
+	caller := &coordinatorv1.CallerAttempt{WorkerId: worker.id, AttemptKey: task.GetAttemptKey(), AttemptId: task.GetAttemptId()}
+
+	got, err := worker.client.GetDAG(t.Context(), &coordinatorv1.GetDAGRequest{
+		Name: "gpu", Project: task.GetProject(), Caller: caller,
+	})
+	require.NoError(t, err)
+	require.Contains(t, got.GetSpec(), strconv.Quote(filepath.Join(markers, "weather")))
+	_, err = worker.client.GetDAG(t.Context(), &coordinatorv1.GetDAGRequest{Name: "gpu", Caller: caller})
+	require.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+}
+
 // TestOlderWorkerGetsDefaultTasks proves Spec 102 "Distributed Execution":
 // the coordinator gives a worker of a Dagu version without projects, whose
 // heartbeats and polls do not say it has them, no task of another project,
@@ -278,28 +412,40 @@ func TestWorkerRefusesOlderCoordinator(t *testing.T) {
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the worker did not log why")
 }
 
-// olderLabels are the labels of the older worker.
-var olderLabels = map[string]string{"gpu": "true"}
+// gpuLabels are the labels of a hand-driven worker.
+var gpuLabels = map[string]string{"gpu": "true"}
 
-// olderWorker is a worker of a Dagu version without projects, labeled gpu,
-// which no dagu command runs: its heartbeats and polls do not say it has
-// projects.
-type olderWorker struct {
-	client coordinatorv1.CoordinatorServiceClient
+// handWorker is a worker labeled gpu that no dagu command runs: the test
+// sends its heartbeats and polls, which say it has projects only when
+// projects is set, as a worker of a Dagu version without projects does not.
+type handWorker struct {
+	client   coordinatorv1.CoordinatorServiceClient
+	id       string
+	projects bool
 }
 
-// startOlderWorker starts the heartbeats of an older worker to the
-// coordinator at port, which end with the test, and returns the worker.
-func startOlderWorker(t *testing.T, port int) olderWorker {
+// startOlderWorker starts the heartbeats of a worker of a Dagu version
+// without projects to the coordinator at port, which end with the test, and
+// returns the worker.
+func startOlderWorker(t *testing.T, port int) handWorker {
+	t.Helper()
+	return startHandWorker(t, port, handWorker{id: "gpu-old"})
+}
+
+// startHandWorker starts the heartbeats of worker to the coordinator at
+// port, which end with the test, and returns the worker.
+func startHandWorker(t *testing.T, port int, worker handWorker) handWorker {
 	t.Helper()
 	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	worker := olderWorker{client: coordinatorv1.NewCoordinatorServiceClient(conn)}
+	worker.client = coordinatorv1.NewCoordinatorServiceClient(conn)
 	ctx := t.Context()
 	go func() {
 		for {
-			_, _ = worker.client.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "gpu-old", Labels: olderLabels})
+			_, _ = worker.client.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{
+				WorkerId: worker.id, Labels: gpuLabels, Projects: worker.projects,
+			})
 			select {
 			case <-ctx.Done():
 				return
@@ -312,22 +458,23 @@ func startOlderWorker(t *testing.T, port int) olderWorker {
 
 // nextTask polls until the coordinator offers the worker a task, and
 // returns the task.
-func (w olderWorker) nextTask(t *testing.T) *coordinatorv1.Task {
+func (w handWorker) nextTask(t *testing.T) *coordinatorv1.Task {
 	t.Helper()
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for poll := 0; time.Now().Before(deadline); poll++ {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		resp, err := w.client.Poll(ctx, &coordinatorv1.PollRequest{
-			WorkerId: "gpu-old",
-			PollerId: fmt.Sprintf("gpu-old-%d", poll),
-			Labels:   olderLabels,
+			WorkerId: w.id,
+			PollerId: fmt.Sprintf("%s-%d", w.id, poll),
+			Labels:   gpuLabels,
+			Projects: w.projects,
 		})
 		cancel()
 		if err == nil && resp.GetTask() != nil {
 			return resp.GetTask()
 		}
 	}
-	t.Fatal("the coordinator offered the older worker no task")
+	t.Fatalf("the coordinator offered worker %s no task", w.id)
 	return nil
 }
 
