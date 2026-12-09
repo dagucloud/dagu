@@ -2096,8 +2096,8 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
   'This feature requires an active Dagu license or trial. Visit the':
     'Diese Funktion braucht eine aktive Dagu-Lizenz oder Testphase. Siehe',

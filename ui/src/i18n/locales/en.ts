@@ -2071,8 +2071,8 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.",
   'This DAG uses': 'This DAG uses',
   'This feature requires an active Dagu license or trial. Visit the':
     'This feature requires an active Dagu license or trial. Visit the',

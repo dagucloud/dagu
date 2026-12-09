@@ -20,7 +20,7 @@ test('edits notification events and adds a route', async ({
     stack.auth.adminPassword
   );
   const headers = { Authorization: `Bearer ${token}` };
-  const routesURL = '/api/v1/notification-routes/global?remoteNode=local';
+  const routesURL = '/api/v1/notification-routes/project?remoteNode=local';
   const originalResponse = await request.get(routesURL, { headers });
   expect(originalResponse.ok()).toBeTruthy();
   const originalRoutes = await originalResponse.json();

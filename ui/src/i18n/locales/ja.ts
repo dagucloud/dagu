@@ -2097,8 +2097,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
   'This feature requires an active Dagu license or trial. Visit the':
     'この機能には有効な Dagu ライセンスまたはトライアルが必要です。',

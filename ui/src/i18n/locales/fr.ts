@@ -2127,8 +2127,8 @@ export const baseFrench = {
     'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'Cette surcharge du workflow remplace les règles de l’espace de travail et de Global pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This DAG uses': 'Ce DAG utilise',
   'This feature requires an active Dagu license or trial. Visit the':
     'Cette fonctionnalité nécessite une licence ou un essai Dagu actif. Consultez la page',

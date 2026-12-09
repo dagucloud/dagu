@@ -890,7 +890,7 @@ export function NotificationOverviewCard({
             <div className="text-xs text-muted-foreground">
               <I18nText
                 text={
-                  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.'
+                  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now."
                 }
               />
             </div>

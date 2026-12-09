@@ -2017,8 +2017,8 @@ export const baseChinese = {
     '此工作流不在所选工作区中。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     '此工作流覆盖没有目标。在覆盖存在期间，继承的规则不会被使用。',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    '此工作流覆盖将替换未来运行的工作区和全局规则。发送测试以立即验证投递。',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
   'This DAG uses': '此 DAG 使用',
   'This feature requires an active Dagu license or trial. Visit the':
     '此功能需要有效的 Dagu 许可证或试用版。请访问',
