@@ -5828,7 +5828,7 @@ export interface paths {
         };
         /**
          * Count the connections that need attention
-         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
          */
         get: operations["getConnectionAttention"];
         put?: never;
@@ -33282,6 +33282,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;

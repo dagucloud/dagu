@@ -59,6 +59,21 @@ func TestLocalAgentRun(t *testing.T) {
 	expectNoKey(t, dagu.ProjectPath("."), home)
 }
 
+// The builtin tools of an agent.run step reach claude as --tools,
+// --allowedTools and --disallowedTools, between the system prompt and the
+// MCP flags (Spec 091 §Flags of the claude provider).
+func TestLocalAgentRunBuiltinTools(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "untrusted_off_config.yaml", "agent_run_tools.yaml")
+	result.ExpectExitCode(0)
+
+	require.Contains(t, cliValues(t, dagu)["args"],
+		" --model claude-sonnet-4-6 --tools Read,Grep,Glob,Bash --allowedTools Read Grep Glob Bash(git diff *) --disallowedTools Bash(git push *) --strict-mcp-config --mcp-config ")
+}
+
 // A 401 of the provider ends the attempt auth_required with the reason
 // key_rejected: the step fails with the exit code 77, which continue_on
 // selects, and retry_policy does not retry it (Spec 091 §Failure kinds).

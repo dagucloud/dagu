@@ -8,12 +8,14 @@
 //!
 //! ```text
 //! poller, every 10 s and after each action
-//!   |--- status ----> service host (IPC)
-//!   |--- health ----> server (local socket), unless the host stopped it
+//!   |--- status ----------> service host (IPC)
+//!   |--- health ----------> server (local socket), unless the host stopped it
+//!   |--- scheduler pause -> server, while Dagu runs
 //!   v
-//! view: web UI and scheduler states, failures --> menu and tooltip
+//! view: web UI and scheduler states, pause, failures --> menu and tooltip
 //! ```
 
+mod icons;
 mod login;
 mod port;
 #[cfg(target_os = "macos")]
@@ -33,13 +35,16 @@ use std::time::{Duration, Instant, SystemTime};
 use rfd::MessageButtons;
 use serde_json::{Map, Value};
 use tauri::image::Image;
-use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{
+    IconMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
 use crate::update::{self, Offer};
 use crate::window::{self, Locator, Report};
+use icons::Icon;
 pub(crate) use port::listens;
 use status::{Control, Observation, View, Web};
 
@@ -60,6 +65,8 @@ const CANCEL: &str = "Cancel";
 // The IDs of the menu items.
 const OPEN: &str = "open";
 const OPEN_IN_BROWSER: &str = "open-in-browser";
+const PAUSE: &str = "pause";
+const RESUME: &str = "resume";
 const START: &str = "start";
 const STOP: &str = "stop";
 const RETRY: &str = "retry";
@@ -216,7 +223,7 @@ fn add_tray(app: &AppHandle, view: &View) -> tauri::Result<()> {
 }
 
 fn tooltip(view: &View) -> String {
-    format!("{TOOLTIP}: {}", view.web.label())
+    format!("{TOOLTIP}: {}", view.status().1)
 }
 
 /// Returns the menu that shows view: the tray's, or with in_window, the
@@ -236,10 +243,22 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     let item = |id: &str, text: &str, enabled: bool| {
         add(&MenuItem::with_id(app, id, text, enabled, None::<&str>)?)
     };
+    let action = |id: &str, text: &str, enabled: bool, icon: Icon| {
+        add(&icons::action(app, id, text, enabled, icon)?)
+    };
     let line = |text: &str| add(&MenuItem::new(app, text, false, None::<&str>)?);
     let separator = || add(&PredefinedMenuItem::separator(app)?);
-    line(view.web.label())?;
-    line(view.scheduler.label())?;
+    let (dot, status) = view.status();
+    add(&IconMenuItem::new(
+        app,
+        status,
+        false,
+        Some(icons::dot(dot)),
+        None::<&str>,
+    )?)?;
+    if let Some(scheduler) = view.scheduler_line() {
+        line(scheduler)?;
+    }
     for notice in &view.notices {
         line(notice)?;
     }
@@ -257,11 +276,22 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
     }
     separator()?;
-    item(OPEN, "Open Dagu", true)?;
-    item(OPEN_IN_BROWSER, "Open in Browser", view.url.is_some())?;
+    action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
+    action(
+        OPEN_IN_BROWSER,
+        "Open in Browser",
+        view.url.is_some(),
+        Icon::Globe,
+    )?;
+    separator()?;
+    match view.paused {
+        Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
+        paused => action(PAUSE, "Pause Schedules", paused.is_some(), Icon::Pause)?,
+    }
+    // Start shares its icon with Resume, which shows only while Dagu runs.
     match view.control {
-        Some(Control::Start) => item(START, "Start Dagu", true)?,
-        control => item(STOP, "Stop Dagu…", control.is_some())?,
+        Some(Control::Start) => action(START, "Start Dagu", true, Icon::Play)?,
+        control => action(STOP, "Stop Dagu…", control.is_some(), Icon::Square)?,
     }
     separator()?;
     item(DATA_FOLDER, "Open Data Folder", view.data_dir.is_some())?;
@@ -288,7 +318,7 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     } else {
         "Quit Dagu Desktop (Dagu keeps running)"
     };
-    item(QUIT, quit, true)?;
+    action(QUIT, quit, true, Icon::Power)?;
     Ok(menu)
 }
 
@@ -432,7 +462,7 @@ fn observe(
         }
         _ => None,
     };
-    status::describe(&Observation {
+    let mut view = status::describe(&Observation {
         host: host.as_ref().map_err(String::as_str),
         server: server.as_ref(),
         port,
@@ -440,7 +470,13 @@ fn observe(
         data_dir: settings.as_ref().and_then(|settings| settings.data_dir()),
         other,
         registration,
-    })
+    });
+    // Health does not report the scheduler pause, which Pause and Resume
+    // need only while Dagu runs.
+    if view.web == Web::Ready {
+        view.paused = locator.scheduler_paused().ok();
+    }
+    view
 }
 
 /// Returns the report of the service that the host started, while it waits
@@ -505,6 +541,17 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
             poll_now(app);
         }
         STOP => confirm_stop(app),
+        PAUSE | RESUME => {
+            let (pause, verb) = if id == PAUSE {
+                (true, "pause")
+            } else {
+                (false, "resume")
+            };
+            app.state::<Arc<Locator>>()
+                .set_scheduler_paused(pause)
+                .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
+            poll_now(app);
+        }
         RETRY => {
             restart()?;
             poll_now(app);

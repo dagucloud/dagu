@@ -80,6 +80,21 @@ export function workspaceForSelection(selection?: WorkspaceSelection): string {
   return GLOBAL_WORKSPACE;
 }
 
+/**
+ * The workspace whose connections a page addresses: the one its address
+ * names, else fallback. While projects are on, the page's project owns its
+ * connections, which the API lists under the global workspace, so a
+ * workspace that an older link names is ignored.
+ */
+export function useConnectionWorkspace(
+  named: string | null,
+  fallback: string = GLOBAL_WORKSPACE
+): string {
+  const { enabled } = useProjects();
+  if (enabled) return GLOBAL_WORKSPACE;
+  return named || fallback;
+}
+
 export function connectionsPath(workspace: string): string {
   return `/connections?workspace=${encodeURIComponent(workspace)}`;
 }

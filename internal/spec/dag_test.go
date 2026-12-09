@@ -4080,3 +4080,143 @@ func TestRouterNumericRoutePattern(t *testing.T) {
 		assert.Contains(t, err.Error(), "regexp is invalid")
 	})
 }
+
+func TestResolveQueue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Cases", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			yaml    string
+			opts    []LoadOption
+			want    string
+			wantErr error
+		}{
+			{
+				name: "ParamsDefaultAndOverride",
+				yaml: "params:\n  DEVICE_ID: dev-1\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithParams("DEVICE_ID=dev-2")},
+				want: "bench-dev-2",
+			},
+			{
+				name: "EnvAndConsts",
+				yaml: "consts:\n  - PREFIX: hil\nenv:\n  - TARGET: car01\nqueue: \"${consts.PREFIX}-${env.TARGET}\"\n",
+				want: "hil-car01",
+			},
+			{
+				name: "StaticQueueUntouched",
+				yaml: "queue: static-Q_1\n",
+				want: "static-Q_1",
+			},
+			{
+				name: "StaticQueueWithSpace",
+				yaml: "queue: nightly batch\n",
+				want: "nightly batch",
+			},
+			{
+				// An unknown $NAME stays as written, as in worker_selector.
+				name: "UnknownDollarNameStaysAsWritten",
+				yaml: "queue: \"team$DAGU_TEST_UNSET_QUEUE_PART\"\n",
+				want: "team$DAGU_TEST_UNSET_QUEUE_PART",
+			},
+			{
+				name:    "StaticQueueRejectsPathSeparator",
+				yaml:    "queue: team/a\n",
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
+				name:    "StaticQueueRejectedUnderWithoutEval",
+				yaml:    "queue: team/a\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
+				name: "WithoutEvalPreservesTemplate",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithoutEval()},
+				want: "bench-${params.DEVICE_ID}",
+			},
+			{
+				name: "DeferAllParamEvalsPreservesTemplate",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{DeferAllParamEvals()},
+				want: "bench-${params.DEVICE_ID}",
+			},
+			{
+				name:    "MissingParamError",
+				yaml:    "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				wantErr: ir.ErrQueueNameUnresolved,
+			},
+			{
+				name:    "UnsafePathCharsRejected",
+				yaml:    "params:\n  DEVICE_ID: default\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts:    []LoadOption{WithParams("DEVICE_ID=../escape")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
+				name: "WithQueueBypassesUnusedTemplate",
+				yaml: "params:\n  DEVICE_ID: default\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithParams("DEVICE_ID=foo/bar"), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name:    "WithQueueRejectsInvalidOverride",
+				yaml:    "queue: default\n",
+				opts:    []LoadOption{WithQueue("../bad")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
+				name: "WithQueueAppliesUnderWithoutEval",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithoutEval(), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name: "WithQueueAppliesUnderDeferAllParamEvals",
+				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{DeferAllParamEvals(), WithQueue("manual")},
+				want: "manual",
+			},
+			{
+				name:    "WithQueueRejectsInvalidOverrideUnderWithoutEval",
+				yaml:    "queue: default\n",
+				opts:    []LoadOption{WithoutEval(), WithQueue("../bad")},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dag, err := LoadYAML(context.Background(), []byte(tc.yaml), tc.opts...)
+				if tc.wantErr != nil {
+					require.ErrorIs(t, err, tc.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, dag.Queue)
+			})
+		}
+	})
+
+	t.Run("EmptyResolvedRejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := LoadYAML(context.Background(), []byte("params:\n  - DEVICE_ID\nqueue: \"${params.DEVICE_ID}\"\n"), WithParams(`DEVICE_ID="   "`))
+		require.ErrorContains(t, err, "empty value")
+	})
+
+	t.Run("BaseConfigInheritance", func(t *testing.T) {
+		t.Parallel()
+		baseCfg := "env:\n  - SITE: sz\nqueue: \"${env.SITE}-${params.VIN}\"\n"
+		dag, err := LoadYAML(context.Background(), []byte("params:\n  - VIN\n"), WithBaseConfigContent([]byte(baseCfg)), WithParams("VIN=car9"))
+		require.NoError(t, err)
+		assert.Equal(t, "sz-car9", dag.Queue)
+	})
+
+	t.Run("DeferQueueEvaluatesOtherFields", func(t *testing.T) {
+		t.Parallel()
+		yaml := "env:\n  - WORKLOAD: intraday\nparams:\n  - DEVICE_ID\nworker_selector:\n  workload: \"${WORKLOAD}\"\nqueue: \"bench-${params.DEVICE_ID}\"\n"
+		dag, err := LoadYAML(context.Background(), []byte(yaml), DeferQueue())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-${params.DEVICE_ID}", dag.Queue)
+		assert.Equal(t, map[string]string{"workload": "intraday"}, dag.WorkerSelector)
+	})
+}

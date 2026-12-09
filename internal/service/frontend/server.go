@@ -1824,10 +1824,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		return
 	}
 	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
-	callback := oauthCallbackHandler(srv.connectEngine, func() {
-		srv.apiV1.ConnectionsChanged()
-		srv.wakeConnectionAttention()
-	})
+	callback := oauthCallbackHandler(srv.connectEngine, srv.wakeConnectionAttention)
 	r.Get(callbackPath, callback)
 	// A callback-only listener checks requests as the main listener does,
 	// such as against the IP allowlist.
@@ -1927,7 +1924,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.connectionsChanged, slog.Default(), time.Second)
 	}
 
 	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject)
@@ -2078,13 +2075,25 @@ func (srv *Server) wikiMutationWakes(scope string) func() {
 	}
 }
 
+// connectionsChanged tells the API of each project that a connection's
+// status may have changed.
+func (srv *Server) connectionsChanged() {
+	if srv.projectAPIs != nil {
+		srv.projectAPIs.connectionsChanged()
+		return
+	}
+	srv.apiV1.ConnectionsChanged()
+}
+
 // wakeConnectionAttention refreshes the attention topic after a change that
-// records no connection event.
+// records no connection event. Each project counts again, since every
+// count includes the server-wide notification connection.
 func (srv *Server) wakeConnectionAttention() {
+	srv.connectionsChanged()
 	if srv.sseMultiplexer == nil {
 		return
 	}
-	srv.sseMultiplexer.WakeTopicType("", sse.TopicTypeConnectionAttention)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeConnectionAttention)
 }
 
 func (srv *Server) wakeWikiTopics(scope string) {
@@ -2206,7 +2215,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		// the event store it is unsupported, and the badge polls instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
-			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, streamCallerFetch(srv.apiV1.GetConnectionAttentionData))
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.streamFetch((*apiv1.API).GetConnectionAttentionData))
 			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
 			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
 			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)

@@ -113,10 +113,18 @@ dismisses the error.
 
 ### Everyday use
 
-- The tray shows the web UI state (ready, starting, stopped, failed) and
-  the scheduler state (starting, active, standby, not running). Its menu
-  has Open Dagu, Open in Browser, Stop or Start Dagu, Open Data Folder,
-  Show Logs, Check for Updates, Settings and Quit Dagu Desktop.
+- The tray menu opens with a status line whose dot is green while Dagu
+  runs, yellow while it starts or stops or its schedules are paused, gray
+  while it is stopped and red when it failed. A second line shows a
+  scheduler that is not active while Dagu runs, such as one on standby.
+  The menu has Open Dagu, Open in Browser, Pause or Resume Schedules, Stop
+  or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
+  and Quit Dagu Desktop. On macOS, the main actions have icons in the
+  colors of the menu.
+- Pause Schedules pauses the scheduler as the desktop user, with the
+  reason "Paused from Dagu Desktop" that the web UI shows: schedules start
+  no runs, while runs started by hand or by webhook still start. Resume
+  Schedules resumes it.
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
   keep running. Dagu stays stopped across logins and restarts until Start
   Dagu.
@@ -755,7 +763,9 @@ instruction.
   request reads the user store once; open streams re-check every 30
   seconds while the window is open.
 - The host sleeps on its child and its IPC. The app polls one health
-  endpoint every 10 seconds while open and reads no run or DAG folders.
+  endpoint every 10 seconds while open, and while Dagu runs also reads the
+  scheduler pause state, one more local GET. It reads no run or DAG
+  folders.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is
