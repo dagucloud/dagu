@@ -1102,11 +1102,14 @@ const maxSharedTreeDepth = maxWalkDepth + 16
 // a folder and 0440 for a file, so that the restricted user reads them and
 // cannot change them. The changes go through descriptors, so a link that
 // replaces a path cannot redirect them, and any other entry fails.
-func (iso *isolation) shareReadOnlyTree(dir string) error {
+func (iso *isolation) shareReadOnlyTree(ctx context.Context, dir string) error {
 	if err := iso.checkTraversable(dir); err != nil {
 		return stepError(iso.step, "share", dir, err)
 	}
 	err := walkFDDepth(dir, maxSharedTreeDepth, func(e *fsEntry) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
 		mode := uint32(0o440)
 		switch {
 		case e.isDir():

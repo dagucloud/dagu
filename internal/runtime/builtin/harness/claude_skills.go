@@ -52,27 +52,32 @@ const agentDirName = "agent"
 // <agent directory>/.claude/skills/<name>/, in a new folder of the attempt
 // that the CLI of step can read and cannot change. Each skill must still have
 // the version that the run names: a skill that changed, is gone or is refused
-// fails the mount. The end of ctx stops the mount. It returns the agent
-// directory with the func that removes the folder of the attempt, or "" when
-// there is no skill. A failed mount leaves nothing.
+// fails the mount, and so does the end of ctx. It returns the agent directory,
+// or "" when there is no skill, and the func that removes the folder of the
+// attempt. The caller calls that func after a failed mount too.
 func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error) {
 	if len(skills) == 0 {
 		return "", func() error { return nil }, nil
 	}
+	noop := func() error { return nil }
 	if skillsDir == "" {
-		return "", nil, errors.New("this run has no skills directory to mount the skills from")
+		return "", noop, errors.New("this run has no skills directory to mount the skills from")
 	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
 	if err != nil {
-		return "", nil, fmt.Errorf("create the agent directory: %w", err)
+		return "", noop, fmt.Errorf("create the agent directory: %w", err)
 	}
 	err = copySkills(ctx, dir, skill.NewStore(skillsDir), skills)
 	if err == nil {
-		err = step.ShareReadOnlyTree(dir)
+		err = step.ShareReadOnlyTree(ctx, dir)
+	}
+	// A stop during a read that ctx cannot interrupt, such as the hash walk of
+	// one skill in Store.Read, still fails the mount here.
+	if err == nil {
+		err = ctx.Err()
 	}
 	if err != nil {
-		_ = remove()
-		return "", nil, err
+		return "", remove, err
 	}
 	return filepath.Join(dir, agentDirName), remove, nil
 }
@@ -98,6 +103,9 @@ func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir
 			return fmt.Errorf("skill %q: create its folder: %w", sk.Name, err)
 		}
 		for _, file := range sk.Files {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := copySkillFile(ctx, root, sk, folder, file.Path); err != nil {
 				return fmt.Errorf("skill %q: file %s: %w", sk.Name, file.Path, pathCause(err))
 			}
@@ -171,12 +179,13 @@ func (c ctxReader) Read(p []byte) (int, error) {
 
 // mountSkills mounts the skills of an attempt as the func mountSkills does.
 // A stop of the step ends the mount as the end of ctx does, with the reason
-// interrupted. The error of a failed mount holds no value of masker.
+// interrupted. The error of a failed mount holds no value of masker. The
+// caller calls the returned func after a failed mount too.
 func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, func() error, error) {
 	a.mu.Lock()
 	if a.stopRequested {
 		a.mu.Unlock()
-		return "", nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+		return "", func() error { return nil }, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.skillCancel = cancel
@@ -193,7 +202,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		if ctx.Err() != nil {
 			reason = reasonInterrupted
 		}
-		return "", nil, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+		return "", remove, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
 	}
 	return dir, remove, nil
 }

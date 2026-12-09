@@ -194,7 +194,7 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	}
 }
 
-// A mount whose context ends stops, and leaves no folder behind.
+// A mount whose context ends stops, and its removal leaves no folder behind.
 func TestMountSkillsCanceled(t *testing.T) {
 	skillsDir := t.TempDir()
 	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
@@ -205,8 +205,9 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, _, err := mountSkills(ctx, nil, skillsDir, []ir.SkillEntry{guide})
+	_, remove, err := mountSkills(ctx, nil, skillsDir, []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
+	require.NoError(t, remove())
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, entries)

@@ -288,7 +288,10 @@ func TestIsolatedStepShareReadOnlyTree(t *testing.T) {
 	deep := filepath.Join(append([]string{sub, "assets"}, slices.Repeat([]string{"a"}, 252)...)...)
 	require.NoError(t, os.MkdirAll(deep, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(deep, "f"), nil, 0o400))
-	require.NoError(t, step.ShareReadOnlyTree(dir))
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, step.ShareReadOnlyTree(canceled, dir), context.Canceled, "the end of the context stops the share")
+	require.NoError(t, step.ShareReadOnlyTree(ctx, dir))
 	for _, path := range []string{filepath.Join(dir, ".claude"), sub, filepath.Join(sub, "SKILL.md"), filepath.Join(sub, "scripts", "run.sh")} {
 		info, err := os.Lstat(path)
 		require.NoError(t, err)
@@ -309,7 +312,7 @@ mv "$DIR" "$DIR.moved" 2>/dev/null && echo rename:allowed || echo rename:denied`
 	assert.Equal(t, "guide\nwrite:denied\nadd:denied\nremove:denied\nrun:denied\nrename:denied\n", out)
 
 	require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(sub, "link.md")))
-	require.Error(t, step.ShareReadOnlyTree(dir))
+	require.Error(t, step.ShareReadOnlyTree(ctx, dir))
 
 	require.NoError(t, remove())
 	assert.NoDirExists(t, dir)

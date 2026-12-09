@@ -36,7 +36,7 @@ func (*isolation) setOutputTarget(target string) string { return target }
 
 func (*isolation) shareReadOnly(string) error { return errNeedsLinux }
 
-func (*isolation) shareReadOnlyTree(string) error { return errNeedsLinux }
+func (*isolation) shareReadOnlyTree(context.Context, string) error { return errNeedsLinux }
 
 func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
