@@ -59,6 +59,7 @@ func TestDiscoveryRecords(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startServer(t, port)
 
@@ -109,6 +110,7 @@ func TestSchedulerStandby(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	firstPort := harness.FreePort(t)
 	install.startServer(t, firstPort)
 	waitForHealth(t, firstPort, func(h health) bool { return h.Scheduler == "active" })
@@ -196,6 +198,7 @@ func TestSocketServerRecord(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 
 	install.startSocketServer(t, "server", port)
