@@ -457,12 +457,11 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // once the definition is gone.
 func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
 	// A definition that cannot be read is left to the snapshot.
-	target, _ := ctx.dagTarget(snapshot.Name)
-	current, err := spec.Load(ctx, target, append(ctx.projectLoadOptions(),
+	current, err := ctx.loadDAGArg(snapshot.Name,
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
-	)...)
+	)
 	if err != nil {
 		return snapshot
 	}

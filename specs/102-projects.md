@@ -510,6 +510,9 @@ Rules:
   belongs to. A file that belongs to no project and lies outside the
   library, such as one in a temporary directory, runs in the addressed
   project.
+- Every command that takes a DAG accepts each file that `dagu start`
+  accepts and resolves it to the same project and DAG name, so `dagu
+  status`, `dagu retry`, and `dagu stop` given that file find its runs.
 - A DAG name resolves in the addressed project: in its DAG directory, then
   among its files that run in place. A name never resolves to a library
   DAG, which a command reaches by path.

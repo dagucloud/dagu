@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/spf13/cobra"
 )
@@ -64,8 +63,7 @@ func runRestart(ctx *Context, args []string) error {
 	// The scheduler follows the current definition, so it decides whether the
 	// DAG is a service. The snapshot of a run decides only once the definition
 	// is gone, so a definition that cannot be read is left to the snapshot.
-	target, _ := ctx.dagTarget(args[0])
-	current, loadErr := spec.Load(ctx, target, ctx.projectLoadOptions()...)
+	current, loadErr := ctx.loadDAGArg(args[0])
 	if loadErr == nil && current.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(current.Name, current.RestartPolicy)
 	}

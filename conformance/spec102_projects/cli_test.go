@@ -242,6 +242,23 @@ func TestCLIFilesInPlace(t *testing.T) {
 	}
 }
 
+// TestCLIFileOutsideDAGs proves Spec 102 "CLI" for a DAG file that belongs to
+// no project: it runs in the addressed project, and each command given the
+// file that dagu start ran finds that run.
+func TestCLIFileOutsideDAGs(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("steps:\n  - id: greet\n    run: echo hello\n"), 0o600))
+	dagu := harness.NewRunner(t).InDir(work)
+
+	const runID = "hello-run"
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, "hello.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "hello.yaml", "Succeeded")
+	dagu.RunWithEnv(env, "retry", "--run-id="+runID, "hello.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "./hello.yaml", "Succeeded")
+}
+
 // TestCLIProjectsOff proves that with projects off the CLI is as before:
 // --project is an unknown flag and DAGU_PROJECT changes nothing.
 func TestCLIProjectsOff(t *testing.T) {
