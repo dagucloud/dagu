@@ -19,7 +19,7 @@ import (
 
 // TestFirstStartWaitsForV2Scheduler proves Spec 102 "First Start" and the
 // migration errors. While a v2 scheduler is in the service registry, the
-// first server start with projects on waits to migrate: its health endpoint
+// first server start waits to migrate: its health endpoint
 // answers 200 with the progress, which names the v2 scheduler, and every
 // other request gets 503. Once the v2 scheduler leaves the registry, the
 // migration finishes and the server serves.
@@ -36,7 +36,7 @@ func TestFirstStartWaitsForV2Scheduler(t *testing.T) {
 
 	port := harness.FreePort(t)
 	server := dagu.StartWithEnv(
-		[]string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"},
+		[]string{"DAGU_HOME=" + home},
 		"server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port),
 	)
 	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)

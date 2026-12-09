@@ -40,37 +40,23 @@ steps:
 
 // TestRunUsesProjectSettings proves Spec 102 "Settings". The default
 // project and workspace ops hold a secret and a profile default of the same
-// names with different values. With projects on, a run of a DAG whose label
-// names ops reads the project's values, and its output masks the secret.
-// With projects off, the same run reads the workspace's, as on v2.
+// names with different values. A run of a DAG whose label names ops reads
+// the project's values, and its output masks the secret.
 func TestRunUsesProjectSettings(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
-	for _, tc := range []struct {
-		projectsOn bool
-		scope      string
-	}{
-		{projectsOn: true, scope: "project"},
-		{projectsOn: false, scope: "workspace"},
-	} {
-		// Each install keeps its settings where its first start leaves
-		// them, so each case seeds its own.
-		home := filepath.Join(t.TempDir(), "dagu")
-		env := []string{"DAGU_HOME=" + home}
-		if tc.projectsOn {
-			env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
-		}
-		seedSettings(t, dagu, env)
-		dagFile := filepath.Join(home, "dags", "settings.yaml")
-		require.NoError(t, os.WriteFile(dagFile, fmt.Appendf(nil, settingsDAG, tc.scope), 0o600))
-		result := dagu.RunWithEnv(env, "start", dagFile)
-		result.ExpectExitCode(0)
-		require.Contains(t, result.Stdout(), "token *******")
-		require.Contains(t, result.Stdout(), "tier "+tc.scope)
-		for _, value := range []string{"project-token", "workspace-token"} {
-			require.NotContains(t, result.Stdout()+result.Stderr(), value)
-		}
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home}
+	seedSettings(t, dagu, env)
+	dagFile := filepath.Join(home, "dags", "settings.yaml")
+	require.NoError(t, os.WriteFile(dagFile, fmt.Appendf(nil, settingsDAG, "project"), 0o600))
+	result := dagu.RunWithEnv(env, "start", dagFile)
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "token *******")
+	require.Contains(t, result.Stdout(), "tier project")
+	for _, value := range []string{"project-token", "workspace-token"} {
+		require.NotContains(t, result.Stdout()+result.Stderr(), value)
 	}
 }
 
@@ -116,17 +102,16 @@ func send(t *testing.T, method, url, body string) {
 	require.NotContains(t, answer.String(), "-token")
 }
 
-// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". With projects
-// on, a run of weather reads base.yaml in its DAG directory, a run of
-// day-ahead, which has none, reads no base config, not even through a
-// library child, and a default-project DAG whose label names workspace ops
-// reads paths.base_config alone. With projects off, the label's workspace
-// base config layers over paths.base_config, as on v2.
+// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". A run of
+// weather reads base.yaml in its DAG directory, a run of day-ahead, which
+// has none, reads no base config, not even through a library child, and a
+// default-project DAG whose label names workspace ops reads
+// paths.base_config alone, not the workspace's base config.
 func TestRunUsesProjectBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
-	in.run(true, nil, "project", "create", "day-ahead").ExpectExitCode(0)
+	in.run(nil, "project", "create", "day-ahead").ExpectExitCode(0)
 	out := t.TempDir()
 	// Each DAG records the base config values its run read.
 	record := func(name string) string {
@@ -147,12 +132,10 @@ func TestRunUsesProjectBaseConfig(t *testing.T) {
 		return string(data)
 	}
 
-	in.run(true, nil, "start", "--project", "weather", "forecast").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "forecast").ExpectExitCode(0)
 	require.Equal(t, "weather", recorded("forecast"))
-	in.run(true, nil, "start", "--project", "day-ahead", "auction").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "day-ahead", "auction").ExpectExitCode(0)
 	require.Empty(t, recorded("report"))
-	in.run(true, nil, "start", labelled).ExpectExitCode(0)
+	in.run(nil, "start", labelled).ExpectExitCode(0)
 	require.Equal(t, "default+server", recorded("labelled"))
-	in.run(false, nil, "start", labelled).ExpectExitCode(0)
-	require.Equal(t, "ops+server", recorded("labelled"))
 }

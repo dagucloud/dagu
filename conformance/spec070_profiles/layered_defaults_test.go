@@ -12,12 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The three profile layers apply in order: global defaults, then workspace
-// defaults (overriding global), then the explicitly selected profile
-// (overriding workspace). A run only picks up workspace defaults when its
-// DAG carries a `workspace` label naming that workspace, so a run naming a
-// workspace with no configured defaults, or naming none at all, still
-// applies global defaults and the selected profile.
+// The project's defaults apply first, then the explicitly selected profile
+// overrides them. A DAG's `workspace` label adds no layer, even one naming
+// a workspace that has defaults of its own.
 func TestLayeredDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -43,7 +40,7 @@ func TestLayeredDefaults(t *testing.T) {
 		labels []string
 		want   string
 	}{
-		{"acme-workspace", []string{"workspace=acme"}, "workspace-value global-only-value selected-value selected-only-value"},
+		{"acme-workspace", []string{"workspace=acme"}, "global-value global-only-value selected-value selected-only-value"},
 		{"no-workspace", nil, "global-value global-only-value selected-value selected-only-value"},
 		{"unconfigured-workspace", []string{"workspace=unconfigured"}, "global-value global-only-value selected-value selected-only-value"},
 	} {

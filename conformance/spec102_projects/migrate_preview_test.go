@@ -21,13 +21,11 @@ import (
 
 // TestPreviewChangesNothing proves Spec 102 "Preview". On v2, workspace
 // billing has the DAG invoices, which has run, and the DAG typo has a label
-// that names no workspace. While the v2 server still serves the install,
-// dagu migrate workspaces with projects on names project billing, its file
-// that runs in place, the run directory that moves, and typo, which stops
-// loading, and exits 0. It changes no file of the install. The first start
-// then makes the project it named, and the command and the API then serve
-// the report the first start recorded. With projects off, the command does
-// not exist.
+// that names no workspace. dagu migrate workspaces names project billing,
+// its file that runs in place, the run directory that moves, and typo,
+// which stops loading, and exits 0. It changes no file of the install. The
+// first start then makes the project it named, and the command and the API
+// then serve the report the first start recorded.
 func TestPreviewChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -36,13 +34,14 @@ func TestPreviewChangesNothing(t *testing.T) {
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	home := filepath.Join(tmp, "dagu")
-	v2 := []string{"DAGU_HOME=" + home}
-	v3 := append([]string{"DAGU_EXPERIMENTAL_PROJECTS=true"}, v2...)
+	v3 := []string{"DAGU_HOME=" + home}
 	invoices := writeDAGFile(t, filepath.Join(home, "dags", "invoices.yaml"),
 		"labels:\n  - workspace: billing\nsteps:\n  - run: echo invoices\n")
 	typo := writeDAGFile(t, filepath.Join(home, "dags", "typo.yaml"),
 		"labels:\n  - workspace: nowhere\nsteps:\n  - run: echo typo\n")
-	dagu.RunWithEnv(v2, "start", invoices).ExpectExitCode(0)
+	v2 := newV2Install(t, home)
+	v2.workspace(t, "billing")
+	v2.run(t, invoices)
 
 	requirePreview := func() {
 		t.Helper()
@@ -55,16 +54,6 @@ func TestPreviewChangesNothing(t *testing.T) {
 			require.Contains(t, words, want, preview.Stdout())
 		}
 	}
-	port := harness.FreePort(t)
-	server := dagu.StartWithEnv(v2, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
-	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
-	waitForHealth(t, server, base, func(body string) bool {
-		return strings.Contains(body, `"status":"healthy"`)
-	})
-	send(t, "POST", base+"/workspaces", `{"name":"billing"}`)
-	requirePreview()
-	server.Stop()
-
 	before := fileTree(t, home)
 	requirePreview()
 	require.Equal(t, before, fileTree(t, home), "the preview changed the install")
@@ -72,10 +61,6 @@ func TestPreviewChangesNothing(t *testing.T) {
 	remote := dagu.RunWithEnv(v3, "--context", "prod", "migrate", "workspaces")
 	require.NotEqual(t, 0, remote.ExitCode())
 	requireOutput(t, remote, "only supports the local context")
-
-	off := dagu.RunWithEnv(v2, "migrate", "workspaces")
-	require.NotEqual(t, 0, off.ExitCode())
-	requireOutput(t, off, `unknown command "migrate"`)
 
 	list := dagu.RunWithEnv(v3, "project", "list")
 	list.ExpectExitCode(0)
@@ -88,9 +73,9 @@ func TestPreviewChangesNothing(t *testing.T) {
 		require.Contains(t, words, want, done.Stdout())
 	}
 
-	port = harness.FreePort(t)
-	server = dagu.StartWithEnv(v3, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
-	base = fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(v3, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
 	waitForHealth(t, server, base, func(body string) bool {
 		return strings.Contains(body, `"status":"healthy"`)
 	})

@@ -16,8 +16,7 @@ import (
 // TestProjectLifecycle proves Spec 102 "Lifecycle": an admin creates a
 // project over the API, lists it, and deletes it once the server that
 // serves it has released it; the default project cannot be deleted; and
-// dagu project delete removes a project the same way. With projects off,
-// /projects does not exist.
+// dagu project delete removes a project the same way.
 func TestProjectLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -29,12 +28,7 @@ func TestProjectLifecycle(t *testing.T) {
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
 	}
 
-	in.serve(t, false, auth, func(base string) {
-		code, body := authorized(t, http.MethodGet, base+"/projects", login(t, base), "")
-		require.Equal(t, http.StatusNotFound, code, body)
-	})
-
-	in.serve(t, true, auth, func(base string) {
+	in.serve(t, auth, func(base string) {
 		session := login(t, base)
 		code, body := authorized(t, http.MethodPost, base+"/projects", session, `{"name":"ops","displayName":"Operations"}`)
 		require.Equal(t, http.StatusCreated, code, body)
@@ -64,9 +58,9 @@ func TestProjectLifecycle(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(in.home, "data", "projects", "ops"))
 	})
 
-	result := in.run(true, nil, "project", "delete", "weather")
+	result := in.run(nil, "project", "delete", "weather")
 	require.Equal(t, 0, result.ExitCode(), result.Stdout()+result.Stderr())
 	requireOutput(t, result, "Deleted project weather.")
 	assert.NoDirExists(t, filepath.Join(in.home, "projects", "weather"))
-	requireOutput(t, in.run(true, nil, "project", "delete", "default"), "the default project cannot be deleted")
+	requireOutput(t, in.run(nil, "project", "delete", "default"), "the default project cannot be deleted")
 }

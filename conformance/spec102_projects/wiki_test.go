@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,8 @@ import (
 
 // TestDefaultWikiLeavesOutMigratedProject proves Spec 102 "Wiki of Migrated
 // Projects". Migration made project ops from workspace ops, whose pages are
-// in ops/ of the default project's wiki directory. With projects on, the
-// default project's wiki lists, reads, and writes none of them. With
-// projects off, the wiki holds them as on v2.
+// in ops/ of the default project's wiki directory. The default project's
+// wiki lists, reads, and writes none of them.
 func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 	t.Parallel()
 
@@ -42,38 +40,28 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 	}
 	env := []string{"DAGU_HOME=" + home}
 
-	t.Run("projects on", func(t *testing.T) {
-		base := startWikiServer(t, dagu, append(slices.Clone(env), "DAGU_EXPERIMENTAL_PROJECTS=true"))
+	base := startWikiServer(t, dagu, env)
 
-		code, body := get(t, base+"/wiki?flat=true")
-		require.Equal(t, http.StatusOK, code, "%s", body)
-		require.Contains(t, body, `"id":"home"`)
-		require.NotContains(t, body, "runbook")
+	code, body := get(t, base+"/wiki?flat=true")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.Contains(t, body, `"id":"home"`)
+	require.NotContains(t, body, "runbook")
 
-		code, body = get(t, base+"/wiki/page?path=ops/runbook")
-		require.Equal(t, http.StatusNotFound, code, "%s", body)
+	code, body = get(t, base+"/wiki/page?path=ops/runbook")
+	require.Equal(t, http.StatusNotFound, code, "%s", body)
 
-		for _, write := range []struct{ method, path, contentType, body string }{
-			{http.MethodPost, "/wiki", "application/json", `{"id":"ops/notes","content":"x"}`},
-			{http.MethodPatch, "/wiki/page?path=ops/runbook", "application/json", `{"content":"x"}`},
-			{http.MethodPut, "/wiki/page/attachment?path=ops/runbook&name=a.txt", "application/octet-stream", "x"},
-			{http.MethodPost, "/wiki/page/rename?path=home", "application/json", `{"newPath":"ops/home"}`},
-			{http.MethodDelete, "/wiki/page?path=ops/runbook", "", ""},
-		} {
-			code, body = request(t, write.method, base+write.path, write.contentType, write.body)
-			require.Equal(t, http.StatusConflict, code, "%s %s: %s", write.method, write.path, body)
-		}
-		require.NoFileExists(t, filepath.Join(home, "dags", "wiki", "ops", "notes.md"))
-		require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "runbook.md"))
-	})
-
-	t.Run("projects off", func(t *testing.T) {
-		base := startWikiServer(t, dagu, env)
-
-		code, body := get(t, base+"/wiki?flat=true")
-		require.Equal(t, http.StatusOK, code, "%s", body)
-		require.Contains(t, body, `"id":"ops/runbook"`)
-	})
+	for _, write := range []struct{ method, path, contentType, body string }{
+		{http.MethodPost, "/wiki", "application/json", `{"id":"ops/notes","content":"x"}`},
+		{http.MethodPatch, "/wiki/page?path=ops/runbook", "application/json", `{"content":"x"}`},
+		{http.MethodPut, "/wiki/page/attachment?path=ops/runbook&name=a.txt", "application/octet-stream", "x"},
+		{http.MethodPost, "/wiki/page/rename?path=home", "application/json", `{"newPath":"ops/home"}`},
+		{http.MethodDelete, "/wiki/page?path=ops/runbook", "", ""},
+	} {
+		code, body = request(t, write.method, base+write.path, write.contentType, write.body)
+		require.Equal(t, http.StatusConflict, code, "%s %s: %s", write.method, write.path, body)
+	}
+	require.NoFileExists(t, filepath.Join(home, "dags", "wiki", "ops", "notes.md"))
+	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "runbook.md"))
 }
 
 // startWikiServer starts a server with env and returns the base URL of its

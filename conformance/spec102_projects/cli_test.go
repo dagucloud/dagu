@@ -35,7 +35,6 @@ func newProjectsInstall(t *testing.T) projectsInstall {
 		out:  t.TempDir(),
 		env: []string{
 			"DAGU_HOME=" + home,
-			"DAGU_EXPERIMENTAL_PROJECTS=true",
 			"DAGU_ALT_DAGS_DIR=" + filepath.Join(home, "library"),
 		},
 	}
@@ -153,21 +152,4 @@ func TestCLITestSelectsProject(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "forecast.test.yaml")
 	require.NotContains(t, result.Stdout(), "cleanup.test.yaml")
-}
-
-// TestCLIProjectsOff proves that with projects off the CLI is as before:
-// --project is an unknown flag and DAGU_PROJECT changes nothing.
-func TestCLIProjectsOff(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu"), "DAGU_PROJECT=nowhere"}
-
-	result := dagu.RunWithEnv(env, "validate", "--project", "weather", "noop.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("unknown flag: --project")
-	dagu.RunWithEnv(env, "validate", "noop.yaml").ExpectExitCode(0)
-
-	result = dagu.RunWithEnv(env, "project", "list")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unknown command "project" for "dagu"`)
 }

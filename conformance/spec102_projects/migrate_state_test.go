@@ -6,7 +6,6 @@ package spec102_projects_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,27 +15,26 @@ import (
 
 // TestFirstStartMovesDefaultProjectState proves Spec 102 "First Start" and
 // "What Moves" for an install without workspaces. A run finished on v2 and a
-// run still running when the first start with projects on begins: the first
-// start cancels the live run and waits for its process to exit, then moves
-// the default project's runs and logs into its state directory, where its
-// commands read them as before.
+// run still running when the first start begins: the first start cancels
+// the live run and waits for its process to exit, then moves the default
+// project's runs and logs into its state directory, where its commands read
+// them as before.
 func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	v2 := []string{"DAGU_HOME=" + home}
-	v3 := append([]string{"DAGU_EXPERIMENTAL_PROJECTS=true"}, v2...)
+	v3 := []string{"DAGU_HOME=" + home}
 	finished := writeDAGFile(t, filepath.Join(home, "dags", "finished.yaml"), "steps:\n  - id: greet\n    run: echo moved-with-its-run\n")
 	live := writeDAGFile(t, filepath.Join(home, "dags", "live.yaml"), "steps:\n  - id: wait\n    run: sleep 120\n")
 
-	dagu.RunWithEnv(v2, "start", finished).ExpectExitCode(0)
-	running := dagu.StartWithEnv(v2, "start", live)
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for !strings.Contains(dagu.RunWithEnv(v2, "history", "live").Stdout(), "Running") {
-		require.True(t, time.Now().Before(deadline), "the run did not start: %s", running.FailureOutput())
-		time.Sleep(100 * time.Millisecond)
-	}
+	v2 := newV2Install(t, home)
+	v2.run(t, finished)
+	running := v2.start(t, live)
+	require.Eventually(t, func() bool {
+		status, err := running.Status(t.Context())
+		return err == nil && status.Status == "running"
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the run did not start")
 
 	history := dagu.RunWithEnv(v3, "history", "finished")
 	history.ExpectExitCode(0)
