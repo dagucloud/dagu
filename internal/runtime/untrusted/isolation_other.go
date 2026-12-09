@@ -38,6 +38,8 @@ func (*isolation) shareReadOnly(string) error { return errNeedsLinux }
 
 func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
+func (*isolation) readOnlyDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
+
 // Poisoned reports no failed end: a process outside Linux has no isolation.
 func Poisoned() error { return nil }
 
