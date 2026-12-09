@@ -111,50 +111,73 @@ describe('WikiPageTabProvider', () => {
     expect(localStorage.getItem(legacyKey)).toBe(legacyState);
   });
 
-  // Tabs and drafts saved under a v2 workspace selection survive the
-  // upgrade to the project key. A tab v2 opened in another workspace names
-  // a page of that workspace's project, so it is not restored here.
-  it('restores tabs and drafts of its workspace from the previous storage key', () => {
-    const previousKey = 'dagu_wiki_tabs:v2';
-    const storageKey = 'dagu_wiki_tabs:v3';
+  // Tabs and drafts saved under v2 workspace selections survive the
+  // upgrade to the project key. Each tab goes to the project made from the
+  // workspace it names, whichever selection stored it.
+  it('restores tabs and drafts of its workspace from the previous storage keys', () => {
+    const allKey = 'dagu_wiki_tabs:v2-all';
+    const opsKey = 'dagu_wiki_tabs:v2-ops';
     localStorage.setItem(
-      previousKey,
+      allKey,
       JSON.stringify({
         tabs: [
-          { id: 'kept', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
+          { id: 'root', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
           {
-            id: 'other',
+            id: 'ops-all',
             wikiPagePath: 'runbooks/deploy',
             title: 'Deploy',
             workspace: 'ops',
           },
         ],
-        activeTabId: 'other',
+        activeTabId: 'ops-all',
         drafts: [
-          ['kept', 'unsaved draft'],
-          ['other', 'ops draft'],
+          ['root', 'root draft'],
+          ['ops-all', 'ops draft'],
         ],
-        unsavedTabIds: ['kept', 'other'],
+        unsavedTabIds: ['root', 'ops-all'],
       })
     );
+    localStorage.setItem(
+      opsKey,
+      JSON.stringify({
+        tabs: [
+          {
+            id: 'ops-own',
+            wikiPagePath: 'oncall',
+            title: 'Oncall',
+            workspace: 'ops',
+          },
+        ],
+        activeTabId: 'ops-own',
+      })
+    );
+    const restore = (storageKey: string, workspace: string | null) =>
+      renderHook(() => useWikiPageTabContext(), {
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <WikiPageTabProvider
+            storageKey={storageKey}
+            previous={{ keys: [opsKey, allKey], workspace }}
+          >
+            {children}
+          </WikiPageTabProvider>
+        ),
+      }).result;
 
-    const { result } = renderHook(() => useWikiPageTabContext(), {
-      wrapper: ({ children }: { children: React.ReactNode }) => (
-        <WikiPageTabProvider
-          storageKey={storageKey}
-          previous={{ key: previousKey, workspace: null }}
-        >
-          {children}
-        </WikiPageTabProvider>
-      ),
-    });
+    const root = restore('dagu_wiki_tabs:v3-default', null);
+    expect(root.current.tabs.map((tab) => tab.id)).toEqual(['root']);
+    expect(root.current.activeTabId).toBeNull();
+    expect(root.current.getDraft('root')).toBe('root draft');
+    expect(root.current.isTabUnsaved('ops-all')).toBe(false);
+    expect(localStorage.getItem('dagu_wiki_tabs:v3-default')).not.toBeNull();
 
-    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['kept']);
-    expect(result.current.activeTabId).toBeNull();
-    expect(result.current.getDraft('kept')).toBe('unsaved draft');
-    expect(result.current.getDraft('other')).toBeUndefined();
-    expect(result.current.isTabUnsaved('other')).toBe(false);
-    expect(localStorage.getItem(storageKey)).not.toBeNull();
+    const ops = restore('dagu_wiki_tabs:v3-ops', 'ops');
+    expect(ops.current.tabs.map((tab) => tab.id)).toEqual([
+      'ops-own',
+      'ops-all',
+    ]);
+    expect(ops.current.activeTabId).toBe('ops-own');
+    expect(ops.current.getDraft('ops-all')).toBe('ops draft');
+    expect(ops.current.isTabUnsaved('ops-all')).toBe(true);
   });
 
   it('does not restore another user storage scope', () => {

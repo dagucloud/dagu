@@ -66,9 +66,10 @@ type StoredWikiPageTab = Omit<WikiPageTab, 'wikiPagePath'> & {
   workspace?: string | null;
 };
 
-/** Tabs that v2 stored for a workspace selection. */
+/** Tabs that v2 stored for its workspace selections. */
 interface PreviousWikiTabStorage {
-  key: string;
+  /** The keys of the selections that showed this wiki's pages. */
+  keys: string[];
   /** Workspace whose tabs belong here; null keeps the tabs of no workspace. */
   workspace: string | null;
 }
@@ -107,23 +108,12 @@ function readStoredTabState(
     const legacyKey = legacyStorageKey(storageKey);
     const current = localStorage.getItem(storageKey);
     const own = current ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
-    const stored =
-      own ?? (previous ? localStorage.getItem(previous.key) : null);
-    if (!stored) return null;
-
-    const parsed = JSON.parse(stored) as StoredTabState;
-    let normalized: StoredTabState = {
-      ...parsed,
-      tabs: (parsed.tabs ?? [])
-        .map(({ docPath, ...tab }) => ({
-          ...tab,
-          wikiPagePath: tab.wikiPagePath ?? docPath ?? '',
-        }))
-        .filter((tab) => tab.wikiPagePath !== ''),
-    };
-    if (own === null && previous) {
-      normalized = keepWorkspaceTabs(normalized, previous.workspace);
-    }
+    const normalized = own
+      ? normalizeTabState(JSON.parse(own) as StoredTabState)
+      : previous
+        ? readPreviousTabState(previous)
+        : null;
+    if (!normalized) return null;
     if (current === null) {
       localStorage.setItem(storageKey, JSON.stringify(normalized));
     }
@@ -132,6 +122,41 @@ function readStoredTabState(
     // Ignore parse errors
   }
   return null;
+}
+
+function normalizeTabState(parsed: StoredTabState): StoredTabState {
+  return {
+    ...parsed,
+    tabs: (parsed.tabs ?? [])
+      .map(({ docPath, ...tab }) => ({
+        ...tab,
+        wikiPagePath: tab.wikiPagePath ?? docPath ?? '',
+      }))
+      .filter((tab) => tab.wikiPagePath !== ''),
+  };
+}
+
+// readPreviousTabState merges the tabs that v2 opened in previous.workspace
+// under each of previous.keys, or returns null when v2 stored none.
+function readPreviousTabState(
+  previous: PreviousWikiTabStorage
+): StoredTabState | null {
+  const states = previous.keys
+    .map((key) => localStorage.getItem(key))
+    .filter((stored): stored is string => stored !== null)
+    .map((stored) =>
+      keepWorkspaceTabs(
+        normalizeTabState(JSON.parse(stored) as StoredTabState),
+        previous.workspace
+      )
+    );
+  if (states.length === 0) return null;
+  return {
+    tabs: states.flatMap((state) => state.tabs),
+    activeTabId: states.find((state) => state.activeTabId)?.activeTabId ?? null,
+    drafts: states.flatMap((state) => state.drafts ?? []),
+    unsavedTabIds: states.flatMap((state) => state.unsavedTabIds ?? []),
+  };
 }
 
 // keepWorkspaceTabs keeps the tabs of state that v2 opened in workspace,

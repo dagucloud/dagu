@@ -598,16 +598,19 @@ function WikiPage() {
     project: project || undefined,
   })}`;
   // Tabs saved by v2 are keyed by its workspace selection, and each names
-  // the workspace of its page. The default project's wiki holds the pages
-  // of no workspace, which v2 showed for all workspaces, and a project made
-  // from a workspace holds that workspace's pages.
+  // the workspace of its page. A project made from a workspace holds the
+  // pages v2 showed in that workspace's view and in the all view. The
+  // default project holds the pages of no workspace, shown in the all and
+  // default views.
   const v2Workspace = !project || project === 'default' ? null : project;
-  const v2TabStorage = {
-    key: `dagu_wiki_tabs:${JSON.stringify({
+  const v2TabStorageKey = (selection: string) =>
+    `dagu_wiki_tabs:${JSON.stringify({
       userId: user?.id ?? 'anonymous',
       remoteNode,
-      workspace: `workspace:${v2Workspace ?? 'all'}`,
-    })}`,
+      workspace: `workspace:${selection}`,
+    })}`;
+  const v2TabStorage = {
+    keys: [v2TabStorageKey(v2Workspace ?? 'default'), v2TabStorageKey('all')],
     workspace: v2Workspace,
   };
 
